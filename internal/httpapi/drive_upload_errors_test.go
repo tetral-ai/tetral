@@ -13,17 +13,14 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/drive"
 )
 
-// An upload whose storage write fails answers a server error that a client
-// may send again, without the storage's diagnostic, and the same upload sent
-// again is stored once the storage accepts it.
 func TestDriveUploadServerFailuresRemainServerErrors(t *testing.T) {
 	var attempts atomic.Int32
 	storage := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		// Every other write fails: each upload's first, not its repeat.
 		if attempts.Add(1)%2 == 0 {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -75,8 +72,9 @@ func TestDriveUploadServerFailuresRemainServerErrors(t *testing.T) {
 }
 
 func TestDriveUploadSourceAndStageFailuresAreDistinct(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	api := newDriveAPIWithStore(t, drive.DefaultUploadBudgetBytesPerMinute, blob.NewFakeBlobStore(), dir)
+	api := newDriveAPIWithStore(t, drive.DefaultUploadBudgetBytesPerMinute, blobtest.NewFakeBlobStore(), dir)
 	id := api.newDrive(`{}`)
 	for _, part := range []struct{ endpoint, name string }{{"files", "file"}, {"skills", "archive"}} {
 		body := "--broken\r\nContent-Disposition: form-data; name=\"" + part.name + "\"; filename=\"upload\"\r\n\r\ntruncated"

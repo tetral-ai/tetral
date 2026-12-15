@@ -1,0 +1,51 @@
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+unmaintained = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0118", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0119", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0487", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0489", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0490", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0491", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0504", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0505", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0511", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0512", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0514", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0530", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0531", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0532", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0549", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0550", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+    { id = "RUSTSEC-2026-0551", reason = "hickory 0.25 comes only through codex-protocol's codex-network-proxy at the pinned Codex commit; the Script Host starts no proxy and resolves no name with it" },
+]
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = ["https://github.com/openai/codex"]

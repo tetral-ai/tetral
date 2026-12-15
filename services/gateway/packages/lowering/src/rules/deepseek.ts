@@ -1,18 +1,11 @@
-/**
- * @packageDocumentation
- * Defines the fixed request-lowering policy for the approved DeepSeek model. It guards the
- * openai-compatible transport choice, required assistant reasoning continuity, typed
- * reasoning-content remapping, unsupported-media behavior, explicit effort defaults, schema
- * passthrough, and output-token clamping. The rules registry imports this record,
- * provider-gateway selects it through the registry, and the request lowerer consumes it. This
- * module depends only on the shared ProviderRules shape and performs no I/O or runtime calls.
- */
+import { modelMediaSupport } from "@tetral/gateway-protocol/src/model-media.js";
+
 import type { ProviderRules } from "./rules.js";
 
 export const DeepSeekRuleIds = [
   "deepseek-reasoning-default",
   "deepseek-reasoning-remap",
-  "deepseek-unsupported-media",
+  "deepseek-media-lowering",
   "deepseek-provider-options",
   "deepseek-effort-lowering",
   "deepseek-sampling-defaults",
@@ -22,16 +15,12 @@ export const DeepSeekRuleIds = [
   "deepseek-output-cap",
 ] as const;
 
-// https://api-docs.deepseek.com/guides/thinking_mode pins high as the
-// default reasoning effort for regular deepseek-v4-pro requests.
-/** Default reasoning effort sent when the DeepSeek model has no explicit variant. */
-export const DeepSeekV4ProDefaultEffort = "high" as const;
+export const DeepSeekFlashDefaultEffort = "high" as const;
 
-/** Complete lowering policy for the approved DeepSeek model. */
-export const DeepSeekV4ProRules: ProviderRules = {
+export const DeepSeekFlashRules: ProviderRules = {
   ruleIds: DeepSeekRuleIds,
   providerId: "deepseek",
-  modelId: "deepseek-v4-pro",
+  modelId: "deepseek-flash",
   providerFamily: "openai-compatible",
   reasoning: {
     strategy: "provider-options",
@@ -41,10 +30,7 @@ export const DeepSeekV4ProRules: ProviderRules = {
   },
   scrubToolCallIds: false,
   cacheControl: undefined,
-  supportedMedia: {
-    exactMimes: [],
-    mimePrefixes: [],
-  },
+  supportedMedia: modelMediaSupport("deepseek", "deepseek-flash"),
   effort: {
     allowed: ["low", "medium", "high", "max"],
     noEffortVariants: [""],
@@ -53,10 +39,9 @@ export const DeepSeekV4ProRules: ProviderRules = {
   },
   requestOptions: undefined,
   toolOptions: undefined,
-  freeformTools: undefined,
   providerOptions: {
     deepseek: {
-      reasoningEffort: DeepSeekV4ProDefaultEffort,
+      reasoningEffort: DeepSeekFlashDefaultEffort,
     },
   },
   dynamicProviderOptions: undefined,

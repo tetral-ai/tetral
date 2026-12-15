@@ -10,12 +10,10 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/quota"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// PostgreSQLAgentStore owns the PostgreSQL persistence primitives for
-// current Agent rows and immutable Agent version rows. Agent business
-// behavior lives in Service.
 type PostgreSQLAgentStore struct {
 	client *dbconnect.Client
 }
@@ -37,6 +35,9 @@ func (s *PostgreSQLAgentStore) withWorkspaceTx(ctx context.Context, ws workspace
 }
 
 func (s *PostgreSQLAgentStore) insertAgentSnapshot(ctx context.Context, tx Transaction, ws workspace.ID, agentID string, cfg AgentConfig, canonicalBytes []byte, configHash string, createdAt time.Time) (string, error) {
+	if err := quota.Admit(ctx, tx.Exec, ws, quota.Agents); err != nil {
+		return "", err
+	}
 	versionID := id.New("agv_")
 	storedAt := createdAt
 	if _, err := tx.Exec(ctx,
@@ -67,12 +68,6 @@ func (s *PostgreSQLAgentStore) loadCurrentAgent(ctx context.Context, tx Transact
 	return scanStoredAgentRow(row, "agent not found")
 }
 
-// Agent updates and archive never change referenced keys, so a no-key update
-// lock serializes them without blocking Session foreign-key checks on the Agent.
-// The lock is taken on the Agent row alone and the current version is read
-// after it: a locking read that joins agent_versions returns no row once it
-// has waited for an update, because PostgreSQL rechecks the join with the new
-// Agent row against the version row it read before the wait.
 func (s *PostgreSQLAgentStore) loadCurrentAgentForUpdate(ctx context.Context, tx Transaction, ws workspace.ID, agentID string) (*storedAgent, error) {
 	var lockedID string
 	err := tx.QueryRowScanner(ctx,

@@ -29,8 +29,6 @@ const sessionMethod = "/tetral.test.v1.SessionService/Call"
 
 const sessionStreamMethod = "/tetral.test.v1.SessionService/Stream"
 
-// sessionRequestType is a request message with session_id, workspace_id and
-// thread_id fields, as the Session RPCs carry.
 func sessionRequestType(t *testing.T) protoreflect.MessageType {
 	t.Helper()
 	var fields []*descriptorpb.FieldDescriptorProto
@@ -66,20 +64,20 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 
 func TestInternalCallKeepsOneTraceAcrossClientAndServerAndRecordsTheRequestSession(t *testing.T) {
 	spans := tracetest.NewInMemoryExporter()
-	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "queue", SampleRatio: 1, SyncExporter: spans})))
+	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "agent-controller", SampleRatio: 1, SyncExporter: spans})))
 	requestType := sessionRequestType(t)
 	var records lockedBuffer
 	debug := workload.DefaultDiagnosticConfig()
 	debug.Level = slog.LevelDebug
-	owner := workload.NewProcessLogger(&records, "queue", "test", "unit", debug)
+	owner := workload.NewProcessLogger(&records, "agent-controller", "test", "unit", debug)
 	logger := owner.Logger
-	metrics := workload.NewGRPCMetrics("queue")
+	metrics := workload.NewGRPCMetrics("agent-controller")
 	serverTraceparent := make(chan string, 1)
 	listener := bufconn.Listen(1024 * 1024)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, Config{ServiceName: "queue", Authenticator: &allowingAuthenticator{}, Metrics: metrics, Logger: logger, Listener: listener,
+		done <- Run(ctx, Config{ServiceName: "agent-controller", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Metrics: metrics, Logger: logger, Listener: listener,
 			Register: func(server *grpc.Server) {
 				server.RegisterService(&grpc.ServiceDesc{
 					ServiceName: "tetral.test.v1.SessionService",
@@ -147,23 +145,20 @@ func TestInternalCallKeepsOneTraceAcrossClientAndServerAndRecordsTheRequestSessi
 	assertGRPCMetricCount(t, metrics, sessionMethod, "OK", 1)
 }
 
-// A stream call has no request until its first message arrives; the
-// interceptor takes the correlation fields from that message, and a later
-// message with other IDs changes none of them.
 func TestInternalStreamCarriesTheCorrelationFieldsOfItsFirstMessage(t *testing.T) {
 	spans := tracetest.NewInMemoryExporter()
-	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "queue", SampleRatio: 1, SyncExporter: spans})))
+	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "agent-controller", SampleRatio: 1, SyncExporter: spans})))
 	requestType := sessionRequestType(t)
 	var records lockedBuffer
 	debug := workload.DefaultDiagnosticConfig()
 	debug.Level = slog.LevelDebug
-	owner := workload.NewProcessLogger(&records, "queue", "test", "unit", debug)
+	owner := workload.NewProcessLogger(&records, "agent-controller", "test", "unit", debug)
 	handlerFields := make(chan []slog.Attr, 1)
 	listener := bufconn.Listen(1024 * 1024)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, Config{ServiceName: "queue", Authenticator: &allowingAuthenticator{}, Logger: owner.Logger, Listener: listener,
+		done <- Run(ctx, Config{ServiceName: "agent-controller", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Logger: owner.Logger, Listener: listener,
 			Register: func(server *grpc.Server) {
 				server.RegisterService(&grpc.ServiceDesc{
 					ServiceName: "tetral.test.v1.SessionService",

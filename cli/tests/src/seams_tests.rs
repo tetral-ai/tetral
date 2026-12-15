@@ -1,6 +1,3 @@
-//! The seam clock's part of a failure's records never blocks. A module of
-//! the library, not of `seams`, which the drive's NFS test includes as a file.
-
 use std::thread;
 use std::time::Duration;
 

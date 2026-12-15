@@ -1,449 +1,443 @@
-# Bootstrap Tetral from zero
+# Running Tetral Engine on a server
 
-Tetral needs one deployment-owned workspace row before Auth can register the
-bootstrap API key. Before starting workloads, the repository-owned PostgreSQL
-preparation command constructs the current schema, creates the separate migration
-and serving roles, and applies their exact grants. Seed the workspace before
-starting workloads; every service then only verifies database readiness. The target
-is a dedicated empty database and isolated object namespace. Preparation accepts
-only an empty catalog or the exact current schema; it does not upgrade a
-predecessor installation or erase unexpected state.
+The operator's handbook: from an empty machine to a serving Engine, then
+upgrade, rollback, backup and restore. The [README](../README.md) covers a
+developer's machine; this covers one Linux server under systemd, which is the
+only way the Engine is run in staging and production. The files it installs
+are in [`deploy/`](../deploy); what each `tetral-server` command does is in
+[`internal/launcher`](../internal/launcher/README.md).
 
-## 1. Choose the workspace ID
+## A release
 
-Choose a short lowercase identifier using `[a-z0-9-]`, at most 20 characters:
+`make release GIT_VERSION=v1.0.0 CLI_MINIMUM=0.1.0-alpha.1 CLI_RECOMMENDED=0.1.0-alpha.1`,
+on a clean tree, builds every program stamped with that version and writes
+`dist/tetral-engine-v1.0.0-linux-amd64.tar.gz`, printing its SHA-256. A
+version named `dev` or `local`, or holding `test` or `dirty`, is refused. The
+archive holds:
 
-```bash
-export TETRAL_WORKSPACE_ID=acme
-export TETRAL_WORKSPACE_NAME="Acme"
-```
-
-`tetral-bootstrap` rejects empty IDs, IDs longer than 128 bytes, `/`, and all
-whitespace. It warns above 20 characters because longer IDs consume the
-63-character sandbox snapshot-name budget and can reduce the artifact hash
-space.
-
-## 2. Generate the local secret material
-
-Generate a strong bootstrap API token, the internal-principal signing pair, the
-vault encryption key, and the Runtime binding-token HMAC key locally:
-
-```bash
-openssl rand -base64 48
-
-openssl genpkey -algorithm ed25519 -out ip.pem
-openssl pkey -in ip.pem -outform DER         | tail -c 32 | base64 -w0
-openssl pkey -in ip.pem -pubout -outform DER | tail -c 32 | base64 -w0
-
-openssl rand -hex 32
-openssl rand -base64 32
-```
-
-The two Ed25519 outputs are the base64-encoded raw 32-byte private seed and
-raw 32-byte public key. `tail -c 32` is positional on the OpenSSL DER layout;
-do not store the complete PKCS8 or SPKI DER output in these Secret keys.
-
-The bootstrap API token must contain at least 32 bytes after trimming. The
-vault key is exactly 64 hexadecimal characters (32 bytes). The binding-token
-HMAC key accepts 32 through 4096 bytes.
-
-Prepare `TETRAL_WEB_API_KEYS` separately as a non-empty JSON string array of
-Jina provider keys, for example `["jina_key_one","jina_key_two"]`. These are
-provider credentials, not generated random HMAC material.
-
-Delete `ip.pem` after placing its two derived values into the Secret manager
-used for the installation.
-
-## 3. Create every in-cluster Secret
-
-Create the application namespaces before placing Secrets or running one-shot
-commands, unless the installation's namespace owner already created them:
-
-```bash
-kubectl create namespace tetral-system
-kubectl create namespace tetral-agent-runtime
-```
-
-Istiod, Envoy Gateway and optional cert-manager namespaces belong to their
-separate prerequisite installation guides. Verify existing namespace ownership
-rather than silently adopting it.
-
-Create the following 16 Secrets in `tetral-system` before installation. Secret
-names may be changed through Helm values, but their keys are fixed by the
-workloads.
-
-| Secret | Required keys |
+| Path | What |
 | --- | --- |
-| `api-database` | `url` |
-| `api-secrets` | `engine-vault-key` |
-| `auth-bootstrap` | `engine-api-key` |
-| `auth-database` | `url` |
-| `auth-internal-principal` | `private_key_b64`, `public_key_b64` |
-| `computer-hub-page-token` | `page-token-key` |
-| `gateway-web-blob` | `TETRAL_BLOB_ENDPOINT`, `TETRAL_BLOB_REGION`, `TETRAL_BLOB_BUCKET`, `TETRAL_BLOB_ACCESS_KEY`, `TETRAL_BLOB_SECRET_KEY` |
-| `gateway-web-keypool` | `TETRAL_WEB_API_KEYS` |
-| `queue-database` | `url` |
-| `runtime-binding-token` | `hmac-key` |
-| `sandbox-blob` | `TETRAL_BLOB_ACCESS_KEY`, `TETRAL_BLOB_SECRET_KEY` |
-| `sandbox-daytona` | `DAYTONA_API_KEY` |
-| `sandbox-r2-parent` | `TETRAL_R2_PARENT_API_TOKEN`, `TETRAL_R2_PARENT_ACCESS_KEY` |
-| `tetral-blob` | `endpoint`, `region`, `bucket`, `access-key`, `secret-key` |
-| `tetral-database` | `bridge-url`, `cleanup-url`, `computer-hub-url`, `git-proxy-url`, `job-runner-url`, `mcp-connector-url`, `provider-gateway-url`, `TETRAL_POSTGRES_DSN` |
-| `tetral-event-stream-database` | `url` |
+| `bin/tetral-entry`, `bin/tetral-agent-controller`, `bin/tetral-agent-runtime`, `bin/tetral-script-host`, `bin/gateway.js` | the five processes; `gateway.js` runs on Bun |
+| `bin/codex-code-mode-host` | the program the Script Host starts for each Session's scripts |
+| `bin/tetral-server`, `bin/tetral-auth-policy` | the operator's commands |
+| `deploy/` | the systemd units, the reverse-proxy templates, `promote.sh` and `rollback.sh` |
+| `bootstrap.md` | this handbook |
+| `MANIFEST.json` | the version, the platform, Bun's required version (1.4.5), the lowest CLI version served and the recommended one, every program and every file with its SHA-256 and size |
+| `checksums.txt` | the same checksums and the manifest's, for `sha256sum -c` |
 
-When `edge.enabled=true`, supply separate public API and Git TLS Secrets selected
-by `edge.apiTLSSecretName` and `edge.gitTLSSecretName`, each with `tls.crt` and
-`tls.key`. Public issuer/renewal ownership and hardened native role credentials
-are described in the [Envoy Gateway prerequisite](../deploy/envoy-gateway/README.md)
-and [native certificate prerequisite](../deploy/cert-manager/README.md).
+Bun is not in the archive: install Bun 1.4.5 on the server, on the `PATH` the
+units name. `bin/tetral-server verify-install` checks an unpacked release
+before anything is started from it: every file against its checksum, no file
+the manifest does not name, each program's `--version` against the
+release's, and Bun's version. The release that runs in production is the
+archive that ran in staging, compared by its SHA-256, never a second build.
 
-Each `tetral-database` key holds the serving DSN of one database workload role
-from `database/roles.json`; a workload receives only its own key. Every
-PostgreSQL and object-store consumer also mounts the `tetral-store-trust`
-ConfigMap with the public `database-ca.crt` and `object-store-ca.crt`; Helm
-selects it with `transport.storeTrustConfigMap`. Create it beside the Secrets.
+## The database
 
-### `sandbox-r2-parent` takes two different kinds of credential
+PostgreSQL 18, reachable from the server. The Engine connects as one ordinary
+account that owns its database; every process refuses to start as a superuser
+or a `BYPASSRLS` role, because the isolation between workspaces is row-level
+security:
 
-This Secret is the one place where two credential types meet, and supplying
-the wrong one for `TETRAL_R2_PARENT_API_TOKEN` fails only later, when a
-session first asks for an execution environment.
-
-`TETRAL_R2_PARENT_ACCESS_KEY` is the **access key id** of an R2 API token
-(the S3-compatible kind, created under R2 → Manage API Tokens). It is the
-same id the platform uses to read and write the bucket, and only the id is
-needed here — not its secret.
-
-`TETRAL_R2_PARENT_API_TOKEN` is a **Cloudflare account API token**, created
-under My Profile → API Tokens → Create Token → Custom token (no template
-covers R2). It needs exactly one permission — Account → Workers R2 Storage →
-Edit — scoped to the account that owns the bucket. An R2 API token does not
-work here and Cloudflare rejects it as invalid.
-
-The sandbox service presents the account token together with the parent
-access key id to Cloudflare's temporary-credentials API, which returns a
-short-lived, **object-read-only** credential scoped to one bucket. Each
-execution environment receives its own; nothing long-lived and nothing
-writable ever reaches a sandbox. Edit permission is required to mint a
-credential; it does not widen what the minted credential can do.
-
-Verify the token before installing:
-
-```
-curl -s -H "Authorization: Bearer $TOKEN" \
-  https://api.cloudflare.com/client/v4/user/tokens/verify
+```sql
+CREATE ROLE tetral LOGIN PASSWORD '…' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+CREATE DATABASE tetral OWNER tetral;
 ```
 
-Six Secrets have no checked-in example template:
-`computer-hub-page-token`, `gateway-web-blob`, `gateway-web-keypool`,
-`runtime-binding-token`, `tetral-blob`, and `tetral-event-stream-database`.
-Create them directly with `kubectl create secret generic` or through the
-cluster's Secret controller. `computer-hub-page-token/page-token-key` is 32
-random bytes as 64 hexadecimal characters (`openssl rand -hex 32`); every
-computer-hub Pod reads the same value to sign and verify list page tokens.
-The event-stream database is covered by
-`tetral-event-stream-database/url` and the public half of
-`auth-internal-principal`; it has no separate template.
+With a managed PostgreSQL, use its direct address, not a transaction-pooling
+one: the processes hold `LISTEN` connections and session-level advisory
+locks, which a transaction pooler drops. Give `init` the CA with
+`--database-ca` so that every connection verifies the server; the address
+then names the host by the DNS name in its certificate. Leave room for the
+connections of all five processes in `max_connections`: 56 with the defaults,
+76 while the Gateway replaces its pool, plus the operator's own
+([`internal/dbconnect`](../internal/dbconnect/README.md)).
 
-The blob key casing is intentionally documented as it exists:
-`tetral-blob` uses lowercase keys while `gateway-web-blob` uses uppercase
-`TETRAL_BLOB_*` keys for the same logical settings. Unifying this surface is a
-registered follow-up, not part of bootstrap.
+## First installation
 
-Before installing the platform, run `tetral-db-prepare` from the exact source or
-image revision being installed. Give it an administrative connection only for
-this one-shot operation, and pipe one protected JSON declaration on stdin. The
-declaration must contain exactly the workload keys in `database/roles.json`,
-plus `migration`; every value supplies an operator-chosen `name` and
-`password`. Do not put the JSON or administrative DSN in the repository,
-command arguments, shell history, or Kubernetes manifest.
-
-`TETRAL_DATABASE_ADMIN_URL` must connect as a PostgreSQL superuser
-(`rolsuper=true`). A `CREATEROLE` administrator or migration-role membership
-alone does not satisfy the current installer's requirements. The command checks
-this privilege before changing schema or roles; a failed check stops preparation
-with a safe error message.
+As root, once:
 
 ```bash
-export TETRAL_DATABASE_ADMIN_URL
-export TETRAL_DATABASE_TLS_CA_PATH=/secure/path/database-ca.pem
-export TETRAL_DATABASE_TLS_SERVER_NAME=<database-server-dns>
-go run ./cmd/tetral-db-prepare \
-  < /secure/path/tetral-postgresql-roles.json
+useradd --system --home-dir /var/lib/tetral --create-home --shell /usr/sbin/nologin tetral
+install -d -o root -g tetral -m 0750 /etc/tetral
+install -d -o root -g root /opt/tetral
+tar -xzf tetral-engine-v1.0.0-linux-amd64.tar.gz -C /tmp
+cp /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/tetral.env.example /etc/tetral/tetral.env
+cp /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/*.service /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/*.timer /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/tetral.target /etc/systemd/system/
+install -D -m 0644 /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/journald-tetral.conf /etc/systemd/journald.conf.d/tetral.conf
+systemctl restart systemd-journald
 ```
 
-The idempotent command initializes one canonical schema or verifies its exact
-identity, revokes public database/schema access, assigns catalog ownership to
-the migration role, and grants each
-serving role only its declared operations. Use the resulting role DSNs in the
-Secret inventory above; `api-database/url` is the API serving role. Keep the
-schema-owner credential out of serving Secrets. Runtime workloads reject
-superuser or BYPASSRLS credentials before readiness. The administrative
-credential is not a serving credential and must not be placed in a workload
-Secret.
+The journal is then held to 2 GiB and 14 days and leaves 4 GiB of its disk
+free. Each unit carries its own budget:
 
-To run preparation inside Kubernetes using the release image, provision a
-separate operator-managed `database-preparation` Secret with key `url` containing
-the administrative DSN. Provide a `database-trust` ConfigMap with the verified
-public CA in `ca.crt`, and substitute the expected database DNS name below.
-Every one-shot database command, including bootstrap and the Auth policy
-import, requires this trust; no database credentials are stored in the
-ConfigMap. The role JSON is streamed over stdin. Keep the completed Pod
-available for `kubectl logs` and the cluster's Pod log collector, if
-configured:
+| Unit | `MemoryHigh` / `MemoryMax` | `TasksMax` |
+| --- | --- | --- |
+| `tetral-entry`, `tetral-agent-controller`, each `tetral-agent-runtime@` | 512 MiB / 768 MiB | 1024 |
+| `tetral-gateway` | 768 MiB / 1 GiB | 1024 |
+| `tetral-script-host` (its script processes included) | 3 GiB / 4 GiB | 4096 |
+
+A unit uses no swap, writes no core file, and its journal lines past 20000 in
+30 s are dropped by journald. A unit at `MemoryMax` is ended by the kernel
+and restarted by systemd; in the Script Host the kernel ends one script
+process, whose sessions end as lost, and the service goes on
+(`OOMPolicy=continue`). The limits a server is expected to tune are written out in
+`tetral.env` with their defaults; each is described in the README of the
+process that reads it, the disk and Workspace limits in
+[`services/entry`](../services/entry/README.md).
+
+Edit `/etc/tetral/tetral.env` (mode 0640, group `tetral`): the public address
+clients and machines reach (`TETRAL_COMPUTER_HUB_SERVER_URL`), the object
+store (`TETRAL_BLOB_*`, [`internal/blob`](../internal/blob/README.md)). The
+entry holds machines to the lowest and the recommended CLI versions of the
+release's `MANIFEST.json`; `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` and
+`TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION`, set together, replace them. A
+setting for one process alone goes in
+`/etc/tetral/<process>.env` (`entry`, `agent-controller`, `gateway`,
+`script-host`, `agent-runtime`); only the settings the launcher passes on
+reach a process. Then, with the database address in the environment only for
+this command:
 
 ```bash
-kubectl -n tetral-system run tetral-db-prepare \
-  -i --restart=Never \
-  --image=ghcr.io/tetral-ai/tetral@sha256:<tetral-image-digest> \
-  --override-type=strategic \
-  --overrides='{
-    "apiVersion": "v1",
-    "spec": {
-      "containers": [{
-        "name": "tetral-db-prepare",
-        "env": [{
-          "name": "TETRAL_DATABASE_ADMIN_URL",
-          "valueFrom": {
-            "secretKeyRef": {"name": "database-preparation", "key": "url"}
-          }
-        }, {
-          "name": "TETRAL_DATABASE_TLS_CA_PATH", "value": "/etc/tetral/database/ca.crt"
-        }, {
-          "name": "TETRAL_DATABASE_TLS_SERVER_NAME", "value": "<database-server-dns>"
-        }],
-        "volumeMounts": [{"name": "database-trust", "mountPath": "/etc/tetral/database", "readOnly": true}]
-      }],
-      "volumes": [{"name": "database-trust", "configMap": {"name": "database-trust"}}]
-    }
-  }' \
-  --command -- /usr/local/bin/tetral-db-prepare \
-  < /secure/path/tetral-postgresql-roles.json
+sudo -u tetral env TETRAL_DATABASE_URL='postgres://tetral:…@db.internal/tetral' \
+  /tmp/tetral-engine-v1.0.0-linux-amd64/bin/tetral-server --home /var/lib/tetral init --database-ca /etc/tetral/db-ca.pem
+systemctl daemon-reload
+systemctl enable tetral.target tetral-agent-controller tetral-gateway tetral-script-host tetral-agent-runtime@runtime-1 tetral-entry
+/tmp/tetral-engine-v1.0.0-linux-amd64/deploy/promote.sh tetral-engine-v1.0.0-linux-amd64.tar.gz <its SHA-256>
 ```
 
-Inspect `kubectl -n tetral-system logs tetral-db-prepare` before deleting the
-completed Pod with `kubectl -n tetral-system delete pod tetral-db-prepare`;
-delete it before reusing the same name for another attempt.
+`init` writes the home `/var/lib/tetral`: `settings.json` with the database
+address, the five keys in `secrets/`, and the first Runtime's file. The
+accounts, the model keys and the first machine follow once the units serve
+([The first Session](#the-first-session)).
 
-Proceed only after a zero exit. Schema initialization and role installation use
-separate transactions, so a role failure may leave the canonical schema committed.
-Do not continue to the next step until the command succeeds; inspect the
-structured logs and rerun the same revision after repair. A predecessor or unknown nonempty schema is rejected without
-mutation. Neither command deploys services, resets data, or restores an older
-architecture. Compatible later workload updates must preserve this initialized
-state and durable custody; schema equality alone does not establish protocol
-compatibility.
+## The units
 
-## 4. Seed the workspace
+`tetral.target` groups five services; each runs one process as
+`tetral-server exec NAME`, which becomes that process with the environment
+`start` would give it. systemd owns restart (`Restart=on-failure` after 2 s,
+at most 4 starts in 10 minutes), and the processes write to the journal
+(`journalctl -u tetral-entry`), not to `logs/`.
 
-Use the same immutable Tetral image digest recorded by the selected GitHub
-Release. Reference the API role's
-DSN directly from `api-database/url` so it never becomes a literal command-line
-argument or Pod-spec value, and remove the one-shot pod when it exits:
+| Unit | Starts after | `TimeoutStopSec` | The process's own limit |
+| --- | --- | --- | --- |
+| `tetral-agent-controller` | the network | 60 s | 45 s |
+| `tetral-gateway` | Agent Controller | 60 s | 35 s |
+| `tetral-script-host` | Agent Controller | 630 s | 600 s for running scripts (`TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS`) |
+| `tetral-agent-runtime@ID` | the three above, and before the entry | 60 s | 45 s (`TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`) |
+| `tetral-entry` | all the others | 60 s | 35 s, 40 s at the longest stream window |
+
+A unit counts as started when `tetral-server status --wait 120 NAME` sees
+the process ready, and as failed as soon as the process has ended, so each
+unit starts against ready dependencies and a release that cannot start is
+known within seconds.
+`systemctl stop tetral.target` (and a restart, and a shutdown) stops them in
+the reverse order, each stage only after the one before it has ended: the
+entry, then the Runtimes, then the Script Host and the Gateway, then Agent
+Controller. A process is sent SIGKILL only after its `TimeoutStopSec`, which
+is longer than the time the process gives its own work to finish: an idle
+stop takes well under a second, a stop under load as long as the work needs,
+up to those limits. Whoever raises a process's limit in its `.env` raises the
+unit's `TimeoutStopSec` with a drop-in by the same amount.
+
+One Runtime is one instance, `tetral-agent-runtime@runtime-1`, named by its
+file in `/var/lib/tetral/runtimes/`; another file and another enabled
+instance add a Runtime.
+
+`tetral-server --home /var/lib/tetral status` says at any time whether the
+schema and each process are ready. `start` and `stop` are for a developer's
+machine; on a server only systemd starts and stops processes.
+
+## The reverse proxy
+
+The entry listens on `127.0.0.1:7700` in plain HTTP. `deploy/proxy/` holds a
+Caddy and an Nginx template that put TLS in front of it and keep what the
+API needs: no buffering of responses (event streams), no read timeout on a
+stream, bodies up to 512 MB (drive uploads), and `X-Forwarded-For` set to
+the address the proxy itself saw, replacing whatever the client sent.
+`TETRAL_TRUSTED_PROXIES` names the proxy's own address to the entry
+(`127.0.0.1,::1` when the proxy runs on the same server); the entry then
+limits token exchanges by the address the proxy forwarded, and without it by
+the proxy's address, so that every client shares one budget.
+`TETRAL_COMPUTER_HUB_SERVER_URL` is the public `https://` address; the entry
+hands it to machines, so that they connect through the proxy and not to the
+listening address.
+
+## The first Session
+
+Before the first real key, a rehearsal can run every step here with no model
+costs through the free endpoint of
+[the fake provider](../integration/fakeprovider/README.md#the-free-endpoint-of-a-releases-rehearsal).
+
+With the units running and the proxy in front, one Session proves the server
+from end to end. `$ENGINE` is the public address and `$KEY` the workspace's
+API key, which every request carries as `X-Api-Key`.
+
+1. **A workspace.** `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral workspace create my-team`
+   prints the workspace's first API key, once; it is stored nowhere readable.
+2. **A model's key.** The platform key pool serves the platform-hosted
+   providers (`anthropic`, `openai`, `deepseek`) for every workspace:
+   `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral provider-key add openai < openai-key.txt`.
+   A workspace that brings its own key, which any other provider needs, puts
+   it in a vault:
+
+   ```bash
+   curl -s "$ENGINE/v1/vaults" -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
+     -d '{"display_name":"models"}'
+   curl -s "$ENGINE/v1/vaults/$VAULT/credentials" -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
+     --data-binary @credential.json
+   ```
+
+   where `credential.json` is
+   `{"display_name":"zai","auth":{"type":"provider_api_key","provider_id":"zai","access_mode":"user_api_key","token":"…"}}`,
+   a file so that the key stays off the command line. The answer shows no
+   secret, then or later.
+3. **A computer.** `POST /v1/instances` with
+   `{"name":"build-1","isolation":"sandboxed","credential":{}}` registers a
+   machine and answers its `instance` and a `credential` whose
+   `connection_key` it shows once. On the machine, the CLI reads the
+   bootstrap `{"server_url","instance_id","credential_id","connection_key","expires_at"}`
+   on its standard input, `server_url` being `TETRAL_COMPUTER_HUB_SERVER_URL`:
+   `tetral run --from-stdin < bootstrap.json` keeps it and serves until
+   stopped ([`cli/crates/tetral`](../cli/crates/tetral/README.md)). On Linux,
+   `sandboxed` runs each command under the `bwrap` that the CLI's release
+   carries beside `tetral` ([`cli/README.md`](../cli/README.md)).
+4. **An Agent and a Session.** `POST /v1/agents` with
+   `{"name":"first","model":"openai/gpt-6.2-sol"}`, then `POST /v1/sessions` with
+   `{"agent":"<agent id>","vault_ids":[],"computers":[{"instance_id":"<instance id>"}]}`.
+   A model of a provider the platform does not host needs
+   `"vault_ids":["<vault id>"]` and `"providers":{"zai":{"credential_id":"<credential id>"}}`.
+5. **A message.** `POST /v1/sessions/$SESSION/events` with
+   `{"events":[{"type":"user.message","content":[{"type":"text","text":"Run uname -a and tell me the kernel."}]}]}`.
+   `GET /v1/sessions/$SESSION/events` then lists the command's call and
+   result, an `agent.message` and `session.status_idle`. A Session that does
+   not reach idle is read as [below](#a-session-that-does-not-move).
+
+## Upgrade and rollback
 
 ```bash
-kubectl -n tetral-system run tetral-bootstrap \
-  --rm -i --restart=Never \
-  --image=ghcr.io/tetral-ai/tetral@sha256:<tetral-image-digest> \
-  --override-type=strategic \
-  --overrides='{
-    "apiVersion": "v1",
-    "spec": {
-      "containers": [{
-        "name": "tetral-bootstrap",
-        "env": [{
-          "name": "TETRAL_DATABASE_URL",
-          "valueFrom": {
-            "secretKeyRef": {"name": "api-database", "key": "url"}
-          }
-        }, {
-          "name": "TETRAL_DATABASE_TLS_CA_PATH", "value": "/etc/tetral/database/ca.crt"
-        }, {
-          "name": "TETRAL_DATABASE_TLS_SERVER_NAME", "value": "<database-server-dns>"
-        }],
-        "volumeMounts": [{"name": "database-trust", "mountPath": "/etc/tetral/database", "readOnly": true}]
-      }],
-      "volumes": [{"name": "database-trust", "configMap": {"name": "database-trust"}}]
-    }
-  }' \
-  --command -- /usr/local/bin/tetral-bootstrap \
-  --workspace-id "${TETRAL_WORKSPACE_ID}" \
-  --name "${TETRAL_WORKSPACE_NAME}"
+deploy/promote.sh tetral-engine-v1.1.0-linux-amd64.tar.gz <the SHA-256 staging recorded>
 ```
 
-The command reports either `created` or `already present`; rerunning it is
-safe. This seeds a workspace row, not an API key.
-
-## 5. Import the declared Auth policy
-
-Apply the installation's explicit federation policy after its workspaces exist
-and before Auth starts. Use the exact installed revision and the protected
-administrative connection used for preparation; do not place that credential
-in serving Secrets. The release image ships the command as
-`/usr/local/bin/tetral-auth-policy`. Run it inside Kubernetes with the same
-`database-preparation` Secret and `database-trust` ConfigMap as preparation,
-streaming the policy document over stdin, and keep the completed Pod available
-for `kubectl logs`:
+checks the archive against that SHA-256 and changes nothing when it differs;
+unpacks it, and when `/opt/tetral/releases/` already holds a directory of
+the same name, uses it only when every file, link and mode in it is the
+archive's, and otherwise changes nothing; runs `verify-install`; when the
+release is already the current one, stops there. Otherwise it stops the
+target in its order, so that no process writes from then on; runs the new
+release's `migrate`; points `/opt/tetral/current` at the new release; starts
+the target and waits, up to 180 s, until every process is ready or systemd
+reports a unit failed. The service is away from the stop to the readiness of
+the new processes. When the migration fails or the new processes are not
+ready, it stops them, puts the release before back and starts it.
+`/opt/tetral/previous` names the release to roll back to only while that
+release's own `tetral-server status schema` accepts the database: after a
+promotion the release that served before it, after a failed one the
+`previous` it had, and no release when the schema has moved past it. Run as
+root, it runs each `tetral-server` command as the user `tetral`
+(`TETRAL_USER` names another), so that the home stays that user's.
 
 ```bash
-kubectl -n tetral-system run tetral-auth-policy \
-  -i --restart=Never \
-  --image=ghcr.io/tetral-ai/tetral@sha256:<tetral-image-digest> \
-  --override-type=strategic \
-  --overrides='{
-    "apiVersion": "v1",
-    "spec": {
-      "containers": [{
-        "name": "tetral-auth-policy",
-        "env": [{
-          "name": "TETRAL_DATABASE_ADMIN_URL",
-          "valueFrom": {
-            "secretKeyRef": {"name": "database-preparation", "key": "url"}
-          }
-        }, {
-          "name": "TETRAL_DATABASE_TLS_CA_PATH", "value": "/etc/tetral/database/ca.crt"
-        }, {
-          "name": "TETRAL_DATABASE_TLS_SERVER_NAME", "value": "<database-server-dns>"
-        }],
-        "volumeMounts": [{"name": "database-trust", "mountPath": "/etc/tetral/database", "readOnly": true}]
-      }],
-      "volumes": [{"name": "database-trust", "configMap": {"name": "database-trust"}}]
-    }
-  }' \
-  --command -- /usr/local/bin/tetral-auth-policy \
-  < /secure/path/tetral-auth-policy.json
+deploy/rollback.sh
 ```
 
-Inspect `kubectl -n tetral-system logs tetral-auth-policy` for the sanitized
-change IDs and revisions before deleting the completed Pod with
-`kubectl -n tetral-system delete pod tetral-auth-policy`; delete it before
-reusing the same name for another attempt. Later change sets, including
-`revoke_workspace_grants` and `revoke_access_tokens`, use the same invocation.
-From a source checkout of the same revision, the equivalent command is:
+swaps `current` and `previous` the same way, and changes nothing when
+`previous` does not serve the schema the database has. Neither script
+changes the schema back: a release serves the schema of the release after it
+([`database/README.md`](../database/README.md)), so the old programs run on
+the new schema. That holds for one release back; a rollback over two
+releases restores a backup instead. The workflow `promote` runs either script
+on a server over SSH when started by hand ([CI](testing.md#ci)).
 
-```bash
-export TETRAL_DATABASE_ADMIN_URL
-export TETRAL_DATABASE_TLS_CA_PATH=/secure/path/database-ca.pem
-export TETRAL_DATABASE_TLS_SERVER_NAME=<database-server-dns>
-go run ./services/auth/cmd/tetral-auth-policy \
-  < /secure/path/tetral-auth-policy.json
-```
+## Backup and restore
 
-The [Auth contract](../services/auth/README.md) owns the policy document,
-issuer/audience/trust/private-destination validation and atomic import behavior.
-Import only explicit workspace grants. Configure the corresponding Auth HTTPS
-network destinations separately; network access never grants issuer authority.
-A failed import preserves prior authority and data; do not continue to the next
-step until the command succeeds.
+What is lost when the whole machine is lost, and the bounds this handbook is
+written for:
 
-## 6. Install and verify the platform
+| | |
+| --- | --- |
+| Data loss accepted | what was written since the last backup: at most 24 hours |
+| Time to serve again | 4 hours from the decision to restore, on a prepared empty machine |
+| Frequency | one backup every night; one before each upgrade |
+| Kept | 14 nightly backups and 8 weekly ones |
+| Owner | the operator named in `/etc/tetral/OWNER`, who also receives the alert when a backup fails or the newest one is older than 36 hours |
+| Not backed up | uploads still in transit (`data/drive-upload-stage/`, `.put-*` files), the logs and the journal, `run/` |
 
-Set Helm's `bootstrapWorkspaceID` to the seeded ID, or set the corresponding
-environment value in the raw manifests, and install Tetral. Every database
-consumer verifies the schema and its serving role before becoming ready.
-Auth finds the workspace and registers the bootstrap API key from
-`auth-bootstrap/engine-api-key`. Keep
-[public admission](../deploy/managed/README.md#public-admission) closed during
-installation: do not publish the API and Git host names yet. Require ready
-prerequisites and workload schema/role checks, then exercise allowed/denied
-Check, exact token exchange, tenant/operation authorization and TLS/issuer
-controls through the
-[explicit test address and Host](../deploy/managed/README.md#public-admission).
-Validate the complete rendered installation inventory and retirement of
-superseded owned resources before opening public admission. An unresolved
-probe, resource or capacity failure keeps admission closed.
+`tetral-backup.timer` runs `tetral-backup.service` every night between 03:00
+and 03:30, and at the next start when the server was off. The service runs
+`/etc/tetral/backup`, the operator's own executable that takes the four
+things below and copies them off the machine, and after it, whatever its end,
+`deploy/backup-mark.sh`, which writes the result for node_exporter
+(`tetral_backup.prom`, below): the time of the run, whether it succeeded, and
+the time of the last success. Enable the timer once the script is in place,
+`systemctl enable --now tetral-backup.timer`; before an upgrade,
+`systemctl start tetral-backup`.
 
-The [managed installation contract](../deploy/managed/README.md) owns this
-prepare → bootstrap → policy import → closed installation → probes/inventory →
-open sequence, including idempotent repetition and failure preservation.
+A backup is one consistent point of four things, copied off the machine:
 
-See the [Helm chart instructions](../deploy/helm/tetral/README.md) for the
-remaining cluster prerequisites and install command.
+1. **The database.** `pg_dump --format=custom` of the Engine's database, or
+   the managed service's snapshot: either is one transaction-consistent
+   point. Record the time it began.
+2. **The objects the database names.** Rows name objects in the store (drive
+   contents, attachments). The live system deletes objects, so a copy of
+   "the bucket now" taken later than the dump can lack an object the dump
+   names, and an object deleted while the dump runs or just after it is one
+   the dump names. Keep every deleted object recoverable for longer than the
+   oldest kept backup can be: object versioning on the bucket with
+   noncurrent versions kept 64 days or more, the 8 weekly backups and a week
+   beside them. A restore reads objects as of the dump's time.
+3. **The settings.** `/etc/tetral/`, `/var/lib/tetral/settings.json` and
+   `/var/lib/tetral/runtimes/`.
+4. **The keys.** `/var/lib/tetral/secrets/`: `role.key`, `role.pub`,
+   `binding.key`, `vault.key`, `page-token.key`. Without `vault.key` no
+   stored provider key or credential can be read, ever. Keep the copy
+   encrypted and apart from the database's backup, and never regenerate a key
+   on a restored machine. `init` records in the database a fingerprint of
+   each key (an HMAC-SHA-256 keyed by the key, from which the key cannot be
+   read back), so the database's backup says which keys belong to it.
 
-## 7. Register the sandbox snapshot with Daytona
+To restore on an empty machine, as root, in this order, with the archive of
+the release that made the backup and the SHA-256 staging recorded for it:
 
-Tool execution runs inside Daytona-managed sandboxes. The sandbox service
-hands Daytona the environment's artifact reference verbatim as the snapshot
-name (`internal/sandbox/driver/provider.go`). The release chart renders the
-stable, numbered lookup name from `image.registry`, `/sandbox:`, and the
-released platform version. A snapshot named
-`ghcr.io/tetral-ai/sandbox:<platform version>` must exist in the Daytona
-organization that owns `sandbox-daytona/DAYTONA_API_KEY` before the first
-tool runs. This lookup name is distinct from the immutable sandbox image
-digest from which Daytona builds the snapshot.
+1. **The release, checked.** Run the commands of
+   [First installation](#first-installation) up to
+   `systemctl restart systemd-journald`, except the copy of
+   `tetral.env.example`: put back the files of `/etc/tetral/` instead
+   (`tetral.env` mode 0640, group `tetral`). Then check the archive and the
+   release unpacked from it:
 
-Nothing earlier verifies this. An environment with no custom packages never
-touches Daytona at admission: it is marked ready with the configured default
-reference as-is (`internal/environment/postgresql_store.go`,
-`createEnvironmentArtifactAdmission`). A missing snapshot therefore fails
-neither installation, bootstrap, session creation, nor environment
-readiness — it surfaces only when the first tool call cannot create its
-sandbox. On a fresh install where sessions answer but every command
-execution fails, check this step first.
+   ```bash
+   echo '<its SHA-256>  tetral-engine-v1.0.0-linux-amd64.tar.gz' | sha256sum --strict -c -
+   /tmp/tetral-engine-v1.0.0-linux-amd64/bin/tetral-server verify-install
+   ```
 
-Environments *with* custom packages are different and need no manual
-snapshot: the platform derives a deterministic snapshot per package set and
-creates it in Daytona automatically, building `FROM` the sandbox image — for
-those, Daytona must be able to pull the image itself (see the registry note
-below).
+2. **The database.** Create the role and an empty database as
+   [above](#the-database) and `pg_restore` the dump into it.
+3. **The objects.** Put them back into `/var/lib/tetral/objects/` (owner
+   `tetral`), or point
+   `tetral.env` at the bucket restored to the dump's time.
+4. **The home.** Put back `settings.json`, `runtimes/` and `secrets/` into
+   `/var/lib/tetral` (owner `tetral`, folders 0700, files 0600) and nothing
+   else. Never run `init` on a restored machine: it would write a new key in
+   place of a missing one. `logs/`, `run/` and `data/` are not in the backup;
+   the release's `migrate` makes them, owner-only.
+5. **Verify, before anything starts**, with the checked release's own
+   program:
 
-Register the snapshot in the Daytona dashboard (Snapshots → Create), or
-through the API. Set the snapshot name to the stable numbered lookup name and
-set the image to the exact sandbox digest recorded by the selected release.
-Set **4 vCPU, 8 GiB memory, and 10 GiB disk** (Large-equivalent); Sandboxes
-inherit their snapshot's resources. Use the Tetral image, which contains the
-required helper, rather than Daytona's stock `daytona-large` snapshot. Custom
-package snapshots use the same fixed resources in the artifact builder.
-See [Daytona snapshot resources](https://www.daytona.io/docs/en/snapshots/).
-The 10 GiB allocation does not guarantee that an arbitrary repository workload fits.
+   ```bash
+   systemd-run --wait --pipe --uid=tetral -p EnvironmentFile=/etc/tetral/tetral.env \
+     /tmp/tetral-engine-v1.0.0-linux-amd64/bin/tetral-server --home /var/lib/tetral verify-restore
+   ```
 
-This allocation counts against the organization's regional resource quotas
-and reduces the number of Sandboxes that can run concurrently. For example,
-with 10 vCPU / 20 GiB RAM / 30 GiB disk available, 4/8/10 allows at most two
-running Sandboxes; other resource use can lower that further. Confirm the
-actual regional limits and available headroom in the
-[Daytona dashboard](https://app.daytona.io/dashboard/limits) before rollout;
-Session admission itself does not allocate a Sandbox.
+   It reads `tetral.env` as the units do, so it checks the bucket the
+   restored processes will use; its last line names the bucket or folder it
+   checked. It fails, naming each problem, when the schema is not one the
+   release serves, a key is missing, `role.pub` is not `role.key`'s other
+   half, a key is not the one whose fingerprint the database recorded,
+   `vault.key` does not open every stored secret, a stored secret or an
+   object's name cannot be read, or an object the database names is not in
+   the store. It starts nothing and makes no `logs/`, `run/` or `data/`:
+   correct what it names and run it again. Go on only when it passes.
+6. **Migrate, switch, start.**
 
-```bash
-SNAPSHOT_NAME="ghcr.io/tetral-ai/sandbox:<platform version>"
-SOURCE_IMAGE="ghcr.io/tetral-ai/sandbox@sha256:<sandbox-image-digest>"
-curl -sS -X POST https://app.daytona.io/api/snapshots \
-  -H "Authorization: Bearer ${DAYTONA_API_KEY}" \
-  -H "Content-Type: application/json" \
-  -d "{\"name\": \"${SNAPSHOT_NAME}\", \"imageName\": \"${SOURCE_IMAGE}\", \"cpu\": 4, \"memory\": 8, \"disk\": 10}"
-```
+   ```bash
+   systemctl daemon-reload
+   systemctl enable tetral.target tetral-agent-controller tetral-gateway tetral-script-host tetral-agent-runtime@runtime-1 tetral-entry
+   /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/promote.sh tetral-engine-v1.0.0-linux-amd64.tar.gz <its SHA-256>
+   systemctl enable --now tetral-backup.timer
+   ```
 
-Then poll `GET https://app.daytona.io/api/snapshots` until the entry whose
-`name` equals `SNAPSHOT_NAME` reports `state: "active"`; creation takes up to
-a few minutes. A snapshot that reaches an error state, or never appears,
-means Daytona could not pull the image — if the image is not publicly
-pullable, register the registry credential with Daytona first (one-time per
-organization, in the dashboard or via `POST /api/docker-registry`).
+   with one `tetral-agent-runtime@ID` for each file in `runtimes/`.
+   `promote.sh` checks the archive again, runs `migrate`, which finds the
+   dump's schema already the release's and makes `logs/`, `run/` and
+   `data/`, points `/opt/tetral/current` at the release and starts the
+   target, as on a first installation. The last line enables the nightly
+   backup, with the `/etc/tetral/backup` put back in step 1, once the
+   promotion has started the Engine; without it the restored machine takes
+   no backup.
 
-Every platform version needs its own numbered snapshot name. Register that
-name from the matching release digest before the sandbox service rolls to the
-new version.
+After the start: an old Session's events read, a stored credential still
+works against its provider, a drive file's bytes match, a machine reconnects
+with the CLI, and a new message is answered.
 
-Changing the default reference does not rewrite artifacts already stored for
-existing Environments or resize existing Sandboxes. In particular, a new
-Session using an old Environment can still inherit its old snapshot's size.
-Create a new Environment to adopt the new defaults; changing only networking
-can reuse the old package snapshot. Existing-instance migration is separate.
-In-flight builds can still adopt their already-created snapshots, preserving
-the allocation that was chosen before the upgrade.
+## Alerts
 
-## 8. Add a model provider key
+One channel tells the owner when the server needs a person: Prometheus,
+Alertmanager and node_exporter on the same server (the Debian and Ubuntu
+packages `prometheus`, `prometheus-alertmanager` and
+`prometheus-node-exporter`), set up from `deploy/observability/`:
 
-After Auth is healthy, add the first model credential with
-[`services/gateway/scripts/platform-key.ts`](../services/gateway/scripts/platform-key.ts).
-That script is the maintained provider-key workflow; bootstrap does not
-duplicate it.
+- `prometheus.yml` scrapes the five processes on `127.0.0.1` at the default
+  port base 7700 (the entry's metrics port, Agent Controller, the Gateway,
+  the Script Host and `runtime-1`) and node_exporter; a Runtime added later
+  adds its HTTP address under the job `tetral`.
+- `tetral-alerts.yml` goes to `/etc/prometheus/`;
+  `promtool test rules tetral-alerts.test.yml` checks it.
+- `alertmanager.yml` goes to `/etc/prometheus/alertmanager.yml` with the
+  owner's address and the SMTP account, its password in the file it names.
+- node_exporter reads `tetral_backup.prom` from its textfile directory,
+  `/var/lib/prometheus/node-exporter` (`TETRAL_BACKUP_METRICS_DIR` of
+  `tetral-backup.service` moves it).
 
-## Registered follow-ups
+An alert is mailed once, grouped with the others of its name, again every
+12 hours while it holds, and once more when it ends. While a process is down
+its consequences (not ready, stalled Sessions, internal errors) are held
+back.
 
-- Unify the lowercase `tetral-blob` and uppercase `gateway-web-blob` Secret
-  key spellings.
-- Converge the remaining inline workspace inserts in tests onto
-  `workspace.Seeder`; test support now uses the production seeder, but the
-  broader fixture cleanup is intentionally separate.
+| Alert | When | First look |
+| --- | --- | --- |
+| `TetralProcessDown` | a process has not answered for 5 minutes | `systemctl status tetral-NAME`, `journalctl -u tetral-NAME -n 200`, `tetral-server --home /var/lib/tetral status` |
+| `TetralProcessNotReady` | a Runtime or the Gateway answers but has not been ready for 5 minutes | `tetral-server status`, the unit's journal |
+| `TetralSessionStalled` | a Session has owed work at every scan for 10 minutes | the next section |
+| `TetralInternalErrors` | a developer was answered `internal error` in the last 15 minutes, by cause | `journalctl -u 'tetral-*' --since -1h -o cat \| grep session.internal_error` names the Session and the cause |
+| `TetralDiskFilling` | a disk has been more than 80% full for 10 minutes | the entry refuses writes below `TETRAL_DISK_STOP_FREE_BYTES` ([`services/entry`](../services/entry/README.md)); free space or grow the disk first |
+| `TetralDiskGrowthStopped` | the entry refuses what would store, because a disk it watches fell below `TETRAL_DISK_STOP_FREE_BYTES` and does not yet have one and a half times it free, whatever its size | `journalctl -u tetral-entry -o cat \| grep disk.growth` names the folder and its free bytes; free space or grow the disk, and the entry takes writes again once one and a half times the floor is free, or once the floor itself is free after the entry restarts |
+| `TetralMemoryLow` | less than 10% of the memory has been available for 10 minutes | `systemctl status 'tetral-*'` shows each unit's memory against its budget above |
+| `TetralBackupFailed` | the last backup failed | `journalctl -u tetral-backup`, then `systemctl start tetral-backup` |
+| `TetralBackupStale`, `TetralBackupNeverTaken` | no backup has succeeded for 36 hours | `systemctl list-timers tetral-backup.timer` |
+
+## A Session that does not move
+
+Within two minutes of `TetralSessionStalled`, as root:
+
+1. **Name it.**
+   `journalctl -u tetral-agent-controller --since -1h -o cat | grep delivery.session.stalled`
+   gives its `workspace.id` and `session.id`.
+2. **Export it.**
+   `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral export SESSION > /root/SESSION.json`
+   writes its threads, inputs, bindings and events without any text, tool
+   input or output, or key, and
+   `journalctl -u 'tetral-*' --since -1h -o cat | grep SESSION` its records
+   (on a server they are in the journal, not in the export).
+3. **Read it.** The alert counts a Session that owed work at every scan, which
+   a busy Session given new work faster than it finishes does too. Export it
+   again a minute later: if it holds more `committed` inputs or more events,
+   it moves and is a backlog, not stalled; contain nothing and watch for
+   `delivery.session.resumed`. A Session that waits for its developer is not
+   stalled: its newest event is `session.status_idle` with `requires_action`,
+   its inputs are `committed`, and the alert never names it. A stalled one has
+   an input
+   `queued` or `delivering`:
+   - with no binding and `delivery.step` records that say `waiting`: no
+     Runtime takes it; `tetral-server status` and the Runtimes' journal;
+   - with `delivery_tries` rising and `delivery.step.failed` records: its
+     calls fail, for the cause their `error.code` names; at 10 tries the
+     input ends with `internal error` by itself;
+   - with a thread whose `recovery_id` is set: its Runtime was lost and the
+     recovery is what is owed.
+4. **Contain it.** With a key of its workspace
+   (`tetral-server api-key create WORKSPACE containment`, revoked after),
+   interrupt it:
+   `curl -X POST https://engine.example.com/v1/sessions/SESSION/events -H "x-api-key: KEY" -H "content-type: application/json" -d '{"events":[{"type":"user.interrupt"}]}'`.
+   An interrupt goes ahead of every other work, and its last try ends the
+   thread. Once the Session shows `idle`, an archive
+   (`POST /v1/sessions/SESSION/archive`) stops it for good and voids the
+   inputs it has not started. The interrupt waits too when no Runtime takes
+   the Session; then the cause is the Runtimes, not the Session.
+5. **See the others move.** At the next scan
+   `tetral_agent_controller_stalled_sessions` is 0 and
+   `delivery.session.resumed` names the Session, and
+   `journalctl -u 'tetral-agent-runtime@*' --since -5min -o cat | grep -c run.completed`
+   keeps rising: a Session has a worker of its own and holds a place only
+   while a call of it is out
+   ([delivery](../services/agent-controller/delivery/README.md)).

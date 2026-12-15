@@ -12,10 +12,6 @@ import (
 	"time"
 )
 
-// TestRulesSharedWithTypeScript runs the rows the TypeScript library is
-// tested with too. A row's want is what the contract gives, not what the
-// other library does. The rows of the gRPC interceptors run in
-// internal/internalgrpc, which owns them.
 func TestRulesSharedWithTypeScript(t *testing.T) {
 	probes := map[string]func(*testing.T) map[string]any{
 		"debug_failure_rate_limit": probeDebugFailureRateLimit,
@@ -109,8 +105,6 @@ func probeForceFlush(t *testing.T) map[string]any {
 		t.Fatal("the ended span never reached the exporter")
 	}
 	got := map[string]any{}
-	// The exporter holds the span, so a flush that waits for it cannot have
-	// returned; one that does not wait returned before the export began.
 	select {
 	case <-returned:
 		got["returned_while_held"] = true

@@ -1,11 +1,3 @@
-//! The bounded output of a task's stream. A stream keeps two buffers: the
-//! cumulative capture, which no read consumes and from which the `terminal`
-//! report and the log are rendered, and the window, which each `running`
-//! report and `tool.stdin` reply takes, leaving an empty one. Each buffer
-//! keeps the first bytes written to it as its head and the last as its tail;
-//! the bytes between are counted and discarded, so a write never waits for
-//! space and the reader of the pipes never stops.
-
 use std::collections::VecDeque;
 
 use protocol::field::Count;
@@ -13,17 +5,14 @@ use protocol::tool::StreamSnapshot;
 
 use crate::report::StreamOutput;
 
-/// The bytes a buffer keeps of its head, and again of its tail.
 pub const STORED_HALF_BYTES: usize = 524_288;
 
-/// One stream's output: both buffers and the stream's cumulative counters.
 pub struct StreamCapture {
     cumulative: Retained,
     window: Retained,
     totals: Totals,
 }
 
-/// A window taken from a stream, with the stream's counters at that moment.
 pub struct Window {
     retained: Retained,
     totals: Totals,
@@ -35,14 +24,12 @@ struct Totals {
     lines: u64,
 }
 
-/// The bytes a buffer keeps of everything written to it.
 struct Retained {
     head_capacity: usize,
     tail_capacity: usize,
     head: Vec<u8>,
     tail: VecDeque<u8>,
     written: u64,
-    // Only boundary provenance survives discarded bytes, never output text.
     head_split_start: Option<usize>,
     tail_split_end: Option<u64>,
     utf8: Utf8Boundary,
@@ -53,7 +40,6 @@ impl StreamCapture {
         StreamCapture::with_halves(STORED_HALF_BYTES, STORED_HALF_BYTES)
     }
 
-    /// A capture whose buffers keep `head` bytes of head and `tail` of tail.
     pub fn with_halves(head: usize, tail: usize) -> StreamCapture {
         StreamCapture {
             cumulative: Retained::new(head, tail),
@@ -69,7 +55,6 @@ impl StreamCapture {
         self.window.write(bytes);
     }
 
-    /// The window so far; output written after this goes into a new one.
     pub fn take_window(&mut self) -> Window {
         let empty = Retained::new(self.window.head_capacity, self.window.tail_capacity);
         Window {
@@ -78,13 +63,10 @@ impl StreamCapture {
         }
     }
 
-    /// Whether output has been written since the last window was taken.
     pub fn window_has_output(&self) -> bool {
         self.window.written > 0
     }
 
-    /// A snapshot with no text that carries the stream's counters, for a
-    /// reply that reads no output.
     pub fn counters(&self) -> StreamSnapshot {
         StreamSnapshot {
             text: String::new(),
@@ -95,8 +77,6 @@ impl StreamCapture {
         }
     }
 
-    /// Everything the cumulative capture keeps, head, marker and tail, with no
-    /// visible limit: the text a task's log holds once the task has ended.
     pub fn stored_text(&self) -> String {
         let capacity = self.cumulative.head_capacity + self.cumulative.tail_capacity;
         self.cumulative
@@ -104,7 +84,6 @@ impl StreamCapture {
             .text
     }
 
-    /// The bytes both buffers hold.
     pub fn stored_bytes(&self) -> usize {
         self.cumulative.stored_bytes() + self.window.stored_bytes()
     }
@@ -116,7 +95,6 @@ impl Default for StreamCapture {
     }
 }
 
-/// The cumulative capture.
 impl StreamOutput for StreamCapture {
     fn snapshot(&self, visible_bytes: usize, visible_lines: usize) -> StreamSnapshot {
         self.cumulative
@@ -198,9 +176,6 @@ impl Retained {
         self.head.len() + self.tail.len()
     }
 
-    /// The head part takes at most half the byte budget, rounded down, and
-    /// half the line budget, rounded down; the tail part takes the rest of
-    /// both. A byte in both parts counts once.
     fn snapshot(
         &self,
         totals: Totals,
@@ -219,17 +194,12 @@ impl Retained {
         );
         let tail_offset = tail_origin + tail_first as u64;
         let (head, tail, retained) = if head_end as u64 >= tail_offset {
-            // Decode adjacent or overlapping ranges together: their shared
-            // boundary can fall inside an otherwise complete character.
             let overlap = (head_end as u64 - tail_offset) as usize;
             let mut contiguous = self.head[..head_end].to_vec();
             contiguous.extend_from_slice(&tail[(tail_first + overlap).min(tail.len())..]);
             let retained = contiguous.len();
             (valid_text(&contiguous), String::new(), retained)
         } else {
-            // A real gap must not turn a split character into visible text.
-            // Discard only boundary fragments; invalid bytes elsewhere are
-            // ignored without being counted as limit truncation.
             head_end = complete_prefix_end(&self.head, head_end);
             if let Some(first) = self.head_split_start {
                 head_end = head_end.min(first);
@@ -261,7 +231,6 @@ impl Retained {
     }
 }
 
-/// The original byte offset after the selected head, before UTF-8 decoding.
 fn head_end(value: &[u8], max_bytes: usize, max_lines: usize) -> usize {
     if max_bytes == 0 || max_lines == 0 {
         return 0;
@@ -275,7 +244,6 @@ fn head_end(value: &[u8], max_bytes: usize, max_lines: usize) -> usize {
         .map_or(limit, |(index, _)| index + 1)
 }
 
-/// The original byte offset of the selected tail, before UTF-8 decoding.
 fn tail_start(value: &[u8], max_bytes: usize, max_lines: usize) -> usize {
     if max_bytes == 0 || max_lines == 0 {
         return value.len();
@@ -284,12 +252,10 @@ fn tail_start(value: &[u8], max_bytes: usize, max_lines: usize) -> usize {
     first + after_last_lines(&value[first..], max_lines)
 }
 
-/// Keeps every valid fragment; invalid and incomplete input adds no marker.
 fn valid_text(value: &[u8]) -> String {
     value.utf8_chunks().map(|chunk| chunk.valid()).collect()
 }
 
-/// Removes an incomplete character at a head boundary preceding a real gap.
 fn complete_prefix_end(value: &[u8], end: usize) -> usize {
     crossing_character(value, end).map_or(end, |(first, _)| first)
 }
@@ -298,7 +264,6 @@ fn complete_suffix_start(value: &[u8], first: usize) -> usize {
     crossing_character(value, first).map_or(first, |(_, end)| end)
 }
 
-/// Only a complete valid character can turn an edge into limit omission.
 fn crossing_character(value: &[u8], boundary: usize) -> Option<(usize, usize)> {
     let mut offset = 0;
     for chunk in value.utf8_chunks() {
@@ -321,8 +286,6 @@ fn crossing_character(value: &[u8], boundary: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// A decoder's at-most-three trailing bytes classify storage cuts across
-/// write calls. Snapshots never wait for them and never render this state.
 #[derive(Default)]
 struct Utf8Boundary {
     pending: [u8; 4],
@@ -346,7 +309,6 @@ impl Utf8Boundary {
                     consumed += 1;
                 }
                 Err(_) => {
-                    // The new byte may start a valid character of its own.
                     self.len = 0;
                 }
             }
@@ -368,8 +330,6 @@ impl Utf8Boundary {
     }
 }
 
-/// Where the suffix of `region` starts that holds its last `max_lines` lines,
-/// a final newline not counted; 0 when the region holds fewer.
 fn after_last_lines(region: &[u8], max_lines: usize) -> usize {
     let counted = region.strip_suffix(b"\n").unwrap_or(region);
     counted

@@ -12,6 +12,7 @@ import (
 )
 
 func TestOpenPlainDSNClassifiesAuthenticationFailure(t *testing.T) {
+	t.Parallel()
 	dsn := requirePostgreSQLTestDSN(t)
 	invalidDSN, invalidPassword := invalidPasswordPlainDSN(t, dsn)
 

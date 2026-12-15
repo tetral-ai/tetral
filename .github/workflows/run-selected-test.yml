@@ -1,0 +1,112 @@
+name: run-selected-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The go test -run pattern
+        type: string
+        required: true
+      package:
+        description: The one package that holds the tests
+        type: string
+        default: ./integration
+      count:
+        description: How many times each test runs
+        type: number
+        default: 1
+      seed:
+        description: TETRAL_CHAOS_SEED for the storms, empty for none
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  CARGO_TERM_COLOR: never
+
+jobs:
+  selected:
+    name: ${{ inputs.run }} × ${{ inputs.count }} in ${{ inputs.package }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      TETRAL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      TETRAL_TEST_MINIO_ENDPOINT: http://127.0.0.1:9000
+      TETRAL_TEST_MINIO_ACCESS_KEY: tetralminio
+      TETRAL_TEST_MINIO_SECRET_KEY: tetralminio123
+      TETRAL_TEST_MINIO_REGION: us-east-1
+      TETRAL_CHAOS_SEED: ${{ inputs.seed }}
+      RUN: ${{ inputs.run }}
+      PACKAGE: ${{ inputs.package }}
+      COUNT: ${{ inputs.count }}
+    services:
+      postgres:
+        image: ghcr.io/tetral-ai/mirror/postgres:18-alpine@sha256:a9179d97e3070f520dcf323675c7d34598066ff242ebd0105d9dfbee1b797d17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - name: Refuse a count below one
+        run: '[[ "$COUNT" =~ ^[1-9][0-9]*$ ]] || { echo "count is how many times each test runs, at least 1; it was $COUNT" >&2; exit 1; }'
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/bun
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            services/agent-runtime
+            services/script-host
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/tetral-script-host
+          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=tetralminio -e MINIO_ROOT_PASSWORD=tetralminio123 \
+            ghcr.io/tetral-ai/mirror/minio:RELEASE.2025-09-07T16-13-09Z server /data
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:9000/minio/health/ready && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:9000/minio/health/ready
+      - run: make build
+      - run: |
+          (cd services/gateway && bun install --frozen-lockfile)
+          (cd integration/fakeprovider && bun install --frozen-lockfile)
+      - name: Run the selected tests
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/selected"
+          (cd bin && sha256sum *) > "$RUNNER_TEMP/selected/programs.sha256"
+          TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -race -count="$COUNT" -timeout 280m -v -run "$RUN" "$PACKAGE" 2>&1 | tee "$RUNNER_TEMP/selected/test.log"
+          ! grep -q 'no tests to run' "$RUNNER_TEMP/selected/test.log" || { echo "the pattern $RUN matched no test to run in $PACKAGE" >&2; exit 1; }
+          awk '/^ *--- (PASS|FAIL|SKIP): / { match($0, /^ */); if (seen && RLENGTH <= depth && verdict ~ /PASS|FAIL/) ran++; seen = 1; depth = RLENGTH; verdict = $2 } END { if (seen && verdict ~ /PASS|FAIL/) ran++; exit (ran ? 0 : 1) }' "$RUNNER_TEMP/selected/test.log" || { echo "the pattern $RUN ran no test in $PACKAGE: nothing it selected passed or failed" >&2; exit 1; }
+      - name: Report every run
+        if: always()
+        run: |
+          log="$RUNNER_TEMP/selected/test.log"
+          {
+            echo "### $RUN × $COUNT in $PACKAGE"
+            echo
+            echo "Seed: ${TETRAL_CHAOS_SEED:-none}. Commit: $GITHUB_SHA."
+            echo
+            echo "| Test | Passed | Failed | Skipped |"
+            echo "| --- | --- | --- | --- |"
+            grep -E '^--- (PASS|FAIL|SKIP): ' "$log" | awk '{ name = $3; result[name, $2]++; names[name] = 1 } END { for (name in names) printf "| %s | %d | %d | %d |\n", name, result[name, "PASS:"], result[name, "FAIL:"], result[name, "SKIP:"] }' | sort
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: selected-${{ github.run_id }}
+          path: ${{ runner.temp }}/selected
+          retention-days: 30

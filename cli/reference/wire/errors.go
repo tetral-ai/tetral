@@ -5,12 +5,8 @@ import (
 	"strings"
 )
 
-// ErrorCode is a code of the client error table. Each code has one HTTP
-// status, which Status gives.
 type ErrorCode string
 
-// errorStatus is the client error table. A 5xx answer carries no defined
-// body and is never decoded.
 var errorStatus = map[ErrorCode]int{
 	"invalid_message":            400,
 	"content_hash_mismatch":      400,
@@ -36,7 +32,6 @@ var errorStatus = map[ErrorCode]int{
 	"rate_limited":               429,
 }
 
-// Status is the HTTP status the code is sent with.
 func (code ErrorCode) Status() int { return errorStatus[code] }
 
 func (code *ErrorCode) check() error {
@@ -44,16 +39,10 @@ func (code *ErrorCode) check() error {
 	return want(known, "a code of the client error table")
 }
 
-// MissingContentMax bounds the hashes one content_missing error lists: the
-// changes of one commit.
 const MissingContentMax = CommitMaxChanges
 
-// ErrorBody is the body of every /v1/client/* error response.
-// RetryAfterMs comes exactly with previous_connection_active and
-// MissingSha256 exactly with content_missing.
 type ErrorBody struct {
-	Code ErrorCode `json:"code"`
-	// Message is displayable text that never holds a connection key.
+	Code          ErrorCode     `json:"code"`
 	Message       string        `json:"message"`
 	RetryAfterMs  Opt[int64]    `json:"retry_after_ms,omitzero" wire:"min=0,max=45000"`
 	MissingSha256 Opt[[]Sha256] `json:"missing_sha256,omitzero" wire:"min=1,max=10000,unique"`
@@ -73,8 +62,6 @@ func (body *ErrorBody) check() error {
 	return rule(!strings.Contains(body.Message, ConnectionKeyPrefix), "error message holds a connection key")
 }
 
-// DecodeClientError reads the error body of a connection endpoint's answer
-// with status.
 func DecodeClientError(status int, input []byte) (ErrorBody, error) {
 	body, err := Decode[ErrorBody](input)
 	if err != nil {
@@ -86,15 +73,10 @@ func DecodeClientError(status int, input []byte) (ErrorBody, error) {
 	return body, nil
 }
 
-// driveTransferErrorBody is an error body on a drive transfer endpoint. The
-// protocol gives it no size of its own, so the largest drive transfer body
-// bounds it.
 type driveTransferErrorBody struct{ ErrorBody }
 
 func (driveTransferErrorBody) MaxBytes() int { return CommitResponseMaxJSONBytes }
 
-// DecodeDriveTransferError reads the error body of endpoint's answer with
-// status.
 func DecodeDriveTransferError(endpoint DriveTransferEndpoint, status int, input []byte) (ErrorBody, error) {
 	body, err := Decode[driveTransferErrorBody](input)
 	if err != nil {
@@ -107,8 +89,6 @@ func DecodeDriveTransferError(endpoint DriveTransferEndpoint, status int, input 
 	return body.ErrorBody, nil
 }
 
-// DriveTransferEndpoint names one drive transfer endpoint, as the members of
-// DriveTransferEndpoints do.
 type DriveTransferEndpoint string
 
 const (
@@ -119,16 +99,11 @@ const (
 	DownloadContent DriveTransferEndpoint = "download_content"
 )
 
-// DriveTransferEndpoints lists every drive transfer endpoint.
 var DriveTransferEndpoints = []DriveTransferEndpoint{ListFiles, ListChanges, UploadContent, Commit, DownloadContent}
 
-// EndpointSpec is one row of DriveTransferEndpoints.
 type EndpointSpec struct {
 	Method string
-	// Path has `{drive_id}` and `{sha256}` for its parameters.
-	Path string
-	// Errors are the codes the endpoint answers with, each with its own
-	// status.
+	Path   string
 	Errors []ErrorCode
 }
 

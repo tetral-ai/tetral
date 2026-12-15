@@ -1,0 +1,146 @@
+{
+  "inputs": [
+    {
+      "role": "A",
+      "runtime_input_id": "rin_0000000000000001"
+    },
+    {
+      "role": "B",
+      "runtime_input_id": "rin_0000000000000002"
+    },
+    {
+      "role": "C",
+      "runtime_input_id": "rin_0000000000000003"
+    }
+  ],
+  "steps": [
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000004",
+        "input_order": "1",
+        "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"truncated\":false,\"type\":\"text\"}]}]}",
+        "runtime_input_id": "rin_0000000000000001",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000005",
+        "session_thread_id": "thread_0000000000000006",
+        "stored_content_bytes": "307",
+        "target_runtime_id": "runtime-1",
+        "workspace_id": "default"
+      },
+      "loads": [
+        {
+          "context": {
+            "has_earlier_developer_messages": true,
+            "inputs": [
+              {
+                "accept_order": "1",
+                "content_bytes": "307",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message A aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}]",
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000001",
+                "status": "delivering"
+              },
+              {
+                "accept_order": "2",
+                "content_bytes": "2876090",
+                "content_json": {
+                  "bytes": 2876090,
+                  "runs": [
+                    "[{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 900027,
+                      "repeat": "B"
+                    },
+                    {
+                      "count": 73186,
+                      "repeat": "\"},{\"type\":\"text\",\"text\":\"a"
+                    },
+                    "\"}]}]"
+                  ],
+                  "sha256": "4d6d01125745e85169f2c317cca688f9cb92f2a00a6b9a8e16259d3f4d80acaf"
+                },
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000002",
+                "status": "queued"
+              },
+              {
+                "accept_order": "3",
+                "content_bytes": "307",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message C cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}]}]",
+                "input_kind": "messages",
+                "runtime_input_id": "rin_0000000000000003",
+                "status": "queued"
+              }
+            ],
+            "machine_table_json": "[{\"computerId\":\"comp_0000000000000007\",\"kind\":\"ephemeral\",\"isolation\":\"permissive\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"driveExclude\":[]}]",
+            "recent_developer_messages": [
+              {
+                "accept_order": "3",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message C cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}]}]",
+                "runtime_input_id": "rin_0000000000000003",
+                "stored_bytes": "307"
+              }
+            ],
+            "retry_budgets": {
+              "compaction_reschedule": "2",
+              "provider_reschedule": "3"
+            },
+            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+            "thread": {
+              "role": "main",
+              "session_thread_id": "thread_0000000000000006",
+              "status": "idle",
+              "visibility": "public"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000004",
+        "input_order": "2",
+        "messages_json": {
+          "bytes": 4193467,
+          "runs": [
+            "{\"messages\":[{\"parts\":[{\"text\":\"",
+            {
+              "count": 900027,
+              "repeat": "B"
+            },
+            {
+              "count": 73186,
+              "repeat": "\",\"truncated\":false,\"type\":\"text\"},{\"text\":\"a"
+            },
+            "\",\"truncated\":false,\"type\":\"text\"}]}]}"
+          ],
+          "sha256": "ffe326e834348b6a7571bb2c56a86320e0c1d96b07da2d2631c1ac17596511ff"
+        },
+        "runtime_input_id": "rin_0000000000000002",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000005",
+        "session_thread_id": "thread_0000000000000006",
+        "stored_content_bytes": "2876090",
+        "target_runtime_id": "runtime-1",
+        "workspace_id": "default"
+      }
+    },
+    {
+      "command": {
+        "binding_generation": "1",
+        "binding_id": "bind_0000000000000004",
+        "input_order": "3",
+        "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"truncated\":false,\"type\":\"text\"}]}]}",
+        "runtime_input_id": "rin_0000000000000003",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000005",
+        "session_thread_id": "thread_0000000000000006",
+        "stored_content_bytes": "307",
+        "target_runtime_id": "runtime-1",
+        "workspace_id": "default"
+      }
+    }
+  ]
+}

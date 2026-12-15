@@ -6,16 +6,14 @@ import (
 	"slices"
 )
 
-// ErrorCode is a code of the client error table, the codes every
-// /v1/client/* error body carries.
 type ErrorCode string
 
 const (
 	ErrorInvalidMessage           ErrorCode = "invalid_message"
 	ErrorContentHashMismatch      ErrorCode = "content_hash_mismatch"
-	ErrorCredentialInvalid        ErrorCode = "credential_invalid" //nolint:gosec // G101: error code, not a credential value
-	ErrorCredentialExpired        ErrorCode = "credential_expired" //nolint:gosec // G101: error code, not a credential value
-	ErrorCredentialRevoked        ErrorCode = "credential_revoked" //nolint:gosec // G101: error code, not a credential value
+	ErrorCredentialInvalid        ErrorCode = "credential_invalid" //nolint:gosec
+	ErrorCredentialExpired        ErrorCode = "credential_expired" //nolint:gosec
+	ErrorCredentialRevoked        ErrorCode = "credential_revoked" //nolint:gosec
 	ErrorInstanceUnavailable      ErrorCode = "instance_unavailable"
 	ErrorCLIUpgradeRequired       ErrorCode = "cli_upgrade_required"
 	ErrorDriveAccessDenied        ErrorCode = "drive_access_denied"
@@ -35,8 +33,6 @@ const (
 	ErrorRateLimited              ErrorCode = "rate_limited"
 )
 
-// ClientErrors maps each code of the client error table to the HTTP status
-// it is sent with.
 var ClientErrors = map[ErrorCode]int{
 	ErrorInvalidMessage:           http.StatusBadRequest,
 	ErrorContentHashMismatch:      http.StatusBadRequest,
@@ -71,14 +67,11 @@ func errorCodeNames() []string {
 	return names
 }
 
-// ClientError is the status and code of one error answer.
 type ClientError struct {
 	Status int
 	Code   ErrorCode
 }
 
-// DriveTransferEndpoints lists the error answers of each drive transfer
-// endpoint, as the drive transfer schema's endpoint table states them.
 var DriveTransferEndpoints = map[DriveTransferEndpoint][]ClientError{
 	EndpointListFiles: transferErrors(),
 	EndpointListChanges: append(transferErrors(),
@@ -99,7 +92,6 @@ var DriveTransferEndpoints = map[DriveTransferEndpoint][]ClientError{
 	),
 }
 
-// transferErrors are the answers every drive transfer endpoint lists.
 func transferErrors() []ClientError {
 	return []ClientError{
 		{http.StatusBadRequest, ErrorInvalidMessage},
@@ -113,8 +105,6 @@ func transferErrors() []ClientError {
 	}
 }
 
-// DecodeError is a decoding failure: the JSON pointer of the first value that
-// fails and the answer computer-hub sends for it.
 type DecodeError struct {
 	Pointer string
 	Status  int
@@ -126,24 +116,14 @@ func (e *DecodeError) Error() string {
 	return fmt.Sprintf("protocol: %s at %q", e.Reason, e.Pointer)
 }
 
-// invalid is the answer of every decoding failure, 400 invalid_message, also
-// for a member over its own limit inside a body within its limit, but a
-// request body over its complete limit, an upload Content-Length above
-// 500,000,000, a download Range naming more than one range and a commit of
-// more than 10,000 changes.
 func invalid(ptr, reason string) *DecodeError {
 	return &DecodeError{Pointer: ptr, Status: http.StatusBadRequest, Code: ErrorInvalidMessage, Reason: reason}
 }
 
-// tooManyValues answers a report over MaxReportJSONValues with 400
-// invalid_message at the root: the pointer of the value past the budget
-// would echo the sender's member names.
 func tooManyValues() *DecodeError {
 	return invalid("", "report over 524,288 JSON values")
 }
 
-// tooLarge answers a request body over its complete limit, and a commit of
-// more than 10,000 changes, with 413 request_too_large.
 func tooLarge(ptr, reason string) *DecodeError {
 	return &DecodeError{Pointer: ptr, Status: http.StatusRequestEntityTooLarge, Code: ErrorRequestTooLarge, Reason: reason}
 }

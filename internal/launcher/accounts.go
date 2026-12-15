@@ -1,0 +1,86 @@
+package launcher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/encryption"
+	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/storage"
+)
+
+const providerKeyLimit = 16 << 10
+
+func CreateWorkspace(ctx context.Context, home Home, name string) (string, error) {
+	settings, err := home.ReadSettings()
+	if err != nil {
+		return "", err
+	}
+	opened, err := openDatabase(ctx, settings)
+	if err != nil {
+		return "", fmt.Errorf("the database cannot be reached: %w", err)
+	}
+	defer func() { _ = opened.Client.Close() }()
+	if err := storage.VerifySchema(ctx, opened.RawDatabaseForExcludedStores); err != nil {
+		return "", fmt.Errorf("the database schema is not current; run init: %w", err)
+	}
+	key, err := auth.CreateWorkspaceWithKey(ctx, opened.RawDatabaseForExcludedStores, name)
+	if errors.Is(err, auth.ErrWorkspaceExists) {
+		return "", fmt.Errorf("the workspace %s already exists; no key was made", name)
+	}
+	return key, err
+}
+
+func AddProviderKey(ctx context.Context, home Home, provider, keyID string, secret io.Reader) (string, error) {
+	switch provider {
+	case "anthropic", "openai", "deepseek":
+	default:
+		return "", fmt.Errorf("the provider must be anthropic, openai or deepseek")
+	}
+	if keyID == "" {
+		keyID = id.New("pfk_")
+	}
+	if !strings.HasPrefix(keyID, "pfk_") || len(keyID) > 128 {
+		return "", fmt.Errorf("a provider key ID starts with pfk_ and has at most 128 bytes")
+	}
+	raw, err := io.ReadAll(io.LimitReader(secret, providerKeyLimit+1))
+	if err != nil {
+		return "", err
+	}
+	plaintext := strings.TrimSpace(string(raw))
+	if plaintext == "" || len(raw) > providerKeyLimit {
+		return "", fmt.Errorf("the provider key on standard input is empty or longer than 16 KiB")
+	}
+	secrets, err := home.ReadSecrets()
+	if err != nil {
+		return "", err
+	}
+	encryptor, err := encryption.NewAES256GCMEncryptor(secrets.VaultKey)
+	if err != nil {
+		return "", err
+	}
+	sealed, err := encryptor.Encrypt([]byte(plaintext))
+	if err != nil {
+		return "", err
+	}
+	settings, err := home.ReadSettings()
+	if err != nil {
+		return "", err
+	}
+	opened, err := openDatabase(ctx, settings)
+	if err != nil {
+		return "", fmt.Errorf("the database cannot be reached: %w", err)
+	}
+	defer func() { _ = opened.Client.Close() }()
+	if _, err := opened.RawDatabaseForExcludedStores.ExecContext(ctx, `INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
+		VALUES ($1, $2, $3, 1, 0, $2, 'active', NULL, clock_timestamp())
+		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`,
+		keyID, provider, sealed); err != nil {
+		return "", fmt.Errorf("the provider key cannot be stored")
+	}
+	return keyID, nil
+}

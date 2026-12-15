@@ -10,9 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// MCPToolList is the stored tool list of one local MCP server of an
-// instance, from the report that last replaced it; the JSON members are
-// compact, "null" for a null server_info or error.
 type MCPToolList struct {
 	Server         string
 	ConnectionID   string
@@ -23,10 +20,6 @@ type MCPToolList struct {
 	ReportedAt     time.Time
 }
 
-// ReportMCPToolList stores report, received on its connection_id at now, as
-// the tool list of instanceID's server when no row holds that server, the
-// row came from another connection, or the report's seq is higher than the
-// row's, and reports whether it did. The statement locks the row it compares.
 func ReportMCPToolList(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string, report protocol.McpTools, now time.Time) (bool, error) {
 	serverInfo, listError := "null", "null"
 	if report.ServerInfo.Present {
@@ -52,22 +45,18 @@ func ReportMCPToolList(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, i
 	return stored == 1, err
 }
 
-// MCPToolLists reads the stored tool lists of instanceID, in byte order of
-// server.
-func MCPToolLists(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) ([]MCPToolList, error) {
-	rows, err := tx.Query(ctx, `SELECT server,connection_id,seq,server_info_json,tools_json,error_json,reported_at FROM instance_mcp_tool_lists
-		WHERE workspace_id=$1 AND instance_id=$2 ORDER BY server COLLATE "C"`, string(ws), instanceID)
+func pruneMCPToolLists(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string, capabilities []byte) error {
+	decoded, err := protocol.DecodeCapabilities(capabilities)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var lists []MCPToolList
-	for rows.Next() {
-		var list MCPToolList
-		if err := rows.Scan(&list.Server, &list.ConnectionID, &list.Seq, &list.ServerInfoJSON, &list.ToolsJSON, &list.ErrorJSON, &list.ReportedAt); err != nil {
-			return nil, err
-		}
-		lists = append(lists, list)
+	servers := decoded.LocalMcp.Value.Servers
+	switch {
+	case !decoded.LocalMcp.Set || servers.Set && len(servers.Value) == 0:
+		_, err = tx.Exec(ctx, `DELETE FROM instance_mcp_tool_lists WHERE workspace_id=$1 AND instance_id=$2`, string(ws), instanceID)
+	case servers.Set:
+		_, err = tx.Exec(ctx, `DELETE FROM instance_mcp_tool_lists WHERE workspace_id=$1 AND instance_id=$2 AND NOT (server=ANY($3))`,
+			string(ws), instanceID, servers.Value)
 	}
-	return lists, rows.Err()
+	return err
 }

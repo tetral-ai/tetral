@@ -36,7 +36,6 @@ export function validPreviewPublisherPolicy(policy: PreviewPublisherPolicy): boo
     policy.flushTimeoutMs <= 60_000 && policy.retryMaxMs <= 60_000 && policy.credentialPollMs <= 60_000 &&
     policy.pingIntervalMs <= 60_000 && policy.maxPingOut <= 16;
 }
-/** Unset wiring disables previews. Partial wiring is an error, never a plaintext fallback. */
 export function parsePreviewNatsConfig(env: Record<string, string | undefined>): PreviewNatsConfig | undefined {
   if (PreviewNatsEnvKeys.every(key => env[key] === undefined)) return undefined;
   const serverText = env.TETRAL_NATS_SERVERS;
@@ -49,8 +48,6 @@ export function parsePreviewNatsConfig(env: Record<string, string | undefined>):
   if (servers.length > 16 || new Set(servers).size !== servers.length) throw new Error("invalid preview servers");
   for (const address of servers) {
     const server = new URL(address);
-    // URL.hostname preserves brackets around IPv6 literals; isIP expects the
-    // address itself. Both IP families are excluded by the verified-DNS profile.
     const hostname = server.hostname.startsWith("[") && server.hostname.endsWith("]") ? server.hostname.slice(1, -1) : server.hostname;
     if (address !== address.trim() || server.username || server.password || server.search || server.hash || server.pathname !== "" ||
       server.protocol !== (protectedMode ? "tls:" : "nats:") || !hostname || (protectedMode && isIP(hostname) !== 0)) throw new Error("invalid preview server");

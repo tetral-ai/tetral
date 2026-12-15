@@ -4,7 +4,7 @@ package tetral.agent_runtime.v1;
 
 option go_package = "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1;agentruntimev1";
 
-service AgentRuntimePodService {
+service AgentRuntimeService {
   rpc RecoverThread(RecoverThreadRequest) returns (RecoverThreadResponse);
   rpc AcceptInput(AcceptInputRequest) returns (AcceptInputResponse);
   rpc AcceptAgentMail(AcceptAgentMailRequest) returns (AcceptAgentMailResponse);
@@ -12,6 +12,7 @@ service AgentRuntimePodService {
   rpc AcceptNonStartingInput(AcceptNonStartingInputRequest) returns (AcceptNonStartingInputResponse);
   rpc Interrupt(InterruptRequest) returns (InterruptResponse);
   rpc ResolveToolConfirmation(ResolveToolConfirmationRequest) returns (ResolveToolConfirmationResponse);
+  rpc ResolveCustomToolResult(ResolveCustomToolResultRequest) returns (ResolveCustomToolResultResponse);
   rpc ApplyRuntimeConfig(ApplyRuntimeConfigRequest) returns (ApplyRuntimeConfigResponse);
   rpc CleanupSession(CleanupSessionRequest) returns (CleanupSessionResponse);
 }
@@ -22,20 +23,18 @@ message RecoverThreadRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string source_event_id = 7;
   reserved 8;
   reserved "recovery_kind";
-  RecoveryLeaseRef recovery_lease_ref = 9;
+  RecoveryRef recovery_ref = 9;
   string runtime_process_id = 11;
   string handoff_id = 10;
 }
 
-message RecoveryLeaseRef {
-  string job_id = 1;
-  string lease_token = 2;
-  string partition_key = 3;
-  string dedupe_key = 4;
+message RecoveryRef {
+  string recovery_id = 1;
+  string call_id = 2;
 }
 
 message RecoverThreadResponse {
@@ -53,7 +52,7 @@ message RecoverThreadRejected {
 }
 enum RecoverThreadFailure {
   RECOVER_THREAD_FAILURE_UNSPECIFIED = 0;
-  RECOVER_THREAD_FAILURE_SELECTED_POD_MISMATCH = 1;
+  RECOVER_THREAD_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   RECOVER_THREAD_FAILURE_BINDING_MISMATCH = 2;
   RECOVER_THREAD_FAILURE_IDENTITY_CONFLICT = 3;
   RECOVER_THREAD_FAILURE_CONTEXT_LOAD_FAILED = 4;
@@ -65,7 +64,7 @@ message AcceptInputRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   int64 input_order = 8;
   oneof content {
@@ -73,6 +72,7 @@ message AcceptInputRequest {
     AcceptInputRejection rejection = 10;
   }
   string runtime_process_id = 11;
+  int64 stored_content_bytes = 12;
 }
 
 message AcceptInputRejection {
@@ -102,7 +102,7 @@ message AcceptInputRejected {
 
 enum AcceptInputFailure {
   ACCEPT_INPUT_FAILURE_UNSPECIFIED = 0;
-  ACCEPT_INPUT_FAILURE_SELECTED_POD_MISMATCH = 1;
+  ACCEPT_INPUT_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   ACCEPT_INPUT_FAILURE_BINDING_MISMATCH = 2;
   ACCEPT_INPUT_FAILURE_IDENTITY_CONFLICT = 3;
   ACCEPT_INPUT_FAILURE_CONTEXT_LOAD_FAILED = 4;
@@ -116,11 +116,12 @@ message AcceptAgentMailRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   string delivery_id = 8;
   string content = 9;
   string runtime_process_id = 10;
+  int64 input_order = 11;
 }
 
 message AcceptAgentMailResponse {
@@ -140,7 +141,7 @@ message AcceptAgentMailRejected {
 
 enum AcceptAgentMailFailure {
   ACCEPT_AGENT_MAIL_FAILURE_UNSPECIFIED = 0;
-  ACCEPT_AGENT_MAIL_FAILURE_SELECTED_POD_MISMATCH = 1;
+  ACCEPT_AGENT_MAIL_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   ACCEPT_AGENT_MAIL_FAILURE_BINDING_MISMATCH = 2;
   ACCEPT_AGENT_MAIL_FAILURE_IDENTITY_CONFLICT = 3;
   ACCEPT_AGENT_MAIL_FAILURE_TARGET_NOT_RECEIVABLE = 4;
@@ -154,7 +155,7 @@ message AcceptTaskNotificationRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   int64 input_order = 8;
   string notification_json = 9;
@@ -178,7 +179,7 @@ message AcceptTaskNotificationRejected {
 
 enum AcceptTaskNotificationFailure {
   ACCEPT_TASK_NOTIFICATION_FAILURE_UNSPECIFIED = 0;
-  ACCEPT_TASK_NOTIFICATION_FAILURE_SELECTED_POD_MISMATCH = 1;
+  ACCEPT_TASK_NOTIFICATION_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   ACCEPT_TASK_NOTIFICATION_FAILURE_BINDING_MISMATCH = 2;
   ACCEPT_TASK_NOTIFICATION_FAILURE_IDENTITY_CONFLICT = 3;
   ACCEPT_TASK_NOTIFICATION_FAILURE_CONTROL_BUSY = 4;
@@ -187,16 +188,13 @@ enum AcceptTaskNotificationFailure {
   ACCEPT_TASK_NOTIFICATION_FAILURE_SESSION_INTERRUPT_BARRIER_STALE = 7;
 }
 
-// An input that never starts a run, delivered only to the Runtime that
-// already holds the Session. For input_kind machine_message, payload_json is
-// {"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}.
 message AcceptNonStartingInputRequest {
   string workspace_id = 1;
   string session_id = 2;
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   int64 input_order = 8;
   string runtime_process_id = 9;
@@ -221,7 +219,7 @@ message AcceptNonStartingInputRejected {
 
 enum AcceptNonStartingInputFailure {
   ACCEPT_NON_STARTING_INPUT_FAILURE_UNSPECIFIED = 0;
-  ACCEPT_NON_STARTING_INPUT_FAILURE_SELECTED_POD_MISMATCH = 1;
+  ACCEPT_NON_STARTING_INPUT_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   ACCEPT_NON_STARTING_INPUT_FAILURE_BINDING_MISMATCH = 2;
   ACCEPT_NON_STARTING_INPUT_FAILURE_IDENTITY_CONFLICT = 3;
   ACCEPT_NON_STARTING_INPUT_FAILURE_CONTROL_BUSY = 4;
@@ -235,20 +233,18 @@ message InterruptRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   reserved 8;
   reserved "input_order";
   InterruptOrigin origin = 9;
-  InterruptLeaseRef interrupt_lease_ref = 10;
+  InterruptRef interrupt_ref = 10;
   string runtime_process_id = 11;
+  int64 accept_order = 12;
 }
 
-message InterruptLeaseRef {
-  string job_id = 1;
-  string lease_token = 2;
-  string partition_key = 3;
-  string dedupe_key = 4;
+message InterruptRef {
+  string call_id = 1;
 }
 
 enum InterruptOrigin {
@@ -274,7 +270,7 @@ message InterruptRejected {
 
 enum InterruptFailure {
   INTERRUPT_FAILURE_UNSPECIFIED = 0;
-  INTERRUPT_FAILURE_SELECTED_POD_MISMATCH = 1;
+  INTERRUPT_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   INTERRUPT_FAILURE_BINDING_MISMATCH = 2;
   INTERRUPT_FAILURE_IDENTITY_CONFLICT = 3;
   INTERRUPT_FAILURE_CONTROL_BUSY = 4;
@@ -289,12 +285,13 @@ message ResolveToolConfirmationRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   string tool_use_event_id = 8;
   ToolConfirmationDecision decision = 9;
   optional string deny_message = 10;
   string runtime_process_id = 11;
+  int64 input_order = 12;
 }
 
 enum ToolConfirmationDecision {
@@ -322,7 +319,7 @@ message ResolveToolConfirmationRejected {
 
 enum ResolveToolConfirmationFailure {
   RESOLVE_TOOL_CONFIRMATION_FAILURE_UNSPECIFIED = 0;
-  RESOLVE_TOOL_CONFIRMATION_FAILURE_SELECTED_POD_MISMATCH = 1;
+  RESOLVE_TOOL_CONFIRMATION_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   RESOLVE_TOOL_CONFIRMATION_FAILURE_BINDING_MISMATCH = 2;
   RESOLVE_TOOL_CONFIRMATION_FAILURE_IDENTITY_CONFLICT = 3;
   RESOLVE_TOOL_CONFIRMATION_FAILURE_CONTROL_CONFLICT = 4;
@@ -332,28 +329,47 @@ enum ResolveToolConfirmationFailure {
   RESOLVE_TOOL_CONFIRMATION_FAILURE_SESSION_INTERRUPT_BARRIER_STALE = 8;
 }
 
+message ResolveCustomToolResultRequest {
+  string workspace_id = 1;
+  string session_id = 2;
+  string session_thread_id = 3;
+  string binding_id = 4;
+  int64 binding_generation = 5;
+  string target_runtime_id = 6;
+  string runtime_input_id = 7;
+  string custom_tool_use_event_id = 8;
+  string content_json = 9;
+  bool is_error = 10;
+  string runtime_process_id = 11;
+  int64 input_order = 12;
+}
+
+message ResolveCustomToolResultResponse {
+  oneof outcome {
+    ResolveToolConfirmationAccepted accepted = 1;
+    ResolveToolConfirmationDuplicate duplicate = 2;
+    ResolveToolConfirmationStale stale = 3;
+    ResolveToolConfirmationRejected rejected = 4;
+  }
+}
+
 message ApplyRuntimeConfigRequest {
   string workspace_id = 1;
   string session_id = 2;
   string binding_id = 3;
   int64 binding_generation = 4;
-  string target_pod_uid = 5;
+  string target_runtime_id = 5;
   oneof config {
     RuntimeSessionConfig session_config = 6;
-    RuntimeMcpManifestConfig mcp_manifest = 7;
   }
+  reserved 7;
+  reserved "mcp_manifest";
   string runtime_process_id = 8;
 }
 
 message RuntimeSessionConfig {
   int64 generation = 1;
   string content_json = 2;
-}
-
-message RuntimeMcpManifestConfig {
-  string mcp_server_name = 1;
-  int64 generation = 2;
-  string content_json = 3;
 }
 
 message ApplyRuntimeConfigResponse {
@@ -375,12 +391,13 @@ message ApplyRuntimeConfigRejected {
 
 enum ApplyRuntimeConfigFailure {
   APPLY_RUNTIME_CONFIG_FAILURE_UNSPECIFIED = 0;
-  APPLY_RUNTIME_CONFIG_FAILURE_SELECTED_POD_MISMATCH = 1;
+  APPLY_RUNTIME_CONFIG_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   APPLY_RUNTIME_CONFIG_FAILURE_BINDING_MISMATCH = 2;
   APPLY_RUNTIME_CONFIG_FAILURE_IDENTITY_CONFLICT = 3;
   APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_BUSY = 4;
   APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_CONFLICT = 5;
   APPLY_RUNTIME_CONFIG_FAILURE_CONTEXT_LOAD_FAILED = 6;
+  APPLY_RUNTIME_CONFIG_FAILURE_CONFIG_INVALID = 7;
 }
 
 message CleanupSessionRequest {
@@ -388,7 +405,7 @@ message CleanupSessionRequest {
   string session_id = 2;
   string binding_id = 3;
   int64 binding_generation = 4;
-  string target_pod_uid = 5;
+  string target_runtime_id = 5;
   string cleanup_operation_id = 6;
   CleanupSessionReason reason = 7;
   string runtime_process_id = 8;
@@ -416,9 +433,9 @@ message CleanupSessionRejected {
 }
 
 enum CleanupSessionFailure {
+  reserved 2, 3;
+  reserved "CLEANUP_SESSION_FAILURE_BINDING_MISMATCH", "CLEANUP_SESSION_FAILURE_SESSION_BUSY";
   CLEANUP_SESSION_FAILURE_UNSPECIFIED = 0;
-  CLEANUP_SESSION_FAILURE_SELECTED_POD_MISMATCH = 1;
-  CLEANUP_SESSION_FAILURE_BINDING_MISMATCH = 2;
-  CLEANUP_SESSION_FAILURE_SESSION_BUSY = 3;
+  CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH = 1;
   CLEANUP_SESSION_FAILURE_CLEANUP_FAILED = 4;
 }

@@ -13,16 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// Cause is what a failure record takes for error.message: the text of an
-// error, or nothing. Its text comes only from this component's own code, the
-// operating system, a linked library (including its view of a remote
-// dependency) or a helper process before Session work; never from what the
-// work of a Session or a peer product returned.
 type Cause struct{ text string }
 
-// CauseOf takes err's text as the cause. An error in err's chain that keeps
-// the cause it wraps out of its own text, because that text may be answered
-// to a caller, gives it to the record through RecordedCause.
 func CauseOf(err error) Cause {
 	if err == nil {
 		return Cause{}
@@ -37,10 +29,6 @@ func CauseOf(err error) Cause {
 	return Cause{text: shapeCause(text)}
 }
 
-// WithoutPaths is err with the configured or mounted paths it names left out
-// of its text: the path of every file system error it wraps, and each of
-// paths wherever the text holds it, as a library that reads the file may
-// quote it in its own words. errors.Is and errors.As still see err.
 func WithoutPaths(err error, paths ...string) error {
 	if err == nil {
 		return nil
@@ -93,17 +81,8 @@ type pathlessError struct {
 func (e pathlessError) Error() string { return e.text }
 func (e pathlessError) Unwrap() error { return e.err }
 
-// NoCause is the cause of a failure whose only text is of a source its code
-// declares with no_cause.
 var NoCause = Cause{}
 
-// WriteFailure is the one way a failure record is written: event at its
-// declared level, with code and the class and safe text the event declares
-// for it, and cause as error.message. fields are slog arguments. A code the
-// event does not declare, and a cause that disagrees with the code's
-// declaration, fail a test binary; production then writes
-// diagnostic.invalid_event for the first and follows the declaration for the
-// second.
 func WriteFailure(ctx context.Context, logger *slog.Logger, event, code string, cause Cause, fields ...any) {
 	if logger == nil {
 		return
@@ -113,7 +92,6 @@ func WriteFailure(ctx context.Context, logger *slog.Logger, event, code string, 
 	}
 	handler, owned := logger.Handler().(*diagnosticHandler)
 	if !owned {
-		// A foreign handler has no table: it gets the code and the cause.
 		fields = append(fields, slog.String("error.code", code))
 		if cause.text != "" {
 			fields = append(fields, slog.String("error.message", cause.text))
@@ -129,13 +107,12 @@ const causeLimitBytes = 1024
 var (
 	causeURLPattern     = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>` + "`" + `]+`)
 	causeURLHostPattern = regexp.MustCompile(`^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~%-]*)(?::[0-9]*)?$`)
+	causeAssignedSecret = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization|x-api-key|api[-_]?key|(?:access|refresh|id|auth|api|session)[-_]?token|client[-_]?secret|password|passwd|secret)\b("? *[:=] *[\["]*)(?:[A-Za-z]+ +)?[^ "',;&\]]+`)
+	causeSchemeSecret   = regexp.MustCompile(`(?i)\b(bearer|basic) +[A-Za-z0-9._~+/-]{8,}=*`)
+	causePrefixedSecret = regexp.MustCompile(`\b(tetral_[a-z]{2}_|sk-ant-|sk-proj-|sk-|gh[opusr]_|github_pat_|xox[abprs]-|AIza)[A-Za-z0-9_-]{8,}`)
+	causeSignedToken    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)
 )
 
-// shapeCause keeps of each URL its scheme, host and path, turns control
-// characters into spaces, and cuts the text at 1,024 UTF-8 bytes. The
-// TypeScript library's shapeCause is the same function;
-// internal/ts-observability/test-support/cause-shaping.json holds the rows
-// both are tested with.
 func shapeCause(text string) string {
 	text = causeURLPattern.ReplaceAllStringFunc(text, shapeCauseURL)
 	text = strings.Map(func(r rune) rune {
@@ -144,6 +121,10 @@ func shapeCause(text string) string {
 		}
 		return r
 	}, text)
+	text = causeAssignedSecret.ReplaceAllString(text, "${1}${2}[REDACTED]")
+	text = causeSchemeSecret.ReplaceAllString(text, "${1} [REDACTED]")
+	text = causePrefixedSecret.ReplaceAllString(text, "${1}[REDACTED]")
+	text = causeSignedToken.ReplaceAllString(text, "[REDACTED]")
 	if len(text) <= causeLimitBytes {
 		return text
 	}
@@ -157,7 +138,6 @@ func shapeCause(text string) string {
 func shapeCauseURL(raw string) string {
 	trimmed := strings.TrimRight(raw, ".,;:!?)]}")
 	if len(trimmed) < len(raw) && raw[len(trimmed)] == ']' && strings.Count(trimmed, "[") > strings.Count(trimmed, "]") {
-		// The bracket closes an IPv6 host and is part of the URL.
 		trimmed = raw[:len(trimmed)+1]
 	}
 	scheme, rest, _ := strings.Cut(trimmed, "://")
@@ -170,7 +150,6 @@ func shapeCauseURL(raw string) string {
 	return scheme + "://" + host + path + raw[len(trimmed):]
 }
 
-// cutBeforeAny splits text before the first of chars.
 func cutBeforeAny(text, chars string) (before, rest string) {
 	if i := strings.IndexAny(text, chars); i >= 0 {
 		return text[:i], text[i:]
@@ -178,16 +157,11 @@ func cutBeforeAny(text, chars string) (before, rest string) {
 	return text, ""
 }
 
-// failRecordRule fails the test binary on a record that breaks a rule of the
-// writer. The panic of a new goroutine ends the binary even where the
-// writing site recovers panics around its records.
 var failRecordRule = func(problem string) {
 	go panic("workload: " + problem)
 	select {}
 }
 
-// recordRuleBroken fails a test binary on the record of event, and of code
-// when it has one, that breaks rule, and names the site that wrote it.
 func recordRuleBroken(event, code, rule string) {
 	if !failOnUndeclared {
 		return
@@ -199,7 +173,6 @@ func recordRuleBroken(event, code, rule string) {
 	failRecordRule(problem + ": " + rule + "; written at " + writingSite())
 }
 
-// writingSite is the first caller outside this package and log/slog.
 func writingSite() string {
 	pcs := make([]uintptr, 32)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
@@ -228,7 +201,6 @@ func (h *diagnosticHandler) writeFailure(ctx context.Context, event, code string
 	if known {
 		_ = level.UnmarshalText([]byte(declared.Level))
 	}
-	// A test binary checks every failure record, whatever the level set.
 	enabled := h.passes(level)
 	if !enabled && !failOnUndeclared {
 		return
@@ -244,8 +216,6 @@ func (h *diagnosticHandler) writeFailure(ctx context.Context, event, code string
 	}
 	switch {
 	case !eventKnown && RegisteredDeclarations(service) == nil:
-		// A service that registered no table has no declarations to follow,
-		// as for its events: the record carries the code and the cause.
 		if !enabled {
 			return
 		}

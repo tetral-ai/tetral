@@ -1,19 +1,3 @@
-//! The Drive sync owner of one Session: its sync state, its current
-//! binding, and the catch-up of each mounted drive. A catch-up starts at a
-//! drive's mount, after every `connected`, at a `drive.changed` above the
-//! drive's `applied_seq` and after `410 drive_cursor_expired`; one runs at a
-//! time per drive, and a trigger during one makes one more run after it.
-//! A check before a command waits until every mounted drive has applied
-//! the records through its highest notice and finished a catch-up that
-//! began after the latest `connected`. A list request answered permanently
-//! unmounts its drive with the failed listing's error.
-//!
-//! The owner also answers the mounts' operations ([`crate::ops`]). An
-//! operation on a drive whose first listing has not finished waits while bound,
-//! and a read whose blob is missing waits for a running catch-up of its
-//! drive. Binding loss or an unbound request needing that unavailable data
-//! returns `EIO`; a detached drive drops its waiters with the same error.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,13 +24,9 @@ use crate::sync_point::{SyncOutcome, SyncPoint, SyncPointRequest};
 use crate::transfer::{Binding, DriveTransfer, Ended, ListChanges, ListFiles, Request};
 use crate::upload::{Uploaded, Uploads};
 
-/// What a Session's Drive sync owner is built with.
 pub struct SyncConfig {
-    /// Maximum changes per commit; production uses `commit::MAX_CHANGES`.
-    /// Smaller construction values exercise splitting without large fixtures.
     pub commit_batch_size: usize,
     pub session_id: SafeId,
-    /// The canonical state root.
     pub root: PathBuf,
     pub state: SyncState,
     pub transfer: Arc<dyn DriveTransfer>,
@@ -55,11 +35,9 @@ pub struct SyncConfig {
     pub mounting: Mounting,
     pub registry: Arc<dyn Registry>,
     pub clock: Clock,
-    /// The report outbox, for drive sync reports.
     pub reports: Arc<dyn protocol::ports::ReportSink>,
 }
 
-/// A handle on a Session's Drive sync owner.
 #[derive(Clone)]
 pub struct DriveSync {
     pub(crate) mailbox: mpsc::UnboundedSender<Message>,
@@ -67,16 +45,11 @@ pub struct DriveSync {
     pub(crate) cache: ContentCache,
     pub(crate) tasks: Arc<dyn TaskOwnership>,
     pub(crate) clock: Clock,
-    /// Whether the binding binds a drive, which only the owner writes, for
-    /// `TETRAL_DRIVES`.
     binds: Arc<std::sync::atomic::AtomicBool>,
-    /// `sessions/<session_id>` under the canonical root.
     session_dir: PathBuf,
     mounting: Mounting,
     pub(crate) final_ids: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) mount_guard: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// Set for one NFS WRITE: once it holds, the WRITE's operations change
-    /// nothing and answer `EIO`.
     pub(crate) write_guard: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -96,6 +69,7 @@ pub(crate) enum Message {
     },
     BindingCurrent(Binding),
     BindingGone,
+    LossesAcknowledged(Vec<protocol::connection::LostChange>),
     Mounted {
         drive_id: Id,
         exclude: Vec<String>,
@@ -116,9 +90,7 @@ pub(crate) enum Message {
         op: Op,
         reply: Reply,
     },
-    /// A read of a [`Source::Cache`] ended.
     ReadEnded(u64),
-    /// The reads waiting for blobs: machine path, hash and size.
     Reads(oneshot::Sender<Vec<(PathBuf, String, u64)>>),
     #[cfg(any(test, feature = "test-seams"))]
     NoticesTaken(oneshot::Sender<(u64, BTreeMap<String, i64>)>),
@@ -128,20 +100,12 @@ pub(crate) enum Message {
         task_id: String,
         reply: oneshot::Sender<Vec<Notice>>,
     },
-    /// The drives the binding binds, as a preparation or a `session.drives`
-    /// mounts them, and each one's mount; the failures. One step, so that a
-    /// check never finds a bound drive whose mount is not yet tried and
-    /// leaves it out of its command.
     BindAndMount {
         bound: Vec<Bound>,
         reply: oneshot::Sender<Vec<Failure>>,
     },
-    /// The drives the binding binds.
     Bound(oneshot::Sender<Vec<Bound>>),
-    /// The bound drives not mounted.
     NotMounted(oneshot::Sender<Vec<Id>>),
-    /// The new mount failures of an `exec_command`'s check, kept for its
-    /// first report.
     FirstFailures {
         task_id: String,
         failures: Vec<Failure>,
@@ -150,28 +114,21 @@ pub(crate) enum Message {
         task_id: String,
         reply: oneshot::Sender<Vec<Failure>>,
     },
-    /// A check whose caller went away before its end.
     DropCheck(u64),
-    /// Mounts each bound drive that is not mounted; the failures.
     CheckMounts {
         bound: Vec<Bound>,
         reply: oneshot::Sender<Vec<Failure>>,
     },
-    /// A check before a command begins: the held failures, and the failed
-    /// listings until its end go to it.
     BeginCheck(oneshot::Sender<(u64, Vec<Failure>)>),
-    /// The check ends: `earlier` and its failed listings, those that are new.
     EndCheck {
         check: u64,
         earlier: Vec<Failure>,
         reply: oneshot::Sender<Vec<Failure>>,
     },
-    /// The new failures among `failures`, judged against the rows.
     Judge {
         failures: Vec<Failure>,
         reply: oneshot::Sender<Vec<Failure>>,
     },
-    /// These failures were reported: their rows hold their texts.
     Reported(Vec<Failure>),
     ReportOutcome(protocol::ports::ReportId, protocol::ports::ReportOutcome),
     Detach(String),
@@ -188,8 +145,6 @@ pub(crate) enum Message {
         generation: u64,
         ended: Uploaded,
     },
-    /// A commit's `200` arrived; `CommitAnswered` follows once the copies of
-    /// its accepted files are verified.
     CommitAnswerArrived {
         drive: String,
         id: u64,
@@ -208,15 +163,12 @@ pub(crate) enum Message {
     },
     TaskStarted(String),
     TaskExited(String),
-    /// The final upload `id` starts, then takes the ends given while it
-    /// waited for its flush.
     FinalUpload {
         id: u64,
         request: crate::final_upload::FinalUploadRequest,
         ends: Vec<crate::final_upload::FinalEnd>,
         reply: oneshot::Sender<Vec<protocol::connection::LostChange>>,
     },
-    /// The final upload `id` ends at once in keep mode.
     FinalKeep(u64),
     FinalRelease(u64),
     RemoveDrive {
@@ -235,12 +187,10 @@ pub(crate) enum Answer {
 }
 
 impl DriveSync {
-    /// Starts the owner of `config.state` with no current binding.
     pub fn spawn(config: SyncConfig) -> DriveSync {
         DriveSync::spawn_with_syncer(config, crate::content_syncs::disk())
     }
 
-    /// [`DriveSync::spawn`] with `syncer` in place of `File::sync_all`.
     pub(crate) fn spawn_with_syncer(
         config: SyncConfig,
         syncer: crate::content_syncs::Syncer,
@@ -253,7 +203,6 @@ impl DriveSync {
             .values()
             .map(|row| ((row.drive_id.clone(), row.file_id), row.path.clone()))
             .collect();
-        // The mount points are named as `/proc/self/mountinfo` lists them.
         let root = config
             .root
             .canonicalize()
@@ -270,6 +219,8 @@ impl DriveSync {
             startup_due: HashSet::new(),
             final_uploads: BTreeMap::new(),
             closed: HashSet::new(),
+            reported: HashSet::new(),
+            abandoned_retry: None,
             flights: HashMap::new(),
             flight_ids: 0,
             commit_batch_size: config
@@ -333,7 +284,6 @@ impl DriveSync {
         sync
     }
 
-    /// The connection owner saw `connected`, resumed or not.
     pub fn connected(&self) {
         self.send(Message::Connected);
     }
@@ -342,20 +292,18 @@ impl DriveSync {
         self.send(Message::DriveChanged { drive_id, seq });
     }
 
-    /// The Session's binding on the current connection, from the ACK of its
-    /// `prepared` report.
     pub fn binding_current(&self, binding: Binding) {
         self.send(Message::BindingCurrent(binding));
     }
 
-    /// The Session has no binding: content transfers release capacity and
-    /// missing-content filesystem requests fail with EIO.
+    pub fn losses_acknowledged(&self, acked: Vec<protocol::connection::LostChange>) {
+        self.send(Message::LossesAcknowledged(acked));
+    }
+
     pub fn binding_gone(&self) {
         self.send(Message::BindingGone);
     }
 
-    /// `drive_id` is mounted, with the `drive_exclude` entries this
-    /// computer has for it; its catch-up starts.
     pub fn mounted(&self, drive_id: Id, exclude: Vec<String>) {
         self.send(Message::Mounted { drive_id, exclude });
     }
@@ -364,24 +312,18 @@ impl DriveSync {
         self.send(Message::Detached { drive_id });
     }
 
-    /// Ends once every mounted drive has applied the records through its
-    /// highest notice, runs no catch-up and has finished one that began
-    /// after the latest `connected`.
     pub async fn check(&self) {
         let (reply, done) = oneshot::channel();
         self.send(Message::Check(reply));
         let _ = done.await;
     }
 
-    /// The tables as the last committed write left them.
     pub async fn tables(&self) -> Tables {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Tables(reply));
         answer.await.unwrap_or_default()
     }
 
-    /// The `connected` notices the owner has taken, and each drive's
-    /// highest `drive.changed` seq.
     #[cfg(any(test, feature = "test-seams"))]
     pub async fn notices_taken(&self) -> (u64, BTreeMap<String, i64>) {
         let (reply, answer) = oneshot::channel();
@@ -389,7 +331,6 @@ impl DriveSync {
         answer.await.unwrap_or_default()
     }
 
-    /// A test-only owner barrier and snapshot of scheduled/held work.
     #[cfg(any(test, feature = "test-seams"))]
     pub async fn inspect(&self) -> Inspection {
         let (reply, answer) = oneshot::channel();
@@ -397,8 +338,6 @@ impl DriveSync {
         answer.await.unwrap_or_default()
     }
 
-    /// Mounts each drive of `bound` that is not mounted, as a preparation
-    /// or a `session.drives` does; the failures that are new.
     pub async fn mount_drives(&self, bound: Vec<Bound>) -> Vec<Failure> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::BindAndMount { bound, reply });
@@ -408,32 +347,12 @@ impl DriveSync {
         answer.await.unwrap_or_default()
     }
 
-    /// Rechecks mount access for internal repository preparation, without
-    /// creating tool failure reports or a synthetic task identity. A mount
-    /// without local namespace state while unbound cannot receive access yet.
-    pub async fn check_mount_access(&self, bound: Vec<Bound>) -> Vec<protocol::id::Id> {
-        let unavailable: Vec<_> = bound.iter().map(|drive| drive.drive_id.to_id()).collect();
-        let (reply, answer) = oneshot::channel();
-        self.send(Message::CheckMounts { bound, reply });
-        if answer.await.is_err() {
-            return unavailable;
-        }
-        let (reply, answer) = oneshot::channel();
-        self.send(Message::NotMounted(reply));
-        answer.await.unwrap_or(unavailable)
-    }
-
-    /// The check before an `exec_command` starts or a `view_image` reads:
-    /// the held failed listings, then each drive's mount, then the wait for
-    /// catch-up and its failed listings; the failures that are new, in that
-    /// order. Their rows change only when [`DriveSync::reported`] is told.
     pub async fn check_drives(&self, bound: Vec<Bound>) -> Vec<Failure> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::BeginCheck(reply));
         let Ok((check, mut earlier)) = answer.await else {
             return Vec::new();
         };
-        // A caller that goes away before the end drops the check.
         let mut open = OpenCheck {
             mailbox: self.mailbox.clone(),
             check: Some(check),
@@ -452,27 +371,18 @@ impl DriveSync {
         answer.await.unwrap_or_default()
     }
 
-    /// These failures were reported; a drive whose first catch-up since its
-    /// mount finished keeps no row.
     pub fn reported(&self, failures: Vec<Failure>) {
         self.send(Message::Reported(failures));
     }
 
-    /// Detaches `drive_id`'s mount: it gets no more notices, and every later
-    /// request of its FUSE session answers `EIO`.
     pub fn detach(&self, drive_id: &Id) {
         self.send(Message::Detach(drive_id.as_str().to_owned()));
     }
 
-    /// Detaches every mount, as the App Server's shutdown does.
     pub fn detach_all(&self) {
         self.send(Message::DetachAll);
     }
 
-    /// The sync point of a call whose result is being built; it begins at
-    /// this call, and the future gives its outcome. One with a wait reaches
-    /// the owner after the flush of every mount of the Session, or at the
-    /// wait's end.
     pub fn sync_point(
         &self,
         request: SyncPointRequest,
@@ -501,12 +411,6 @@ impl DriveSync {
         async move { answer.await.unwrap_or_default() }
     }
 
-    /// On a Mac, the flush of the client cache of the mounts of `drives`,
-    /// every drive of the Session for none ([`crate::mount_macos::flush`]),
-    /// started now on a blocking thread; the future ends once it has ended
-    /// and the NFS server has answered every WRITE to those mounts received
-    /// before now, or at `end` on the clock, when both go on unwaited. None
-    /// without an NFS server.
     pub(crate) fn flush(
         &self,
         drives: Option<std::collections::BTreeSet<String>>,
@@ -541,30 +445,24 @@ impl DriveSync {
         None
     }
 
-    /// The drive sync's clock, which final uploads end by.
     pub fn now(&self) -> std::time::Duration {
         self.clock.now()
     }
 
-    /// An `exec_command` task of the Session started.
     pub fn task_started(&self, task_id: &Id) {
         self.send(Message::TaskStarted(task_id.as_str().to_owned()));
     }
 
-    /// A task of the Session exited: the uploads of its changes start.
     pub fn task_exited(&self, task_id: &Id) {
         self.send(Message::TaskExited(task_id.as_str().to_owned()));
     }
 
-    /// Ends the owner once it has closed the sync state; the requests in
-    /// flight then have no effect.
     pub async fn close(&self) {
         let (reply, closed) = oneshot::channel();
         self.send(Message::Close(reply));
         let _ = closed.await;
     }
 
-    /// The drives a failed listing unmounted, with its error.
     pub async fn unmounted(&self) -> BTreeMap<String, String> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Unmounted(reply));
@@ -576,7 +474,6 @@ impl DriveSync {
     }
 }
 
-/// Owner state exposed only to tests that need to observe a held boundary.
 #[cfg(any(test, feature = "test-seams"))]
 #[derive(Debug, Default)]
 pub struct Inspection {
@@ -585,27 +482,18 @@ pub struct Inspection {
     pub commit_requests: u64,
     pub waiting_checks: usize,
     pub waiting_operations: usize,
-    /// The files whose write generations the owner holds.
     pub content_syncs: usize,
 }
 
-/// A mounted drive and its catch-up.
 pub(crate) struct Mount {
     pub(crate) exclude: Vec<String>,
-    /// Tells the answers of this mount from those of an earlier one.
     generation: u64,
-    /// The `generation` of the drive's `drive_cursor` row, which file
-    /// handles hold: the row's, or the one a first listing writes into it.
     pub(crate) cursor_generation: i64,
     running: Option<Running>,
     again: bool,
-    /// The `connected` count when the last finished catch-up began.
     finished_began: Option<u64>,
-    /// Whether no catch-up of this mount has finished yet.
     first: bool,
-    /// Operations that wait for the first listing to finish.
     pub(crate) until_listed: Vec<(Op, Reply)>,
-    /// Reads of missing blobs that wait for the running catch-up to end.
     pub(crate) until_caught_up: Vec<(Op, Reply)>,
 }
 
@@ -617,7 +505,6 @@ impl Mount {
 
 struct Running {
     began: u64,
-    /// The first page's `start_seq` of a listing in progress.
     start_seq: Option<i64>,
 }
 
@@ -627,40 +514,26 @@ pub(crate) struct Owner {
     pub(crate) cache: ContentCache,
     pub(crate) clock: Clock,
     pub(crate) uploads: Uploads,
-    /// The changes a result listed `uploading` or `upload_pending`.
     pub(crate) listed: HashSet<Key>,
-    /// The pending changes that no sync point covers until they change or
-    /// fault: those a result listed `uploading`, and those pending when the
-    /// binding became current on a new connection, the first after start
-    /// included, which upload and commit without holding any command.
     pub(crate) uncovered: HashSet<Key>,
-    /// The tasks that finished their first sync point.
     pub(crate) reported_tasks: HashSet<String>,
-    /// The changes pending at start, when the binding became current on a
-    /// new connection or at a final upload, until a commit carries them.
     pub(crate) startup_due: HashSet<Key>,
-    /// The final uploads in progress.
     pub(crate) final_uploads: BTreeMap<u64, crate::final_upload::Final>,
-    /// The drives whose final upload abandoned changes: nothing of them is
-    /// uploaded or committed until they are mounted again.
     pub(crate) closed: HashSet<String>,
-    /// The commit in flight of each drive mount.
+    pub(crate) reported: HashSet<Key>,
+    pub(crate) abandoned_retry: Option<std::time::Duration>,
     pub(crate) flights: HashMap<String, Flight>,
     pub(crate) flight_ids: u64,
     pub(crate) commit_batch_size: usize,
-    /// The paths of commits in flight that a change record reached.
     pub(crate) recorded_during_flight: HashMap<Key, i64>,
     pub(crate) sync_points: BTreeMap<u64, SyncPoint>,
     pub(crate) sync_point_ids: u64,
-    /// The rejections no sync point carries, for drive sync reports.
     pub(crate) report_delivery: crate::report::Delivery,
     pub(crate) reports: Arc<dyn protocol::ports::ReportSink>,
-    /// The connection of the binding last current.
     last_connection: Option<Id>,
     pub(crate) binding: watch::Sender<Option<Binding>>,
     pub(crate) mailbox: mpsc::UnboundedSender<Message>,
     pub(crate) mounts: HashMap<String, Mount>,
-    /// The highest `drive.changed` seq received for each drive.
     notified: HashMap<String, i64>,
     pub(crate) unmounted: BTreeMap<String, String>,
     connected: u64,
@@ -668,40 +541,27 @@ pub(crate) struct Owner {
     listing_requests: std::cell::Cell<u64>,
     generations: u64,
     checks: Vec<oneshot::Sender<()>>,
-    /// `sessions/<session_id>` under the canonical state root.
     pub(crate) session_dir: PathBuf,
     pub(crate) blobs: PathBuf,
     pub(crate) session_id: SafeId,
-    /// The path of each `file_id` of each drive, as last written.
     pub(crate) inodes: HashMap<(String, i64), String>,
-    /// The reads of cache blobs in progress: drive, path, hash and size.
     pub(crate) reads: HashMap<u64, (String, String, String, u64)>,
     pub(crate) read_tokens: u64,
     pub(crate) open_files: HashMap<(String, i64), crate::handles::OpenFile>,
     pub(crate) content_syncs: crate::content_syncs::ContentSyncs,
     pub(crate) syncer: crate::content_syncs::Syncer,
-    /// The local-only notices kept for each task.
     pub(crate) notices: BTreeMap<String, Vec<Notice>>,
-    /// Unattributed notices captured by the next Session sync point.
     pub(crate) taskless_notices: Vec<Notice>,
     pub(crate) mounting: Mounting,
     pub(crate) registry: Arc<dyn Registry>,
-    /// The FUSE mount of each drive this App Server mounted.
     pub(crate) mounted: HashMap<String, Mounted>,
-    /// Failed listings that ended outside every check, new when they ended.
     pub(crate) held: Vec<Failure>,
-    /// The failed listings of each check in progress.
     pub(crate) checking: HashMap<u64, Vec<Failure>>,
     pub(crate) check_ids: u64,
-    /// The drives whose first catch-up since their mount finished.
     pub(crate) clean: std::collections::HashSet<String>,
-    /// A handle on this owner, for the mounts' adapters.
     pub(crate) handle: Option<DriveSync>,
-    /// The drives the binding binds, as last mounted.
     bound: Vec<Bound>,
     binds: Arc<std::sync::atomic::AtomicBool>,
-    /// The new mount failures of each `exec_command`'s check, for its first
-    /// report.
     first_failures: HashMap<String, Vec<Failure>>,
 }
 
@@ -715,13 +575,14 @@ pub(crate) fn now_ns() -> i64 {
 
 impl Owner {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
-        // App Server start is a retry point; the stored commits go first.
+        self.settle_abandoned().await;
         self.retry_faults(None).await;
         self.startup_due = self
             .state
             .tables()
             .pending_changes
             .keys()
+            .filter(|(drive, _)| !self.is_abandoned(drive))
             .cloned()
             .collect();
         self.resend_stored();
@@ -731,6 +592,7 @@ impl Owner {
                 self.sync_point_wake(),
                 self.final_wake(),
                 self.report_wake(),
+                self.abandoned_retry,
             ]
             .into_iter()
             .flatten()
@@ -739,6 +601,12 @@ impl Owner {
                 Some(at) => tokio::select! {
                     message = inbox.recv() => message,
                     () = self.clock.sleep_until(at) => {
+                        if self
+                            .abandoned_retry
+                            .is_some_and(|due| self.clock.now() >= due)
+                        {
+                            self.settle_abandoned().await;
+                        }
                         self.send_reports();
                         self.quiet_uploads();
                         self.sync_points_progress().await;
@@ -763,8 +631,6 @@ impl Owner {
                 Some(message) => message,
                 None => return,
             };
-            // Result messages retain their initiating sync-point correlation.
-            // Background work has identities, but no invented instruction trace.
             let span = match &message {
                 Message::UploadEnded { key, .. } => self
                     .uploads
@@ -800,9 +666,6 @@ impl Owner {
         }
     }
 
-    /// The binding became current; on a new connection, or the first time
-    /// after start, every pending change uploads and is due, faults
-    /// included.
     async fn binding_current(&mut self, binding: Binding) {
         let new = self.binding.borrow().is_none()
             || self.last_connection.as_ref() != Some(&binding.connection_id);
@@ -828,7 +691,6 @@ impl Owner {
         }
         self.uncovered.extend(keys.iter().cloned());
         self.startup_due.extend(keys);
-        // A commit a final upload cancelled in keep mode goes first.
         self.resend_stored();
         self.changes_ready().await;
     }
@@ -874,6 +736,7 @@ impl Owner {
                 }
             }
             Message::BindingCurrent(binding) => self.binding_current(binding).await,
+            Message::LossesAcknowledged(acked) => self.losses_acknowledged(acked).await,
             Message::BindingGone => {
                 self.binding.send_replace(None);
                 self.cancel_uploads();
@@ -1050,8 +913,6 @@ impl Owner {
             .map_or(0, |cursor| cursor.applied_seq)
     }
 
-    /// The `generation` of `drive`'s `drive_cursor` row, or a new random
-    /// one for a drive without a row, which its first listing writes.
     pub(crate) fn cursor_generation(&self, drive: &str) -> i64 {
         self.state
             .tables()
@@ -1060,8 +921,6 @@ impl Owner {
             .map_or_else(rand::random::<i64>, |cursor| cursor.generation)
     }
 
-    /// `drive_id` is mounted with `exclude` and its handles hold
-    /// `cursor_generation`: a new mount, whose catch-up starts.
     pub(crate) fn mount_catch_up(
         &mut self,
         drive_id: Id,
@@ -1090,7 +949,6 @@ impl Owner {
         self.trigger(&drive);
     }
 
-    /// Starts a catch-up of `drive`, or one more after the running one.
     fn trigger(&mut self, drive: &str) {
         let connected = self.connected;
         let Some(mount) = self.mounts.get_mut(drive) else {
@@ -1174,7 +1032,6 @@ impl Owner {
             Answer::Changes(result) => match result {
                 Ok(page) => self.changes_page(drive, page).await,
                 Err(Ended::CursorExpired) => {
-                    // A relisting, within the same catch-up.
                     self.list_files(drive, None);
                     Ok(())
                 }
@@ -1182,7 +1039,6 @@ impl Owner {
             },
         };
         if let Err(error) = outcome {
-            // The mount is detached and the drive is unmounted.
             self.detach(drive);
             self.listing_failed(drive, &error);
             self.unmounted.insert(drive.to_owned(), error);
@@ -1330,8 +1186,6 @@ impl Owner {
             .unwrap_or_default()
     }
 
-    /// Commits a catch-up's `write`, then invalidates the kernel's cached
-    /// pages of each file whose content it replaced.
     async fn write_replacing(
         &mut self,
         drive: &str,
@@ -1358,7 +1212,6 @@ impl Owner {
         Ok(())
     }
 
-    /// Commits `write` and keeps the path of each `file_id` it names.
     pub(crate) async fn write(&mut self, write: Write) -> Result<(), String> {
         let tables = self.state.tables();
         let gone: Vec<(String, i64)> = write
@@ -1444,8 +1297,6 @@ impl Owner {
     }
 }
 
-/// The error of a failed listing: `<request>: <status> <code>`, or
-/// `<request>: invalid answer` for an answer that fails its schema.
 fn failed(request: &str, ended: &Ended) -> String {
     match ended {
         Ended::Permanent { status, code } => format!("{request}: {status} {code}"),
@@ -1541,7 +1392,6 @@ impl protocol::ports::DriveSyncPort for DriveSync {
     }
 }
 
-/// A check between its begin and its end.
 struct OpenCheck {
     mailbox: mpsc::UnboundedSender<Message>,
     check: Option<u64>,
@@ -1556,8 +1406,6 @@ impl Drop for OpenCheck {
 }
 
 impl DriveSync {
-    /// Fits `facts`; the `unmounted` entries placed are reported, and the
-    /// others stay new for the next check.
     fn fitted(&self, facts: crate::outcome::Facts) -> Option<protocol::tool::DriveSyncOutcome> {
         let fitted = crate::outcome::fit(facts);
         if !fitted.placed.is_empty() {

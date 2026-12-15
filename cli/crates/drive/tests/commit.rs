@@ -1,9 +1,3 @@
-//! Commits of a Session's drive sync against a stub `DriveTransfer` that
-//! holds every upload and commit until the test answers it: splitting,
-//! bases, a lost answer across a restart, `409 content_missing`,
-//! `413 file_too_large`, the drive winning over a rejected change, and a
-//! Upload-pressure HTTP wiring and its metrics are covered by App Server tests.
-
 mod support;
 
 use std::time::Duration;
@@ -13,7 +7,6 @@ use drive::state::Write;
 use drive::transfer::Ended;
 use protocol::drive_transfer::CommitChange;
 use protocol::drive_transfer::limits::{COMMIT_MAX_CHANGES, COMMIT_REQUEST_MAX_JSON_BYTES};
-use protocol::field::{Nullable, Sha256};
 use protocol::id::Id;
 use protocol::tool::{ChangeKind, RejectionReason};
 use rustix::io::Errno;
@@ -23,7 +16,6 @@ use support::{Env, NO_TASK, error_body, outcome, seed, sha256, summary, task};
 
 const SHORT: Duration = Duration::from_millis(150);
 
-/// The compact JSON body of a commit of `changes` on the test binding.
 fn body_bytes(changes: &[CommitChange]) -> usize {
     serde_json::to_vec(&json!({
         "protocol_version": 1,
@@ -74,14 +66,12 @@ async fn an_accepted_write_takes_the_size_of_its_own_content() {
     let first = session.sync_point(None, RESULT_WAIT, None);
     env.call().await.uploaded();
     let commit = env.call().await;
-    // A longer rewrite uploads while the commit is in flight.
     session.write("a", "a longer two", NO_TASK).await;
     let second = session.sync_point(None, RESULT_WAIT, None);
     let upload = env.call().await;
     assert_eq!(upload.sha256(), sha256(b"a longer two"));
     upload.uploaded();
     commit.accepted();
-    // The rewrite's commit follows once the first answer is applied.
     let next = env.call().await;
     let row = session.tables().await.files[&support::key("a")].clone();
     assert_eq!(
@@ -96,25 +86,36 @@ async fn an_accepted_write_takes_the_size_of_its_own_content() {
 #[tokio::test]
 async fn a_commit_ends_where_its_body_would_pass_sixteen_mebibytes() {
     let mut env = Env::new();
-    let writes: Vec<String> = (0..300)
-        .map(|index| format!("{index:03}{}", "p".repeat(59_997)))
+    // Escaped quotes reach the JSON byte limit before the change count limit.
+    let segment = "\"".repeat(250);
+    let paths: Vec<_> = (0..8_000)
+        .map(|index| format!("{index:04}{segment}/{segment}/{segment}/{segment}"))
         .collect();
-    let _session = env.session("sess_a", seed(&writes, &[]), false).await;
+    let (deletes, writes) = paths.split_at(7_850);
+    let _session = env.session("sess_a", seed(writes, deletes), false).await;
+
     let first = env.call().await;
-    let held = first.changes().to_vec();
-    assert!(held.len() < 300);
-    assert!(body_bytes(&held) <= COMMIT_REQUEST_MAX_JSON_BYTES);
-    let path = writes[held.len()].clone();
-    let mut one_more = held.clone();
-    one_more.push(CommitChange::Write {
-        content_sha256: Sha256::new(sha256(path.as_bytes())).unwrap(),
-        path,
-        base_sha256: Nullable(None),
-        executable: false,
-    });
-    assert!(body_bytes(&one_more) > COMMIT_REQUEST_MAX_JSON_BYTES);
+    let mut batch = first.changes().to_vec();
+    let count = batch.len();
+    assert!(count > deletes.len() && count < paths.len());
+    let bytes = body_bytes(&batch);
+    assert!(bytes <= COMMIT_REQUEST_MAX_JSON_BYTES);
+    support::timeline::note(
+        "test",
+        format!("first batch holds {count} changes in {bytes} bytes"),
+    );
     first.accepted();
-    assert_eq!(env.call().await.changes().len(), 300 - held.len());
+
+    let second = env.call().await;
+    assert!(
+        batch
+            .iter()
+            .chain(second.changes())
+            .map(CommitChange::path)
+            .eq(paths.iter().map(String::as_str))
+    );
+    batch.push(second.changes()[0].clone());
+    assert!(body_bytes(&batch) > COMMIT_REQUEST_MAX_JSON_BYTES);
 }
 
 #[tokio::test]
@@ -124,7 +125,6 @@ async fn a_change_during_a_commit_carries_the_committed_base_or_is_discarded_on_
     env.stub.list("d", "drive dee");
     let session = env.session("sess_a", Write::default(), true).await;
 
-    // A write during an accepted commit is sent with the committed hash.
     session.write("a", "one", NO_TASK).await;
     let point = session.sync_point(None, RESULT_WAIT, None);
     env.call().await.uploaded();
@@ -142,11 +142,9 @@ async fn a_change_during_a_commit_carries_the_committed_base_or_is_discarded_on_
     );
     commit.accepted();
     outcome(point).await;
-    // The accepted content is adopted into the cache.
     let blob = env.root.path().join("cache/blobs").join(sha256(b"two"));
     assert_eq!(std::fs::read(&blob).unwrap(), b"two");
 
-    // A write during an accepted deletion is sent with a null base.
     session.remove("c", NO_TASK).await;
     let point = session.sync_point(None, RESULT_WAIT, None);
     let commit = env.call().await;
@@ -164,7 +162,6 @@ async fn a_change_during_a_commit_carries_the_committed_base_or_is_discarded_on_
     commit.accepted();
     outcome(point).await;
 
-    // A write during a rejected commit is discarded; the file is `current`.
     let current = env.stub.content("drive dee, newer");
     session.write("d", "mine", NO_TASK).await;
     let point = session.sync_point(None, RESULT_WAIT, None);
@@ -228,7 +225,6 @@ async fn a_lost_answer_is_sent_again_unchanged_by_a_new_owner_of_the_state_and_t
     );
     let sent = serde_json::to_vec(lost.changes()).unwrap();
     session.write("a", "two", NO_TASK).await;
-    // The answer never arrives; the result stops waiting at the deadline.
     drop(lost);
     env.advance(drive::transfer::total(sent.len() as u64)).await;
     outcome(point).await;
@@ -238,7 +234,6 @@ async fn a_lost_answer_is_sent_again_unchanged_by_a_new_owner_of_the_state_and_t
     let resent = env.call().await;
     assert_eq!(serde_json::to_vec(resent.changes()).unwrap(), sent);
     resent.accepted();
-    // After the start, the rewrite uploads and commits on its own.
     env.call().await.uploaded();
     let rewrite = env.call().await;
     assert_eq!(
@@ -255,7 +250,6 @@ async fn a_lost_answer_is_sent_again_unchanged_by_a_new_owner_of_the_state_and_t
 async fn content_missing_uploads_the_named_content_again_and_resends_the_rest_after_the_result() {
     let mut env = Env::new();
     let session = env.session("sess_a", Write::default(), true).await;
-    // A second drive, whose held commit keeps the result waiting.
     let other = Id::new("drive_b").unwrap();
     session.sync.mounted(other.clone(), Vec::new());
     session.caught_up().await;
@@ -281,7 +275,6 @@ async fn content_missing_uploads_the_named_content_again_and_resends_the_rest_af
     )));
     let upload = env.call().await;
     assert_eq!(upload.sha256(), missing, "the named content uploads again");
-    // The rest is sent again only after the result is reported.
     env.no_call(SHORT).await;
     held.accepted();
     let listed = outcome(point).await;
@@ -321,7 +314,6 @@ async fn content_missing_for_a_renamed_cache_file_uploads_its_blob() {
         &[&sea],
     )));
     outcome(point).await;
-    // The deletion of `c` is sent again; the blob of `d` uploads.
     let mut seen = [env.call().await, env.call().await];
     seen.sort_by_key(|call| matches!(call, support::Call::Commit { .. }));
     assert_eq!(seen[0].sha256(), sea, "the blob uploads");
@@ -393,8 +385,6 @@ async fn changes_pending_before_their_folder_became_a_repository_keep_recording_
     let mut env = Env::new();
     let session = env.session("sess_a", Write::default(), true).await;
     session.task_started(1);
-    // `a`, `d` and `e` are uploaded, not yet committed, when the folder
-    // becomes a repository: a later change must record a new upload.
     session.write("a", "one", 1).await;
     session.write("d", "old", 1).await;
     session.write("e", "eel", 1).await;
@@ -407,9 +397,6 @@ async fn changes_pending_before_their_folder_became_a_repository_keep_recording_
         .mkdir(&drive, TOP_INODE, b".git", Some(1))
         .await
         .unwrap();
-    // The removal of the new file `b` and the rename of the new file `e`
-    // to the local-only `x` settle their pending writes; a later write of
-    // `a` and a rename of the local-only `c` onto `d` record.
     session.remove("b", 1).await;
     session
         .sync
@@ -449,7 +436,6 @@ async fn changes_pending_before_their_folder_became_a_repository_keep_recording_
     assert!(session.tables().await.pending_changes.is_empty());
 }
 
-/// The digests of the next `count` uploads, each answered as uploaded, sorted.
 async fn uploads(env: &mut Env, count: usize) -> Vec<String> {
     let mut digests = Vec::new();
     for _ in 0..count {
@@ -568,7 +554,6 @@ async fn removing_or_renaming_git_markers_enrolls_local_bytes_against_the_record
                 .values()
                 .all(|change| change.task_id.as_deref() == Some("task_2"))
         );
-        // No second write: the task that removed the marker triggers both uploads.
         session.task_exited(2);
         let mut hashes = Vec::new();
         for _ in 0..2 {
@@ -654,8 +639,6 @@ async fn late_acceptance_preserves_newer_remote_content_and_deletions_but_not_ol
         }
         let commit = env.call().await;
         let remote = env.stub.content(if own_record { "mine" } else { "remote" });
-        // Deliberately reverse lexical version ordering. Only sequence and
-        // evidence for this path can establish which state is later.
         env.stub.records.lock().unwrap().push(json!({
             "seq": record_seq, "index": 0,
             "path": "a", "operation": if deleted { "deleted" } else { "modified" },
@@ -663,8 +646,6 @@ async fn late_acceptance_preserves_newer_remote_content_and_deletions_but_not_ol
             "size_bytes": if deleted { 0 } else if own_record { 4 } else { 6 }, "executable": false,
         }));
         if older_record {
-            // applied_seq alone is insufficient: an unrelated later record
-            // must not cause an older record of a to hide this acceptance.
             env.stub.records.lock().unwrap().push(json!({
                 "seq": 5, "index": 0, "path": "other", "operation": "modified",
                 "version_id": "v_other", "content_sha256": remote,
@@ -754,8 +735,6 @@ async fn a_delete_after_an_undecided_new_write_retries_with_the_attempted_hash()
                 &[&sha256(b"mine")],
             )));
         } else {
-            // The write might already have applied when its valid response
-            // was lost; the following deletion must address that write.
             first.commit_ended(Ended::Invalid {
                 status: 200,
                 case: "the 2xx answer did not match its schema or its request",

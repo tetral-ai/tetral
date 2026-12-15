@@ -1,5 +1,3 @@
-// Package httpapitest holds the checks that the tests of every service with
-// public routes share; it is imported only by tests.
 package httpapitest
 
 import (
@@ -12,9 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/httpapi"
 )
 
-// PublicRouteCoverage returns an error for the first registration of router,
-// its health route apart, that is not a public operation the authorization
-// table knows under that method and pattern.
 func PublicRouteCoverage(router http.Handler) error {
 	routes, ok := router.(chi.Routes)
 	if !ok {
@@ -28,8 +23,8 @@ func PublicRouteCoverage(router http.Handler) error {
 		if !ok {
 			return fmt.Errorf("unclassified route %s %s", method, pattern)
 		}
-		operation, ok := auth.OperationForRoute(method, pattern)
-		if !ok || classified.Method != method || classified.Pattern != pattern || classified.Operation != operation || !auth.IsRegisteredOperation(operation) {
+		route, ok := auth.RouteFor(method, pattern)
+		if !ok || classified.Method != method || classified.Pattern != pattern || classified.Operation != route.Operation || !auth.IsRegisteredOperation(route.Operation) {
 			return fmt.Errorf("invalid route classification %s %s", method, pattern)
 		}
 		return nil

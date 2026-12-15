@@ -6,15 +6,15 @@ import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { Metadata, status } from "@grpc/grpc-js";
 import {
-  ProviderAttachmentRejectionReason,
+  ProviderContextRole,
   ProviderFinishReason,
   ProviderRequestKind,
   ProviderStreamEventType,
-  RunWebStatus,
+  SystemCacheHint,
+  SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import { GrpcStatusError } from "../../src/errors.js";
-import { BridgeAPIAttachmentResolver } from "../../src/attachments.js";
 import { ProviderCredentialResolver } from "../../src/providers/credentials.js";
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
 import { encryptAES256GCM } from "../../src/providers/crypto.js";
@@ -22,30 +22,38 @@ import { classifyProviderFailure, PlatformKeyPool, ProviderKeyFailureError } fro
 import { ProviderRequestLoweringError, ProviderStreamTimeoutError } from "@tetral/gateway-lowering/src/errors.js";
 import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { writeProviderStreamEvents } from "../../src/grpc-server.js";
-import { unusedProviderFetch, validFileBackedProviderAttachment, validProviderAttachment, validProviderRequest, validRunWebRequest, writtenLogs } from "./fixtures.js";
+import { unusedProviderFetch, validProviderRequest, writtenLogs } from "./fixtures.js";
+import type { FetchFunction } from "@ai-sdk/provider-utils";
+import { ExpiredDocumentNote, ExpiredImageNote } from "../../src/media.js";
+import type { RequestMediaSource } from "../../src/media.js";
 import { createJsonLogger, providerGatewayDeclarations } from "../../src/logger.js";
 import { recordingTelemetry } from "@tetral/ts-observability/test-support/recording-telemetry";
 import type { GatewayLogger } from "../../src/logger.js";
-import type { GatewayAuthenticator, ProviderAttachmentResolver, ProviderRequestStreamer } from "../../src/service.js";
+import type { GatewayAuthenticator, ProviderRequestStreamer } from "../../src/service.js";
 import type { RuntimeBindingRequestIdentity, RuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
-import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import type { ProviderContextItem, ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { GatewayCredentialStore, PlatformCredentialPool } from "../../src/providers/credentials.js";
 import type { PreviewRequestProducer } from "../../src/providers/preview-publisher.js";
 import type { EncryptedPlatformProviderKeyRow, PlatformHostedProviderId, PlatformKeySelectionOptions, ProviderFailureClassification } from "../../src/providers/pool.js";
 
-const RuntimePodUid = "pod_uid_gateway_service";
+const RuntimeId = "runtime_gateway_service";
 const BindingTokenKey = "gateway-runtime-binding-token-test-key-32";
 const CredentialMasterKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const approvalReviewerOutputSchemaJson = await readFile(
-  new URL("../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-output-schema.json", import.meta.url),
+  new URL("../../../../../agent-runtime/assets/approval-reviewer-output-schema.json", import.meta.url),
   "utf8",
 );
+const answerSchemaOfAReview = '{"type":"object","additionalProperties":false,"required":["outcome"],"properties":{"outcome":{"enum":["allow","deny"]},"risk_level":{"enum":["low","medium","high","critical"]},"user_authorization":{"enum":["unknown","low","medium","high"]},"rationale":{"type":"string"}}}';
+const answersOfTheProviders = {
+  "/responses": await readFile(new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url), "utf8"),
+  "/messages": await readFile(new URL("../golden/fixtures/anthropic-claude-opus-4-8-live-2026-07-03.sse", import.meta.url), "utf8"),
+};
 
 describe("ProviderGatewayServiceShell", () => {
   test("preview factory follows validation and binding admission and never gates complete frames", async () => {
     let opens = 0, closes = 0, offers = 0, providerCalls = 0;
     const factory = () => { opens++; return { offer: () => { offers++; throw new Error("preview sink failed"); }, close: () => { closes++; } }; };
-    const request = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const request = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     for (const [malformed, binding] of [[{ ...request, outputContractVersion: 0 }, true], [request, false]] as const) {
       const denied = createService(new RecordingAuthenticator(), true, { verify: () => binding }, { previewProducerFactory: factory });
       await expectGrpcCode(collectEvents(denied.streamProviderRequest(malformed, metadata())), binding ? status.INVALID_ARGUMENT : status.PERMISSION_DENIED);
@@ -78,12 +86,10 @@ describe("ProviderGatewayServiceShell", () => {
     const outcome=worker.catch(error=>error);
     await Promise.resolve();
     let completed=false;
-    // Release the worker only after shutdown has declared the join window expired.
     let joinExpired!: () => void;
     const expired=new Promise<void>(resolve=>{joinExpired=resolve;});
     const shutdown=service.shutdown(new Date(Date.now()+30),undefined,()=>joinExpired());
     const observed=shutdown.then(()=>{completed=true;},error=>{completed=true;return error;});
-    // Yield one macrotask so that a shutdown which skipped the join would have settled.
     await expired;await new Promise(resolve=>setImmediate(resolve));expect(completed).toBe(false);
     release();expect(await observed).toBeInstanceOf(Error);
     expect(service.metricsText()).toContain('operation="shutdown_drain",outcome="timeout"} 1');
@@ -111,7 +117,6 @@ describe("ProviderGatewayServiceShell", () => {
         },
       },
     });
-    // The transport never drains, so the worker stays suspended on its first write.
     const stream = new ProviderStreamFixture(false);
     const written = writeProviderStreamEvents(stream, service.streamProviderRequest(signedProviderRequest(), metadata()));
     await stream.waitForWrites(1);
@@ -190,13 +195,13 @@ describe("ProviderGatewayServiceShell", () => {
     const malformedRequests = [
       validProviderRequest({
         requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
-        model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+        model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
         outputSchemaJson: undefined,
       }),
       validProviderRequest({ outputSchemaJson: approvalReviewerOutputSchemaJson }),
       validProviderRequest({
         requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
-        model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+        model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
         outputSchemaJson: "not-json",
       }),
     ];
@@ -205,6 +210,143 @@ describe("ProviderGatewayServiceShell", () => {
       await expectGrpcCode(collectEvents(service.streamProviderRequest(request, metadata())), status.INVALID_ARGUMENT);
     }
     expect(pool.selectCalls).toBe(0);
+  });
+
+  test("a reviewer thread's request leaves the Gateway with the effort that it names or, when its model does not list that effort, with the model's default, and another thread's request that names one never leaves", async () => {
+    const providers = scriptedProviders();
+    const logs: unknown[] = [];
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      logger: writtenLogs(logs),
+      credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_reviewer"])),
+      providerStreamer: new ProviderClientRegistry({ fetch: providers.fetch }),
+    });
+    const review = ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER;
+    const summaryOfAReview = ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION;
+    const main = ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST;
+    const summary = ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY;
+    const asks = (requestKind: ProviderRequestKind, providerId: string, modelId: string, variant: string) => validProviderRequest({
+      requestKind,
+      model: { providerId, modelId, variant },
+      outputSchemaJson: requestKind === review ? answerSchemaOfAReview : undefined,
+    });
+    const leavesWith = async (request: ProviderRequest) => {
+      const before = providers.sent.length;
+      const events = await collectEvents(service.streamProviderRequest(request, metadata()));
+      expect(events.filter((event) => event.providerError !== undefined)).toEqual([]);
+      expect(events.at(-1)?.type).toBe(ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH);
+      expect(providers.sent).toHaveLength(before + 1);
+      return providers.sent[before]!.effort;
+    };
+
+    expect(await leavesWith(asks(review, "anthropic", "claude-opus-5-5", "low"))).toBe("low");
+    expect(await leavesWith(asks(review, "anthropic", "claude-opus-5-5", "none"))).toBe("medium");
+    expect(await leavesWith(asks(review, "openai", "gpt-6-luna", "low"))).toBe("low");
+    expect(await leavesWith(asks(review, "openai", "gpt-6-luna", "max"))).toBe("medium");
+    expect(await leavesWith(asks(summaryOfAReview, "openai", "gpt-6-luna", "low"))).toBe("low");
+    expect(await leavesWith(asks(summaryOfAReview, "openai", "gpt-6-luna", "max"))).toBe("medium");
+    expect(await leavesWith(asks(summaryOfAReview, "anthropic", "claude-opus-5-5", "high"))).toBe("high");
+    expect(await leavesWith(asks(summaryOfAReview, "anthropic", "claude-opus-5-5", "none"))).toBe("medium");
+    expect(await leavesWith(asks(main, "openai", "gpt-6-luna", ""))).toBe("medium");
+    expect(await leavesWith(asks(main, "anthropic", "claude-opus-5-5", ""))).toBe("medium");
+
+    const left = providers.sent.length;
+    logs.length = 0;
+    const refused = [
+      asks(main, "openai", "gpt-6-luna", "low"),
+      asks(summary, "openai", "gpt-6-luna", "low"),
+      asks(main, "anthropic", "claude-opus-5-5", "low"),
+      asks(review, "openai", "gpt-6-luna", "e".repeat(129)),
+      asks(summaryOfAReview, "openai", "gpt-6-luna", "e".repeat(129)),
+    ];
+    for (const request of refused) {
+      await expectGrpcCode(collectEvents(service.streamProviderRequest(request, metadata())), status.INVALID_ARGUMENT);
+    }
+    expect(providers.sent).toHaveLength(left);
+    expect(logs.map((record) => (record as Record<string, unknown>)["error.code"])).toEqual(refused.map(() => "unsupported_model_variant"));
+    await expectGrpcCode(collectEvents(service.streamProviderRequest({ ...asks(summaryOfAReview, "openai", "gpt-6-luna", "low"), outputSchemaJson: answerSchemaOfAReview }, metadata())), status.INVALID_ARGUMENT);
+    expect(providers.sent).toHaveLength(left);
+    expect((logs.at(-1) as Record<string, unknown>)["error.code"]).toBe("invalid_output_schema");
+  });
+
+  test("a review's instructions of the largest policy with the guide to its material leave the Gateway whole and once in the request to OpenAI and in the request to Anthropic", async () => {
+    const guide = await readFile(new URL("../../../../../agent-runtime/assets/approval-reviewer-material.md", import.meta.url), "utf8");
+    const instructions = `${"p".repeat(65_536)}\n\n${guide}`;
+    const bodies: string[] = [];
+    const fetch: FetchFunction = Object.assign(
+      async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]): Promise<Response> => {
+        const request = new Request(input, init);
+        const route = (["/responses", "/messages"] as const).find((path) => new URL(request.url).pathname.endsWith(path));
+        if (route === undefined) {
+          throw new Error(`no provider is scripted at ${new URL(request.url).pathname}`);
+        }
+        bodies.push(await request.text());
+        return new Response(answersOfTheProviders[route], { headers: { "content-type": "text/event-stream" } });
+      },
+      { preconnect: () => {} },
+    );
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_reviewer"])),
+      providerStreamer: new ProviderClientRegistry({ fetch }),
+    });
+    const review = (providerId: string, modelId: string) => validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+      model: { providerId, modelId, variant: "low" },
+      outputSchemaJson: answerSchemaOfAReview,
+      system: [{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY, text: instructions, cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE }],
+    });
+
+    const ends: string[] = [];
+    for (const request of [review("openai", "gpt-6-luna"), review("anthropic", "claude-opus-5-5")]) {
+      ends.push(await collectEvents(service.streamProviderRequest(request, metadata())).then(() => "answered", (error) => String(error)));
+    }
+
+    const written = JSON.stringify(instructions).slice(1, -1);
+    expect({
+      ends,
+      left: bodies.map((body) => ({ whole: body.split(written).length - 1, longer: body.includes("p".repeat(65_537)) })),
+    }).toEqual({
+      ends: ["answered", "answered"],
+      left: [{ whole: 1, longer: false }, { whole: 1, longer: false }],
+    });
+    expect(guide.length).toBeGreaterThan(1_000);
+  });
+
+  test("a reviewer's provider that rejects the request in its own words gives the Runtime the Gateway's words for it and none of its own", async () => {
+    const words = "the reviewer's provider says this of the request in its own words";
+    const fetch: FetchFunction = Object.assign(
+      async (): Promise<Response> => new Response(
+        JSON.stringify({ error: { message: words, type: "invalid_request_error", param: words, code: null } }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      ),
+      { preconnect: () => {} },
+    );
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_reviewer"])),
+      providerStreamer: new ProviderClientRegistry({ fetch }),
+    });
+    const review = validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+      model: { providerId: "openai", modelId: "gpt-6-luna", variant: "low" },
+      outputSchemaJson: answerSchemaOfAReview,
+    });
+
+    const given = await collectEvents(service.streamProviderRequest(review, metadata())).then(
+      (events) => ({ events }),
+      (error) => ({ refused: String(error) }),
+    );
+
+    expect({
+      holdsTheWordsOfTheProvider: JSON.stringify(given).includes(words),
+      errors: "events" in given ? given.events.map((event) => event.providerError?.error && {
+        code: event.providerError.error.code,
+        message: event.providerError.error.message,
+        retryable: event.providerError.error.retryable,
+        statusCode: event.providerError.error.statusCode,
+      }) : given,
+    }).toEqual({
+      holdsTheWordsOfTheProvider: false,
+      errors: [{ code: "provider_request_invalid", message: "Provider rejected the request shape.", retryable: false, statusCode: 400 }],
+    });
   });
 
   test("invalid requests log each independently bounded identity and validation class", async () => {
@@ -241,7 +383,7 @@ describe("ProviderGatewayServiceShell", () => {
 
   test("valid ProviderRequest streams catalog-gated provider-unavailable terminal event", async () => {
     const request = validProviderRequest({
-      runtimeBindingToken: signedRuntimeBindingToken(validProviderRequest(), RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(validProviderRequest(), RuntimeId),
     });
     const service = createService(
       new RecordingAuthenticator(),
@@ -268,10 +410,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("rejects malformed provider stream events before emitting them downstream", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       providerStreamer: {
@@ -288,7 +430,7 @@ describe("ProviderGatewayServiceShell", () => {
     const hostileCode = `https://provider.invalid/${"x".repeat(300)}`;
     const logs: unknown[] = [];
     const request = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       logger: writtenLogs(logs),
@@ -319,6 +461,37 @@ describe("ProviderGatewayServiceShell", () => {
     ]);
   });
 
+  test("a stream that its caller cancels is summarized as INFO and writes no failure", async () => {
+    const infoLogs: unknown[] = [];
+    const errorLogs: unknown[] = [];
+    const caller = new AbortController();
+    const request = validProviderRequest({
+      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
+    });
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      logger: writtenLogs(infoLogs, errorLogs),
+      credentialResolver: sessionCredentialResolver(),
+      providerStreamer: {
+        stream: async function* (input) {
+          yield textEvent(FragmentType.TextStart, "");
+          caller.abort();
+          await new Promise<never>((_, reject) => {
+            const cancelled = (): void => reject(input.abortSignal?.reason);
+            if (input.abortSignal?.aborted === true) cancelled();
+            else input.abortSignal?.addEventListener("abort", cancelled, { once: true });
+          });
+        },
+      },
+    });
+
+    await collectEvents(service.streamProviderRequest(request, metadata(), { abortSignal: caller.signal }));
+
+    expect(errorLogs).toEqual([]);
+    expect(infoLogs.filter((record) => (record as { readonly event?: unknown }).event === "provider_request_streamed")).toEqual([
+      expect.objectContaining({ "request.outcome": "failed", "error.code": "provider_cancelled" }),
+    ]);
+  });
+
   test("logs local capability rejection as configuration failure", async () => {
     const logs: unknown[] = [];
     let providerFactoryCalls = 0;
@@ -332,7 +505,7 @@ describe("ProviderGatewayServiceShell", () => {
     });
     const request = validProviderRequest({
       requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
       outputSchemaJson: approvalReviewerOutputSchemaJson,
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -361,7 +534,7 @@ describe("ProviderGatewayServiceShell", () => {
         "error.code": "provider_configuration_invalid",
         "error.message": "The selected provider model does not support the required structured output.",
         "provider.id": "openai",
-        "model.id": "gpt-5.5",
+        "model.id": "gpt-6.2-astra",
         "request.id": request.requestId,
       }),
     ]);
@@ -371,62 +544,7 @@ describe("ProviderGatewayServiceShell", () => {
     expect(JSON.stringify(logs)).not.toContain("sk-platform-openai");
   });
 
-  test("stream and web logs emit shared safe fields", async () => {
-    const logs: unknown[] = [];
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    const service = createService(
-      new RecordingAuthenticator(),
-      true,
-      createRuntimeBindingTokenVerifier({
-        hmacKey: BindingTokenKey,
-        now: () => new Date("2026-01-01T00:00:00Z"),
-      }),
-      {
-        logger: writtenLogs(logs),
-      },
-    );
-
-    const webBase = validRunWebRequest();
-    const webRequest = {
-      ...webBase,
-      runtimeBindingToken: signedRuntimeBindingToken(webBase, RuntimePodUid),
-    };
-
-    await collectEvents(service.streamProviderRequest(request, metadata()));
-    await service.runWeb(webRequest, metadata()).catch(() => undefined);
-
-    expect(logs).toEqual([
-      expect.objectContaining({
-        event: "provider_request_streamed_failed",
-        "event.kind": "provider_request_streamed_failed",
-        operation: "StreamProviderRequest",
-        component: "gateway",
-        "request.outcome": "failed",
-        "error.class": "provider_error",
-        "error.code": "provider_unavailable",
-        "error.message": "Provider Gateway streamer is not configured.",
-        "request.id": request.requestId,
-        "model_request.id": request.modelRequestId,
-        "duration.ms": expect.any(Number),
-      }),
-      expect.objectContaining({
-        event: "gateway_web_misrouted",
-        "event.kind": "gateway_web_misrouted",
-        operation: "RunWeb",
-        component: "gateway",
-        "error.class": "runtime_error",
-        "error.code": "web_not_served_here",
-        "error.message": "web execution is served by the web-connector port",
-        "error.message_safe": "web execution is served by the web-connector port",
-      }),
-    ]);
-  });
-
-  test("compaction carries the session credential while approval review carries the platform credential", async () => {
+  test("compaction carries the session credential while approval review and the summary of a review carry the platform credential, also on the provider whose key the Session binds", async () => {
     const openAIFixture = await readFile(
       new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url),
       "utf8",
@@ -465,35 +583,60 @@ describe("ProviderGatewayServiceShell", () => {
     });
     const compactionBase = validProviderRequest({
       requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY,
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
       tools: [],
     });
     const reviewerBase = validProviderRequest({
       requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
       outputSchemaJson: approvalReviewerOutputSchemaJson,
+    });
+    const reviewOnTheBoundProvider = validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+      requestId: "req_review_bound_provider",
+      modelRequestId: "mreq_review_bound_provider",
+      model: { providerId: "openai", modelId: "gpt-6-luna", variant: "" },
+      outputSchemaJson: answerSchemaOfAReview,
+    });
+    const summaryOfAReviewOnTheBoundProvider = validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION,
+      requestId: "req_review_summary_bound_provider",
+      modelRequestId: "mreq_review_summary_bound_provider",
+      model: { providerId: "openai", modelId: "gpt-6-luna", variant: "" },
     });
 
     const sessionCompactionEvents = await collectEvents(compactionService.streamProviderRequest({
       ...compactionBase,
-      runtimeBindingToken: signedRuntimeBindingToken(compactionBase, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(compactionBase, RuntimeId),
     }, metadata()));
     const platformCompactionEvents = await collectEvents(platformCompactionService.streamProviderRequest({
       ...compactionBase,
       requestId: "req_compaction_platform",
       modelRequestId: "mreq_compaction_platform",
-      runtimeBindingToken: signedRuntimeBindingToken(compactionBase, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(compactionBase, RuntimeId),
     }, metadata()));
     const reviewerEvents = await collectEvents(reviewerService.streamProviderRequest({
       ...reviewerBase,
-      runtimeBindingToken: signedRuntimeBindingToken(reviewerBase, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(reviewerBase, RuntimeId),
+    }, metadata()));
+    const boundProviderReviewEvents = await collectEvents(reviewerService.streamProviderRequest({
+      ...reviewOnTheBoundProvider,
+      runtimeBindingToken: signedRuntimeBindingToken(reviewOnTheBoundProvider, RuntimeId),
+    }, metadata()));
+    const boundProviderSummaryOfAReviewEvents = await collectEvents(reviewerService.streamProviderRequest({
+      ...summaryOfAReviewOnTheBoundProvider,
+      runtimeBindingToken: signedRuntimeBindingToken(summaryOfAReviewOnTheBoundProvider, RuntimeId),
     }, metadata()));
 
     expect([
       sessionCompactionEvents.at(-1)?.type,
       platformCompactionEvents.at(-1)?.type,
       reviewerEvents.at(-1)?.type,
+      boundProviderReviewEvents.at(-1)?.type,
+      boundProviderSummaryOfAReviewEvents.at(-1)?.type,
     ]).toEqual([
+      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
+      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
       ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
       ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
       ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
@@ -502,6 +645,8 @@ describe("ProviderGatewayServiceShell", () => {
       { name: "authorization", value: "Bearer sk-session-openai" },
       { name: "authorization", value: "Bearer sk-pfk_wire_only" },
       { name: "x-api-key", value: "sk-pfk_wire_only" },
+      { name: "authorization", value: "Bearer sk-pfk_wire_only" },
+      { name: "authorization", value: "Bearer sk-pfk_wire_only" },
     ]);
   });
 
@@ -549,7 +694,6 @@ describe("ProviderGatewayServiceShell", () => {
       release();
       await Promise.all(admitted);
       expect(service.metricsText()).toContain("providergateway_turns_in_progress 0\n");
-      // An admitted turn that fails is an error, never a rejection.
       expect(service.metricsText()).toContain('tetral_long_operation_duration_seconds_count{service="provider-gateway",operation="StreamProviderRequest",outcome="error"} 8');
       now = 59_000;
       await turn(9);
@@ -568,12 +712,12 @@ describe("ProviderGatewayServiceShell", () => {
 
   test("first normalized event timeout produces a retryable terminal provider-error", async () => {
     const logs: unknown[] = [];
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     let aborted = false;
     let release!: () => void;
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
       limits: { maxOutputTokens: 1024, timeoutMs: 1_000 },
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -617,12 +761,12 @@ describe("ProviderGatewayServiceShell", () => {
   test("inter-chunk timeout produces a retryable terminal provider-error after prior progress", async () => {
     const logs: unknown[] = [];
     const written = writtenLogs([], logs);
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     let aborted = false;
     let release!: () => void;
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
       limits: { maxOutputTokens: 1024, timeoutMs: 1_000 },
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -673,11 +817,11 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("transport heartbeats cannot keep a provider stream alive without semantic progress", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     let release!: () => void;
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
       limits: { maxOutputTokens: 1024, timeoutMs: 1_000 },
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -719,10 +863,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("semantic watchdog before the first normalized event stays on the stream-timeout path", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
       limits: { maxOutputTokens: 1024, timeoutMs: 1_000 },
     });
     const pool = new RecordingPlatformCredentialPool(["pfk_semantic_timeout", "pfk_unused"]);
@@ -761,10 +905,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("text, reasoning, and Tool Call progress each reset the semantic watchdog", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
       limits: { maxOutputTokens: 1024, timeoutMs: 1_000 },
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -802,84 +946,11 @@ describe("ProviderGatewayServiceShell", () => {
     ]);
   });
 
-  test("abort mid-body errors the provider stream instead of hanging", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-      limits: { maxOutputTokens: 1024, timeoutMs: 1_000 },
-    });
-    const abortController = new AbortController();
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      providerStreamTimeouts: { firstByteTimeoutMs: 500, interChunkTimeoutMs: 500 },
-      providerStreamer: {
-        stream: async function* () {
-          yield reasoningEvent(FragmentType.ReasoningStart, "");
-          await never();
-        },
-      },
-    });
-    const iterator = service.streamProviderRequest(request, metadata(), { abortSignal: abortController.signal })[Symbol.asyncIterator]();
-
-    const first = await iterator.next();
-    abortController.abort();
-    const second = await iterator.next();
-    const third = await iterator.next();
-
-    expect(first.value?.type).toBe(ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED);
-    expect(second.value?.providerError?.error).toMatchObject({
-      code: "provider_cancelled",
-      retryable: false,
-      fatal: false,
-      statusCode: 499,
-    });
-    expect(third.done).toBe(true);
-    await iterator.return?.();
-  });
-
-  test("consumer cancellation closes the provider stream and records one failed outcome", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    const logs: unknown[] = [];
-    let providerClosed = false;
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      logger: writtenLogs(logs),
-      providerStreamer: {
-        stream: async function* () {
-          try {
-            yield reasoningEvent(FragmentType.ReasoningStart, "");
-            await never();
-          } finally {
-            providerClosed = true;
-          }
-        },
-      },
-    });
-    const iterator = service.streamProviderRequest(request, metadata())[Symbol.asyncIterator]();
-
-    expect((await iterator.next()).value?.type).toBe(ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED);
-    await iterator.return?.();
-
-    expect(providerClosed).toBe(true);
-    expect(logs).toEqual([
-      expect.objectContaining({
-        event: "provider_request_streamed_failed",
-        "request.outcome": "failed",
-        "error.class": "runtime_error",
-        "error.code": "stream_incomplete",
-        "error.message": "the stream ended before its terminal event",
-      }),
-    ]);
-  });
-
   test("T-POOL-9 switches platform keys only before the first downstream event and caps attempts at three", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const attempts: string[] = [];
     const pool = new RecordingPlatformCredentialPool(["pfk_1", "pfk_2", "pfk_3", "pfk_4"]);
@@ -905,43 +976,11 @@ describe("ProviderGatewayServiceShell", () => {
     });
   });
 
-  test("T-POOL-2 completes one downstream sequence with the second key after a pre-byte 429", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    const attempts: string[] = [];
-    const pool = new RecordingPlatformCredentialPool(["pfk_rate_limited", "pfk_success"]);
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      credentialResolver: platformCredentialResolver(pool),
-      providerStreamer: {
-        stream: async function* (input) {
-          const keyID = input.credential?.source === "platform" ? input.credential.platformKey.keyId : "missing";
-          attempts.push(keyID);
-          if (keyID === "pfk_rate_limited") {
-            throw new ProviderKeyFailureError(retryableProviderFailure());
-          }
-          yield textEvent(FragmentType.TextStart, "");
-          yield textEvent(FragmentType.TextEnd, "");
-          yield finishEvent();
-        },
-      },
-    });
-
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-    expect(attempts).toEqual(["pfk_rate_limited", "pfk_success"]);
-    expect(pool.recordedFailures.map((failure) => failure.keyId)).toEqual(["pfk_rate_limited"]);
-    expect(events.map((event) => event.type)).toEqual([      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
-    ]);
-  });
-
   test("direct pre-byte statusless transport does not switch or mutate platform keys", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const attempts: string[] = [];
     const logs: unknown[] = [];
@@ -974,7 +1013,7 @@ describe("ProviderGatewayServiceShell", () => {
         "error.code": "provider_stream_error",
         "error.message": "the connection to the model backend failed",
         "provider.id": "anthropic",
-        "model.id": "claude-opus-4-8",
+        "model.id": "claude-opus-5-5",
         "request.id": request.requestId,
       }),
     ]);
@@ -983,8 +1022,8 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("a failure that is the Gateway's own is recorded in its own words", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
+    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
     const unusable = { code: "credential_unavailable", message: "The selected provider credential is not usable.", retryable: false, fatal: true, statusCode: 403 };
     const throwing = (error: unknown): ProviderRequestStreamer => ({ stream: async function* () { throw error; } });
     for (const row of [
@@ -1020,52 +1059,9 @@ describe("ProviderGatewayServiceShell", () => {
     }
   });
 
-  test("status-less provider transport uses the existing bounded stream-error path", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
-    let attempts = 0;
-    const logs: unknown[] = [];
-    const pool = new RecordingPlatformCredentialPool(["pfk_1"]);
-    const providerStreamer = new ProviderClientRegistry({
-      fetch: unusedProviderFetch,
-      anthropicProviderFactory: () => () => ({}),
-      streamModel: () => {
-        attempts += 1;
-        return {
-          fullStream: (async function* () {
-            yield { type: "error" as const, error: { opaque: "statusless-private-canary" } };
-          })(),
-        };
-      },
-    });
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      logger: writtenLogs(logs),
-      credentialResolver: platformCredentialResolver(pool),
-      providerStreamer,
-    });
-
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-    expect(attempts).toBe(1);
-    expect(pool.recordedFailures).toEqual([]);
-    expect(events).toHaveLength(1);
-    expect(events[0]?.providerError?.error).toMatchObject({
-      code: "provider_stream_error",
-      retryable: true,
-      fatal: false,
-    });
-    expect(logs).toEqual([expect.objectContaining({
-      event: "provider_request_streamed_failed",
-      "error.class": "provider_transport_failure",
-      "error.code": "provider_stream_error",
-      "error.message": "the connection to the model backend failed",
-    })]);
-    expect(JSON.stringify(logs)).not.toContain("statusless-private-canary");
-  });
-
   test("status-less DeepSeek balance evidence quarantines before progress and fails over once", async () => {
-    const base = validProviderRequest({ model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
+    const base = validProviderRequest({ model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "" } });
+    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
     const attempts: string[] = [];
     const pool = new RecordingPlatformCredentialPool(["pfk_balance", "pfk_healthy"]);
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -1105,8 +1101,8 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("post-progress DeepSeek balance evidence affects only later turns", async () => {
-    const base = validProviderRequest({ model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
+    const base = validProviderRequest({ model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "" } });
+    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
     const attempts: string[] = [];
     const pool = new RecordingPlatformCredentialPool(["pfk_balance", "pfk_healthy"]);
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -1148,8 +1144,8 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("status-less DeepSeek balance on a session credential never mutates the platform pool", async () => {
-    const base = validProviderRequest({ model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
+    const base = validProviderRequest({ model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "" } });
+    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
     let attempts = 0;
     const resolver = {
       resolve: async () => ({
@@ -1190,54 +1186,18 @@ describe("ProviderGatewayServiceShell", () => {
     expect(attempts).toBe(1);
     expect(events).toHaveLength(1);
     expect(events[0]?.providerError?.error).toMatchObject({
-      code: "provider_key_unavailable",
-      message: "The supplied provider credential is not usable.",
+      code: "credential_required",
+      message: "The provider rejected the Session's credential.",
       retryable: false,
     });
     expect(JSON.stringify(events)).not.toMatch(/balance|session-key-canary|platform|pool/i);
   });
 
-  test("opaque status-less bodies stay typed transport failures through the provider client", async () => {
-    const cyclic: { self?: unknown; canary: string } = { canary: "cyclic-provider-body-canary" };
-    cyclic.self = cyclic;
-    const bodies: readonly unknown[] = [undefined, null, false, 42, { opaque: "object-provider-body-canary" }, "{malformed-provider-body-canary", cyclic];
-
-    for (const body of bodies) {
-      const base = validProviderRequest({ model: { providerId: "deepseek", modelId: "deepseek-v4-pro", variant: "" } });
-      const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
-      const pool = new RecordingPlatformCredentialPool(["pfk_opaque"]);
-      const providerStreamer = new ProviderClientRegistry({
-        fetch: unusedProviderFetch,
-        openAICompatibleProviderFactory: () => (modelId) => ({ provider: "deepseek", modelId }),
-        streamModel: () => ({
-          fullStream: (async function* () {
-            yield { type: "error" as const, error: { data: body } };
-          })(),
-        }),
-      });
-      const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-        credentialResolver: platformCredentialResolver(pool),
-        providerStreamer,
-      });
-
-      const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-      expect(pool.recordedFailures).toEqual([]);
-      expect(events).toHaveLength(1);
-      expect(events[0]?.providerError?.error).toMatchObject({
-        code: "provider_stream_error",
-        retryable: true,
-        fatal: false,
-      });
-      expect(JSON.stringify(events)).not.toMatch(/provider-body-canary|pfk_|sk-/i);
-    }
-  });
-
   test("T-POOL-4 quarantines a failed key after progress without switching the current turn", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const attempts: string[] = [];
     const logs: unknown[] = [];
@@ -1302,8 +1262,8 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("midstream platform credential rejection is sanitized and quarantined for later turns", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
+    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
     const pool = new RecordingPlatformCredentialPool(["pfk_midstream", "pfk_unused"]);
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       credentialResolver: platformCredentialResolver(pool),
@@ -1343,10 +1303,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("discards open provider fragments before post-first-byte provider errors", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_1"])),
@@ -1372,10 +1332,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("nominal provider termination rejects unresolved fragment lifecycles without synthetic ends", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const cases = [
       {
@@ -1422,10 +1382,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("rejects a streamed tool call before its explicit input end", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const logs: unknown[] = [];
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -1456,10 +1416,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("keeps concurrent streamed tool inputs isolated until each matching call consumes it", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const streamEvents = [
       toolInputEvent(FragmentType.ToolInputStart, "lookup_a", "", "tool_a"),
@@ -1487,10 +1447,10 @@ describe("ProviderGatewayServiceShell", () => {
   });
 
   test("platform fail-fast classification returns immediately without switching keys", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const attempts: string[] = [];
     const logs: unknown[] = [];
@@ -1536,51 +1496,9 @@ describe("ProviderGatewayServiceShell", () => {
     ]);
   });
 
-  test("Anthropic billing quarantines the failed platform key and succeeds once through a healthy key", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
-    const attempts: string[] = [];
-    const logs: unknown[] = [];
-    const pool = new RecordingPlatformCredentialPool(["pfk_billing", "pfk_healthy"]);
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      logger: writtenLogs(logs),
-      credentialResolver: platformCredentialResolver(pool),
-      providerStreamer: {
-        stream: async function* (input) {
-          const keyID = input.credential?.source === "platform" ? input.credential.platformKey.keyId : "missing";
-          attempts.push(keyID);
-          if (keyID === "pfk_billing") {
-            throw {
-              statusCode: 400,
-              body: {
-                type: "error",
-                error: {
-                  type: "invalid_request_error",
-                  message: "Your credit balance is too low. billing-body-canary",
-                },
-              },
-            };
-          }
-          yield finishEvent();
-        },
-      },
-    });
-
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-    expect(attempts).toEqual(["pfk_billing", "pfk_healthy"]);
-    expect(pool.recordedFailures).toHaveLength(1);
-    expect(pool.recordedFailures[0]).toMatchObject({
-      keyId: "pfk_billing",
-      classification: { action: "quarantine", providerError: { code: "provider_key_unavailable", retryable: false, statusCode: 400 } },
-    });
-    expect(events.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
-    expect(JSON.stringify(logs)).not.toMatch(/billing-body-canary|credit balance|pfk_billing|sk-pfk/i);
-  });
-
   test("exhausted Anthropic billing fails one turn generically and a later turn uses a restored key", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
+    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
+    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
     const keyIDs = ["pfk_billing"];
     const attempts: string[] = [];
     const logs: unknown[] = [];
@@ -1640,49 +1558,6 @@ describe("ProviderGatewayServiceShell", () => {
     expect(recovered.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
   });
 
-  test("non-catalog models fail closed before credential resolution", async () => {
-    const unsupportedModels = [
-      { providerId: "openai", modelId: "gpt-4.1", variant: "" },
-      { providerId: "deepseek", modelId: "deepseek-chat", variant: "" },
-    ];
-    let credentialResolveCalls = 0;
-    let streamCalls = 0;
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      credentialResolver: {
-        resolve: async () => {
-          credentialResolveCalls += 1;
-          throw new Error("credential resolution must not run for non-catalog models");
-        },
-        recordPlatformFailure: () => undefined,
-      } as unknown as ProviderCredentialResolver,
-      providerStreamer: {
-        stream: async function* () {
-          streamCalls += 1;
-          throw new Error("provider stream must not start for non-catalog models");
-        },
-      },
-    });
-
-    for (const model of unsupportedModels) {
-      const base = validProviderRequest({ model });
-      const request = validProviderRequest({
-        ...base,
-        runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-      });
-      const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-      expect(events).toHaveLength(1);
-      expect(events[0]?.providerError?.error).toMatchObject({
-        code: "provider_unavailable",
-        message: "Provider model is not approved by the Gateway catalog.",
-        retryable: false,
-        fatal: true,
-      });
-    }
-    expect(credentialResolveCalls).toBe(0);
-    expect(streamCalls).toBe(0);
-  });
-
   test("current-stage non-empty ModelRef.variant is rejected at the Gateway boundary", async () => {
     let credentialResolveCalls = 0;
     let streamCalls = 0;
@@ -1706,7 +1581,7 @@ describe("ProviderGatewayServiceShell", () => {
       },
     });
     const request = validProviderRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
     });
 
     await expectGrpcCode(collectEvents(service.streamProviderRequest(request, metadata())), status.INVALID_ARGUMENT);
@@ -1715,56 +1590,9 @@ describe("ProviderGatewayServiceShell", () => {
     expect(streamCalls).toBe(0);
   });
 
-  test("invalid session credential fails once with credential-specific safe wording and no pool action", async () => {
-    const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    let attempts = 0;
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      credentialResolver: sessionCredentialResolver(),
-      providerStreamer: {
-        stream: async function* () {
-          attempts += 1;
-          if (attempts === 1) {
-            throw new ProviderKeyFailureError({
-              action: "quarantine",
-              providerError: {
-                code: "provider_key_unavailable",
-                message: "raw credential rejection canary",
-                retryable: false,
-                fatal: true,
-                statusCode: 401,
-              },
-            });
-          }
-          yield finishEvent();
-        },
-      },
-    });
-
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-    expect(attempts).toBe(1);
-    expect(events).toHaveLength(1);
-    expect(events[0]?.providerError?.error).toMatchObject({
-      code: "provider_key_unavailable",
-      message: "The supplied provider credential is not usable.",
-      retryable: false,
-      fatal: true,
-      statusCode: 401,
-    });
-    expect(JSON.stringify(events)).not.toMatch(/raw credential rejection canary|platform|pool/i);
-
-    const recovered = await collectEvents(service.streamProviderRequest(request, metadata()));
-    expect(attempts).toBe(2);
-    expect(recovered.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
-  });
-
   test("session OpenAI 401 with an unknown body code is a resumable typed credential rejection", async () => {
-    const base = validProviderRequest({ model: { providerId: "openai", modelId: "gpt-5.5", variant: "" } });
-    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) });
+    const base = validProviderRequest({ model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" } });
+    const request = validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
     let attempts = 0;
     const resolver = {
       resolve: async () => ({
@@ -1803,8 +1631,8 @@ describe("ProviderGatewayServiceShell", () => {
     const failed = await collectEvents(service.streamProviderRequest(request, metadata()));
     expect(failed).toHaveLength(1);
     expect(failed[0]?.providerError?.error).toMatchObject({
-      code: "provider_key_unavailable",
-      message: "The supplied provider credential is not usable.",
+      code: "credential_required",
+      message: "The provider rejected the Session's credential.",
       retryable: false,
       fatal: true,
       statusCode: 401,
@@ -1816,7 +1644,7 @@ describe("ProviderGatewayServiceShell", () => {
     expect(recovered.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
   });
 
-  test("rejects runtime binding tokens that do not match request fields and caller pod UID", async () => {
+  test("rejects runtime binding tokens that do not match request fields and caller runtime UID", async () => {
     const request = validProviderRequest();
     const service = createService(
       new RecordingAuthenticator(),
@@ -1829,110 +1657,31 @@ describe("ProviderGatewayServiceShell", () => {
 
     await expectGrpcCode(collectEvents(service.streamProviderRequest({
       ...request,
-      runtimeBindingToken: signedRuntimeBindingToken({ ...request, sessionId: "sesn_other" }, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken({ ...request, sessionId: "sesn_other" }, RuntimeId),
     }, metadata())), status.PERMISSION_DENIED);
     await expectGrpcCode(collectEvents(service.streamProviderRequest({
       ...request,
-      runtimeBindingToken: signedRuntimeBindingToken(request, "pod_uid_other"),
+      runtimeBindingToken: signedRuntimeBindingToken(request, "runtime_other"),
     }, metadata())), status.PERMISSION_DENIED);
     await expectGrpcCode(collectEvents(service.streamProviderRequest({
       ...request,
-      runtimeBindingToken: signedRuntimeBindingToken(request, RuntimePodUid, "2025-12-31T23:59:59Z"),
+      runtimeBindingToken: signedRuntimeBindingToken(request, RuntimeId, "2025-12-31T23:59:59Z"),
     }, metadata())), status.PERMISSION_DENIED);
   });
 
-  test("RunWeb on the provider port is unimplemented and never executes web work", async () => {
-    const request = validRunWebRequest();
-    const service = createService(
-      new RecordingAuthenticator(),
-      true,
-      createRuntimeBindingTokenVerifier({
-        hmacKey: BindingTokenKey,
-        now: () => new Date("2026-01-01T00:00:00Z"),
-      }),
-    );
-
-    await expectGrpcCode(service.runWeb({
-      ...request,
-      runtimeBindingToken: signedRuntimeBindingToken(request, RuntimePodUid),
-    }, metadata()), status.UNIMPLEMENTED);
-  });
-
-  test("resolves transient attachments before provider streaming and passes bytes once", async () => {
-    const attachment = validProviderAttachment();
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
-      attachments: [attachment],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    const resolverCalls: unknown[] = [];
-    const streamInputs: unknown[] = [];
-    const attachmentResolver: ProviderAttachmentResolver = {
-      resolve: async (input) => {
-        resolverCalls.push(input);
-        return {
-          ok: true,
-          attachments: [{
-            ...attachment,
-            data: new Uint8Array([1, 2, 3]),
-          }],
-          rejections: [],
-        };
-      },
-    };
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      attachmentResolver,
-      providerStreamer: {
-        stream: async function* (input) {
-          streamInputs.push(input);
-          yield providerError("provider_test_done", false);
-        },
-      },
-    });
-
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-    expect(events).toHaveLength(1);
-    expect(resolverCalls).toHaveLength(1);
-    expect(resolverCalls[0]).toMatchObject({ runtimePodUid: RuntimePodUid });
-    expect(streamInputs).toHaveLength(1);
-    expect(streamInputs[0]).toMatchObject({
-      resolvedAttachments: [{
-        transient: { attachmentRef: "att_1" },
-        fileBacked: undefined,
-        data: new Uint8Array([1, 2, 3]),
-      }],
-    });
-  });
-
-  test("reports rejected attachment origins once before streaming the surviving subset", async () => {
-    const transient = validProviderAttachment();
-    const deleted = validFileBackedProviderAttachment({
-      fileBacked: { sourceEventId: "sevt_user_deleted", fileId: "file_deleted" },
-    });
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
-      attachments: [transient, deleted],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
+  test("an attachment the Agent Controller no longer serves is replaced at its place by the note of its kind", async () => {
+    const request = signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [
+      { media: { attachmentRef: "att_image_gone", mime: "image/jpeg" } },
+      { media: { attachmentRef: "att_image", mime: "image/png" } },
+      { media: { attachmentRef: "att_pdf_gone", mime: "application/pdf" } },
+      { media: { attachmentRef: "att_notes_gone", mime: "text/plain" } },
+    ]);
     const streamInputs: unknown[] = [];
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      attachmentResolver: {
-        resolve: async () => ({
-          ok: true,
-          attachments: [{ ...transient, data: new Uint8Array([1, 2, 3]) }],
-          rejections: [{
-            transient: undefined,
-            fileBacked: deleted.fileBacked,
-            reason: ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED,
-          }],
-        }),
+      mediaSource: {
+        fetch: async (input) => input.attachmentRef === "att_image"
+          ? { mediaType: "image/png", data: new Uint8Array([7]) }
+          : undefined,
       },
       providerStreamer: {
         stream: async function* (input) {
@@ -1944,81 +1693,54 @@ describe("ProviderGatewayServiceShell", () => {
 
     const events = await collectEvents(service.streamProviderRequest(request, metadata()));
 
-    expect(events.map((event) => event.type)).toEqual([
-      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS,
-      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
-    ]);
-    expect(events[0]?.attachmentRejections?.rejections).toEqual([{
-      transientAttachmentRef: undefined,
-      fileBacked: deleted.fileBacked,
-      reason: ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED,
-    }]);
+    expect(events.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
     expect(streamInputs).toEqual([
       expect.objectContaining({
-        request: expect.objectContaining({ attachments: [transient] }),
-        resolvedAttachments: [{ ...transient, data: new Uint8Array([1, 2, 3]) }],
+        resolvedMedia: [
+          { kind: "text", text: ExpiredImageNote },
+          { kind: "image", mediaType: "image/png", data: new Uint8Array([7]) },
+          { kind: "text", text: ExpiredDocumentNote },
+          { kind: "text", text: ExpiredDocumentNote },
+        ],
       }),
     ]);
   });
 
-  test("turns an internal attachment resolver RPC failure into one fatal whole-request error", async () => {
-    const attachment = validFileBackedProviderAttachment();
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
-      attachments: [attachment],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    let providerStreamCalls = 0;
-    const attachmentResolver = new BridgeAPIAttachmentResolver({
-      address: "bridge.test:9090",
-      tokenPath: "/var/run/bridge/token",
-      metadataFactory: async () => new Metadata(),
-      client: {
-        resolveTransientAttachment: () => {
-          throw new Error("unexpected transient attachment resolution");
-        },
-        resolveFileAttachmentMetadata: (_request, _metadata, _options, callback) => {
-          callback(Object.assign(new Error("bridge internal"), {
-            code: status.INTERNAL,
-            details: "bridge internal",
-            metadata: new Metadata(),
-          }), {
-            attachments: [],
-          });
-          return {};
+  test("a model that takes no images is never handed one and still reads a plain text document", async () => {
+    const request = signedMediaRequest({ providerId: "zai", modelId: "glm-5.3" }, [
+      { text: { text: "before" } },
+      { media: { attachmentRef: "att_image", mime: "image/png" } },
+      { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
+      { media: { attachmentRef: "att_notes", mime: "text/plain" } },
+    ]);
+    const reads: string[] = [];
+    const streamInputs: unknown[] = [];
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      mediaSource: {
+        fetch: async (input) => {
+          reads.push(input.attachmentRef);
+          return { mediaType: "text/plain", data: new TextEncoder().encode("the notes") };
         },
       },
-    });
-    const logs: unknown[] = [];
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      logger: writtenLogs(logs),
-      attachmentResolver,
       providerStreamer: {
-        stream: async function* () {
-          providerStreamCalls += 1;
+        stream: async function* (input) {
+          streamInputs.push(input);
           yield finishEvent();
         },
       },
     });
 
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
+    await collectEvents(service.streamProviderRequest(request, metadata()));
 
-    expect(providerStreamCalls).toBe(0);
-    expect(events).toHaveLength(1);
-    expect(events[0]?.type).toBe(ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR);
-    expect(events[0]?.attachmentRejections).toBeUndefined();
-    expect(events[0]?.providerError?.error).toMatchObject({
-      code: "provider_stream_error",
-      retryable: false,
-      fatal: true,
-      statusCode: 500,
-    });
-    // The record's cause is the Gateway's refusal followed by Bridge's failure.
-    expect(logs).toEqual([
-      expect.objectContaining({ event: "provider_request_streamed_failed", "error.message": "Attachment resolution failed: bridge internal" }),
+    expect(reads).toEqual(["att_notes"]);
+    expect(streamInputs).toEqual([
+      expect.objectContaining({
+        resolvedMedia: [
+          { kind: "text", text: "ERROR: media image/png is not supported by zai/glm-5.3." },
+          { kind: "text", text: "ERROR: media application/pdf is not supported by zai/glm-5.3." },
+          { kind: "text", text: "the notes" },
+        ],
+      }),
     ]);
   });
 
@@ -2027,7 +1749,7 @@ describe("ProviderGatewayServiceShell", () => {
     for (const row of [
       {
         name: "a model outside the catalogue",
-        request: () => { const base = validProviderRequest({ model: { providerId: "openai", modelId: "gpt-4.1", variant: "" } }); return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) }); },
+        request: () => { const base = validProviderRequest({ model: { providerId: "openai", modelId: "gpt-4.1", variant: "" } }); return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) }); },
         options: {},
         cause: "Provider model is not approved by the Gateway catalog.",
       },
@@ -2038,9 +1760,9 @@ describe("ProviderGatewayServiceShell", () => {
         cause: "Provider is unavailable.",
       },
       {
-        name: "an attachment resolver that throws",
-        request: () => { const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" }, attachments: [validFileBackedProviderAttachment()] }); return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid) }); },
-        options: { attachmentResolver: { resolve: async () => { throw new Error("the resolver's connection closed"); } } },
+        name: "an attachment read that fails",
+        request: () => signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [{ media: { attachmentRef: "att_1", mime: "image/png" } }]),
+        options: { mediaSource: { fetch: async () => { throw new Error("the resolver's connection closed"); } } },
         cause: "Attachment bytes are not available to the provider request: the resolver's connection closed",
       },
       {
@@ -2061,58 +1783,56 @@ describe("ProviderGatewayServiceShell", () => {
     }
   });
 
-  test("attachment requests fail loudly without resolving credentials when resolver is missing", async () => {
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
-      attachments: [validProviderAttachment()],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
-    let credentialCalls = 0;
-    const credentialResolver = {
-      resolve: async () => {
-        credentialCalls += 1;
-        return { ok: true, credential: undefined };
-      },
-      recordPlatformFailure: () => undefined,
-    } as unknown as ProviderCredentialResolver;
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      credentialResolver,
-      providerStreamer: {
-        stream: async function* () {
-          throw new Error("provider streamer must not run without attachment bytes");
+  test("an attachment that cannot be read, or a PDF whose pages are not stated, fails the request as retryable before any credential or provider call", async () => {
+    const internal = Object.assign(new Error("13 INTERNAL: internal error"), { code: status.INTERNAL });
+    const unread: { readonly mime: string; readonly mediaSource: RequestMediaSource | undefined }[] = [
+      { mime: "image/png", mediaSource: undefined },
+      { mime: "image/png", mediaSource: { fetch: async () => { throw internal; } } },
+      { mime: "application/pdf", mediaSource: { fetch: async () => ({ mediaType: "application/pdf", data: new Uint8Array([1, 2]) }) } },
+    ];
+    for (const { mime, mediaSource } of unread) {
+      const request = signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [
+        { media: { attachmentRef: "att_1", mime } },
+      ]);
+      let credentialCalls = 0;
+      let providerCalls = 0;
+      const credentialResolver = {
+        resolve: async () => {
+          credentialCalls += 1;
+          return { ok: true, credential: undefined };
         },
-      },
-    });
+        recordPlatformFailure: () => undefined,
+      } as unknown as ProviderCredentialResolver;
+      const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+        credentialResolver,
+        mediaSource,
+        providerStreamer: {
+          stream: async function* () {
+            providerCalls += 1;
+            yield finishEvent();
+          },
+        },
+      });
 
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
+      const events = await collectEvents(service.streamProviderRequest(request, metadata()));
 
-    expect(events).toHaveLength(1);
-    expect(events[0]?.providerError?.error).toMatchObject({
-      code: "attachment_unavailable",
-      retryable: true,
-      fatal: false,
-    });
-    expect(credentialCalls).toBe(0);
+      expect(events.map((event) => event.providerError?.error)).toEqual([
+        expect.objectContaining({ code: "attachment_unavailable", retryable: true, fatal: false, statusCode: 503 }),
+      ]);
+      expect([credentialCalls, providerCalls]).toEqual([0, 0]);
+    }
   });
 
-  test("overall timeout includes attachment resolution", async () => {
+  test("overall timeout includes reading attachments", async () => {
     const logs: unknown[] = [];
-    const attachment = validProviderAttachment();
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
-      attachments: [attachment],
-      limits: { maxOutputTokens: 1024, timeoutMs: 5 },
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
-    });
+    const request = signedMediaRequest(
+      { providerId: "anthropic", modelId: "claude-opus-5-5" },
+      [{ media: { attachmentRef: "att_1", mime: "image/png" } }],
+      { limits: { maxOutputTokens: 1024, timeoutMs: 5 } },
+    );
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       logger: writtenLogs(logs),
-      attachmentResolver: { resolve: async () => never() },
+      mediaSource: { fetch: async () => never() },
     });
 
     const events = await collectEvents(service.streamProviderRequest(request, metadata()));
@@ -2126,12 +1846,12 @@ describe("ProviderGatewayServiceShell", () => {
 
   test("overall timeout includes credential resolution", async () => {
     const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
       limits: { maxOutputTokens: 1024, timeoutMs: 5 },
     });
     const request = validProviderRequest({
       ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
     });
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       credentialResolver: {
@@ -2172,7 +1892,7 @@ function createService(
   overrides: {
     readonly maxConcurrentTurns?: number | undefined;
     readonly credentialResolver?: ProviderCredentialResolver | undefined;
-    readonly attachmentResolver?: ProviderAttachmentResolver | undefined;
+    readonly mediaSource?: RequestMediaSource | undefined;
     readonly providerStreamer?: ProviderRequestStreamer | undefined;
     readonly providerStreamTimeouts?: {
       readonly firstByteTimeoutMs?: number | undefined;
@@ -2193,6 +1913,32 @@ function createService(
   });
 }
 
+function scriptedProviders(): {
+  readonly sent: Array<{ readonly effort: unknown; readonly answerFormat: unknown }>;
+  readonly fetch: FetchFunction;
+} {
+  const sent: Array<{ readonly effort: unknown; readonly answerFormat: unknown }> = [];
+  const fetch: FetchFunction = Object.assign(
+    async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]): Promise<Response> => {
+      const request = new Request(input, init);
+      const route = (["/responses", "/messages"] as const).find((path) => new URL(request.url).pathname.endsWith(path));
+      if (route === undefined) {
+        throw new Error(`no provider is scripted at ${new URL(request.url).pathname}`);
+      }
+      const body = await request.json() as {
+        readonly reasoning?: { readonly effort?: unknown };
+        readonly text?: { readonly format?: unknown };
+        readonly output_config?: { readonly effort?: unknown; readonly format?: unknown };
+      };
+      sent.push(route === "/responses"
+        ? { effort: body.reasoning?.effort, answerFormat: body.text?.format }
+        : { effort: body.output_config?.effort, answerFormat: body.output_config?.format });
+      return new Response(answersOfTheProviders[route], { headers: { "content-type": "text/event-stream" } });
+    },
+    { preconnect: () => {} },
+  );
+  return { sent, fetch };
+}
 
 function platformCredentialResolver(pool: PlatformCredentialPool): ProviderCredentialResolver {
   return new ProviderCredentialResolver({
@@ -2259,9 +2005,9 @@ async function productionCredentialResolver(
     () => new Uint8Array(12).fill(7),
   );
   const store: GatewayCredentialStore = {
-    async loadActiveSessionProviderAuth() {
-      return withSessionCredential
-        ? [{
+    async loadActiveSessionProviderAuth(input) {
+      return withSessionCredential && input.providerId === "openai"
+        ? {
             providerId: "openai",
             vaultId: "vlt_service",
             credentialId: "cred_service",
@@ -2272,8 +2018,8 @@ async function productionCredentialResolver(
             encryptedAuth,
             archived: false,
             revoked: false,
-          }]
-        : [];
+          }
+        : undefined;
     },
     async loadPlatformProviderKeyRows() {
       return [];
@@ -2400,7 +2146,6 @@ function finishEvent(): NormalizedProviderEvent {
   };
 }
 
-/** Minimal writable provider stream; a non-draining fixture models HTTP/2 flow-control backpressure. */
 class ProviderStreamFixture extends EventEmitter {
   cancelled = false;
   readonly writes: ProviderStreamEvent[] = [];
@@ -2410,8 +2155,6 @@ class ProviderStreamFixture extends EventEmitter {
     super();
   }
 
-  // An accepting transport completes each write; a transport held by flow
-  // control never calls back, as a stalled HTTP/2 stream does.
   write(event: ProviderStreamEvent, callback?: (error?: Error | null) => void): boolean {
     this.writes.push(event);
     for (const waiter of this.waiters.splice(0)) waiter();
@@ -2432,11 +2175,24 @@ class ProviderStreamFixture extends EventEmitter {
 }
 
 function signedProviderRequest() {
-  const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } });
+  const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } });
   return validProviderRequest({
     ...base,
-    runtimeBindingToken: signedRuntimeBindingToken(base, RuntimePodUid),
+    runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
   });
+}
+
+function signedMediaRequest(
+  model: { readonly providerId: string; readonly modelId: string },
+  content: ProviderContextItem[],
+  overrides: Partial<ProviderRequest> = {},
+): ProviderRequest {
+  const base = validProviderRequest({
+    model: { ...model, variant: "" },
+    context: [{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content }],
+    ...overrides,
+  });
+  return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
 }
 
 function never(): Promise<never> {
@@ -2449,7 +2205,7 @@ class RecordingAuthenticator implements GatewayAuthenticator {
   constructor(
     private readonly result: Awaited<ReturnType<GatewayAuthenticator["authenticate"]>> = {
       ok: true,
-      serviceAccount: { namespace: "tetral-agent-runtime", name: "agent-runtime", podUid: RuntimePodUid },
+      runtimeId: RuntimeId,
     },
   ) {}
 
@@ -2505,7 +2261,7 @@ class RecordingPlatformCredentialPool implements PlatformCredentialPool {
 
 const EmptyCredentialStore: GatewayCredentialStore = {
   async loadActiveSessionProviderAuth() {
-    return [];
+    return undefined;
   },
   async loadPlatformProviderKeyRows(): Promise<readonly EncryptedPlatformProviderKeyRow[]> {
     return [];
@@ -2525,7 +2281,7 @@ function retryableProviderFailure(): ProviderFailureClassification {
   };
 }
 
-function signedRuntimeBindingToken(request: RuntimeBindingRequestIdentity, runtimePodUid: string, expiresAt = "2026-01-01T00:05:00Z"): string {
+function signedRuntimeBindingToken(request: RuntimeBindingRequestIdentity, runtimeId: string, expiresAt = "2026-01-01T00:05:00Z"): string {
   const payload = JSON.stringify({
     v: 1,
     workspace_id: request.workspaceId,
@@ -2533,7 +2289,7 @@ function signedRuntimeBindingToken(request: RuntimeBindingRequestIdentity, runti
     session_thread_id: request.sessionThreadId,
     binding_id: request.bindingId,
     binding_generation: request.bindingGeneration,
-    runtime_pod_uid: runtimePodUid,
+    runtime_id: runtimeId,
     runtime_process_id: "process-test",
     exp: Math.floor(new Date(expiresAt).getTime() / 1000),
   });

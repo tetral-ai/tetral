@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// FaultMode applies only after the business owner independently observes the
-// selected request/stream. TCP connection acceptance alone is not admission.
 type FaultMode string
 
 const (
@@ -87,7 +85,7 @@ func NewFaultForwarder(ctx context.Context, target string) (*FaultForwarder, err
 	if err != nil {
 		return nil, err
 	}
-	// #nosec G118 -- returned forwarder owns cancel; Close cancels and joins watcher, both byte pumps and accept loop.
+	// #nosec G118
 	life, cancel := context.WithCancel(ctx)
 	f := &FaultForwarder{Address: listener.Addr().String(), listener: listener, target: target, started: time.Now(), ctx: life, cancel: cancel, connections: map[uint64]*ForwardedConnection{}, operations: map[string]*operationFault{}, accepted: make(chan *ForwardedConnection, 16), joined: make(chan struct{})}
 	f.workers.Add(2)
@@ -229,7 +227,6 @@ func (f *FaultForwarder) Snapshot(id string) (FaultSnapshot, error) {
 	return FaultSnapshot{c.ID, op.mode, append([]FaultEvent{}, op.events...), c.discardClient.Load(), c.discardServer.Load(), c.clientClosed.Load(), c.serverClosed.Load()}, nil
 }
 
-// stop initiates owned cancellation; it never waits for the calling worker.
 func (f *FaultForwarder) stop() {
 	f.closeOnce.Do(func() {
 		f.mu.Lock()

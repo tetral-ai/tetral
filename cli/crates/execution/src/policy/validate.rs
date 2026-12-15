@@ -1,7 +1,3 @@
-//! The validation of a call's `sandbox_policy`, read from its JSON value so
-//! that a later `schema_version` is never judged by version 1's members. The
-//! first failing check decides the rejection.
-
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -11,8 +7,6 @@ use serde_json::{Map, Value};
 
 use super::PolicyRejection;
 
-/// A policy that the CLI can enforce: each rule at its normalized path, every
-/// path once, and a network mode other than `managed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidPolicy {
     pub rules: BTreeMap<String, FilesystemAccess>,
@@ -30,7 +24,6 @@ const DNS_LABEL_MAX: usize = 63;
 const IPV4_PREFIX_MAX: u32 = 32;
 const IPV6_PREFIX_MAX: u32 = 128;
 
-/// Validates `sandbox_policy`, given as the payload's member, absent or not.
 pub fn validate(policy: Option<&Value>) -> Result<ValidPolicy, PolicyRejection> {
     let Some(Value::Object(policy)) = policy else {
         return Err(invalid("sandbox_policy is missing or not an object"));
@@ -126,10 +119,6 @@ fn filesystem_rules(
     Ok(normalized)
 }
 
-/// Normalizes an absolute path lexically: repeated `/` collapse, `.`
-/// segments and a trailing `/` go, and each `..` removes the segment before
-/// it. No symbolic link is resolved, and `*`, `?` and `[` are ordinary
-/// characters.
 fn normalize(path: &str) -> String {
     let mut segments = Vec::new();
     for segment in path.split('/') {
@@ -158,8 +147,6 @@ fn network_mode(network: &Map<String, Value>) -> Result<Network, PolicyRejection
                 "sandbox_policy.network.rules is not an object",
             )?;
             managed_rules(rules)?;
-            // The CLI never advertises `managed`, so a managed policy never
-            // runs, not even as `direct`.
             return Err(PolicyRejection {
                 code: RejectionCode::UnsupportedPolicy,
                 message: "sandbox_policy.network.mode managed is not supported".to_owned(),
@@ -262,10 +249,6 @@ fn transport_and_ports(entry: &Map<String, Value>) -> Result<(), PolicyRejection
     Ok(())
 }
 
-/// A host of the network rules: `*`, a name, or `*.` and a name, the name
-/// converted as a whole with UTS #46 ToASCII (the `idna` crate's processing is
-/// nontransitional and always checks bidi and joiners) and one trailing dot
-/// removed.
 fn is_host(value: &str) -> bool {
     if value == "*" {
         return true;
@@ -297,9 +280,6 @@ fn is_host(value: &str) -> bool {
         && ascii.parse::<Ipv4Addr>().is_err()
 }
 
-/// A CIDR of the network rules: an address, `/` and a decimal prefix length
-/// without leading zeros, with no host bits set. The standard library's
-/// address parsers refuse leading zeros in IPv4 and zones in IPv6.
 fn is_cidr(value: &str) -> bool {
     let Some((address, prefix)) = value.split_once('/') else {
         return false;
@@ -345,7 +325,6 @@ fn array(value: &Value) -> Result<&Vec<Value>, PolicyRejection> {
     })
 }
 
-/// An object with exactly the given members.
 fn complete<'a>(
     value: &'a Value,
     members: &[&str],
@@ -368,8 +347,6 @@ fn complete_object(
     Ok(())
 }
 
-/// Every object of a policy is closed, so a misspelled member is refused, not
-/// read as a grant.
 fn closed(
     object: &Map<String, Value>,
     members: &[&str],

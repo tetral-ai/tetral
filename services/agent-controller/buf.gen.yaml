@@ -1,0 +1,38 @@
+version: v2
+clean: true
+inputs:
+  - directory: services/agent-controller/proto
+plugins:
+  - local:
+      - go
+      - run
+      - google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+    out: services/agent-controller/gen
+    opt:
+      - paths=source_relative
+  - local:
+      - go
+      - run
+      - google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+    out: services/agent-controller/gen
+    opt:
+      - paths=source_relative
+  - local:
+      - npm
+      - exec
+      - -y
+      - --package=ts-proto@2.11.8
+      - --
+      - protoc-gen-ts_proto
+    out: services/gateway/packages/protocol/src/gen-agent-controller
+    opt:
+      - outputServices=grpc-js
+      - importSuffix=.js
+      - forceLong=number
+  - local: protoc-gen-prost
+    out: services/agent-runtime/crates/protocol/src/agent_controller
+  - local: protoc-gen-tonic
+    out: services/agent-runtime/crates/grpc/src/agent_controller
+    opt:
+      - no_include=true
+      - extern_path=.tetral=::tetral_runtime_protocol::tetral

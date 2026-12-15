@@ -1,30 +1,9 @@
 import { asSQLSource } from "@tetral/ts-dbconnect";
 import type { SQLSource } from "@tetral/ts-dbconnect";
-/**
- * @packageDocumentation
- * Resolves a provider turn to one validated session credential or one selected
- * platform key, and supplies the SQL-backed readers and cached platform pool
- * used by that decision.
- *
- * A bound session credential is authoritative: ambiguous bindings or a missing,
- * revoked, archived, mismatched, or undecryptable joined credential fail closed
- * and never fall back to a platform key. Agent and compaction requests share the
- * session-first path, while approval-reviewer requests use platform credentials
- * exclusively. Decrypted session material leaves this module only in a
- * discriminated resolved credential for one provider call; decrypted platform
- * keys remain in the disposable process pool across calls until its loaded
- * snapshot replaces them.
- *
- * Startup wiring in `command.ts` constructs the store, pool, and resolver;
- * `service.ts` asks the resolver for each turn and records platform-key failures;
- * and `clients.ts` consumes the resolved credential. This module reads
- * PostgreSQL through the credential SQL interface and delegates catalog checks,
- * AES-GCM decryption, pool selection, and public error normalization to their
- * owning modules.
- */
 import {
   ProviderRequestKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { reviewerThreadRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { normalizeProviderError } from "@tetral/gateway-lowering/src/errors.js";
 import { lookupGatewayModel } from "./catalog.js";
 import { decryptAES256GCM } from "./crypto.js";
@@ -49,36 +28,20 @@ import type {
   ProviderFailureClassification,
 } from "./pool.js";
 
-/**
- * Minimal tagged-template SQL surface shared by credential readers and the
- * OAuth rotation writer.
- *
- * Transaction-dependent operations inspect the optional `begin` capability.
- * The session reader returns no rows without it, while the OAuth rotation
- * writer rejects the refresh.
- */
 export interface GatewayCredentialSQL {
   <T = unknown>(strings: TemplateStringsArray, ...values: unknown[]): PromiseLike<T>;
   begin?<T>(fn: (sql: GatewayCredentialSQL) => Promise<T>): Promise<T>;
 }
 
-/**
- * Read-only persistence boundary used by credential resolution and platform
- * pool refreshes.
- */
 export interface GatewayCredentialStore {
   readonly loadActiveSessionProviderAuth: (input: {
     readonly workspaceId: string;
     readonly sessionId: string;
-  }) => Promise<readonly SessionProviderAuthRow[]>;
+    readonly providerId: string;
+  }) => Promise<SessionProviderAuthRow | undefined>;
   readonly loadPlatformProviderKeyRows: () => Promise<readonly EncryptedPlatformProviderKeyRow[]>;
 }
 
-/**
- * Joined session binding and Vault credential metadata returned by the store.
- * Optional credential fields represent a missing or invalid joined row so the
- * resolver can reject it without selecting another credential source.
- */
 export interface SessionProviderAuthRow {
   readonly providerId: GatewaySupplyProviderId;
   readonly vaultId: string;
@@ -92,24 +55,15 @@ export interface SessionProviderAuthRow {
   readonly revoked: boolean;
 }
 
-/** Result of fail-closed credential resolution for one provider request. */
 export type ProviderCredentialResolverResult =
   | { readonly ok: true; readonly credential: ResolvedProviderCredential }
   | { readonly ok: false; readonly error: ProviderErrorInput; readonly cause?: unknown };
 
-/**
- * Credential material accepted by provider clients after catalog, binding, and
- * stored-auth validation.
- *
- * The `source` and `authType` discriminants determine whether the caller reads
- * a session API key, OpenAI OAuth material, or a selected platform key.
- */
 export type ResolvedProviderCredential =
   | ResolvedSessionAPIKeyCredential
   | ResolvedSessionOAuthCredential
   | ResolvedPlatformCredential;
 
-/** A validated session-owned API key and its provider supply route. */
 export interface ResolvedSessionAPIKeyCredential {
   readonly source: "session";
   readonly authType: "provider_api_key";
@@ -121,10 +75,6 @@ export interface ResolvedSessionAPIKeyCredential {
   readonly apiKey: string;
 }
 
-/**
- * Validated OpenAI subscription OAuth material loaded from a session-bound
- * Vault credential. The refresh writer returns the same shape after rotation.
- */
 export interface ResolvedSessionOAuthCredential {
   readonly source: "session";
   readonly authType: "provider_oauth";
@@ -139,7 +89,6 @@ export interface ResolvedSessionOAuthCredential {
   readonly accountId: string;
 }
 
-/** A platform-owned API key selected from the per-replica key pool. */
 export interface ResolvedPlatformCredential {
   readonly source: "platform";
   readonly authType: "provider_api_key";
@@ -148,17 +97,12 @@ export interface ResolvedPlatformCredential {
   readonly platformKey: PlatformProviderKey;
 }
 
-/** Dependencies required to resolve and decrypt credentials for provider calls. */
 export interface ProviderCredentialResolverOptions {
   readonly store: GatewayCredentialStore;
   readonly platformPool: PlatformCredentialPool;
   readonly masterKeyHex: string;
 }
 
-/**
- * Selection and failure-observation boundary between request credential
- * resolution and the disposable per-replica platform key state machine.
- */
 export interface PlatformCredentialPool {
   readonly select: (providerId: PlatformHostedProviderId, options?: PlatformKeySelectionOptions) => Promise<PlatformKeySelection>;
   readonly recordFailure?: (keyId: string, classification: ProviderFailureClassification) => void;
@@ -200,27 +144,18 @@ interface PlatformProviderKeySQLRow {
   readonly updated_at: string;
 }
 
-/**
- * PostgreSQL implementation of the gateway's read-only credential store.
- * Session reads run with workspace row-level security and preserve ambiguity by
- * returning up to two bindings for fail-closed handling by the resolver.
- */
 export class SQLGatewayCredentialStore implements GatewayCredentialStore {
   private readonly sqlSource: SQLSource<GatewayCredentialSQL>;
   constructor(sql: GatewayCredentialSQL | SQLSource<GatewayCredentialSQL>) { this.sqlSource = asSQLSource(sql); }
 
-  // A session carries at most one bound provider credential. The query below
-  // selects LIMIT 2 (not LIMIT 1) as cheap ambiguity detection: if two or more
-  // matching session_provider_auth rows exist, the resolver sees rows.length > 1
-  // and fails closed (credentialUnavailable) rather than silently picking one.
-  /** Loads at most two active bindings so the resolver can reject ambiguity. */
   async loadActiveSessionProviderAuth(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
-  }): Promise<readonly SessionProviderAuthRow[]> {
+    readonly providerId: string;
+  }): Promise<SessionProviderAuthRow | undefined> {
     return await this.sqlSource.withSQL(async (sql) => {
       if (sql.begin === undefined) {
-        return [];
+        return undefined;
       }
       const rows = await sql.begin(async (tx) => {
         await setWorkspaceRLS(tx, input.workspaceId);
@@ -243,16 +178,14 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
            AND c.id = spa.credential_id
           WHERE spa.workspace_id = ${input.workspaceId}
             AND spa.session_id = ${input.sessionId}
-            AND spa.deleted_at IS NULL
-          ORDER BY spa.updated_at DESC
-          LIMIT 2
+            AND spa.provider_id = ${input.providerId}
         `;
       });
-      return rows.map(sessionProviderAuthRowFromSQL);
+      const row = rows[0];
+      return row === undefined ? undefined : sessionProviderAuthRowFromSQL(row);
     });
   }
 
-  /** Loads the encrypted platform-key snapshot consumed by the cached pool. */
   async loadPlatformProviderKeyRows(): Promise<readonly EncryptedPlatformProviderKeyRow[]> {
     return await this.sqlSource.withSQL(async (sql) => {
       const rows = await sql<readonly PlatformProviderKeySQLRow[]>`
@@ -274,19 +207,10 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
   }
 }
 
-/** Sets the transaction-local workspace used by PostgreSQL row-level security. */
 export async function setWorkspaceRLS(sql: GatewayCredentialSQL, workspaceId: string): Promise<void> {
   await sql`SELECT set_config('tetral.workspace_id', ${workspaceId}, true)`;
 }
 
-/**
- * Refreshes encrypted platform-key rows into a `PlatformKeyPool` and serves
- * selections from that pool for a bounded cache interval.
- *
- * Concurrent stale readers share one refresh promise. Cooldown and quarantine
- * observations remain in the underlying in-memory pool when database rows are
- * refreshed.
- */
 export class CachedPlatformCredentialPool implements PlatformCredentialPool {
   private readonly pool: PlatformKeyPool;
   private readonly now: () => number;
@@ -306,18 +230,15 @@ export class CachedPlatformCredentialPool implements PlatformCredentialPool {
     this.pool = new PlatformKeyPool([], options.poolOptions);
   }
 
-  /** Refreshes stale key data, then selects from the per-replica pool. */
   async select(providerId: PlatformHostedProviderId, options: PlatformKeySelectionOptions = {}): Promise<PlatformKeySelection> {
     await this.refreshIfStale();
     return this.pool.select(providerId, options);
   }
 
-  /** Ensures the first platform-key snapshot is loaded before serving traffic. */
   async warm(): Promise<void> {
     await this.refreshIfStale();
   }
 
-  /** Forwards a provider failure observation to the per-replica key pool. */
   recordFailure(keyId: string, classification: Parameters<PlatformKeyPool["recordFailure"]>[1]): void {
     this.pool.recordFailure(keyId, classification);
   }
@@ -342,19 +263,9 @@ export class CachedPlatformCredentialPool implements PlatformCredentialPool {
   }
 }
 
-/**
- * Applies request-kind, model-catalog, session-binding, and platform-hosting
- * rules to resolve exactly one credential source for a provider turn.
- *
- * Agent and compaction requests treat an existing session binding as
- * authoritative, including when it is unusable, and select platform access
- * only when no binding exists. Approval-reviewer requests and compactions on
- * reviewer threads bypass session bindings and select platform credentials exclusively.
- */
 export class ProviderCredentialResolver {
   constructor(private readonly options: ProviderCredentialResolverOptions) {}
 
-  /** Resolves the credential source prescribed by the request kind and model. */
   async resolve(
     request: Pick<ProviderRequest, "workspaceId" | "sessionId" | "requestKind" | "model">,
     options: { readonly excludedPlatformKeyIds?: ReadonlySet<string> | undefined } = {},
@@ -364,10 +275,7 @@ export class ProviderCredentialResolver {
     if (entry === undefined) {
       return failClosed("provider_unavailable", "Provider model is not approved by the Gateway catalog.");
     }
-    if (
-      request.requestKind === ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER ||
-      request.requestKind === ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION
-    ) {
+    if (reviewerThreadRequest(request.requestKind)) {
       return await this.resolvePlatform(entry, options);
     }
     if (
@@ -377,21 +285,17 @@ export class ProviderCredentialResolver {
       return failClosed("provider_unavailable", "Provider request kind is not supported for credential resolution.");
     }
 
-    const rows = await this.options.store.loadActiveSessionProviderAuth({
+    const row = await this.options.store.loadActiveSessionProviderAuth({
       workspaceId: request.workspaceId,
       sessionId: request.sessionId,
+      providerId: entry.providerId,
     });
-    if (rows.length > 1) {
-      return credentialUnavailable();
-    }
-    const row = rows[0];
     if (row === undefined) {
       return await this.resolvePlatform(entry, options);
     }
     return await this.resolveSession(row, entry);
   }
 
-  /** Records a selected platform key's classified failure when supported. */
   recordPlatformFailure(keyId: string, classification: ProviderFailureClassification): void {
     this.options.platformPool.recordFailure?.(keyId, classification);
   }
@@ -447,7 +351,6 @@ export class ProviderCredentialResolver {
     try {
       auth = JSON.parse(new TextDecoder().decode(plaintext)) as SessionCredentialAuth;
     } catch {
-      // The parser's text can quote the credential.
       return credentialUnavailable("the decrypted credential is not JSON");
     }
     if (auth.type !== row.credentialAuthType || auth.provider_id !== entry.providerId || auth.access_mode !== row.accessMode) {

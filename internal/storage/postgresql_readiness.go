@@ -22,11 +22,136 @@ type catalogPolicy struct {
 	public     bool
 }
 
-func verifyPostgreSQLRLSContract(ctx context.Context, queryer rlsCatalogQueryer) *SchemaMigrationError {
+func verifyPostgreSQLContract(ctx context.Context, queryer rlsCatalogQueryer, later bool) *SchemaMigrationError {
 	contract, err := database.LoadPostgreSQL()
 	if err != nil {
 		return newSchemaMigrationError(SchemaErrorRLSDrift, 1, err)
 	}
+	if err := verifyPostgreSQLRLSContract(ctx, queryer, contract, later); err != nil {
+		return err
+	}
+	if err := verifyPostgreSQLColumns(ctx, queryer, contract, later); err != nil {
+		return err
+	}
+	return verifyPostgreSQLConstraints(ctx, queryer, contract, later)
+}
+
+const catalogColumnsQuery = `
+	SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+	       COALESCE(pg_get_expr(d.adbin, d.adrelid), ''), a.attidentity::text, a.attgenerated::text
+	  FROM pg_attribute a
+	  JOIN pg_class c ON c.oid = a.attrelid
+	  JOIN pg_namespace n ON n.oid = c.relnamespace
+	  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+	 WHERE n.nspname = current_schema() AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+	 ORDER BY c.relname, a.attname`
+
+func CatalogColumns(ctx context.Context, queryer rlsCatalogQueryer) ([]database.Column, error) {
+	rows, err := queryer.QueryContext(ctx, catalogColumnsQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var columns []database.Column
+	for rows.Next() {
+		var column database.Column
+		if err := rows.Scan(&column.Table, &column.Name, &column.Type, &column.NotNull, &column.Default, &column.Identity, &column.Generated); err != nil {
+			return nil, err
+		}
+		columns = append(columns, column)
+	}
+	return columns, rows.Err()
+}
+
+func verifyPostgreSQLColumns(ctx context.Context, queryer rlsCatalogQueryer, contract database.PostgreSQL, later bool) *SchemaMigrationError {
+	actual, err := CatalogColumns(ctx, queryer)
+	if err != nil {
+		return queryFailure(SchemaErrorColumnDrift, 1, err)
+	}
+	required := make(map[string]database.Column, len(contract.Columns))
+	for _, column := range contract.Columns {
+		required[policyKey(column.Table, column.Name)] = column
+	}
+	known := contractTables(contract)
+	found := 0
+	for _, column := range actual {
+		if !known[column.Table] {
+			continue
+		}
+		want, named := required[policyKey(column.Table, column.Name)]
+		switch {
+		case named && column == want:
+			found++
+		case !named && later && column.FilledByTheDatabase():
+		default:
+			return newSchemaMigrationError(SchemaErrorColumnDrift, 1, nil)
+		}
+	}
+	if found != len(required) {
+		return newSchemaMigrationError(SchemaErrorColumnDrift, 1, nil)
+	}
+	return nil
+}
+
+func verifyPostgreSQLConstraints(ctx context.Context, queryer rlsCatalogQueryer, contract database.PostgreSQL, later bool) *SchemaMigrationError {
+	rows, err := queryer.QueryContext(ctx, `
+		SELECT c.relname, k.conname, k.convalidated, pg_get_constraintdef(k.oid)
+		  FROM pg_constraint k
+		  JOIN pg_class c ON c.oid = k.conrelid
+		  JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = current_schema()
+		   AND c.relkind = 'r'
+		   AND k.contype IN ('p', 'u', 'f', 'c', 'x')
+		 ORDER BY c.relname, k.conname`)
+	if err != nil {
+		return queryFailure(SchemaErrorConstraintDrift, 1, err)
+	}
+	required := make(map[string]string, len(contract.Constraints))
+	for _, constraint := range contract.Constraints {
+		required[policyKey(constraint.Table, constraint.Name)] = normalizePolicyExpression(constraint.Definition)
+	}
+	known := contractTables(contract)
+	found := 0
+	for rows.Next() {
+		var table, name, definition string
+		var validated bool
+		if err := rows.Scan(&table, &name, &validated, &definition); err != nil {
+			_ = rows.Close()
+			return newSchemaMigrationError(SchemaErrorConstraintDrift, 1, err)
+		}
+		want, named := required[policyKey(table, name)]
+		switch {
+		case named && validated && normalizePolicyExpression(definition) == want:
+			found++
+		case !named && later:
+		case !named && !known[table]:
+		default:
+			_ = rows.Close()
+			return newSchemaMigrationError(SchemaErrorConstraintDrift, 1, nil)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return queryFailure(SchemaErrorConstraintDrift, 1, err)
+	}
+	if found != len(required) {
+		return newSchemaMigrationError(SchemaErrorConstraintDrift, 1, nil)
+	}
+	return nil
+}
+
+func contractTables(contract database.PostgreSQL) map[string]bool {
+	known := stringSet(contract.WorkspaceTables)
+	for _, table := range contract.AppendOnlyWorkspaceTables {
+		known[table] = true
+	}
+	for _, table := range contract.GlobalTables {
+		known[table] = true
+	}
+	return known
+}
+
+func verifyPostgreSQLRLSContract(ctx context.Context, queryer rlsCatalogQueryer, contract database.PostgreSQL, later bool) *SchemaMigrationError {
+	known := contractTables(contract)
 	expectedWorkspace := stringSet(contract.WorkspaceTables)
 	for _, table := range contract.AppendOnlyWorkspaceTables {
 		expectedWorkspace[table] = true
@@ -58,13 +183,15 @@ func verifyPostgreSQLRLSContract(ctx context.Context, queryer rlsCatalogQueryer)
 			_ = tableRows.Close()
 			return newSchemaMigrationError(SchemaErrorRLSDrift, 1, err)
 		}
-		if hasWorkspaceID {
+		if hasWorkspaceID && (!enabled || !forced) {
+			_ = tableRows.Close()
+			return newSchemaMigrationError(SchemaErrorRLSDrift, 1, nil)
+		}
+		switch {
+		case later && !known[name]:
+		case hasWorkspaceID:
 			actualWorkspace[name] = true
-			if !enabled || !forced {
-				_ = tableRows.Close()
-				return newSchemaMigrationError(SchemaErrorRLSDrift, 1, nil)
-			}
-		} else {
+		default:
 			actualGlobal[name] = true
 		}
 	}
@@ -97,6 +224,9 @@ func verifyPostgreSQLRLSContract(ctx context.Context, queryer rlsCatalogQueryer)
 		if err := policyRows.Scan(&policy.table, &policy.name, &policy.permissive, &policy.public, &policy.command, &policy.using, &policy.check); err != nil {
 			_ = policyRows.Close()
 			return newSchemaMigrationError(SchemaErrorRLSDrift, 1, err)
+		}
+		if later && !known[policy.table] {
+			continue
 		}
 		actualPolicies[policyKey(policy.table, policy.name)] = policy
 	}

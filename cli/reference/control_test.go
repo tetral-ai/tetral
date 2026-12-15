@@ -109,9 +109,6 @@ func TestSendControlWritesAnyEventOrADuplicate(t *testing.T) {
 	}
 }
 
-// A send with count answers without waiting for the stream's reader, and an
-// instruction issued behind its events arrives after them on the same
-// stream: a stream keeps every event that waits for its reader.
 func TestSendControlWithCountWritesTheEventThatManyTimesAheadOfTheReader(t *testing.T) {
 	ts := startServer(t)
 	stream, connectionID := ts.online()
@@ -145,9 +142,6 @@ func TestSendControlWithCountWritesTheEventThatManyTimesAheadOfTheReader(t *test
 	}
 }
 
-// A message the server builds itself, or sends for a control, leaves only as
-// bytes that pass package wire's decoder; one that would not is listed as a
-// failure instead.
 func TestAMessageLeavesOnlyAsBytesThatPassTheDecoder(t *testing.T) {
 	takeFailures := func(ts *testServer) []string {
 		ts.server.mu.Lock()
@@ -159,7 +153,7 @@ func TestAMessageLeavesOnlyAsBytesThatPassTheDecoder(t *testing.T) {
 	t.Run("an event given with characters JSON may escape", func(t *testing.T) {
 		ts := startServer(t)
 		stream, connectionID := ts.online()
-		// 60,000 bytes of `<`, which an escaping encoder writes as 360,000.
+
 		given := `{"protocol_version":1,"connection_id":"` + connectionID +
 			`","message_id":"msg_sent","type":"heartbeat","payload":{"heartbeat_seq":1},"extra":"` +
 			strings.Repeat("<", 60_000) + `"}`
@@ -205,26 +199,6 @@ func TestAMessageLeavesOnlyAsBytesThatPassTheDecoder(t *testing.T) {
 		}
 		if failures := takeFailures(ts); len(failures) != 1 || !strings.Contains(failures[0], "padded connected event fails its schema") {
 			t.Errorf("failures %q; want the padded connected's", failures)
-		}
-	})
-	t.Run("a Git ticket of an origin its schema refuses", func(t *testing.T) {
-		ts := startServer(t, func(config *Config) { config.GitProxyURL = DefaultGitProxyURL + "/" })
-		_, connectionID := ts.online()
-		cloud := preparePayload("sess_2", "bind_cloud")
-		cloud["create_cwd"] = true
-		cloud["repositories"] = []any{map[string]any{
-			"url": "https://github.com/acme/backend", "checkout": nil, "path": "/home/user/project/backend",
-			"git_identity": map[string]any{"name": "n", "email": "e@example.com"},
-		}}
-		ts.call("prepare", map[string]any{"instance_id": "inst_a", "payload": cloud}, nil)
-		answer := ts.post("git-ticket", "tetral_ck_a", map[string]any{
-			"protocol_version": 1, "connection_id": connectionID, "message_id": "ticket_1", "binding_id": "bind_cloud",
-		})
-		if answer.status != http.StatusInternalServerError {
-			t.Errorf("ticket answer %d %s; want 500", answer.status, answer.body)
-		}
-		if failures := takeFailures(ts); len(failures) != 1 || !strings.Contains(failures[0], "GitTicketResponse answer fails its schema") {
-			t.Errorf("failures %q; want the ticket's", failures)
 		}
 	})
 }
@@ -276,7 +250,7 @@ func TestAStreamEndsWhenItsReaderTakesNoByteForTheStallTime(t *testing.T) {
 			return len(connections) == 1 && connections[0].StreamOpen
 		}
 		waitFor(t, open)
-		// The events are more than the two sockets' buffers hold.
+
 		done := flood(ts)
 		waitFor(t, func() bool { return !open() })
 		<-done
@@ -676,7 +650,7 @@ func TestBreakStreamControlKeepsTheLeaseForAResume(t *testing.T) {
 	prepare := ts.prepare("sess_1", "bind_1")
 	stream.expect("session.prepare")
 	lease := ts.connection(connectionID).LeaseUntil
-	// A break that granted the lease again would move it by this advance.
+
 	ts.advance(2 * time.Second)
 	ts.call("break_stream", map[string]any{"instance_id": "inst_a"}, nil)
 	stream.waitEnded()
@@ -734,7 +708,7 @@ func TestClockControlDrivesHeartbeatsLeasesAndStreamAge(t *testing.T) {
 	if rest := stream.waitEnded(); len(rest) != 1 || rest[0]["type"] != "disconnect" || payload(rest[0])["scope"] != "stream" {
 		t.Fatalf("at the maximum age %v", rest)
 	}
-	// The second heartbeat's ACK, at 30 seconds, granted the lease until 75.
+
 	ts.advance(35*time.Second - time.Millisecond)
 	if !ts.connection(connectionID).Live {
 		t.Fatal("the connection ended before its lease")
@@ -756,8 +730,7 @@ func TestOneClockAdvanceDoesEverythingItMakesDueInTimeOrder(t *testing.T) {
 		stream.expect("heartbeat")
 		second := stream.expect("heartbeat")
 		ts.post("heartbeat", "tetral_ck_a", heartbeatBody(connectionID, "beat_2", second["message_id"].(string), 2))
-		// The third heartbeat is due 15 seconds after the second was due,
-		// not after the advance that sent it.
+
 		ts.advance(HeartbeatInterval - 5*time.Second)
 		if third := stream.expect("heartbeat"); payload(third)["heartbeat_seq"] != float64(3) {
 			t.Errorf("third heartbeat %v", third)
@@ -857,7 +830,6 @@ func waitFor(t *testing.T, condition func() bool) {
 	}
 }
 
-// twoDigits writes n, from 0 to 99, in two decimal digits.
 func twoDigits(n int) string {
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
 }

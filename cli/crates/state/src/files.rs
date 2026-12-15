@@ -1,6 +1,3 @@
-//! Private creation, bounded reads and atomic replacement of the files under
-//! the state root, each failure naming its path.
-
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -8,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::{Mode, OFlags};
 
-/// An operating-system error on a path under the state root.
 #[derive(Debug, thiserror::Error)]
 #[error("{}: {source}", path.display())]
 pub struct IoFailure {
@@ -25,8 +21,6 @@ impl IoFailure {
     }
 }
 
-/// Creates `path` and its missing ancestors with mode `0700`, one directory
-/// at a time, so that a failure names the directory that could not be made.
 pub fn create_private_dirs(path: &Path) -> Result<(), IoFailure> {
     let mut missing = Vec::new();
     let mut at = Some(path);
@@ -55,8 +49,6 @@ pub fn create_private_dirs(path: &Path) -> Result<(), IoFailure> {
     }
 }
 
-/// Opens `path` for reading and writing, creating it with mode `0600` when it
-/// is missing, never following a symbolic link.
 pub fn open_private(path: &Path) -> Result<File, IoFailure> {
     rustix::fs::open(
         path,
@@ -67,9 +59,6 @@ pub fn open_private(path: &Path) -> Result<File, IoFailure> {
     .map_err(|error| IoFailure::new(path, error))
 }
 
-/// Reads `path`, never following a symbolic link: `None` when it does not
-/// exist, and at most `limit + 1` bytes, so that the caller can refuse a file
-/// over its limit without reading it whole.
 pub fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, IoFailure> {
     let file = match rustix::fs::open(
         path,
@@ -87,31 +76,18 @@ pub fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, IoFail
     Ok(Some(bytes))
 }
 
-/// Marks a replacement's temporary file, so that the next lock holder can
-/// remove those that an interrupted replacement left
-/// ([`remove_interrupted_replacements`]).
 pub const REPLACEMENT_PREFIX: &str = ".replace-";
 
-/// Replaces `path` with `bytes`: a temporary file of mode `0600` in the same
-/// directory is written and synced, renamed over `path`, and the directory is
-/// synced, so a reader opening the path sees complete old or new bytes.
-/// Failures before rename leave the target unchanged; a failure opening or
-/// syncing the parent after rename leaves the new target visible without
-/// confirmed durability. There is no rollback. A symbolic link at `path` is
-/// replaced, never followed.
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<(), IoFailure> {
     replace_observed(path, bytes, || {})
 }
 
-/// The credential owner observes its synced temporary before publication.
 pub(crate) fn replace_observed(
     path: &Path,
     bytes: &[u8],
     before_rename: impl FnOnce(),
 ) -> Result<(), IoFailure> {
     let directory = path.parent().unwrap_or(Path::new("/"));
-    // `tempfile_in` wraps an error creating the file, dropping its OS error
-    // code; `make_in` gives this open's own error.
     let mut temporary = tempfile::Builder::new()
         .prefix(REPLACEMENT_PREFIX)
         .make_in(directory, |path| {
@@ -140,9 +116,6 @@ pub(crate) fn replace_observed(
     .map_err(|error| IoFailure::new(directory, error))
 }
 
-/// Removes the temporary files that replacements interrupted before their
-/// rename left in `directory`. Every replacement under the state root runs
-/// under its lock, so a caller that holds the lock removes no file in use.
 pub fn remove_interrupted_replacements(directory: &Path) -> Result<(), IoFailure> {
     let entries = fs::read_dir(directory).map_err(|error| IoFailure::new(directory, error))?;
     for entry in entries {
@@ -152,7 +125,6 @@ pub fn remove_interrupted_replacements(directory: &Path) -> Result<(), IoFailure
             .file_name()
             .as_encoded_bytes()
             .starts_with(REPLACEMENT_PREFIX.as_bytes());
-        // `file_type` does not follow a symbolic link, which is unlinked as such.
         let is_dir = entry
             .file_type()
             .map_err(|error| IoFailure::new(&path, error))?

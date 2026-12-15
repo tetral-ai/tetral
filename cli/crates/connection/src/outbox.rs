@@ -1,14 +1,3 @@
-//! In-memory reports, admitted before the mailbox and shared unchanged by
-//! pending delivery and every HTTP attempt. The last body reference releases
-//! its budget; a connection end cancels delivery and drops pending reports.
-//!
-//! During a credential switch, from `switch_started` until the new key or
-//! the connection's end, no attempt or retry starts; a `401
-//! credential_revoked` answer to an attempt sent with an earlier key is no
-//! refusal, and the report is sent again with the new key under its
-//! `message_id`, because Engine revokes the old key when it commits the new
-//! one while attempts sent with it may still be in flight.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -33,7 +22,6 @@ use crate::http::{Answer, ReportRequest, Transport};
 use crate::report_deadline::{self, REPORT_TOTAL, STALL_LIMIT};
 use crate::report_memory::{Budget, NORMAL_BYTES, RESERVED_BYTES};
 
-/// The durations the outbox runs by, each a constant but for tests.
 #[derive(Debug, Clone, Copy)]
 pub struct OutboxTimes {
     pub report_total: Duration,
@@ -53,17 +41,10 @@ impl Default for OutboxTimes {
     }
 }
 
-/// What the outbox tells the Connection owner.
 #[derive(Debug)]
 pub enum OutboxEvent {
-    /// The final report of the instruction `instruction` of `connection` is
-    /// acknowledged.
     FinalAcked { connection: Id, instruction: Id },
-    /// Engine answered a report or a drive transfer request of
-    /// `connection` with `401`, `403` or `409 stale_connection`, which end
-    /// the connection; the request waits for that end.
     Refused { connection: Id, error: ErrorBody },
-    /// Even reserved capacity could not retain a control reply or compact error.
     ResourceExhausted { connection: Id },
 }
 
@@ -85,7 +66,6 @@ pub struct OutboxConfig {
     pub events: mpsc::UnboundedSender<OutboxEvent>,
 }
 
-/// A handle on the Report outbox.
 #[derive(Clone)]
 pub struct Outbox {
     mailbox: mpsc::UnboundedSender<Message>,
@@ -153,9 +133,6 @@ impl Outbox {
         }
     }
 
-    /// The connection `connection`, the App Server's `number`th, is new and
-    /// authenticated with `key`; `tool_execution` says whether its ready
-    /// advertised tool execution.
     pub fn connection_started(
         &self,
         _number: u64,
@@ -172,14 +149,10 @@ impl Outbox {
         });
     }
 
-    /// A credential switch of `connection` begins: no attempt starts until
-    /// `switch_ended` or the connection's end.
     pub fn switch_started(&self, connection: Id) {
         self.send(Message::SwitchStarted { connection });
     }
 
-    /// The switch of `connection` ends with `key`, which every later
-    /// attempt carries.
     pub fn switch_ended(&self, connection: Id, key: BootstrapKey) {
         self.send(Message::SwitchEnded { connection, key });
     }
@@ -203,10 +176,6 @@ impl Outbox {
 }
 
 impl Outbox {
-    /// Admits a report: `reserve` lets it use the reserved budget, and
-    /// `refuse_over_limit` answers a report over its byte or value limit
-    /// with `ReportTooLarge` or `ReportTooComplex` instead of dropping it as
-    /// a sender-check failure.
     fn admit(
         &self,
         submission: Submission,
@@ -231,7 +200,6 @@ impl Outbox {
                 }
             }
         };
-        // Build and sender-check without holding either admission or budget locks.
         let built = (submission.build)(&submission.connection_id, &message_id);
         if refuse_over_limit {
             match built {
@@ -338,17 +306,13 @@ struct Owner {
     mailbox: mpsc::UnboundedSender<Message>,
     current: Option<Current>,
     last_attempt: u64,
-    /// The key every new attempt carries, and its number, which a new key
-    /// raises.
     key: BootstrapKey,
     key_number: u64,
 }
 
-/// The current connection and its reports.
 struct Current {
     id: Id,
     tool_execution: bool,
-    /// From the switch's start until its new key: no attempt starts.
     switching: bool,
     reports: HashMap<ReportId, Pending>,
 }
@@ -372,7 +336,6 @@ struct Pending {
     listener: Option<Arc<dyn ReportListener>>,
     backoff: Backoff,
     retry_at: Option<Duration>,
-    /// The running attempt, its tag and the number of the key it carries.
     attempt: Option<Running>,
 }
 
@@ -462,9 +425,6 @@ impl Owner {
         }
     }
 
-    /// Takes the switch's new key and starts every report that waits for
-    /// it: one submitted during the switch, and one whose attempt with an
-    /// earlier key got `401 credential_revoked`.
     fn switch_ended(&mut self, connection: &Id, key: BootstrapKey) {
         let Some(current) = self.current.as_mut().filter(|c| c.id == *connection) else {
             return;
@@ -482,9 +442,6 @@ impl Owner {
         }
     }
 
-    /// Every attempt shares the original immutable body and its budget
-    /// charge. None starts during a switch: the report waits for its key,
-    /// counted as the test seam counter `outbox.key_awaited`.
     fn attempt(&mut self, report: ReportId) {
         self.last_attempt += 1;
         let tag = self.last_attempt;
@@ -534,16 +491,12 @@ impl Owner {
         });
     }
 
-    /// Applies the answer to a report's current attempt, counted as the test
-    /// seam counter `outbox.answered` once it is applied, so that a test
-    /// that waits for the count finds a retry already scheduled.
     async fn answered(&mut self, report: ReportId, attempt: u64, answer: Answer) {
         if self.apply_answer(report, attempt, answer).await {
             state::seams::count("outbox.answered");
         }
     }
 
-    /// Whether the answer was to the report's current attempt.
     async fn apply_answer(&mut self, report: ReportId, attempt: u64, answer: Answer) -> bool {
         let Some(current) = self.current.as_mut() else {
             return false;
@@ -562,8 +515,6 @@ impl Owner {
                 if error.code == ErrorCode::CredentialRevoked
                     && (current.switching || running.key_number < self.key_number) =>
             {
-                // It waits for the switch's key, or goes again with the key
-                // that replaced its own.
                 let again = !current.switching;
                 if again {
                     self.attempt(report);
@@ -619,7 +570,6 @@ impl Owner {
         }
     }
 
-    /// Releases the pending owner; a live transport reference remains charged.
     async fn remove(&mut self, report: ReportId) -> Option<Pending> {
         self.current.as_mut()?.reports.remove(&report)
     }
@@ -648,7 +598,6 @@ impl Owner {
             .min()
     }
 
-    /// Starts every retry whose wait has passed.
     fn send_due(&mut self) {
         let now = self.config.clock.now();
         let Some(current) = self.current.as_mut().filter(|current| !current.switching) else {
@@ -669,7 +618,6 @@ impl Owner {
     }
 }
 
-/// Whether `body` is the matching ACK of report `message_id` of `connection`.
 fn acknowledges(body: &[u8], connection: &Id, message_id: &Id) -> bool {
     protocol::decode::<Acknowledgement>(body)
         .is_ok_and(|ack| ack.connection_id == *connection && ack.message_id == *message_id)
@@ -694,8 +642,6 @@ mod tests {
     use super::*;
 
     const TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
-    /// Bounds the wait for something that must happen, so a failure ends the
-    /// test instead of hanging it.
     const WAIT_LIMIT: Duration = Duration::from_secs(10);
 
     #[derive(Debug, Clone)]
@@ -725,12 +671,9 @@ mod tests {
         Refused,
         WrongAck,
         Ack,
-        /// The ACK, once the test notifies.
         HeldAck(Arc<tokio::sync::Notify>),
     }
 
-    /// An Engine that answers each report with the next scripted reply,
-    /// `503` once the script is done.
     struct Engine {
         url: String,
         requests: Arc<Mutex<Vec<Request>>>,
@@ -811,7 +754,6 @@ mod tests {
         }
     }
 
-    /// A clock that moves only when the test moves it.
     #[derive(Clone)]
     struct TestClock(Arc<AtomicU64>);
 
@@ -927,8 +869,6 @@ mod tests {
         submission
     }
 
-    /// Waits until `done` holds, moving the clock a second at a time so that
-    /// every pending retry comes due.
     async fn until(setup: &Setup, what: &str, done: impl Fn() -> bool) {
         let start = std::time::Instant::now();
         while !done() {
@@ -945,8 +885,6 @@ mod tests {
         setup
             .outbox
             .connection_started(1, id("conn_a"), test_key(), false);
-        // This current-thread task has not yielded since the submission;
-        // the outbox owner has not read its mailbox yet.
         let first = setup
             .outbox
             .try_submit(protocol_error(&setup, "conn_a", None))
@@ -956,7 +894,6 @@ mod tests {
         let witnesses = setup.outbox.budget.witnesses();
         assert_eq!(witnesses.len(), 1);
         assert!(witnesses[0].upgrade().is_some());
-        // A complete legal larger report cannot use the reserved capacity.
         assert_eq!(
             setup.outbox.try_submit(tool_list(1_000)),
             Err(ReportAdmissionError::ResourceExhausted)
@@ -1073,7 +1010,6 @@ mod tests {
                 outcome: SessionOutcome::Prepared {
                     cwd: serde_json::from_str("\"/tmp\"").unwrap(),
                     drive_mount_failures: None,
-                    repository_failures: None,
                 },
             });
         submission.final_for.push(id("msg_prepare"));
@@ -1257,8 +1193,6 @@ mod tests {
             let (mailbox, inbox) = mpsc::unbounded_channel();
             let outcomes = Arc::new(Outcomes::default());
             let report = ReportId(1);
-            // A temporary failure already scheduled this retry before the
-            // switch began. Run the real owner loop with that retry due.
             let owner = Owner {
                 config: OutboxConfig {
                     transport: Arc::new(Transport::new(&engine.url)),
@@ -1302,8 +1236,6 @@ mod tests {
         running.recv_timeout(WAIT_LIMIT).unwrap();
         let (progress, progressed) = std::sync::mpsc::channel();
         runtime.spawn(async move { progress.send(()).unwrap() });
-        // The deadline lives outside Tokio: a regressed owner cannot also
-        // starve the test's timeout and hang the test process.
         let available = progressed.recv_timeout(WAIT_LIMIT).is_ok();
         assert!(engine.requests().is_empty());
         if available {
@@ -1419,32 +1351,21 @@ mod tests {
         assert_eq!(sorted, expected);
     }
 
-    /// How a listener stops an attempt from making progress.
     #[derive(Debug, Clone, Copy)]
     enum Stall {
-        /// An `https` endpoint that accepts the TCP connection and never
-        /// answers the TLS handshake.
         Handshake,
-        /// One that reads nothing of the request, so that its body stops
-        /// short of being acknowledged; a read would let the kernel open its
-        /// window again at a time of its own.
         Body,
-        /// One that reads the whole request and never answers.
         Answer,
     }
 
-    /// What a stalling listener saw: the clock's time at each connection it
-    /// accepted, and how many requests it has read as far as it reads them.
     #[derive(Default)]
     struct Seen {
         accepted: Vec<Duration>,
         read: usize,
-        /// The connections a body stall reads nothing from.
         unread: Vec<std::net::TcpStream>,
     }
 
     impl Seen {
-        /// The bytes that the first unread connection's kernel has taken.
         fn queued(&self) -> u64 {
             let mut buffer = vec![0; 1 << 20];
             self.unread[0]
@@ -1453,9 +1374,6 @@ mod tests {
         }
     }
 
-    /// A local listener that stalls each connection as `stall` says. Its
-    /// receive buffer is far smaller than a report, so that a body it does not
-    /// read stops short of being acknowledged.
     async fn stalling(stall: Stall, clock: TestClock) -> (String, Arc<Mutex<Seen>>) {
         let listening = tokio::net::TcpSocket::new_v4().unwrap();
         listening.set_recv_buffer_size(4_096).unwrap();
@@ -1500,7 +1418,6 @@ mod tests {
         (url, seen)
     }
 
-    /// A local MCP tool-list report of about `bytes`.
     fn tool_list(bytes: usize) -> Submission {
         mcp_tools(serde_json::json!({
             "name": "read",
@@ -1509,7 +1426,6 @@ mod tests {
         }))
     }
 
-    /// A tool list of the one tool `tool`.
     fn mcp_tools(tool: serde_json::Value) -> Submission {
         Submission::new(id("conn_a"), move |connection_id, message_id| {
             serde_json::from_value::<protocol::connection::McpTools>(serde_json::json!({
@@ -1539,7 +1455,6 @@ mod tests {
         for stall in [Stall::Handshake, Stall::Body, Stall::Answer] {
             let clock = test_clock();
             let (url, seen) = stalling(stall, clock.clone()).await;
-            // A retry follows the end of an attempt at the same time.
             let times = OutboxTimes {
                 backoff_start: Duration::ZERO,
                 backoff_max: Duration::ZERO,
@@ -1549,18 +1464,11 @@ mod tests {
             let (outbox, _events) = spawn_outbox(transport.clone(), &clock, times);
             outbox.connection_started(1, id("conn_a"), test_key(), false);
             outbox.submit(tool_list(100_000));
-            // The clock stands still until the listener has read the first
-            // request as far as it reads it.
             let start = std::time::Instant::now();
             while seen.lock().unwrap().read == 0 {
                 assert!(start.elapsed() < WAIT_LIMIT, "{stall:?}: no first attempt");
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            // The attempt sees its socket's acknowledgements only when it
-            // reads the socket, and the listener's kernel may acknowledge the
-            // last bytes it takes only after a delay of its own, so the clock
-            // stands still until the attempt has seen them: all that the
-            // unread connection holds, or the body sent.
             while !match stall {
                 Stall::Handshake => true,
                 Stall::Body => {
@@ -1575,11 +1483,6 @@ mod tests {
                 );
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            // Coarse steps up to 9.5 seconds, then fine ones, so that a retry
-            // before 10 seconds shows at the clock's time; the clock then
-            // stays at 10 seconds until the retry, and only that wait has a
-            // limit: the 500 fine steps take as long as the machine gives
-            // each of them.
             let mut at_ten_seconds = None;
             while seen.lock().unwrap().accepted.len() < 2 {
                 let elapsed = clock.now() - seen.lock().unwrap().accepted[0];

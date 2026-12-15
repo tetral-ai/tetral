@@ -27,26 +27,23 @@ type OpenResult struct {
 	RawDatabaseForExcludedStores *sql.DB
 }
 
-// OpenPlainDSN is the fixture and local opener: the connection honors only the
-// DSN's own sslmode. Production stores open through OpenProtectedDSNFromEnv.
 func OpenPlainDSN(ctx context.Context, envVarName string, dsn string) (OpenResult, error) {
 	return openDSN(ctx, envVarName, dsn, nil, "")
 }
 
-// OpenProtectedDSNFromEnv is the production store composition. Local fixtures
-// deliberately use OpenPlainDSN; protected composition cannot downgrade a URL.
-func OpenProtectedDSNFromEnv(ctx context.Context) (OpenResult, error) {
-	return OpenProtectedDSN(ctx, os.Getenv(envProductionDatabaseURL), os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
+func OpenDSNFromEnv(ctx context.Context) (OpenResult, error) {
+	return OpenDSN(ctx, os.Getenv(envProductionDatabaseURL), os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
 }
 
-// OpenProtectedDSN marks a database URL, pool setting or TLS trust it refuses
-// before connecting as a fault of the configuration, not of the database.
-func OpenProtectedDSN(ctx context.Context, dsn, caPath, serverName string) (OpenResult, error) {
+func OpenDSN(ctx context.Context, dsn, caPath, serverName string) (OpenResult, error) {
+	if caPath == "" {
+		return openDSN(ctx, envProductionDatabaseURL, dsn, nil, "")
+	}
 	owner, err := transportsecurity.Open(ctx, transportsecurity.Config{CAPath: caPath, Purpose: "database"})
 	if err != nil {
 		return OpenResult{}, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err)
 	}
-	if _, err = owner.ClientTLSConfig(serverName, ""); err != nil {
+	if _, err = owner.ClientTLSConfig(serverName); err != nil {
 		_ = owner.Close()
 		return OpenResult{}, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err)
 	}
@@ -58,10 +55,6 @@ func OpenProtectedDSN(ctx context.Context, dsn, caPath, serverName string) (Open
 	return result, nil
 }
 
-// OpenProtectedConfig owns verified pgx configuration for administrative
-// compositions that need both pgx and database/sql connections. Before each
-// later connection, refresh TLSConfig with the owner's ClientTLSConfig and keep
-// Fallbacks nil. The caller must close the returned credential owner.
 func OpenProtectedConfig(ctx context.Context, dsn, caPath, serverName string) (*pgx.ConnConfig, *transportsecurity.Owner, error) {
 	owner, err := transportsecurity.Open(ctx, transportsecurity.Config{CAPath: caPath, Purpose: "database"})
 	if err != nil {
@@ -70,14 +63,14 @@ func OpenProtectedConfig(ctx context.Context, dsn, caPath, serverName string) (*
 	config, err := configurePlainDSN(dsn)
 	if err != nil {
 		_ = owner.Close()
-		// The parser's text can quote part of a password.
+
 		return nil, nil, errors.New("protected PostgreSQL configuration is invalid")
 	}
 	if strings.HasPrefix(config.Host, "/") {
 		_ = owner.Close()
 		return nil, nil, errors.New("protected PostgreSQL requires a TCP endpoint")
 	}
-	config.TLSConfig, err = owner.ClientTLSConfig(serverName, "")
+	config.TLSConfig, err = owner.ClientTLSConfig(serverName)
 	config.Fallbacks = nil
 	if err != nil {
 		_ = owner.Close()
@@ -124,8 +117,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 			KindInvalidConfig,
 			"",
 			envVarName+" parse failed",
-			// The parser's text can quote part of a password that holds a URL
-			// delimiter, so the record gets a sentence that quotes nothing.
+
 			errors.New("the PostgreSQL DSN cannot be parsed"),
 		))
 	}
@@ -134,23 +126,29 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 		cfg.RuntimeParams = make(map[string]string)
 	}
 	cfg.RuntimeParams["statement_timeout"] = strconv.FormatInt(statementTimeoutMilliseconds(poolConfig.StatementTimeout), 10)
+	cfg.OnPgError = noteReadOnlyConnection
 	var connectorOptions []stdlib.OptionOpenDB
+	currentTLS := func(*pgx.Conn) bool { return true }
+	if tlsOwner != nil {
+		currentTLS = func(conn *pgx.Conn) bool { return tlsOwner.IsCurrentTLSConfig(conn.Config().TLSConfig) }
+	}
+	connectorOptions = append(connectorOptions, stdlib.OptionResetSession(func(ctx context.Context, conn *pgx.Conn) error {
+		if !currentTLS(conn) || stillReadOnly(ctx, conn) {
+			return driver.ErrBadConn
+		}
+		return nil
+	}))
 	if tlsOwner != nil {
 		if strings.HasPrefix(cfg.Host, "/") {
 			return OpenResult{}, errors.New("protected PostgreSQL requires a TCP endpoint")
 		}
-		cfg.TLSConfig, err = tlsOwner.ClientTLSConfig(serverName, "")
+		cfg.TLSConfig, err = tlsOwner.ClientTLSConfig(serverName)
 		if err != nil {
 			return OpenResult{}, err
 		}
 		cfg.Fallbacks = nil
-		connectorOptions = append(connectorOptions, stdlib.OptionResetSession(func(_ context.Context, conn *pgx.Conn) error {
-			if !tlsOwner.IsCurrentTLSConfig(conn.Config().TLSConfig) {
-				return driver.ErrBadConn
-			}
-			return nil
-		}), stdlib.OptionBeforeConnect(func(_ context.Context, config *pgx.ConnConfig) error {
-			currentTLS, currentErr := tlsOwner.ClientTLSConfig(serverName, "")
+		connectorOptions = append(connectorOptions, stdlib.OptionBeforeConnect(func(_ context.Context, config *pgx.ConnConfig) error {
+			currentTLS, currentErr := tlsOwner.ClientTLSConfig(serverName)
 			config.TLSConfig = currentTLS
 			config.Fallbacks = nil
 			return currentErr
@@ -166,9 +164,6 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 	if tlsOwner != nil {
 		client.closeResources = tlsOwner.Close
 		if err := tlsOwner.SetActivationObserver(func() {
-			// database/sql closes currently idle connections under its own locks.
-			// Active operations remain leased; the driver validator retires them at
-			// return. Restore the operator idle bound immediately for fresh sockets.
 			db.SetMaxIdleConns(0)
 			db.SetMaxIdleConns(poolConfig.MaxIdleConns)
 		}); err != nil {
@@ -188,6 +183,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 			err,
 		)
 	}
+	client.listeners = sql.OpenDB(connector)
 	return OpenResult{
 		Client:                       client,
 		Provider:                     provider,

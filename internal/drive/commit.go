@@ -12,30 +12,20 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// NoticeChannel carries {workspace_id, drive_id, seq} after each commit that
-// creates a version; pg_notify delivers it only once the commit is durable.
 const NoticeChannel = "tetral_drive_changed"
 
-// Mode is how a commit treats a rejected change.
 type Mode int
 
 const (
-	// ModeMachine decides each change on its own.
 	ModeMachine Mode = iota
-	// ModeAllOrNothing applies every change or none: the first rejection, in
-	// decision order, rejects the whole commit.
 	ModeAllOrNothing
 )
 
-// BaseKind is what a change was based on.
 type BaseKind int
 
 const (
-	// BaseHash is the content hash the change was based on.
 	BaseHash BaseKind = iota
-	// BaseMustNotExist requires that the path has no current file.
 	BaseMustNotExist
-	// BaseAny checks no base; only the API and restores pass it.
 	BaseAny
 )
 
@@ -44,7 +34,6 @@ type Base struct {
 	SHA256 string
 }
 
-// Change is a write of content the drive holds, or a deletion.
 type Change struct {
 	Path          string
 	Delete        bool
@@ -53,7 +42,6 @@ type Change struct {
 	Executable    bool
 }
 
-// Reason is why a change was rejected.
 type Reason string
 
 const (
@@ -62,7 +50,6 @@ const (
 	ReasonLimit    Reason = "limit"
 )
 
-// CurrentVersion is a path's current kept version, a deletion included.
 type CurrentVersion struct {
 	VersionID     string
 	ContentSHA256 *string
@@ -71,10 +58,6 @@ type CurrentVersion struct {
 	Writer        Writer
 }
 
-// ChangeResult is one change's outcome. An accepted change names the new
-// version, or under rule b.1 the path's current version (nil when the drive
-// keeps none). A rejected change names its reason and rule text, and Current
-// unless the drive keeps no version of the path.
 type ChangeResult struct {
 	Accepted   bool
 	NewVersion bool
@@ -84,17 +67,11 @@ type ChangeResult struct {
 	Current    *CurrentVersion
 }
 
-// CommitResult holds one result per change in request order. Seq is nil when
-// the commit created no version.
 type CommitResult struct {
 	Seq     *int64
 	Results []ChangeResult
 }
 
-// Commit is the one writer of versions, current files, change records and
-// usage, all in one transaction under the drive lock. Its statement count does
-// not grow with its changes: it loads the rows its rules read once, decides
-// every change in memory and writes the accepted ones in set statements.
 func (s *Service) Commit(ctx context.Context, ws workspace.ID, driveID string, writer Writer, mode Mode, changes []Change) (CommitResult, error) {
 	if err := writer.validate(); err != nil {
 		return CommitResult{}, err
@@ -111,9 +88,6 @@ func (s *Service) Commit(ctx context.Context, ws workspace.ID, driveID string, w
 	return result, err
 }
 
-// commit is the state of one commit while its changes are decided; each
-// accepted change updates state at once, so later decisions see it, and joins
-// applied, which write stores.
 type commit struct {
 	ctx        context.Context
 	tx         *dbconnect.Tx
@@ -141,38 +115,23 @@ type currentFile struct {
 	executable bool
 }
 
-// driveState holds the rows of drive_files and drive_versions that the
-// commit's rules read, and how its accepted changes have changed drive_files.
 type driveState struct {
-	// files are the loaded current files by path: those at the changed paths
-	// and those whose fold key the rules look up.
-	files map[string]*currentFile
-	// byFold names the loaded file of each fold key; the unique fold key index
-	// allows one.
-	byFold map[string]string
-	// below lists, for the fold key k of each changed path, files whose fold
-	// key starts with k + "/": all of them, or one more than the commit
-	// deletes, so that one of those listed stays whatever is decided.
-	below map[string][]string
-	// versions are the changed paths' current kept versions.
-	versions map[string]*CurrentVersion
-	deleted  map[string]bool
-	// created holds the fold key and path of each file the commit created,
-	// createdFolders each prefix of such a fold key that a "/" follows.
+	files          map[string]*currentFile
+	byFold         map[string]string
+	below          map[string][]string
+	versions       map[string]*CurrentVersion
+	deleted        map[string]bool
 	created        map[string]string
 	createdFolders map[string]bool
 }
 
-// appliedChange is an accepted change that creates a version.
 type appliedChange struct {
-	path       string
-	operation  Operation
-	versionID  string
-	sha256     string
-	size       int64
-	executable bool
-	// created and deleted say how the change alters drive_files; neither is a
-	// modification.
+	path             string
+	operation        Operation
+	versionID        string
+	sha256           string
+	size             int64
+	executable       bool
 	created, deleted bool
 }
 
@@ -189,10 +148,6 @@ func commitLocked(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveI
 		}
 	}
 	c := &commit{ctx: ctx, tx: tx, ws: ws, driveID: driveID, writer: writer, drive: locked, seq: locked.lastSeq + 1, sizes: map[string]int64{}}
-	// The commit's statements are prepared once per connection. A cached
-	// generic plan knows neither the drive nor its arrays, and tests a filter
-	// such as path=ANY($3) by a linear search of the array for every row; a
-	// plan for the given values hashes the array.
 	if _, err := tx.ExecContext(ctx, `SET LOCAL plan_cache_mode = force_custom_plan`); err != nil {
 		return CommitResult{}, err
 	}
@@ -234,7 +189,6 @@ func commitLocked(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveI
 	return out, nil
 }
 
-// checkContent requires every written hash to be held by the drive.
 func (c *commit) checkContent(hashes []string) error {
 	if len(hashes) == 0 {
 		return nil
@@ -269,11 +223,6 @@ func (c *commit) checkContent(hashes []string) error {
 	return nil
 }
 
-// load reads, in three statements, the current files at the changed paths,
-// the files at the fold keys rules 7 and 8 look up, enough files below each
-// key rule 9 looks up, and the changed paths' current kept versions. Only
-// paths that Postgres text can hold are looked up, and only paths that pass
-// rules 1 to 6 reach rules 7 to 9.
 func (c *commit) load(changes []Change) error {
 	c.state = driveState{
 		files: map[string]*currentFile{}, byFold: map[string]string{},
@@ -344,12 +293,6 @@ func (c *commit) load(changes []Change) error {
 	})
 }
 
-// loadBelow loads, for each key, the files whose fold key starts with key +
-// "/", up to one more than the commit's deletions of such files. The range
-// [key + "/", key + "0") holds exactly those fold keys in byte order, which the
-// fold key index serves. Only that index gives the ORDER BY without a sort, so
-// the planner takes it even when stale statistics put few rows in the drive;
-// the primary key would otherwise scan the whole drive for every key.
 func (c *commit) loadBelow(changes []Change, keys []string) error {
 	deletable := map[string]int32{}
 	for _, change := range changes {
@@ -392,10 +335,8 @@ func scanAll(rows *dbconnect.Rows, each func(scan func(...any) error) error) err
 	return rows.Err()
 }
 
-// decide applies the first matching rule of b.1 to b.5 to one change.
 func (c *commit) decide(change Change) (ChangeResult, error) {
 	current := c.state.files[change.Path]
-	// b.1: the path already holds the change.
 	if (change.Delete && current == nil) ||
 		(!change.Delete && current != nil && current.sha256 == change.ContentSHA256 && current.executable == change.Executable) {
 		version := c.state.versions[change.Path]
@@ -404,11 +345,9 @@ func (c *commit) decide(change Change) (ChangeResult, error) {
 		}
 		return ChangeResult{Accepted: true, VersionID: &version.VersionID}, nil
 	}
-	// b.2: path rules.
 	if rule := c.pathRule(change.Path); rule != "" {
 		return c.reject(change.Path, ReasonPathRule, rule), nil
 	}
-	// b.3: the base.
 	switch change.Base.Kind {
 	case BaseHash:
 		if current == nil || current.sha256 != change.Base.SHA256 {
@@ -419,7 +358,6 @@ func (c *commit) decide(change Change) (ChangeResult, error) {
 			return c.reject(change.Path, ReasonConflict, ""), nil
 		}
 	}
-	// b.4: limits, for a change that raises bytes or files.
 	var deltaBytes, deltaFiles int64
 	switch {
 	case change.Delete:
@@ -437,7 +375,6 @@ func (c *commit) decide(change Change) (ChangeResult, error) {
 			return c.reject(change.Path, ReasonLimit, rule), nil
 		}
 	}
-	// b.5: a new version.
 	versionID := c.apply(change, current)
 	c.deltaBytes += deltaBytes
 	c.deltaFiles += deltaFiles
@@ -454,8 +391,6 @@ func (c *commit) reject(path string, reason Reason, rule string) ChangeResult {
 	return ChangeResult{Reason: reason, Rule: rule, Current: c.state.versions[path]}
 }
 
-// pathRule checks rules 1 to 9 against drive_files as this commit has changed
-// it so far, so a deletion decided earlier in the commit frees its fold key.
 func (c *commit) pathRule(path string) string {
 	if rule := CheckPath(path); rule != "" {
 		return rule
@@ -475,7 +410,6 @@ func (c *commit) pathRule(path string) string {
 	return ""
 }
 
-// fileAt is the path of the current file whose fold key is key.
 func (s *driveState) fileAt(key string) (string, bool) {
 	if path, ok := s.byFold[key]; ok && !s.deleted[path] {
 		return path, true
@@ -484,7 +418,6 @@ func (s *driveState) fileAt(key string) (string, bool) {
 	return path, ok
 }
 
-// filesBelow is whether a current file's fold key starts with key + "/".
 func (s *driveState) filesBelow(key string) bool {
 	if s.createdFolders[key] {
 		return true
@@ -497,12 +430,8 @@ func (s *driveState) filesBelow(key string) bool {
 	return false
 }
 
-// limitRule names the first limit a change raising bytes or files would pass,
-// with usage counted after the commit's earlier accepted changes.
 func (c *commit) limitRule(deltaBytes, deltaFiles int64) (string, error) {
 	if c.workspace == nil {
-		// The Workspace row lock keeps concurrent commits to drives of one
-		// Workspace from passing its limit together.
 		usage := &workspaceUsage{}
 		if _, err := c.tx.ExecContext(c.ctx, `INSERT INTO drive_workspace_usage(workspace_id) VALUES ($1) ON CONFLICT (workspace_id) DO NOTHING`, string(c.ws)); err != nil {
 			return "", err
@@ -527,7 +456,6 @@ func (c *commit) limitRule(deltaBytes, deltaFiles int64) (string, error) {
 	return "", nil
 }
 
-// apply records the change's new version and its effect on drive_files.
 func (c *commit) apply(change Change, current *currentFile) string {
 	applied := appliedChange{path: change.Path, operation: OperationModified, versionID: id.New("dver_"),
 		sha256: change.ContentSHA256, size: c.sizes[change.ContentSHA256], executable: change.Executable}
@@ -549,10 +477,6 @@ func (c *commit) apply(change Change, current *currentFile) string {
 	return applied.versionID
 }
 
-// write supersedes the changed paths' current versions, inserts the new
-// versions, deletes, inserts and updates current files, inserts the change
-// records in decision order, keeps at most 10 old versions of each changed
-// path, applies the usage deltas and advances the drive and notifies.
 func (c *commit) write() error {
 	if len(c.applied) == 0 {
 		return nil
@@ -567,7 +491,7 @@ func (c *commit) write() error {
 	var createdExecutables, modifiedExecutables []bool
 	for i, a := range c.applied {
 		paths, versionIDs, operations, hashes = append(paths, a.path), append(versionIDs, a.versionID), append(operations, string(a.operation)), append(hashes, a.sha256)
-		sizes, executables, indexes = append(sizes, a.size), append(executables, a.executable), append(indexes, int32(i)) //nolint:gosec // at most the commit's change count
+		sizes, executables, indexes = append(sizes, a.size), append(executables, a.executable), append(indexes, int32(i)) //nolint:gosec
 		switch {
 		case a.deleted:
 			deleted = append(deleted, a.path)
@@ -585,8 +509,6 @@ func (c *commit) write() error {
 		query string
 		args  []any
 	}{
-		// Recreating a path must not give an already expired deletion a new
-		// retention window. Its original age still governs subsequent reads.
 		{false, `UPDATE drive_versions SET superseded_at=CASE WHEN operation='deleted' AND created_at < $4::timestamptz - ` + retentionInterval + ` THEN created_at ELSE $4 END
 			WHERE workspace_id=$1 AND drive_id=$2 AND path=ANY($3) AND superseded_at IS NULL`, []any{ws, drive, paths, c.time}},
 		{false, `INSERT INTO drive_versions(workspace_id,drive_id,version_id,path,operation,content_sha256,size_bytes,executable,writer_kind,writer_id,writer_computer_id,created_at,seq)
@@ -608,8 +530,6 @@ func (c *commit) write() error {
 			[]any{ws, drive, c.seq, indexes, paths, operations, versionIDs, hashes, sizes, executables, writer[0], writer[1], writer[2], c.time}},
 		{c.deltaBytes == 0 && c.deltaFiles == 0, `UPDATE drives SET usage_bytes=usage_bytes+$3,usage_files=usage_files+$4 WHERE workspace_id=$1 AND drive_id=$2`,
 			[]any{ws, drive, c.deltaBytes, c.deltaFiles}},
-		// limitRule created the Workspace row before any change that raised a
-		// count, so the row exists whenever there are files to count.
 		{c.deltaBytes == 0 && c.deltaFiles == 0, `UPDATE drive_workspace_usage SET bytes=bytes+$2,files=files+$3 WHERE workspace_id=$1`,
 			[]any{ws, c.deltaBytes, c.deltaFiles}},
 		{false, `UPDATE drives SET last_seq=$3,last_commit_at=$4 WHERE workspace_id=$1 AND drive_id=$2`, []any{ws, drive, c.seq, c.time}},
@@ -633,11 +553,6 @@ func (c *commit) write() error {
 	return err
 }
 
-// pruneVersions keeps at most keptOldVersions old versions of each of paths.
-// It reads the versions past that and then deletes them by ID. One statement
-// that joins the drive's versions to themselves is planned as a nested loop
-// when stale statistics put few rows in the drive, and then repeats the
-// window over every version of the changed paths for each of them.
 func (c *commit) pruneVersions(paths []string) error {
 	ws, drive := string(c.ws), c.driveID
 	rows, err := c.tx.Query(c.ctx, `SELECT version_id FROM (SELECT version_id,row_number() OVER (PARTITION BY path ORDER BY created_at DESC,seq DESC) AS n

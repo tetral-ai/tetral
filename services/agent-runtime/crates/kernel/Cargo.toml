@@ -1,0 +1,32 @@
+[package]
+name = "tetral-runtime-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetral-observability = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "sync", "macros", "signal"] }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tetral-runtime-testkit = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "forbid"
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+print_stdout = "forbid"
+print_stderr = "forbid"
+dbg_macro = "forbid"
+let_underscore_future = "forbid"
+disallowed_methods = "forbid"
+disallowed_macros = "forbid"
+disallowed_types = "forbid"

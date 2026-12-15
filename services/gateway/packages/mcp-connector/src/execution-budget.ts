@@ -1,4 +1,3 @@
-/** One monotonic preparation/execution allowance; receipt recovery is a separate owner. */
 import { McpConnectorError } from './errors.js';
 import { MCP_EXECUTION_TIMEOUT_MS } from "./phase-budgets.js";
 export { MCP_EXECUTION_TIMEOUT_MS, MCP_FIRST_COMMIT_RESERVE_MS } from "./phase-budgets.js";

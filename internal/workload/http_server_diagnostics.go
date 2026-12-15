@@ -7,9 +7,6 @@ import (
 	"strings"
 )
 
-// httpServerDiagnostics records what net/http writes to a server's error log.
-// The shared process diagnostic policy owns bursts, suppression counts and
-// summary intervals.
 type httpServerDiagnostics struct{ logger *slog.Logger }
 
 func (w *httpServerDiagnostics) Write(body []byte) (int, error) {
@@ -22,7 +19,6 @@ func (w *httpServerDiagnostics) Write(body []byte) (int, error) {
 		stage, event, code = "handler_panic", "workload.http.panic", "internal_error"
 		line = "http: panic serving: " + afterCallerAddress(rest)
 	}
-	// A diagnostic handler cannot change transport behavior.
 	func() {
 		defer func() { _ = recover() }()
 		WriteFailure(context.Background(), w.logger, event, code, CauseOf(errors.New(line)),
@@ -31,8 +27,6 @@ func (w *httpServerDiagnostics) Write(body []byte) (int, error) {
 	return len(body), nil
 }
 
-// afterCallerAddress drops the caller's address, which net/http puts before
-// ": " in these lines and which a record does not hold.
 func afterCallerAddress(rest string) string {
 	if _, text, found := strings.Cut(rest, ": "); found {
 		return text

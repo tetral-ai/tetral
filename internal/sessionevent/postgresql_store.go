@@ -9,36 +9,32 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/files"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
+	"github.com/tetral-ai/tetral/internal/eventwire"
+	"github.com/tetral-ai/tetral/internal/imagestore"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-type FileAttachmentValidator interface {
-	ValidateEventAttachments(context.Context, files.SessionTransaction, workspace.ID, string, []files.EventAttachmentReference) error
-	PrimeEventAttachmentPDFCounts(context.Context, workspace.ID, string, []files.EventAttachmentReference) error
-}
-
 type PostgreSQLSessionEventStore struct {
 	client                  *dbconnect.Client
-	fileAttachmentValidator FileAttachmentValidator
+	blobs                   blob.BlobStore
 	beforeIdempotencyInsert func() error
-	beforeQueueJobInsert    func() error
 }
 
-type PostgreSQLStoreOption func(*PostgreSQLSessionEventStore)
+type StoreOption func(*PostgreSQLSessionEventStore)
 
-func WithFileAttachmentValidator(validator FileAttachmentValidator) PostgreSQLStoreOption {
-	return func(store *PostgreSQLSessionEventStore) {
-		store.fileAttachmentValidator = validator
-	}
+func WithAttachmentBlobs(blobs blob.BlobStore) StoreOption {
+	return func(store *PostgreSQLSessionEventStore) { store.blobs = blobs }
 }
 
-func NewPostgreSQLStore(client *dbconnect.Client, options ...PostgreSQLStoreOption) *PostgreSQLSessionEventStore {
+func NewPostgreSQLStore(client *dbconnect.Client, options ...StoreOption) *PostgreSQLSessionEventStore {
 	store := &PostgreSQLSessionEventStore{client: client}
 	for _, option := range options {
 		option(store)
@@ -46,321 +42,317 @@ func NewPostgreSQLStore(client *dbconnect.Client, options ...PostgreSQLStoreOpti
 	return store
 }
 
-// AppendClientEvents joins the short Session arbitration boundary, resolves
-// each event's target Thread, and atomically creates Event, Thread-owned Inbox,
-// and Queue custody. The Queue row keeps Session causal order but leases on the
-// target Thread lane. Delivery may bind that custody to a Runtime Pod, but it
-// never reconstructs an input from the event or turns admission into execution.
-//
-// With a supplied Idempotency-Key, after the Session locks it locks the key's
-// receipt and then reads the database clock as the admission time. A receipt
-// replays or conflicts only while admission time < created_at + 24 h; an
-// expired receipt, deleted by retention or not, is replaced by this admission
-// with created_at = updated_at = admission time. Without the header no receipt
-// is read, serialized or written.
-//
-// Besides the bounded MAX(sequence) aggregate, the append path reads stored
-// session_events only through childcontrol.ThreadOrAncestorClosingTx: it
-// share-locks and JSON-decodes every child-interrupt request event of the
-// target Thread and its ancestors to find pending ones and, for a committed
-// request, looks up the request's source Tool Use by event ID and joins its
-// result through the indexed tool_use_event_id relation; no result payload is
-// decoded.
+func (s *PostgreSQLSessionEventStore) uploadAttachments(ctx context.Context, workspaceID workspace.ID, events []preparedEvent) error {
+	for eventIndex := range events {
+		for attachmentIndex := range events[eventIndex].attachments {
+			if s.blobs == nil {
+				return errors.New("sessionevent: an attachment needs the blob store")
+			}
+			attachment := &events[eventIndex].attachments[attachmentIndex]
+			upload, err := imagestore.Upload(ctx, s.client, s.blobs, workspaceID, attachment.mediaType, attachment.data, attachment.pdfPageCount)
+			if err != nil {
+				return err
+			}
+			attachment.upload = upload
+		}
+	}
+	return nil
+}
+
+func preparedEventsHaveAttachments(events []preparedEvent) bool {
+	for _, event := range events {
+		if len(event.attachments) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *PostgreSQLSessionEventStore) replayLiveReceipt(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent, idempotency appendIdempotency) (*appendOutcome, error) {
+	canonicalRequestHash, err := canonicalRequestHashForPreparedEvents(events)
+	if err != nil {
+		return nil, err
+	}
+	var outcome *appendOutcome
+	err = s.client.WithWorkspaceTx(ctx, string(workspaceID), "sessionevent.replay_client_events", func(tx *dbconnect.Tx) error {
+		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(workspaceID), sessionID); err != nil {
+			return err
+		}
+		if _, err := lockOpenSession(ctx, tx, workspaceID, sessionID); err != nil {
+			return err
+		}
+		outcome, _, _, err = liveReceiptTx(ctx, tx, workspaceID, sessionID, idempotency.keyDigest, canonicalRequestHash)
+		return err
+	})
+	return outcome, err
+}
+
+func liveReceiptTx(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, keyDigest, canonicalRequestHash []byte) (*appendOutcome, bool, time.Time, error) {
+	existing, found, err := readSessionEventIdempotency(ctx, tx, workspaceID, sessionID, keyDigest)
+	if err != nil {
+		return nil, false, time.Time{}, err
+	}
+	var admissionTime time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&admissionTime); err != nil {
+		return nil, false, time.Time{}, err
+	}
+	if !found || !admissionTime.Before(existing.createdAt.Add(idempotencyReceiptLifetime)) {
+		return nil, found, admissionTime, nil
+	}
+	if !bytes.Equal(existing.canonicalRequestHash, canonicalRequestHash) {
+		return nil, true, admissionTime, &ConflictError{Message: "idempotency key was used with a different request"}
+	}
+	replayedEvents, err := decodeSessionEventIdempotencyResponse(workspaceID, sessionID, existing.responseEventsJSON)
+	if err != nil {
+		return nil, true, admissionTime, err
+	}
+	return &appendOutcome{events: replayedEvents, replayed: true}, true, admissionTime, nil
+}
+
+func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID, threadID string, event preparedEvent, admitted map[string]eventwire.ResolvedAttachment) (json.RawMessage, error) {
+	if len(event.attachments) == 0 {
+		return event.payload, nil
+	}
+	references := make([]imagestore.Reference, 0, len(event.attachments))
+	for _, attachment := range event.attachments {
+		reference, err := imagestore.Store(ctx, tx, workspaceID, attachment.upload, sessionID, threadID)
+		if err != nil {
+			return nil, err
+		}
+		admitted[reference.AttachmentID] = eventwire.ResolvedAttachment{MediaType: attachment.mediaType, Data: attachment.data}
+		references = append(references, reference)
+	}
+	content := storedContent(event.content, event.attachments, references)
+	if event.eventType == EventTypeUserCustomToolResult {
+		return json.Marshal(customToolResultPayload{CustomToolUseID: event.toolUseEventID, Content: content, IsError: event.isError})
+	}
+	return json.Marshal(messagePayload{Content: content})
+}
+
 func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent, idempotency appendIdempotency, settings appendSettings) (*appendOutcome, error) {
 	if s == nil || s.client == nil {
 		return nil, &ValidationError{Message: "session event store is required"}
 	}
-	fileReferences := fileAttachmentReferences(events)
-	var outcome *appendOutcome
-	for attempt := 0; attempt < 2; attempt++ {
-		outcome = nil
-		err := s.client.WithWorkspaceTx(ctx, string(workspaceID), "sessionevent.append_client_events", func(tx *dbconnect.Tx) error {
-			if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(workspaceID), sessionID); err != nil {
-				return err
-			}
-			admission, err := lockOpenSession(ctx, tx, workspaceID, sessionID)
-			if err != nil {
-				return err
-			}
-			runtimeStatus, err := lockSessionRuntimeStatus(ctx, tx, workspaceID, sessionID)
-			if err != nil {
-				return err
-			}
-			var canonicalRequestHash []byte
-			var admissionTime time.Time
-			if idempotency.supplied {
-				canonicalRequestHash, err = canonicalRequestHashForPreparedEvents(events)
-				if err != nil {
-					return err
-				}
-				existing, found, err := readSessionEventIdempotency(ctx, tx, workspaceID, sessionID, idempotency.keyDigest)
-				if err != nil {
-					return err
-				}
-				// The admission time is read only after the receipt lock is held,
-				// so a pruner or replacement that wins the lock is observed and a
-				// boundary crossed during the wait counts as expired.
-				if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&admissionTime); err != nil {
-					return err
-				}
-				if found && admissionTime.Before(existing.createdAt.Add(idempotencyReceiptLifetime)) {
-					if !bytes.Equal(existing.canonicalRequestHash, canonicalRequestHash) {
-						return &ConflictError{Message: "idempotency key was used with a different request"}
-					}
-					replayedEvents, err := decodeSessionEventIdempotencyResponse(workspaceID, sessionID, existing.responseEventsJSON)
-					if err != nil {
-						return err
-					}
-					outcome = &appendOutcome{events: replayedEvents, replayed: true}
-					return nil
-				}
-				if found {
-					// An expired receipt no longer deduplicates, whether or not
-					// retention has deleted it yet. This admission replaces it.
-					if _, err := tx.Exec(ctx,
-						`DELETE FROM session_event_idempotency_keys
-						  WHERE workspace_id = $1 AND session_id = $2 AND idempotency_key_digest = $3`,
-						string(workspaceID), sessionID, idempotency.keyDigest,
-					); err != nil {
-						return err
-					}
-				}
-			}
-			if admission.mainThreadArchived && preparedEventsContainType(events, EventTypeUserMessage) {
-				return &ConflictError{Message: "session primary thread is archived"}
-			}
-			if len(fileReferences) > 0 {
-				if s.fileAttachmentValidator == nil {
-					return errors.New("sessionevent: file attachment validator is required")
-				}
-				if err := s.fileAttachmentValidator.ValidateEventAttachments(
-					ctx,
-					sessionEventFilesTransaction{tx: tx},
-					workspaceID,
-					sessionID,
-					fileReferences,
-				); err != nil {
-					return err
-				}
-			}
-			targetThreadIDsByEvent, err := resolveEventTargetThreadIDsForIdempotency(ctx, tx, workspaceID, sessionID, admission, events, settings.now)
-			if err != nil {
-				return err
-			}
-			for index, event := range events {
-				if event.eventType == EventTypeUserInterrupt {
-					continue
-				}
-				for _, targetThreadID := range targetThreadIDsByEvent[index] {
-					closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, string(workspaceID), sessionID, targetThreadID)
-					if err != nil {
-						return err
-					}
-					if closing {
-						return &ConflictError{Message: "session thread is closing"}
-					}
-				}
-			}
-			if err := rejectMessageWhileApprovalPending(ctx, tx, workspaceID, sessionID, runtimeStatus, events); err != nil {
-				return err
-			}
-			appended := make([]*Event, 0, len(events))
-			nextSequences := make(map[string]int64)
-			for eventIndex, event := range events {
-				sessionThreadIDs := targetThreadIDsByEvent[eventIndex]
-				if event.eventType == EventTypeUserToolConfirmation {
-					sessionThreadID, err := resolvePendingToolConfirmation(ctx, tx, workspaceID, sessionID, event.toolUseEventID, event.toolResult, event.denyMessage, settings.now)
-					if err != nil {
-						return err
-					}
-					if len(sessionThreadIDs) != 1 || sessionThreadIDs[0] != sessionThreadID {
-						return errors.New("sessionevent: resolved tool confirmation target changed during admission")
-					}
-					sessionThreadIDs = []string{sessionThreadID}
-				}
-				for targetIndex, sessionThreadID := range sessionThreadIDs {
-					eventID := event.id
-					if targetIndex > 0 {
-						eventID = NewEventID()
-					}
-					nextSequence, err := nextEventSequence(ctx, tx, workspaceID, sessionID, sessionThreadID, nextSequences)
-					if err != nil {
-						return err
-					}
-					sessionVisible := publicEventSessionVisible(event.eventType, sessionThreadID, admission.mainThreadID)
-					// An admitted input stays unprocessed until Runtime commits it.
-					if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-						WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
-						EventID: eventID, Sequence: nextSequence, Type: event.eventType, PayloadJSON: string(event.payload),
-						Visibility: "public", SessionVisible: sessionVisible, CreatedAt: settings.now,
-					}); err != nil {
-						return err
-					}
-					appended = append(appended, &Event{
-						ID:          eventID,
-						WorkspaceID: workspaceID,
-						SessionID:   sessionID,
-						ThreadID:    sessionThreadID,
-						Sequence:    nextSequence,
-						Type:        event.eventType,
-						Payload:     cloneRawMessage(event.payload),
-						CreatedAt:   settings.now,
-					})
-				}
-			}
-			if idempotency.supplied {
-				responseEventsJSON, err := encodeSessionEventIdempotencyResponse(appended)
-				if err != nil {
-					return err
-				}
-				if s.beforeIdempotencyInsert != nil {
-					if err := s.beforeIdempotencyInsert(); err != nil {
-						return err
-					}
-				}
-				if _, err := tx.Exec(ctx,
-					`INSERT INTO session_event_idempotency_keys (
-					workspace_id, session_id, idempotency_key_digest, canonical_request_hash, response_events_json, created_at, updated_at
-				) VALUES ($1, $2, $3, $4, $5, $6, $6)`,
-					string(workspaceID),
-					sessionID,
-					idempotency.keyDigest,
-					canonicalRequestHash,
-					responseEventsJSON,
-					admissionTime,
-				); err != nil {
-					return err
-				}
-			}
-			if err := s.enqueueRuntimeInputJobs(ctx, tx, workspaceID, sessionID, appended, settings.now); err != nil {
-				return err
-			}
-			if !runtimeStatus.cleanupClaimed {
-				if err := clearStaleCleanupMarkers(ctx, tx, workspaceID, sessionID, settings.now); err != nil {
-					return err
-				}
-			}
-			outcome = &appendOutcome{events: appended}
-			return nil
-		})
-		if err == nil {
-			return outcome, nil
+	if idempotency.supplied && preparedEventsHaveAttachments(events) {
+		replayed, err := s.replayLiveReceipt(ctx, workspaceID, sessionID, events, idempotency)
+		if err != nil || replayed != nil {
+			return replayed, err
 		}
-		var pageCountRequired *files.EventAttachmentPageCountRequiredError
-		if attempt == 0 && errors.As(err, &pageCountRequired) {
-			if primeErr := s.fileAttachmentValidator.PrimeEventAttachmentPDFCounts(
-				ctx,
-				workspaceID,
-				sessionID,
-				fileReferences,
-			); primeErr != nil {
-				return nil, primeErr
-			}
-			continue
-		}
+	}
+	if err := s.uploadAttachments(ctx, workspaceID, events); err != nil {
 		return nil, err
 	}
-	return nil, errors.New("sessionevent: legacy PDF page count initialization did not converge")
-}
-
-type sessionEventFilesTransaction struct {
-	tx *dbconnect.Tx
-}
-
-func (t sessionEventFilesTransaction) ExecContext(ctx context.Context, query string, args ...any) (interface {
-	RowsAffected() (int64, error)
-}, error) {
-	return t.tx.ExecContext(ctx, query, args...)
-}
-
-func (t sessionEventFilesTransaction) Query(ctx context.Context, query string, args ...any) (files.Rows, error) {
-	return t.tx.Query(ctx, query, args...)
-}
-
-func (t sessionEventFilesTransaction) QueryRow(ctx context.Context, query string, args ...any) files.Row {
-	return t.tx.QueryRow(ctx, query, args...)
-}
-
-func fileAttachmentReferences(events []preparedEvent) []files.EventAttachmentReference {
-	var references []files.EventAttachmentReference
-	for _, event := range events {
-		for _, reference := range event.fileReferences {
-			references = append(references, files.EventAttachmentReference{
-				BlockType: reference.blockType,
-				FileID:    reference.fileID,
-			})
+	var outcome *appendOutcome
+	err := s.client.WithWorkspaceTx(ctx, string(workspaceID), "sessionevent.append_client_events", func(tx *dbconnect.Tx) error {
+		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(workspaceID), sessionID); err != nil {
+			return err
 		}
+		admission, err := lockOpenSession(ctx, tx, workspaceID, sessionID)
+		if err != nil {
+			return err
+		}
+		runtimeStatus, err := lockSessionRuntimeStatus(ctx, tx, workspaceID, sessionID)
+		if err != nil {
+			return err
+		}
+		var canonicalRequestHash []byte
+		var admissionTime time.Time
+		if idempotency.supplied {
+			canonicalRequestHash, err = canonicalRequestHashForPreparedEvents(events)
+			if err != nil {
+				return err
+			}
+			var found bool
+			outcome, found, admissionTime, err = liveReceiptTx(ctx, tx, workspaceID, sessionID, idempotency.keyDigest, canonicalRequestHash)
+			if err != nil || outcome != nil {
+				return err
+			}
+			if found {
+				if _, err := tx.Exec(ctx,
+					`DELETE FROM session_event_idempotency_keys
+					  WHERE workspace_id = $1 AND session_id = $2 AND idempotency_key_digest = $3`,
+					string(workspaceID), sessionID, idempotency.keyDigest,
+				); err != nil {
+					return err
+				}
+			}
+		}
+		if admission.mainThreadArchived && preparedEventsContainType(events, EventTypeUserMessage) {
+			return &ConflictError{Message: "session primary thread is archived"}
+		}
+		targetThreadIDsByEvent, err := resolveEventTargetThreadIDsForIdempotency(ctx, tx, workspaceID, sessionID, admission, events, settings.now)
+		if err != nil {
+			return err
+		}
+		for index, event := range events {
+			if event.eventType == EventTypeUserInterrupt {
+				continue
+			}
+			for _, targetThreadID := range targetThreadIDsByEvent[index] {
+				closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, string(workspaceID), sessionID, targetThreadID)
+				if err != nil {
+					return err
+				}
+				if closing {
+					return &ConflictError{Message: "session thread is closing"}
+				}
+			}
+		}
+		if err := rejectMessageWhileApprovalPending(ctx, tx, workspaceID, sessionID, runtimeStatus, events); err != nil {
+			return err
+		}
+		appended := make([]*Event, 0, len(events))
+		sent := make([]*Event, 0, len(events))
+		admitted := map[string]eventwire.ResolvedAttachment{}
+		nextSequences := make(map[string]int64)
+		for eventIndex, event := range events {
+			sessionThreadIDs := targetThreadIDsByEvent[eventIndex]
+			if event.eventType == EventTypeUserToolConfirmation {
+				sessionThreadID, err := resolvePendingToolConfirmation(ctx, tx, workspaceID, sessionID, event.toolUseEventID, event.toolResult, event.denyMessage, settings.now)
+				if err != nil {
+					return err
+				}
+				if len(sessionThreadIDs) != 1 || sessionThreadIDs[0] != sessionThreadID {
+					return errors.New("sessionevent: resolved tool confirmation target changed during admission")
+				}
+				sessionThreadIDs = []string{sessionThreadID}
+			}
+			if event.eventType == EventTypeUserCustomToolResult {
+				sessionThreadID, err := resolvePendingCustomToolResult(ctx, tx, workspaceID, sessionID, event.toolUseEventID, settings.now)
+				if err != nil {
+					return err
+				}
+				if len(sessionThreadIDs) != 1 || sessionThreadIDs[0] != sessionThreadID {
+					return errors.New("sessionevent: resolved custom tool result target changed during admission")
+				}
+			}
+			for targetIndex, sessionThreadID := range sessionThreadIDs {
+				eventID := event.id
+				if targetIndex > 0 {
+					eventID = NewEventID()
+				}
+				nextSequence, err := nextEventSequence(ctx, tx, workspaceID, sessionID, sessionThreadID, nextSequences)
+				if err != nil {
+					return err
+				}
+				payload, err := storedPayload(ctx, tx, workspaceID, sessionID, sessionThreadID, event, admitted)
+				if err != nil {
+					return err
+				}
+				sessionVisible := publicEventSessionVisible(event.eventType, sessionThreadID, admission.mainThreadID)
+				if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
+					WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
+					EventID: eventID, Sequence: nextSequence, Type: event.eventType, PayloadJSON: string(payload),
+					Visibility: "public", SessionVisible: sessionVisible, CreatedAt: settings.now,
+				}); err != nil {
+					return err
+				}
+				stored := &Event{
+					ID:          eventID,
+					WorkspaceID: workspaceID,
+					SessionID:   sessionID,
+					ThreadID:    sessionThreadID,
+					Sequence:    nextSequence,
+					Type:        event.eventType,
+					Payload:     cloneRawMessage(payload),
+					CreatedAt:   settings.now,
+				}
+				appended = append(appended, stored)
+				if targetIndex == 0 {
+					sent = append(sent, stored)
+				}
+			}
+		}
+		if idempotency.supplied {
+			responseEventsJSON, err := encodeSessionEventIdempotencyResponse(sent)
+			if err != nil {
+				return err
+			}
+			if s.beforeIdempotencyInsert != nil {
+				if err := s.beforeIdempotencyInsert(); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO session_event_idempotency_keys (
+				workspace_id, session_id, idempotency_key_digest, canonical_request_hash, response_events_json, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $6)`,
+				string(workspaceID),
+				sessionID,
+				idempotency.keyDigest,
+				canonicalRequestHash,
+				responseEventsJSON,
+				admissionTime,
+			); err != nil {
+				return err
+			}
+		}
+		if err := s.insertRuntimeInputs(ctx, tx, workspaceID, sessionID, appended, settings.now); err != nil {
+			return err
+		}
+		if err := restartIdleClock(ctx, tx, workspaceID, sessionID, settings.now); err != nil {
+			return err
+		}
+		outcome = &appendOutcome{events: sent, admitted: admitted}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return references
+	return outcome, nil
 }
 
-func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, events []*Event, now time.Time) error {
-	jobIndex := 0
+func (s *PostgreSQLSessionEventStore) insertRuntimeInputs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, events []*Event, now time.Time) error {
+	inserted := false
 	for _, segment := range runtimeInputSegments(events) {
 		if len(segment.events) == 0 {
 			continue
 		}
-		for offset := 0; offset < len(segment.events); offset += queue.MaxRuntimeInputEventRefsPerJob {
-			end := min(offset+queue.MaxRuntimeInputEventRefsPerJob, len(segment.events))
+		ends, err := runtimeInputRowEnds(workspaceID, sessionID, segment)
+		if err != nil {
+			return err
+		}
+		offset := 0
+		for _, end := range ends {
 			chunk := segment.events[offset:end]
+			offset = end
 			runtimeInputID := NewRuntimeInputID()
 			eventIDs := make([]string, 0, len(chunk))
 			for _, event := range chunk {
 				eventIDs = append(eventIDs, event.ID)
 			}
-			payload := runtimeInputQueuePayload{
-				WorkspaceID:     string(workspaceID),
-				SessionID:       sessionID,
-				SessionThreadID: chunk[0].ThreadID,
-				RuntimeInputID:  runtimeInputID,
-				EventIDs:        eventIDs,
-				SequenceFrom:    chunk[0].Sequence,
-				SequenceTo:      chunk[len(chunk)-1].Sequence,
-				InputKind:       segment.inputKind,
-			}
-			payloadJSON, err := json.Marshal(payload)
-			if err != nil {
-				return err
-			}
 			eventIDsJSON, err := json.Marshal(eventIDs)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
-				workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,
-				event_ids_json,sequence_from,sequence_to,status,created_at,updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$9)`,
-				string(workspaceID), sessionID, chunk[0].ThreadID, runtimeInputID,
-				segment.inputKind, string(eventIDsJSON), chunk[0].Sequence,
-				chunk[len(chunk)-1].Sequence, now,
-			); err != nil {
+			contents := make([]json.RawMessage, 0, len(chunk))
+			for _, event := range chunk {
+				content := event.Payload
+				if segment.inputKind == RuntimeInputKindCustomToolResult {
+					if content, err = scriptContentOfCustomToolResult(event.Payload); err != nil {
+						return err
+					}
+				}
+				contents = append(contents, content)
+			}
+			contentJSON, err := runtimecontrol.InputContentJSON(contents...)
+			if err != nil {
 				return err
 			}
-			if s.beforeQueueJobInsert != nil {
-				if err := s.beforeQueueJobInsert(); err != nil {
-					return err
-				}
-			}
-			jobIndex++
-			// Durable timestamps are microsecond-precision, so jobs born by one request are spaced
-			// one microsecond apart to keep created_at ordering equal to insert order.
-			chunkTime := now.Add(time.Duration(jobIndex) * time.Microsecond)
-			if _, err := queue.EnqueueTx(ctx, tx, queue.EnqueueRequest{
-				WorkspaceID:    workspaceID,
-				Kind:           queue.KindRuntimeInput,
-				PartitionKey:   runtimeInputPartitionKey(workspaceID, sessionID),
-				DedupeKey:      runtimeInputDedupeKey(workspaceID, sessionID, runtimeInputID),
-				PayloadVersion: 1,
-				PayloadJSON:    payloadJSON,
-				Priority:       runtimeInputPriority(segment.inputKind),
-				AvailableAt:    chunkTime,
-				Now:            chunkTime,
+			if err := runtimecontrol.InsertAcceptedClientInputTx(ctx, tx, runtimecontrol.AcceptedClientInput{
+				WorkspaceID: string(workspaceID), SessionID: sessionID, SessionThreadID: chunk[0].ThreadID,
+				RuntimeInputID: runtimeInputID, InputKind: segment.inputKind, EventIDsJSON: string(eventIDsJSON),
+				ContentJSON: contentJSON, SequenceFrom: chunk[0].Sequence, SequenceTo: chunk[len(chunk)-1].Sequence, Now: now,
 			}); err != nil {
 				return err
 			}
+			inserted = true
 		}
 	}
-	return nil
+	if !inserted {
+		return nil
+	}
+	return dbnotify.NotifyDeliveryTx(ctx, tx)
 }
 
 func resolveEventTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, admission sessionAdmissionState, event preparedEvent, now time.Time) ([]string, error) {
@@ -373,7 +365,7 @@ func resolveEventTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, workspac
 			}
 			return []string{threadID}, nil
 		}
-		return []string{admission.mainThreadID}, nil
+		return sessionInterruptTargetThreadIDs(ctx, tx, workspaceID, sessionID, admission.mainThreadID)
 	case EventTypeUserToolConfirmation:
 		threadID, err := resolvePendingToolConfirmation(ctx, tx, workspaceID, sessionID, event.toolUseEventID, event.toolResult, event.denyMessage, now)
 		if err != nil {
@@ -394,6 +386,10 @@ func resolveEventTargetThreadIDsForIdempotency(ctx context.Context, tx *dbconnec
 		case EventTypeUserToolConfirmation:
 			var threadID string
 			threadID, err = resolvePendingToolConfirmationTarget(ctx, tx, workspaceID, sessionID, event.toolUseEventID)
+			threadIDs = []string{threadID}
+		case EventTypeUserCustomToolResult:
+			var threadID string
+			threadID, err = resolvePendingCustomToolResultTarget(ctx, tx, workspaceID, sessionID, event.toolUseEventID)
 			threadIDs = []string{threadID}
 		default:
 			threadIDs, err = resolveEventTargetThreadIDs(ctx, tx, workspaceID, sessionID, admission, event, now)
@@ -438,6 +434,8 @@ func preparedEventTargetSelector(event preparedEvent) string {
 		return "thread:" + event.targetThreadID
 	case EventTypeUserToolConfirmation:
 		return "tool_use:" + event.toolUseEventID
+	case EventTypeUserCustomToolResult:
+		return "custom_tool_use:" + event.toolUseEventID
 	default:
 		return "primary"
 	}
@@ -473,10 +471,63 @@ func resolveInterruptTargetThreadID(ctx context.Context, tx *dbconnect.Tx, works
 	return threadID, nil
 }
 
-func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string) (string, error) {
-	row := tx.QueryRow(ctx,
-		`SELECT p.session_thread_id
-		   FROM session_pending_tool_uses p
+func sessionInterruptTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, mainThreadID string) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id
+		   FROM session_threads
+		  WHERE workspace_id = $1
+		    AND session_id = $2
+		    AND role = 'subagent'
+		    AND visibility = 'public'
+		    AND archived_at IS NULL
+		    AND status NOT IN ('closed_for_runtime', 'terminated', 'failed')
+		  ORDER BY created_at ASC, id ASC`,
+		string(workspaceID),
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var children []string
+	for rows.Next() {
+		var threadID string
+		if err := rows.Scan(&threadID); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		children = append(children, threadID)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	targets := []string{mainThreadID}
+	for _, threadID := range children {
+		ending, err := childcontrol.ThreadOrAncestorClosedOrCloseInProgressTx(ctx, tx, string(workspaceID), sessionID, threadID)
+		if err != nil {
+			return nil, err
+		}
+		if !ending {
+			targets = append(targets, threadID)
+		}
+	}
+	return targets, nil
+}
+
+type answerableCall struct {
+	sessionThreadID string
+	status          string
+	custom          bool
+}
+
+func lockAnswerableCall(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string) (answerableCall, bool, error) {
+	var call answerableCall
+	var routeCapability string
+	err := tx.QueryRow(ctx,
+		`SELECT p.session_thread_id, p.status, p.route_capability
+		   FROM session_tool_calls p
 		   JOIN session_threads t
 		     ON t.workspace_id = p.workspace_id
 		    AND t.session_id = p.session_id
@@ -490,30 +541,68 @@ func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx,
 		string(workspaceID),
 		sessionID,
 		toolUseEventID,
-	)
-	var sessionThreadID string
-	if err := row.Scan(&sessionThreadID); dbconnect.IsNoRows(err) {
-		return "", &ConflictError{Message: "pending approval not found"}
-	} else if err != nil {
-		return "", err
+	).Scan(&call.sessionThreadID, &call.status, &routeCapability)
+	if dbconnect.IsNoRows(err) {
+		return answerableCall{}, false, nil
 	}
-	return sessionThreadID, nil
+	if err != nil {
+		return answerableCall{}, false, err
+	}
+	call.custom = routeCapability == runtimecontrol.RouteCustomTool
+	return call, true, nil
 }
 
-type runtimeInputQueuePayload struct {
-	WorkspaceID     string   `json:"workspace_id"`
-	SessionID       string   `json:"session_id"`
-	SessionThreadID string   `json:"session_thread_id"`
-	RuntimeInputID  string   `json:"runtime_input_id"`
-	EventIDs        []string `json:"event_ids"`
-	SequenceFrom    int64    `json:"sequence_from"`
-	SequenceTo      int64    `json:"sequence_to"`
-	InputKind       string   `json:"input_kind"`
+func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string) (string, error) {
+	call, found, err := lockAnswerableCall(ctx, tx, workspaceID, sessionID, toolUseEventID)
+	if err != nil {
+		return "", err
+	}
+	if !found || call.custom {
+		return "", &ConflictError{Message: "pending approval not found"}
+	}
+	return call.sessionThreadID, nil
+}
+
+func resolvePendingCustomToolResultTarget(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, customToolUseID string) (string, error) {
+	call, found, err := lockAnswerableCall(ctx, tx, workspaceID, sessionID, customToolUseID)
+	if err != nil {
+		return "", err
+	}
+	if !found || !call.custom {
+		return "", &ConflictError{Message: "pending custom tool call not found"}
+	}
+	return call.sessionThreadID, nil
+}
+
+func resolvePendingCustomToolResult(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, customToolUseID string, now time.Time) (string, error) {
+	sessionThreadID, err := resolvePendingCustomToolResultTarget(ctx, tx, workspaceID, sessionID, customToolUseID)
+	if err != nil {
+		return "", err
+	}
+	accepted, err := runtimecontrol.AcceptCustomToolResultTx(ctx, tx, string(workspaceID), sessionID, customToolUseID, now)
+	if err != nil {
+		return "", err
+	}
+	if !accepted {
+		return "", &ConflictError{Message: "custom tool call is not pending"}
+	}
+	return sessionThreadID, nil
 }
 
 type runtimeInputSegment struct {
 	inputKind string
 	events    []*Event
+}
+
+func runtimeInputRowEnds(workspaceID workspace.ID, sessionID string, segment runtimeInputSegment) ([]int, error) {
+	if segment.inputKind != RuntimeInputKindMessages {
+		return runtimecontrol.CountRowEnds(len(segment.events), runtimeinput.MaxEventRefs), nil
+	}
+	items := make([]json.RawMessage, 0, len(segment.events))
+	for _, event := range segment.events {
+		items = append(items, event.Payload)
+	}
+	return runtimecontrol.MessageRowEnds(string(workspaceID), sessionID, segment.events[0].ThreadID, items, runtimeinput.MaxEventRefs)
 }
 
 func runtimeInputSegments(events []*Event) []runtimeInputSegment {
@@ -528,6 +617,7 @@ func runtimeInputSegments(events []*Event) []runtimeInputSegment {
 		}
 		last := len(segments) - 1
 		if last < 0 ||
+			inputKind != RuntimeInputKindMessages ||
 			segments[last].inputKind != inputKind ||
 			segments[last].events[0].ThreadID != event.ThreadID ||
 			segments[last].events[len(segments[last].events)-1].Sequence+1 != event.Sequence {
@@ -547,24 +637,11 @@ func runtimeInputKindForEventType(eventType string) string {
 		return RuntimeInputKindInterruptControl
 	case EventTypeUserToolConfirmation:
 		return RuntimeInputKindToolConfirmation
+	case EventTypeUserCustomToolResult:
+		return RuntimeInputKindCustomToolResult
 	default:
 		return ""
 	}
-}
-
-func runtimeInputPriority(inputKind string) int {
-	if inputKind == RuntimeInputKindInterruptControl {
-		return 100
-	}
-	return 0
-}
-
-func runtimeInputPartitionKey(workspaceID workspace.ID, sessionID string) string {
-	return RuntimeInputPartitionKey(workspaceID, sessionID)
-}
-
-func runtimeInputDedupeKey(workspaceID workspace.ID, sessionID string, runtimeInputID string) string {
-	return RuntimeInputDedupeKey(workspaceID, sessionID, runtimeInputID)
 }
 
 func publicEventSessionVisible(eventType string, sessionThreadID string, mainThreadID string) bool {
@@ -578,7 +655,9 @@ func publicEventSessionVisible(eventType string, sessionThreadID string, mainThr
 		"session.thread_status_running",
 		"session.thread_status_idle",
 		"session.thread_status_rescheduled",
-		"session.thread_status_terminated":
+		"session.thread_status_terminated",
+		EventTypeUserToolConfirmation,
+		EventTypeUserCustomToolResult:
 		return true
 	default:
 		return false
@@ -600,7 +679,7 @@ func rejectMessageWhileApprovalPending(ctx context.Context, tx *dbconnect.Tx, wo
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
 			SELECT 1
-			  FROM session_pending_tool_uses p
+			  FROM session_tool_calls p
 			 WHERE p.workspace_id = $1
 			   AND p.session_id = $2
 			   AND p.status = 'pending'
@@ -617,70 +696,31 @@ func rejectMessageWhileApprovalPending(ctx context.Context, tx *dbconnect.Tx, wo
 }
 
 func resolvePendingToolConfirmation(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string, decision string, denyMessage string, now time.Time) (string, error) {
-	row := tx.QueryRow(ctx,
-		`SELECT p.session_thread_id, p.status
-		   FROM session_pending_tool_uses p
-		   JOIN session_threads t
-		     ON t.workspace_id = p.workspace_id
-		    AND t.session_id = p.session_id
-		    AND t.id = p.session_thread_id
-		  WHERE p.workspace_id = $1
-		    AND p.session_id = $2
-		    AND p.tool_use_event_id = $3
-		    AND t.visibility = 'public'
-		    AND t.archived_at IS NULL
-		  FOR UPDATE OF p`,
-		string(workspaceID),
-		sessionID,
-		toolUseEventID,
-	)
-	var sessionThreadID string
-	var status string
-	if err := row.Scan(&sessionThreadID, &status); dbconnect.IsNoRows(err) {
-		return "", &ConflictError{Message: "pending approval not found"}
-	} else if err != nil {
+	call, found, err := lockAnswerableCall(ctx, tx, workspaceID, sessionID, toolUseEventID)
+	if err != nil {
 		return "", err
 	}
-	if status != "pending" {
+	if !found || call.custom {
+		return "", &ConflictError{Message: "pending approval not found"}
+	}
+	sessionThreadID := call.sessionThreadID
+	if call.status != "pending" {
 		return "", &ConflictError{Message: "pending approval is not pending"}
 	}
 	var storedDenyMessage any
 	if decision == string(ToolConfirmationResultDeny) && denyMessage != "" {
 		storedDenyMessage = denyMessage
 	}
-	result, err := tx.Exec(ctx,
-		`UPDATE session_pending_tool_uses
-		    SET status = 'resolving',
-		        decision = $4,
-		        deny_message = $5,
-		        updated_at = $6
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND tool_use_event_id = $3
-		    AND status = 'pending'`,
-		string(workspaceID),
-		sessionID,
-		toolUseEventID,
-		decision,
-		storedDenyMessage,
-		now,
-	)
+	resolved, err := runtimecontrol.ResolvePendingToolConfirmationTx(ctx, tx, string(workspaceID), sessionID, toolUseEventID, decision, storedDenyMessage, now)
 	if err != nil {
 		return "", err
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-	if affected != 1 {
+	if !resolved {
 		return "", &ConflictError{Message: "pending approval is not pending"}
 	}
 	return sessionThreadID, nil
 }
 
-// idempotencyReceiptLifetime is the exact receipt lifetime: a receipt is live
-// precisely while admission_time < created_at + 24 hours. Cleanup's receipt
-// retention uses the same age.
 const idempotencyReceiptLifetime = 24 * time.Hour
 
 type storedSessionEventIdempotency struct {
@@ -817,40 +857,31 @@ func lockOpenSession(ctx context.Context, tx *dbconnect.Tx, workspaceID workspac
 }
 
 type sessionRuntimeStatusAdmissionState struct {
-	cleanupClaimed bool
-	status         string
+	status string
 }
 
 func lockSessionRuntimeStatus(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string) (sessionRuntimeStatusAdmissionState, error) {
-	row := tx.QueryRow(ctx,
-		`SELECT status, cleanup_claimed_at
+	var state sessionRuntimeStatusAdmissionState
+	if err := tx.QueryRow(ctx,
+		`SELECT status
 		   FROM session_runtime_status
 		  WHERE workspace_id = $1 AND session_id = $2
 		  FOR UPDATE`,
 		string(workspaceID),
 		sessionID,
-	)
-	var state sessionRuntimeStatusAdmissionState
-	var cleanupClaimedAt sql.NullTime
-	if err := row.Scan(&state.status, &cleanupClaimedAt); dbconnect.IsNoRows(err) {
+	).Scan(&state.status); dbconnect.IsNoRows(err) {
 		return sessionRuntimeStatusAdmissionState{}, errors.New("sessionevent: session_runtime_status invariant missing")
 	} else if err != nil {
 		return sessionRuntimeStatusAdmissionState{}, err
 	}
-	state.cleanupClaimed = cleanupClaimedAt.Valid
 	return state, nil
 }
 
-func clearStaleCleanupMarkers(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
+func restartIdleClock(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE session_runtime_status
-		    SET cleanup_after = NULL,
-		        cleanup_enqueued_at = NULL,
-		        cleanup_job_id = NULL,
-		        updated_at = $3
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND cleanup_claimed_at IS NULL`,
+		    SET cleanup_after = NULL, updated_at = $3
+		  WHERE workspace_id = $1 AND session_id = $2 AND cleanup_after IS NOT NULL`,
 		string(workspaceID),
 		sessionID,
 		now,
@@ -873,10 +904,6 @@ func nextEventSequence(ctx context.Context, tx *dbconnect.Tx, workspaceID worksp
 	return nextSequence, nil
 }
 
-// maxEventSequence returns the current highest sequence for one session-thread
-// event scope, or 0 when that ledger scope has no rows. It is a bounded
-// aggregate read: it does not select payloads, lock event rows, or scan by
-// session-global event order.
 func maxEventSequence(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, sessionThreadID string) (int64, error) {
 	var latestSequence int64
 	if err := tx.QueryRow(ctx,

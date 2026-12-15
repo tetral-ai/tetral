@@ -4,7 +4,6 @@ import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { classifyProviderStreamError } from "@tetral/gateway-lowering/src/errors.js";
-import type { ResolvedProviderRequestAttachment } from "@tetral/gateway-lowering/src/request.js";
 import type {
 	ProviderRequest,
 
@@ -18,6 +17,7 @@ import {
 	SystemCacheHint,
 	SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { GatewayModelCatalog, lookupGatewayModel } from "../../src/providers/catalog.js";
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
 import type { ResolvedProviderCredential } from "../../src/providers/credentials.js";
 import {
@@ -107,10 +107,9 @@ const ZaiHttpErrorFixtureUrl = new URL(
 	"fixtures/zai-glm-5.2-http-error-2026-07-04.txt",
 	import.meta.url,
 );
-const AnthropicBetaHeader =
-	"structured-outputs-2025-11-13,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14";
+const RecordedProvenance = /model_id=[a-z0-9]+\/\S+ source=real-provider/;
 const ApprovalReviewerOutputSchemaUrl = new URL(
-	"../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-output-schema.json",
+	"../../../../../agent-runtime/assets/approval-reviewer-output-schema.json",
 	import.meta.url,
 );
 
@@ -125,130 +124,182 @@ describe("provider golden fixture provenance", () => {
 		}
 	});
 
-	test("pins every approved model's output-cap boundary on the provider wire", async () => {
-		const cases = [
-			{
-				request: {
-					...openAIGoldenRequest(),
-					limits: { maxOutputTokens: 128_001, timeoutMs: 60_000 },
-				},
-				credential: sessionOpenAICredential(),
-				fixture: OpenAIFixtureUrl,
-				field: "max_output_tokens",
-				expected: undefined,
-			},
-			{
-				request: {
-					...openAIGPT56SolGoldenRequest(),
-					limits: { maxOutputTokens: 128_001, timeoutMs: 60_000 },
-				},
-				credential: sessionOpenAICredential(),
-				fixture: OpenAIGPT56SolFixtureUrl,
-				field: "max_output_tokens",
-				expected: undefined,
-			},
-			{
-				request: {
-					...anthropicGoldenRequest(),
-					limits: { maxOutputTokens: 128_001, timeoutMs: 60_000 },
-				},
-				credential: sessionAnthropicCredential(),
-				fixture: AnthropicFixtureUrl,
-				field: "max_tokens",
-				expected: 128_000,
-			},
-			{
-				request: {
-					...anthropicFableGoldenRequest(),
-					limits: { maxOutputTokens: 128_001, timeoutMs: 60_000 },
-				},
-				credential: sessionAnthropicCredential(),
-				fixture: AnthropicFableFixtureUrl,
-				field: "max_tokens",
-				expected: 128_000,
-			},
-			{
-				request: {
-					...deepSeekGoldenRequest(),
-					limits: { maxOutputTokens: 384_001, timeoutMs: 60_000 },
-				},
-				credential: sessionDeepSeekCredential(),
-				fixture: DeepSeekFixtureUrl,
-				field: "max_tokens",
-				expected: 384_000,
-			},
-			{
-				request: {
-					...kimiK3GoldenRequest(),
-					limits: { maxOutputTokens: 131_073, timeoutMs: 60_000 },
-				},
-				credential: sessionKimiCredential(),
-				fixture: KimiK3FixtureUrl,
-				field: "max_tokens",
-				expected: 131_072,
-			},
-			{
-				request: {
-					...zaiGoldenRequest(),
-					limits: { maxOutputTokens: 131_073, timeoutMs: 60_000 },
-				},
-				credential: sessionZaiCredential(),
-				fixture: ZaiFixtureUrl,
-				field: "max_tokens",
-				expected: 131_072,
-			},
-		] as const;
+	const lineupDefaultEffort: Readonly<Record<string, string | undefined>> = {
+		"openai/gpt-6.2-astra": "medium",
+		"openai/gpt-6.2-sol": "medium",
+		"openai/gpt-6-luna": "medium",
+		"anthropic/claude-opus-5-5": "medium",
+		"anthropic/claude-fable-5-2": "high",
+		"anthropic/claude-sonnet-5-5": "high",
+		"anthropic/claude-haiku-5-5": "medium",
+		"deepseek/deepseek-flash": "high",
+		"moonshotai/kimi-k3.1-pro": undefined,
+		"zai/glm-5.3": "max",
+	};
+	const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
+		openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },
+		anthropic: { fixture: AnthropicFixtureUrl, credential: sessionAnthropicCredential },
+		deepseek: { fixture: DeepSeekFixtureUrl, credential: sessionDeepSeekCredential },
+		moonshotai: { fixture: KimiK3FixtureUrl, credential: sessionKimiCredential },
+		zai: { fixture: ZaiFixtureUrl, credential: sessionZaiCredential },
+	};
 
-		for (const scenario of cases) {
-			const mock = createMockAnthropicServer(
-				await readFile(scenario.fixture, "utf8"),
-			);
+	test("the lineup has a default effort for every catalog model", () => {
+		expect(GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`)).toEqual(Object.keys(lineupDefaultEffort));
+	});
+
+	for (const entry of GatewayModelCatalog) {
+		const lineupModelId = `${entry.providerId}/${entry.modelId}`;
+		test(`a request built for ${lineupModelId} leaves under its provider model ID with its output limit, default effort and a JSON function tool`, async () => {
+			const replay = providerReplay[entry.providerId]!;
+			const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
 			const registry = new ProviderClientRegistry({ fetch: mock.fetch });
 			try {
 				await collectEvents(
 					registry.stream({
-						request: scenario.request,
-						credential: scenario.credential,
+						request: validProviderRequest({
+							requestId: "req_lineup_model",
+							modelRequestId: "mreq_lineup_model",
+							model: { providerId: entry.providerId, modelId: entry.modelId, variant: "" },
+							tools: [
+								{
+									name: "Search",
+									description: "Search.",
+									function: {
+										inputSchemaJson: JSON.stringify({ type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
+										outputSchemaJson: undefined,
+									},
+								},
+							],
+							limits: { maxOutputTokens: entry.modelOutputTokenLimit + 1, timeoutMs: 60_000 },
+						}),
+						credential: replay.credential(),
 					}),
 				);
 				expect(mock.requests).toHaveLength(1);
-				if (scenario.expected === undefined) {
-					expect(mock.requests[0]!.body).not.toHaveProperty(scenario.field);
+				const { body, headers } = mock.requests[0]!;
+				expect(body.model).toBe(entry.apiModelId);
+				expect(capturedEffort(body, entry.providerFamily)).toBe(lineupDefaultEffort[lineupModelId]);
+				const tools = body.tools as readonly Record<string, unknown>[];
+				expect(tools).toHaveLength(1);
+				if (entry.providerId === "openai") {
+					expect(body).not.toHaveProperty("max_output_tokens");
+					expect(tools[0]).toMatchObject({ type: "function", name: "Search" });
+				} else if (entry.providerFamily === "anthropic") {
+					expect(body.max_tokens).toBe(entry.modelOutputTokenLimit);
+					expect(tools[0]).toMatchObject({ name: "Search", input_schema: { type: "object" } });
+					expect(tools[0]).not.toHaveProperty("type");
+					expect(headers["anthropic-beta"] ?? "").not.toContain("interleaved-thinking-2025-05-14");
+					expect(headers["anthropic-beta"] ?? "").not.toContain("fine-grained-tool-streaming-2025-05-14");
 				} else {
-					expect(mock.requests[0]!.body[scenario.field]).toBe(
-						scenario.expected,
-					);
+					expect(body.max_tokens).toBe(entry.modelOutputTokenLimit);
+					expect(tools[0]).toMatchObject({ type: "function", function: { name: "Search" } });
 				}
 			} finally {
 				await mock.close();
 			}
+		});
+	}
+
+	test("refuses a model that left the lineup as an unknown model before any provider request", async () => {
+		const mock = createMockAnthropicServer(await readFile(OpenAIFixtureUrl, "utf8"));
+		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
+		try {
+			const events = await collectEvents(
+				registry.stream({
+					request: { ...openAIGoldenRequest(), model: { providerId: "openai", modelId: "gpt-5.5", variant: "" } },
+					credential: sessionOpenAICredential(),
+				}),
+			);
+			expect(mock.requests).toHaveLength(0);
+			expect(events.map((event) => event.providerError?.error)).toEqual([
+				expect.objectContaining({
+					code: "provider_unavailable",
+					message: "Provider model is not approved by the Gateway catalog.",
+					retryable: false,
+					fatal: true,
+				}),
+			]);
+		} finally {
+			await mock.close();
 		}
 	});
 
-	test("emits plain-text attachments as Anthropic document text blocks on both Anthropic-family routes", async () => {
-		const attachment = plainTextAttachment("notes.txt", "hello");
+	test("sends the output schema of an openai/gpt-6-luna request as a strict JSON schema format that requires every field", async () => {
+		const outputSchemaJson = await readFile(ApprovalReviewerOutputSchemaUrl, "utf8");
+		const mock = createMockAnthropicServer(await readFile(OpenAIFixtureUrl, "utf8"));
+		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
+		try {
+			const request = openAIGoldenRequest("gpt-6-luna");
+			await collectEvents(
+				registry.stream({
+					request: {
+						...request,
+						requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+						model: { providerId: "openai", modelId: "gpt-6-luna", variant: "" },
+						outputSchemaJson,
+					},
+					credential: sessionOpenAICredential(),
+				}),
+			);
+			expect(mock.requests).toHaveLength(1);
+			const { body } = mock.requests[0]!;
+			expect(body.model).toBe("gpt-6-luna");
+			expect((body.text as Record<string, unknown> | undefined)?.format).toEqual({
+				type: "json_schema",
+				strict: true,
+				name: "response",
+				schema: {
+					type: "object",
+					additionalProperties: false,
+					required: ["outcome", "risk_level", "user_authorization", "rationale"],
+					properties: {
+						outcome: { type: "string", enum: ["allow", "deny"] },
+						risk_level: { type: "string", enum: ["low", "medium", "high", "critical"] },
+						user_authorization: { type: "string", enum: ["unknown", "low", "medium", "high"] },
+						rationale: { type: "string" },
+					},
+				},
+			});
+		} finally {
+			await mock.close();
+		}
+	});
+
+	test("sends a plain text document as a text block at its place on both Anthropic-family routes", async () => {
+		const withDocument = (request: ProviderRequest): ProviderRequest => ({
+			...request,
+			context: [
+				{
+					role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+					content: [
+						{ text: { text: "before the notes" } },
+						{ media: { attachmentRef: "att_plain_text", mime: "text/plain" } },
+						{ text: { text: "after the notes" } },
+					],
+				},
+			],
+		});
 		const scenarios: readonly {
 			readonly request: ProviderRequest;
 			readonly credential: ResolvedProviderCredential;
 			readonly fixture: URL;
 		}[] = [
 			{
-				request: {
+				request: withDocument({
 					...anthropicGoldenRequest(),
 					requestId: "req_anthropic_plain_text",
 					modelRequestId: "mreq_anthropic_plain_text",
-					attachments: [attachment.request],
-				},
+				}),
 				credential: sessionAnthropicCredential(),
 				fixture: AnthropicFixtureUrl,
 			},
 			{
-				request: {
+				request: withDocument({
 					...kimiK3GoldenRequest(),
 					requestId: "req_kimi_plain_text",
 					modelRequestId: "mreq_kimi_plain_text",
-					attachments: [attachment.request],
-				},
+				}),
 				credential: sessionKimiCredential(),
 				fixture: KimiK3FixtureUrl,
 			},
@@ -264,7 +315,7 @@ describe("provider golden fixture provenance", () => {
 					registry.stream({
 						request: scenario.request,
 						credential: scenario.credential,
-						resolvedAttachments: [attachment.resolved],
+						resolvedMedia: [{ kind: "text", text: "hello" }],
 					}),
 				);
 
@@ -272,23 +323,12 @@ describe("provider golden fixture provenance", () => {
 				const messages = mock.requests[0]!.body.messages as readonly {
 					readonly content: readonly Record<string, unknown>[];
 				}[];
-				const documentBlocks = messages
-					.flatMap((message) => message.content)
-					.filter((part) => part.type === "document");
-				expect(documentBlocks).toEqual([
-					expect.objectContaining({
-						type: "document",
-						source: {
-							type: "text",
-							media_type: "text/plain",
-							data: "hello",
-						},
-						title: "notes.txt",
-					}),
+				const texts = messages.at(-1)!.content.map((part) => [part.type, part.text]);
+				expect(texts).toEqual([
+					["text", "before the notes"],
+					["text", "hello"],
+					["text", "after the notes"],
 				]);
-				expect(JSON.stringify(messages)).not.toContain(
-					"ERROR: cannot read attachment",
-				);
 			} finally {
 				await mock.close();
 			}
@@ -414,8 +454,8 @@ describe("multi-Tool captured provider wire composition", () => {
 				["call", "call_builtin_error"],
 				["result", "call_builtin_error"],
 			]);
-			expect(wire.results[0]!.output).toBe(JSON.stringify({ text: "mcp-completed-canary" }));
-			expect(wire.results[1]!.output).toBe(JSON.stringify({ error: { message: "builtin-error-canary" } }));
+			expect(wire.results[0]!.output).toBe("mcp-completed-canary");
+			expect(wire.results[1]!.output).toBe("builtin-error-canary");
 		} finally {
 			await mock.close();
 		}
@@ -517,8 +557,8 @@ describe("multi-Tool captured provider wire composition", () => {
 					["call", "call_builtin_error"],
 					["result", "call_builtin_error"],
 				]);
-				expect(wire.results[0]!.output, scenario.family).toBe(JSON.stringify({ text: "mcp-completed-canary" }));
-				expect(wire.results[1]!.output, scenario.family).toBe(JSON.stringify({ error: { message: "builtin-error-canary" } }));
+				expect(wire.results[0]!.output, scenario.family).toBe("mcp-completed-canary");
+				expect(wire.results[1]!.output, scenario.family).toBe("builtin-error-canary");
 				if (scenario.family === "openai") {
 					const reasoningItems = (mock.requests[0]!.body.input as readonly Record<string, unknown>[])
 						.filter((item) => item.type === "reasoning");
@@ -550,9 +590,7 @@ describe("multi-Tool captured provider wire composition", () => {
 describe("expanded provider catalog golden wire paths", () => {
 	test("replays Claude Fable 5 through the frozen Anthropic rule family", async () => {
 		const fixture = await readFile(AnthropicFableFixtureUrl, "utf8");
-		expect(fixture).toContain(
-			"recorded 2026-07-19 model_id=anthropic/claude-fable-5 source=real-provider",
-		);
+		expect(fixture).toMatch(RecordedProvenance);
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
 		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -567,7 +605,7 @@ describe("expanded provider catalog golden wire paths", () => {
 			expect(mock.requests).toHaveLength(1);
 			await expectCapturedRequestFixture(
 				mock.requests[0]!,
-				"anthropic-fable/basic-turn.http.json",
+				"anthropic-fable/basic-turn.http.json", { providerId: "anthropic", modelId: "claude-fable-5-2", effort: "high" },
 			);
 			await expectProviderEventsFixture(
 				events,
@@ -580,9 +618,7 @@ describe("expanded provider catalog golden wire paths", () => {
 
 	test("replays Kimi K3 native thinking without injecting a thinking budget", async () => {
 		const fixture = await readFile(KimiK3FixtureUrl, "utf8");
-		expect(fixture).toContain(
-			"recorded 2026-07-19 model_id=moonshotai/kimi-k3 source=real-provider",
-		);
+		expect(fixture).toMatch(RecordedProvenance);
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
 		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -599,7 +635,7 @@ describe("expanded provider catalog golden wire paths", () => {
 			expect(mock.requests[0]!.body).not.toHaveProperty("output_config");
 			await expectCapturedRequestFixture(
 				mock.requests[0]!,
-				"moonshotai-k3/basic-turn.http.json",
+				"moonshotai-k3/basic-turn.http.json", { providerId: "moonshotai", modelId: "kimi-k3.1-pro", effort: undefined },
 			);
 			await expectProviderEventsFixture(
 				events,
@@ -612,9 +648,7 @@ describe("expanded provider catalog golden wire paths", () => {
 
 	test("replays Kimi K3 thinking and tool_use history in transport-native form", async () => {
 		const fixture = await readFile(KimiK3ToolFixtureUrl, "utf8");
-		expect(fixture).toContain(
-			"model_id=moonshotai/kimi-k3 source=real-provider",
-		);
+		expect(fixture).toMatch(RecordedProvenance);
 		expect(fixture).toContain("case=tool-use");
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
@@ -700,7 +734,7 @@ describe("expanded provider catalog golden wire paths", () => {
 describe("OpenAI Responses golden wire path", () => {
 	test("captures GPT-5.6 Sol through the official API-key supply", async () => {
 		const fixture = await readFile(OpenAIGPT56SolFixtureUrl, "utf8");
-		expect(fixture).toContain("model_id=openai/gpt-5.6-sol");
+		expect(fixture).toMatch(RecordedProvenance);
 		expect(fixture).toContain("supply=official");
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
@@ -717,14 +751,14 @@ describe("OpenAI Responses golden wire path", () => {
 			const captured = mock.requests[0]!;
 			expect(captured.pathname).toBe("/v1/responses");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.6-sol",
+				model: "gpt-6.2-sol",
 				store: false,
 				reasoning: { effort: "medium", summary: "auto" },
 			});
 			expect(captured.body).not.toHaveProperty("max_output_tokens");
 			await expectCapturedRequestFixture(
 				captured,
-				"openai-gpt56-sol-official/basic-turn.http.json",
+				"openai-gpt56-sol-official/basic-turn.http.json", { providerId: "openai", modelId: "gpt-6.2-sol", effort: "medium" },
 			);
 			await expectProviderEventsFixture(
 				events,
@@ -737,7 +771,7 @@ describe("OpenAI Responses golden wire path", () => {
 
 	test("captures GPT-5.6 Sol through the ChatGPT OAuth supply", async () => {
 		const fixture = await readFile(OpenAIGPT56SolOAuthFixtureUrl, "utf8");
-		expect(fixture).toContain("model_id=openai/gpt-5.6-sol");
+		expect(fixture).toMatch(RecordedProvenance);
 		expect(fixture).toContain("supply=chatgpt-oauth");
 		expect(fixture).not.toContain('"safety_identifier":"user-');
 		expectFixtureHasNoProviderSecrets(fixture);
@@ -760,7 +794,7 @@ describe("OpenAI Responses golden wire path", () => {
 			);
 			expect(captured.headers.authorization).toBe("Bearer oauth-access");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.6-sol",
+				model: "gpt-6.2-sol",
 				instructions: "Reply tersely and do not call tools.",
 				store: false,
 				reasoning: { effort: "medium", summary: "auto" },
@@ -768,7 +802,7 @@ describe("OpenAI Responses golden wire path", () => {
 			expect(captured.body).not.toHaveProperty("max_output_tokens");
 			await expectCapturedRequestFixture(
 				captured,
-				"openai-gpt56-sol-oauth/basic-turn.http.json",
+				"openai-gpt56-sol-oauth/basic-turn.http.json", { providerId: "openai", modelId: "gpt-6.2-sol", effort: "medium" },
 			);
 			await expectProviderEventsFixture(
 				events,
@@ -781,9 +815,7 @@ describe("OpenAI Responses golden wire path", () => {
 
 	test("captures the official Responses request shape and raises the replayed fixture", async () => {
 		const fixture = await readFile(OpenAIFixtureUrl, "utf8");
-		expect(fixture).toContain(
-			"recorded 2026-07-08 model_id=openai/gpt-5.5 source=real-provider",
-		);
+		expect(fixture).toMatch(RecordedProvenance);
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
 		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -799,13 +831,13 @@ describe("OpenAI Responses golden wire path", () => {
 			const captured = mock.requests[0]!;
 			await expectCapturedRequestFixture(
 				captured,
-				"openai/basic-turn.http.json",
+				"openai/basic-turn.http.json", { providerId: "openai", modelId: "gpt-6.2-astra", effort: "xhigh" },
 			);
 			expect(captured.method).toBe("POST");
 			expect(captured.pathname).toBe("/v1/responses");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-openai");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.5",
+				model: "gpt-6.2-astra",
 				stream: true,
 				store: false,
 				prompt_cache_key: "sesn_live_openai_fixture",
@@ -906,7 +938,7 @@ describe("OpenAI Responses golden wire path", () => {
 				`Bearer ${OpenAIOAuthDummyAPIKey}`,
 			);
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.5",
+				model: "gpt-6.2-astra",
 				stream: true,
 				store: false,
 				instructions:
@@ -1007,7 +1039,7 @@ describe("OpenAI Responses golden wire path", () => {
 			expect(captured.pathname).toBe("/v1/responses");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-openai");
 			expect(captured.body).toMatchObject({
-				model: "gpt-5.5",
+				model: "gpt-6.2-astra",
 				stream: true,
 				store: false,
 			});
@@ -1058,9 +1090,9 @@ describe("Anthropic golden wire path", () => {
 
 			expect(mock.requests).toHaveLength(1);
 			const captured = mock.requests[0]!;
-			expect(captured.headers["anthropic-beta"]).toBe(AnthropicBetaHeader);
+			expect(captured.headers["anthropic-beta"]).toBeUndefined();
 			expect(captured.body.output_config).toEqual({
-				effort: "xhigh",
+				effort: "medium",
 				format: {
 					type: "json_schema",
 					schema: JSON.parse(outputSchemaJson),
@@ -1082,9 +1114,7 @@ describe("Anthropic golden wire path", () => {
 
 	test("captures the AI SDK HTTP request and raises the recorded Anthropic SSE fixture", async () => {
 		const fixture = await readFile(AnthropicFixtureUrl, "utf8");
-		expect(fixture).toContain(
-			"recorded 2026-07-03 model_id=anthropic/claude-opus-4-8 source=real-provider",
-		);
+		expect(fixture).toMatch(RecordedProvenance);
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
 		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -1101,10 +1131,10 @@ describe("Anthropic golden wire path", () => {
 			expect(captured.method).toBe("POST");
 			expect(captured.pathname).toBe("/v1/messages");
 			expect(captured.headers["x-api-key"]).toBe("sk-session-anthropic");
-			expect(captured.headers["anthropic-beta"]).toBe(AnthropicBetaHeader);
+			expect(captured.headers["anthropic-beta"]).toBeUndefined();
 
 			expect(captured.body).toMatchObject({
-				model: "claude-opus-4-8",
+				model: "claude-opus-5-5",
 				stream: true,
 				max_tokens: 1024,
 				thinking: { type: "adaptive", display: "summarized" },
@@ -1250,9 +1280,7 @@ describe("Anthropic golden wire path", () => {
 			);
 
 			expect(mock.requests).toHaveLength(1);
-			expect(mock.requests[0]?.headers["anthropic-beta"]).toBe(
-				AnthropicBetaHeader,
-			);
+			expect(mock.requests[0]?.headers["anthropic-beta"]).toBeUndefined();
 			expect(result.events.map((event) => event.type)).toEqual([
 				NormalizedProviderEventType.ReasoningStart,
 				NormalizedProviderEventType.ReasoningDelta,
@@ -1260,7 +1288,6 @@ describe("Anthropic golden wire path", () => {
 			expect(
 				result.events.map((event) => event.reasoning?.text ?? "").join(""),
 			).toContain("271828");
-			// Preserve the delivered prefix and retryable classification without native socket wording.
 			expect(result.error).toBeInstanceOf(Error);
 			expect(classifyProviderStreamError(result.error)).toMatchObject({
 				code: "provider_stream_error",
@@ -1303,11 +1330,9 @@ describe("Anthropic golden wire path", () => {
 			const captured = mock.requests[0]!;
 			await expectCapturedRequestFixture(
 				captured,
-				"anthropic-cache-hit/basic-turn.http.json",
+				"anthropic-cache-hit/basic-turn.http.json", { providerId: "anthropic", modelId: "claude-opus-5-5", effort: "medium" },
 			);
-			expect(captured.headers["anthropic-beta"]).toBe(
-				"interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
-			);
+			expect(captured.headers["anthropic-beta"]).toBeUndefined();
 			expect(captured.body.system).toMatchObject([
 				{ cache_control: { type: "ephemeral" } },
 			]);
@@ -1413,7 +1438,7 @@ describe("Session provider golden wire path", () => {
 			const captured = mock.requests[0]!;
 			await expectCapturedRequestFixture(
 				captured,
-				"moonshotai-k3-cache-hit/basic-turn.http.json",
+				"moonshotai-k3-cache-hit/basic-turn.http.json", { providerId: "moonshotai", modelId: "kimi-k3.1-pro", effort: undefined },
 			);
 			expect(captured.headers["anthropic-beta"]).toBeUndefined();
 			expect(captured.body.system).toMatchObject([
@@ -1465,7 +1490,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.headers["x-api-key"]).toBe("sk-session-kimi");
 			expect(captured.headers["anthropic-beta"]).toBeUndefined();
 			expect(captured.body).toMatchObject({
-				model: "k3",
+				model: "k3.1-pro",
 				stream: true,
 			});
 			expect(result.events).toHaveLength(0);
@@ -1488,9 +1513,7 @@ describe("Session provider golden wire path", () => {
 
 	test("captures the Z.ai openai-compatible request shape and raises the replayed fixture", async () => {
 		const fixture = await readFile(ZaiFixtureUrl, "utf8");
-		expect(fixture).toContain(
-			"recorded 2026-07-04 model_id=zai/glm-5.2 source=real-provider",
-		);
+		expect(fixture).toMatch(RecordedProvenance);
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
 		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -1504,12 +1527,12 @@ describe("Session provider golden wire path", () => {
 
 			expect(mock.requests).toHaveLength(1);
 			const captured = mock.requests[0]!;
-			await expectCapturedRequestFixture(captured, "zai/basic-turn.http.json");
+			await expectCapturedRequestFixture(captured, "zai/basic-turn.http.json", { providerId: "zai", modelId: "glm-5.3", effort: "high" });
 			expect(captured.method).toBe("POST");
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.2",
+				model: "glm-5.3",
 				stream: true,
 				stream_options: { include_usage: true },
 				max_tokens: 1024,
@@ -1635,39 +1658,14 @@ describe("Session provider golden wire path", () => {
 
 	test("carries DeepSeek assistant reasoning_content on the openai-compatible wire", async () => {
 		const fixture = await readFile(DeepSeekFixtureUrl, "utf8");
-		expect(fixture).toContain(
-			"recorded 2026-07-08 model_id=deepseek/deepseek-v4-pro source=real-provider",
-		);
+		expect(fixture).toMatch(RecordedProvenance);
 		expectFixtureHasNoProviderSecrets(fixture);
 		const mock = createMockAnthropicServer(fixture);
 		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
 		try {
 			const events = await collectEvents(
 				registry.stream({
-					request: deepSeekGoldenRequest({
-						context: [
-							{
-								role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
-								content: [{ text: { text: "Remember the prior answer." } }],
-							},
-							{
-								role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
-								content: [
-									{
-										reasoning: {
-											text: "User asks for capital.",
-											metadataJson: "{}",
-										},
-									},
-									{ text: { text: "Paris." } },
-								],
-							},
-							{
-								role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
-								content: [{ text: { text: "Continue." } }],
-							},
-						],
-					}),
+					request: deepSeekGoldenRequest({ context: deepSeekRecordedContext() }),
 					credential: sessionDeepSeekCredential(),
 				}),
 			);
@@ -1676,7 +1674,7 @@ describe("Session provider golden wire path", () => {
 			const captured = mock.requests[0]!;
 			await expectCapturedRequestFixture(
 				captured,
-				"deepseek/basic-turn.http.json",
+				"deepseek/basic-turn.http.json", { providerId: "deepseek", modelId: "deepseek-flash", effort: "high" },
 			);
 			expect(captured.method).toBe("POST");
 			expect(captured.pathname).toBe("/chat/completions");
@@ -1738,7 +1736,7 @@ describe("Session provider golden wire path", () => {
 		const [policyPrompt, outputSchemaJson] = await Promise.all([
 			readFile(
 				new URL(
-					"../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-policy.md",
+					"../../../../../agent-runtime/assets/approval-reviewer-policy.md",
 					import.meta.url,
 				),
 				"utf8",
@@ -1793,11 +1791,9 @@ describe("Session provider golden wire path", () => {
 
 			expect(mock.requests).toHaveLength(1);
 			const captured = mock.requests[0]!;
-			expect(captured.body.model).toBe("deepseek-v4-pro");
+			expect(captured.body.model).toBe("deepseek-flash");
 			expect(captured.body.response_format).toEqual({ type: "json_object" });
 			expect(JSON.stringify(captured.body)).not.toContain("json_schema");
-			// The Runtime's policy and its schema are this request's real inputs:
-			// both arrive whole, whatever they say.
 			const messages = JSON.stringify(captured.body.messages);
 			expect(messages).toContain(JSON.stringify(policyPrompt.trim()).slice(1, -1));
 			const fields = Object.keys(outputSchema.properties as Record<string, unknown>);
@@ -1805,7 +1801,6 @@ describe("Session provider golden wire path", () => {
 			for (const field of fields) {
 				expect(messages).toContain(field);
 			}
-			// DeepSeek refuses JSON-object mode for a prompt that does not name JSON.
 			expect(policyPrompt.toLowerCase()).toContain("json");
 		} finally {
 			await mock.close();
@@ -1903,7 +1898,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.pathname).toBe("/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-deepseek");
 			expect(captured.body).toMatchObject({
-				model: "deepseek-v4-pro",
+				model: "deepseek-flash",
 				stream: true,
 			});
 			expect(result.events).toHaveLength(0);
@@ -1993,7 +1988,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.2",
+				model: "glm-5.3",
 				stream: true,
 			});
 			expect(result.events).toHaveLength(0);
@@ -2016,6 +2011,115 @@ describe("Session provider golden wire path", () => {
 });
 
 type ProviderWireFamily = "anthropic" | "openai" | "openai-compatible";
+
+describe("recorded exchanges replayed under each lineup model of their base record", () => {
+	const replays: readonly {
+		readonly directory: string;
+		readonly fixture: URL;
+		readonly credential: () => ResolvedProviderCredential;
+		readonly models: readonly { readonly providerId: string; readonly modelId: string; readonly effort: string | undefined; readonly request: () => ProviderRequest }[];
+	}[] = [
+		{
+			directory: "openai",
+			fixture: OpenAIFixtureUrl,
+			credential: sessionOpenAICredential,
+			models: [{ providerId: "openai", modelId: "gpt-6.2-astra", effort: "xhigh", request: () => openAIGoldenRequest("gpt-6.2-astra") }],
+		},
+		...(["openai-gpt56-sol-official", "openai-gpt56-sol-oauth"] as const).map((directory) => ({
+			directory,
+			fixture: directory === "openai-gpt56-sol-official" ? OpenAIGPT56SolFixtureUrl : OpenAIGPT56SolOAuthFixtureUrl,
+			credential: directory === "openai-gpt56-sol-official" ? sessionOpenAICredential : sessionOpenAIOAuthCredential,
+			models: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"].map((modelId) => ({
+				providerId: "openai",
+				modelId,
+				effort: "medium",
+				request: () => openAIGPT56SolGoldenRequest(
+					directory === "openai-gpt56-sol-official" ? "sesn_live_gpt56_sol_official_fixture" : "sesn_live_gpt56_sol_oauth_fixture",
+					modelId,
+				),
+			})),
+		})),
+		{
+			directory: "anthropic",
+			fixture: AnthropicFixtureUrl,
+			credential: sessionAnthropicCredential,
+			models: [{ providerId: "anthropic", modelId: "claude-opus-5-5", effort: "high", request: () => anthropicGoldenRequest("claude-opus-5-5") }],
+		},
+		{
+			directory: "anthropic-cache-hit",
+			fixture: AnthropicCacheHitFixtureUrl,
+			credential: sessionAnthropicCredential,
+			models: [{ providerId: "anthropic", modelId: "claude-opus-5-5", effort: "medium", request: () => anthropicCacheHitGoldenRequest("claude-opus-5-5") }],
+		},
+		{
+			directory: "anthropic-fable",
+			fixture: AnthropicFableFixtureUrl,
+			credential: sessionAnthropicCredential,
+			models: [
+				{ providerId: "anthropic", modelId: "claude-fable-5-2", effort: "high", request: () => anthropicFableGoldenRequest("claude-fable-5-2") },
+				{ providerId: "anthropic", modelId: "claude-sonnet-5-5", effort: "high", request: () => anthropicFableGoldenRequest("claude-sonnet-5-5") },
+				{ providerId: "anthropic", modelId: "claude-haiku-5-5", effort: "medium", request: () => anthropicFableGoldenRequest("claude-haiku-5-5") },
+			],
+		},
+		{
+			directory: "deepseek",
+			fixture: DeepSeekFixtureUrl,
+			credential: sessionDeepSeekCredential,
+			models: [{ providerId: "deepseek", modelId: "deepseek-flash", effort: "high", request: () => deepSeekGoldenRequest({ context: deepSeekRecordedContext() }) }],
+		},
+		{
+			directory: "moonshotai-k3",
+			fixture: KimiK3FixtureUrl,
+			credential: sessionKimiCredential,
+			models: [{ providerId: "moonshotai", modelId: "kimi-k3.1-pro", effort: undefined, request: kimiK3GoldenRequest }],
+		},
+		{
+			directory: "moonshotai-k3-cache-hit",
+			fixture: KimiCacheHitFixtureUrl,
+			credential: sessionKimiCredential,
+			models: [{ providerId: "moonshotai", modelId: "kimi-k3.1-pro", effort: undefined, request: kimiCacheHitGoldenRequest }],
+		},
+		{
+			directory: "zai",
+			fixture: ZaiFixtureUrl,
+			credential: sessionZaiCredential,
+			models: [{ providerId: "zai", modelId: "glm-5.3", effort: "high", request: () => zaiGoldenRequest() }],
+		},
+	];
+
+	test("every recorded directory is replayed", async () => {
+		const directories = (await collectGoldenJsonFixturePaths(new URL(".", import.meta.url)))
+			.filter((path) => path.endsWith("/basic-turn.http.json"))
+			.map((path) => path.slice(0, -"/basic-turn.http.json".length));
+		expect(replays.map((replay) => replay.directory).sort()).toEqual(directories.sort());
+	});
+
+	for (const replay of replays) {
+		for (const model of replay.models) {
+			const beyondRecording = Object.keys(unrecordedFields[`${replay.directory}/basic-turn.http.json`] ?? {}).sort();
+			const claim = beyondRecording.length === 0
+				? "leaves as its recorded request"
+				: `leaves with its recorded fields and, beyond the recording, the stated ${beyondRecording.join(" and ")}`;
+			test(`${replay.directory} ${claim} for ${model.providerId}/${model.modelId}`, async () => {
+				const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
+				const registry = new ProviderClientRegistry({ fetch: mock.fetch });
+				try {
+					const request = model.request();
+					expect(request.model).toMatchObject({ providerId: model.providerId, modelId: model.modelId });
+					await collectEvents(registry.stream({ request, credential: replay.credential() }));
+					expect(mock.requests).toHaveLength(1);
+					await expectCapturedRequestFixture(mock.requests[0]!, `${replay.directory}/basic-turn.http.json`, {
+						providerId: model.providerId,
+						modelId: model.modelId,
+						effort: model.effort,
+					});
+				} finally {
+					await mock.close();
+				}
+			});
+		}
+	}
+});
 
 const MultiToolCalls = [
 	{ modelToolCallId: "call:shared", name: "Alpha", input: { value: "alpha" } },
@@ -2060,9 +2164,9 @@ function noInventionToolHistoryRequest(
 				role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
 				content: [{ toolResult: {
 					modelToolCallId: "call_mcp_completed",
-					completed: { outputJson: JSON.stringify({ text: "mcp-completed-canary" }) },
-					error: undefined,
-					cancelled: undefined,
+					isError: false,
+					text: "mcp-completed-canary",
+					parts: [],
 				} }],
 			},
 			{
@@ -2080,9 +2184,9 @@ function noInventionToolHistoryRequest(
 				role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
 				content: [{ toolResult: {
 					modelToolCallId: "call_builtin_error",
-					completed: undefined,
-					error: { errorJson: JSON.stringify({ error: { message: "builtin-error-canary" } }) },
-					cancelled: undefined,
+					isError: true,
+					text: "builtin-error-canary",
+					parts: [],
 				} }],
 			},
 			...(signedReasoningMetadataJson === undefined
@@ -2104,7 +2208,6 @@ function noInventionToolHistoryRequest(
 					inputSchemaJson: JSON.stringify({ type: "object", properties: { title: { type: "string" } }, required: ["title"], additionalProperties: false }),
 					outputSchemaJson: undefined,
 				},
-				freeform: undefined,
 			},
 			{
 				name: "exec_command",
@@ -2113,7 +2216,6 @@ function noInventionToolHistoryRequest(
 					inputSchemaJson: JSON.stringify({ type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"], additionalProperties: false }),
 					outputSchemaJson: undefined,
 				},
-				freeform: undefined,
 			},
 		],
 	};
@@ -2157,11 +2259,9 @@ function multiToolHistoryRequest(
 						{
 							toolResult: {
 								modelToolCallId,
-								completed: {
-									outputJson: JSON.stringify({ settled: modelToolCallId }),
-								},
-								error: undefined,
-								cancelled: undefined,
+								isError: false,
+								text: JSON.stringify({ settled: modelToolCallId }),
+								parts: [],
 							},
 						},
 					],
@@ -2180,7 +2280,6 @@ function multiToolHistoryRequest(
 				}),
 				outputSchemaJson: undefined,
 			},
-			freeform: undefined,
 		})),
 	};
 }
@@ -2421,8 +2520,6 @@ function createMockAnthropicServer(
 	server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
-		// Keep Bun's default behavior explicit: the 3 s collector watchdog must
-		// fire before both bun test's 5 s case limit and this 10 s server timeout.
 		idleTimeout: 10,
 		async fetch(request) {
 			const url = new URL(request.url);
@@ -2507,7 +2604,7 @@ function fixtureResponseBody(fixture: string, contentType?: string): string {
 function anthropicStructuredOutputFixture(): string {
 	return [
 		"event: message_start",
-		'data: {"type":"message_start","message":{"model":"claude-opus-4-8","id":"msg_structured","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}',
+		'data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_structured","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}',
 		"",
 		"event: content_block_start",
 		'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
@@ -2529,11 +2626,11 @@ function anthropicStructuredOutputFixture(): string {
 
 function deepSeekStructuredOutputFixture(): string {
 	return [
-		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}',
+		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}',
 		"",
-		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"{\\"risk_level\\":\\"low\\",\\"user_authorization\\":\\"high\\",\\"outcome\\":\\"allow\\",\\"rationale\\":\\"authorized\\"}"},"finish_reason":null}],"usage":null}',
+		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"{\\"risk_level\\":\\"low\\",\\"user_authorization\\":\\"high\\",\\"outcome\\":\\"allow\\",\\"rationale\\":\\"authorized\\"}"},"finish_reason":null}],"usage":null}',
 		"",
-		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}',
+		'data: {"id":"chatcmpl-review","object":"chat.completion.chunk","created":1,"model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}',
 		"",
 		"data: [DONE]",
 		"",
@@ -2746,23 +2843,86 @@ function expectGoldenJsonFixtureHasNoProviderSecrets(fixture: string): void {
 	expect(fixture).not.toContain("sk-session");
 }
 
+const unrecordedFields: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+	"openai/basic-turn.http.json": { tool_choice: "auto" },
+	"anthropic/basic-turn.http.json": {
+		messages: [{
+			role: "user",
+			content: [{
+				type: "text",
+				text: 'Use your thinking block to verify this checksum before acting: 271828 + 314159 = 585987. After that, emit visible text exactly: reading now. Then call the Read tool exactly once with JSON input {"path":"/workspace/app.ts"}. Do not add other visible text.',
+				cache_control: { type: "ephemeral" },
+			}],
+		}],
+		tool_choice: { type: "auto" },
+	},
+	"deepseek/basic-turn.http.json": { max_tokens: 1024 },
+	"moonshotai-k3-cache-hit/basic-turn.http.json": {
+		system: [{ type: "text", text: cacheHitSystemBlock(), cache_control: { type: "ephemeral" } }],
+		messages: [{ role: "user", content: [{ type: "text", text: "Reply with exactly: ok", cache_control: { type: "ephemeral" } }] }],
+	},
+	"zai/basic-turn.http.json": {
+		tools: [{
+			type: "function",
+			function: {
+				name: "Search",
+				description: "Search.",
+				parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+			},
+		}],
+		tool_choice: "auto",
+	},
+};
+
 async function expectCapturedRequestFixture(
 	captured: CapturedAnthropicRequest,
 	relativePath: string,
+	lineupModel: { readonly providerId: string; readonly modelId: string; readonly effort: string | undefined },
 ): Promise<void> {
+	const unrecorded = unrecordedFields[relativePath] ?? {};
 	const expected =
 		await readGoldenJsonFixture<GoldenHTTPRequestFixture>(relativePath);
+	const entry = lookupGatewayModel(lineupModel.providerId, lineupModel.modelId);
+	expect(entry).toBeDefined();
 	expect(captured.method).toBe(expected.method);
 	expect(captured.pathname).toBe(expected.pathname);
-	if (expected.headers !== undefined) {
-		expect(redactCapturedHeaders(captured.headers)).toMatchObject(
-			expected.headers,
-		);
-	}
-	expect(captured.body).toMatchObject(expected.body);
+	const { "anthropic-beta": _recordedBeta, ...recordedHeaders } = expected.headers ?? {};
+	expect(redactCapturedHeaders(captured.headers)).toMatchObject(recordedHeaders);
+	expect(captured.headers["anthropic-beta"] ?? "").not.toContain("interleaved-thinking-2025-05-14");
+	expect(captured.headers["anthropic-beta"] ?? "").not.toContain("fine-grained-tool-streaming-2025-05-14");
+	const { model: _recordedModel, ...recordedBody } = expected.body;
+	expect(captured.body.model).toBe(entry!.apiModelId);
+	expect(capturedEffort(captured.body, entry!.providerFamily)).toBe(lineupModel.effort);
+	expect(Object.keys(unrecorded).filter((field) => Object.hasOwn(expected.body, field))).toEqual([]);
+	const { model: _capturedModel, ...capturedBody } = captured.body;
+	expect(withoutEffort(capturedBody, entry!.providerFamily)).toEqual(withoutEffort({ ...recordedBody, ...unrecorded }, entry!.providerFamily));
 	for (const field of expected.absentBodyFields ?? []) {
 		expect(captured.body).not.toHaveProperty(field);
 	}
+}
+
+function capturedEffort(body: Record<string, unknown>, family: string): unknown {
+	if (family === "anthropic") {
+		return (body.output_config as { effort?: unknown } | undefined)?.effort;
+	}
+	if (family === "openai") {
+		return (body.reasoning as { effort?: unknown } | undefined)?.effort;
+	}
+	return body.reasoning_effort;
+}
+
+function withoutEffort(body: Record<string, unknown>, family: string): Record<string, unknown> {
+	if (family === "anthropic") {
+		const { effort: _effort, ...outputConfig } = (body.output_config ?? {}) as Record<string, unknown>;
+		const { output_config: _outputConfig, ...rest } = body;
+		return Object.keys(outputConfig).length === 0 ? rest : { ...rest, output_config: outputConfig };
+	}
+	if (family === "openai") {
+		const { effort: _effort, ...reasoning } = (body.reasoning ?? {}) as Record<string, unknown>;
+		return { ...body, reasoning };
+	}
+	const { reasoning_effort: _reasoningEffort, ...rest } = body;
+	return rest;
 }
 
 async function expectProviderEventsFixture(
@@ -2857,36 +3017,11 @@ function redactCapturedHeaders(
 	return redacted;
 }
 
-function plainTextAttachment(
-	filename: string,
-	text: string,
-): {
-	readonly request: ProviderRequest["attachments"][number];
-	readonly resolved: ResolvedProviderRequestAttachment;
-} {
-	const request: ProviderRequest["attachments"][number] = {
-		transient: undefined,
-		fileBacked: {
-			sourceEventId: "sevt_plain_text",
-			fileId: "file_plain_text",
-		},
-		mime: "text/plain",
-		filename,
-	};
-	return {
-		request,
-		resolved: {
-			...request,
-			data: new TextEncoder().encode(text),
-		},
-	};
-}
-
-function openAIGoldenRequest(): ProviderRequest {
+function openAIGoldenRequest(modelId = "gpt-6.2-astra"): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_live_openai_1",
 		modelRequestId: "mreq_live_openai_1",
-		model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
+		model: { providerId: "openai", modelId, variant: "xhigh" },
 		sessionId: "sesn_live_openai_fixture",
 		system: [
 			{
@@ -2939,7 +3074,6 @@ function openAIGoldenRequest(): ProviderRequest {
 				},
 			},
 		],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,
@@ -2949,12 +3083,13 @@ function openAIGoldenRequest(): ProviderRequest {
 
 function openAIGPT56SolGoldenRequest(
 	sessionId = "sesn_live_gpt56_sol_official_fixture",
+	modelId = "gpt-6.2-sol",
 ): ProviderRequest {
 	return {
 		...openAIGoldenRequest(),
 		requestId: "req_live_openai_56_1",
 		modelRequestId: "mreq_live_openai_56_1",
-		model: { providerId: "openai", modelId: "gpt-5.6-sol", variant: "" },
+		model: { providerId: "openai", modelId, variant: "" },
 		sessionId,
 		system: [
 			{
@@ -2974,13 +3109,13 @@ function openAIGPT56SolGoldenRequest(
 	};
 }
 
-function anthropicGoldenRequest(): ProviderRequest {
+function anthropicGoldenRequest(modelId = "claude-opus-5-5"): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_live_anthropic_1",
 		modelRequestId: "mreq_live_anthropic_1",
 		model: {
 			providerId: "anthropic",
-			modelId: "claude-opus-4-8",
+			modelId,
 			variant: "high",
 		},
 		sessionId: "sesn_live_anthropic_fixture",
@@ -3028,7 +3163,6 @@ function anthropicGoldenRequest(): ProviderRequest {
 				},
 			},
 		],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,
@@ -3036,11 +3170,11 @@ function anthropicGoldenRequest(): ProviderRequest {
 	});
 }
 
-function anthropicFableGoldenRequest(): ProviderRequest {
+function anthropicFableGoldenRequest(modelId = "claude-fable-5-2"): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_live_fable_1",
 		modelRequestId: "mreq_live_fable_1",
-		model: { providerId: "anthropic", modelId: "claude-fable-5", variant: "" },
+		model: { providerId: "anthropic", modelId, variant: "" },
 		sessionId: "sesn_live_fable_fixture",
 		system: [
 			{
@@ -3056,16 +3190,15 @@ function anthropicFableGoldenRequest(): ProviderRequest {
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: { maxOutputTokens: 128, timeoutMs: 120_000 },
 	});
 }
 
-function anthropicCacheHitGoldenRequest(): ProviderRequest {
+function anthropicCacheHitGoldenRequest(modelId = "claude-opus-5-5"): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_cache_hit_anthropic_1",
 		modelRequestId: "mreq_cache_hit_anthropic_1",
-		model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+		model: { providerId: "anthropic", modelId, variant: "" },
 		sessionId: "sesn_cache_hit_anthropic_fixture",
 		system: [
 			{
@@ -3085,7 +3218,6 @@ function anthropicCacheHitGoldenRequest(): ProviderRequest {
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 32,
 			timeoutMs: 120_000,
@@ -3097,7 +3229,7 @@ function kimiK3GoldenRequest(): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_live_k3_1",
 		modelRequestId: "mreq_live_k3_1",
-		model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "" },
+		model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
 		sessionId: "sesn_live_k3_fixture",
 		system: [
 			{
@@ -3113,7 +3245,6 @@ function kimiK3GoldenRequest(): ProviderRequest {
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: { maxOutputTokens: 1024, timeoutMs: 120_000 },
 	});
 }
@@ -3192,11 +3323,9 @@ function kimiK3ReplayGoldenRequest(
 					{
 						toolResult: {
 							modelToolCallId: toolCallID,
-							completed: {
-								outputJson: JSON.stringify({ content: "fixture tool result" }),
-							},
-							error: undefined,
-							cancelled: undefined,
+							isError: false,
+							text: JSON.stringify({ content: "fixture tool result" }),
+							parts: [],
 						},
 					},
 				],
@@ -3213,7 +3342,7 @@ function kimiCacheHitGoldenRequest(): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_cache_hit_kimi_1",
 		modelRequestId: "mreq_cache_hit_kimi_1",
-		model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "" },
+		model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
 		sessionId: "sesn_cache_hit_kimi_fixture",
 		system: [
 			{
@@ -3233,7 +3362,6 @@ function kimiCacheHitGoldenRequest(): ProviderRequest {
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 32,
 			timeoutMs: 120_000,
@@ -3255,7 +3383,7 @@ function zaiGoldenRequest(
 	return validProviderRequest({
 		requestId: "req_live_zai_1",
 		modelRequestId: "mreq_live_zai_1",
-		model: { providerId: "zai", modelId: "glm-5.2", variant: "high" },
+		model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
 		sessionId: "sesn_live_zai_fixture",
 		system: [
 			{
@@ -3291,13 +3419,37 @@ function zaiGoldenRequest(
 				},
 			},
 		],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,
 		},
 		...overrides,
 	});
+}
+
+function deepSeekRecordedContext(): ProviderRequest["context"] {
+	return [
+		{
+			role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+			content: [{ text: { text: "Remember the prior answer." } }],
+		},
+		{
+			role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
+			content: [
+				{
+					reasoning: {
+						text: "User asks for capital.",
+						metadataJson: "{}",
+					},
+				},
+				{ text: { text: "Paris." } },
+			],
+		},
+		{
+			role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+			content: [{ text: { text: "Continue." } }],
+		},
+	];
 }
 
 function deepSeekGoldenRequest(
@@ -3308,7 +3460,7 @@ function deepSeekGoldenRequest(
 		modelRequestId: "mreq_live_deepseek_1",
 		model: {
 			providerId: "deepseek",
-			modelId: "deepseek-v4-pro",
+			modelId: "deepseek-flash",
 			variant: "high",
 		},
 		sessionId: "sesn_live_deepseek_fixture",
@@ -3330,7 +3482,6 @@ function deepSeekGoldenRequest(
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,

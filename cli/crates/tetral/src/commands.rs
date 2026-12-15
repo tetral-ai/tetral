@@ -1,17 +1,3 @@
-//! The command line and the checks every command runs, in this order; the
-//! first that fails ends the command, so a refused command changes nothing in
-//! the root:
-//!
-//! 1. the arguments (`invalid_arguments`): a known command and options,
-//!    `TETRAL_HOME` an absolute path, `--app` nonempty, `--idle-exit` a
-//!    `<duration>`, `--driver` an absolute UTF-8 path given to
-//!    `computer-use enable` alone and `TETRAL_LOG_LEVEL` one that `observe`
-//!    accepts;
-//! 2. the root checks of `state::private` (`unsafe_control_path`);
-//! 3. the recorded app: an existing `config.toml` must parse
-//!    (`invalid_configuration`) and name the same app (`app_mismatch`);
-//! 4. the command itself.
-
 use std::ffi::OsString;
 use std::io;
 use std::time::Duration;
@@ -19,13 +5,13 @@ use std::time::Duration;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use serde_json::Value;
-use state::config::{self, ConfigError};
+use state::config::{self, ConfigError, McpServer, McpServerName};
 use state::files::IoFailure;
-use state::paths::{ROOT_VARIABLE, StateRoot};
+use state::paths::StateRoot;
 use state::private::{self, CheckError};
 
 use crate::output::{Code, CommandError};
-use crate::{computer_use, configure, diag, drives, server};
+use crate::{cache, configure, diag, drives, mcp_servers, server};
 
 #[derive(Parser)]
 #[command(
@@ -41,103 +27,69 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Installs the bootstrap read from stdin.
     Configure {
-        #[arg(long)]
-        app: Option<String>,
         #[arg(long)]
         from_stdin: bool,
     },
-    /// Runs, queries or stops the App Server.
-    Server {
-        #[command(subcommand)]
-        command: ServerCommand,
-    },
-    /// Writes a diagnostic bundle.
-    Diag {
+    Run {
         #[arg(long)]
-        app: Option<String>,
+        idle_exit: Option<String>,
+        #[arg(long)]
+        from_stdin: bool,
+        #[arg(long)]
+        container: bool,
+        #[arg(long)]
+        credentials_from_stdin: bool,
+        #[arg(long)]
+        no_local_api: bool,
+        #[arg(long)]
+        tool_user: Option<String>,
+    },
+    Status,
+    Stop,
+    Diag {
         #[arg(long)]
         output: Option<std::path::PathBuf>,
     },
-    /// Enables drives on this machine.
     Drives {
         #[command(subcommand)]
         command: DrivesCommand,
     },
-    /// Turns Computer Use on or off.
-    ComputerUse {
+    Mcp {
         #[command(subcommand)]
-        command: ComputerUseCommand,
+        command: McpCommand,
     },
-}
-
-#[derive(Subcommand)]
-enum ComputerUseCommand {
-    Enable {
-        #[arg(long)]
-        app: Option<String>,
-        #[arg(long)]
-        driver: Option<OsString>,
-    },
-    // `--driver` is taken here only to refuse it with its own message.
-    Disable {
-        #[arg(long)]
-        app: Option<String>,
-        #[arg(long)]
-        driver: Option<OsString>,
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
     },
 }
 
 #[derive(Subcommand)]
 enum DrivesCommand {
-    Enable {
-        #[arg(long)]
-        app: Option<String>,
-    },
+    Enable,
 }
 
 #[derive(Subcommand)]
-enum ServerCommand {
-    Run {
+enum McpCommand {
+    Add {
+        name: String,
         #[arg(long)]
-        app: Option<String>,
-        #[arg(long)]
-        idle_exit: Option<String>,
+        url: Option<String>,
+        #[arg(last = true)]
+        program: Vec<OsString>,
     },
-    Status {
-        #[arg(long)]
-        app: Option<String>,
+    Remove {
+        name: String,
     },
-    Stop {
-        #[arg(long)]
-        app: Option<String>,
-    },
+    List,
 }
 
-impl Command {
-    fn app(&self) -> Option<&str> {
-        match self {
-            Command::Configure { app, .. }
-            | Command::Diag { app, .. }
-            | Command::Server {
-                command:
-                    ServerCommand::Run { app, .. }
-                    | ServerCommand::Status { app }
-                    | ServerCommand::Stop { app },
-            }
-            | Command::Drives {
-                command: DrivesCommand::Enable { app },
-            }
-            | Command::ComputerUse {
-                command:
-                    ComputerUseCommand::Enable { app, .. } | ComputerUseCommand::Disable { app, .. },
-            } => app.as_deref(),
-        }
-    }
+#[derive(Subcommand)]
+enum CacheCommand {
+    Clean,
 }
 
-/// `<duration>`: a positive integer followed by `s`, `m` or `h`.
 pub(crate) fn duration(text: &str) -> Option<Duration> {
     let (count, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
     let seconds: u64 = match unit {
@@ -153,8 +105,6 @@ pub(crate) fn duration(text: &str) -> Option<Duration> {
     count.checked_mul(seconds).map(Duration::from_secs)
 }
 
-/// `tetral --version` alone, which runs before any check and reads no
-/// environment variable and no file.
 pub fn is_version(arguments: &[OsString]) -> bool {
     arguments.len() == 2 && arguments[1] == "--version"
 }
@@ -171,23 +121,11 @@ pub fn run(arguments: Vec<OsString>) -> Result<Value, CommandError> {
             _ => "the options do not fit the command",
         })
     })?;
-    let root = std::env::var_os(ROOT_VARIABLE)
-        .and_then(|root| StateRoot::new(&root))
-        .ok_or_else(|| invalid_arguments("TETRAL_HOME must name an absolute path"))?;
-    let app = cli
-        .command
-        .app()
-        .filter(|app| !app.is_empty())
-        .ok_or_else(|| invalid_arguments("--app must name the app"))?
-        .to_owned();
-    if !config::app_fits(&app) {
-        return Err(invalid_arguments(
-            "--app cannot fit in the configuration's 65,536-byte limit",
-        ));
-    }
+    let root = StateRoot::from_environment().map_err(invalid_arguments)?;
     let level = observe::Level::from_env().map_err(|error| invalid_arguments(error.to_string()))?;
+    let mut added = None;
     match &cli.command {
-        Command::Diag { output, .. }
+        Command::Diag { output }
             if !output.as_deref().is_some_and(|output| {
                 output.is_absolute() && std::fs::symlink_metadata(output).is_err()
             }) =>
@@ -196,33 +134,42 @@ pub fn run(arguments: Vec<OsString>) -> Result<Value, CommandError> {
                 "diag writes to an --output that is an absolute path to no existing file",
             ));
         }
-        Command::ComputerUse {
-            command: ComputerUseCommand::Enable { driver, .. },
-        } => {
-            driver_path(driver.as_deref())?;
-        }
-        Command::ComputerUse {
-            command: ComputerUseCommand::Disable {
-                driver: Some(_), ..
-            },
-        } => {
-            return Err(invalid_arguments("computer-use disable takes no --driver"));
-        }
-        Command::Configure { from_stdin, .. } if !from_stdin => {
+        Command::Configure { from_stdin } if !from_stdin => {
             return Err(invalid_arguments(
                 "configure reads its bootstrap only with --from-stdin",
             ));
         }
-        Command::Server {
-            command:
-                ServerCommand::Run {
-                    idle_exit: Some(idle_exit),
-                    ..
-                },
+        Command::Run {
+            idle_exit: Some(idle_exit),
+            ..
         } if duration(idle_exit).is_none() => {
             return Err(invalid_arguments(
                 "--idle-exit takes a positive integer followed by s, m or h",
             ));
+        }
+        Command::Run {
+            from_stdin,
+            container,
+            credentials_from_stdin,
+            no_local_api,
+            tool_user,
+            ..
+        } => {
+            container_options(
+                *from_stdin,
+                *container,
+                *credentials_from_stdin,
+                *no_local_api,
+                tool_user.as_deref(),
+            )?;
+        }
+        Command::Mcp {
+            command: McpCommand::Add { name, url, program },
+        } => added = Some((server_name(name)?, mcp_server(url.as_deref(), program)?)),
+        Command::Mcp {
+            command: McpCommand::Remove { name },
+        } => {
+            server_name(name)?;
         }
         _ => {}
     }
@@ -233,23 +180,15 @@ pub fn run(arguments: Vec<OsString>) -> Result<Value, CommandError> {
             recheck: state::seams::recheck_interval(),
         },
     );
-    if matches!(
-        cli.command,
-        Command::Server {
-            command: ServerCommand::Run { .. }
-        }
-    ) {
+    if matches!(cli.command, Command::Run { .. }) {
         observer.hold_records_for_log_file();
         observe::STARTUP.config_started();
     }
-    let result = run_checked(cli.command, &root, &app, &observer);
+    let result = run_checked(cli.command, &root, added, &observer);
     observer.flush(observe::EXIT_FLUSH_LIMIT);
     result
 }
 
-/// The clock of the observer's flushes, each reading of it reported as the
-/// test seam counter `flush.clock`: the first one of a flush fixes its
-/// deadline.
 fn flush_clock() -> Duration {
     let now = state::seams::now();
     state::seams::count("flush.clock");
@@ -259,56 +198,130 @@ fn flush_clock() -> Duration {
 fn run_checked(
     command: Command,
     root: &StateRoot,
-    app: &str,
+    added: Option<(McpServerName, McpServer)>,
     observer: &observe::Observer,
 ) -> Result<Value, CommandError> {
     private::check_root(root).map_err(check_failed)?;
-    if let Some(recorded) = config::read(root).map_err(config_failed)?
-        && recorded.app != app
-    {
-        return Err(app_mismatch());
-    }
+    config::read(root).map_err(config_failed)?;
 
     match command {
-        Command::Configure { .. } => configure::run(root, app, io::stdin().lock()),
-        Command::Diag { output, .. } => {
+        Command::Configure { .. } => configure::run(root, io::stdin().lock()),
+        Command::Run {
+            idle_exit,
+            from_stdin,
+            container,
+            credentials_from_stdin,
+            no_local_api,
+            tool_user,
+        } => {
+            let container = container_options(
+                from_stdin,
+                container,
+                credentials_from_stdin,
+                no_local_api,
+                tool_user.as_deref(),
+            )?
+            .map(|(run_as, local_api)| server::Container {
+                credentials_from_stdin,
+                local_api,
+                run_as,
+            });
+            server::run(
+                root,
+                observer,
+                idle_exit.as_deref().and_then(duration),
+                from_stdin,
+                container,
+            )
+        }
+        Command::Status => server::status(root),
+        Command::Stop => server::stop(root),
+        Command::Diag { output } => {
             diag::run(root, &output.expect("the arguments check took --output"))
         }
-        Command::Server { command } => match command {
-            ServerCommand::Run { idle_exit, .. } => {
-                server::run(root, observer, idle_exit.as_deref().and_then(duration))
-            }
-            ServerCommand::Status { .. } => server::status(root),
-            ServerCommand::Stop { .. } => server::stop(root),
-        },
         Command::Drives {
-            command: DrivesCommand::Enable { .. },
+            command: DrivesCommand::Enable,
         } => drives::enable(root),
-        Command::ComputerUse { command } => match command {
-            ComputerUseCommand::Enable { driver, .. } => {
-                let driver = driver_path(driver.as_deref())?;
-                computer_use::run(root, app, true, Some(driver))
+        Command::Mcp { command } => match command {
+            McpCommand::Add { .. } => {
+                let (name, server) = added.expect("the arguments check took the server");
+                mcp_servers::add(root, name, server)
             }
-            ComputerUseCommand::Disable { .. } => computer_use::run(root, app, false, None),
+            McpCommand::Remove { name } => mcp_servers::remove(root, &name),
+            McpCommand::List => mcp_servers::list(root),
         },
+        Command::Cache {
+            command: CacheCommand::Clean,
+        } => cache::clean(root),
     }
 }
 
-/// `computer-use enable`'s `--driver`: present, valid UTF-8 and absolute.
-fn driver_path(driver: Option<&std::ffi::OsStr>) -> Result<&str, CommandError> {
-    let driver = driver.ok_or_else(|| invalid_arguments("computer-use enable needs --driver"))?;
-    driver
-        .to_str()
-        .filter(|driver| std::path::Path::new(driver).is_absolute())
-        .ok_or_else(|| invalid_arguments("--driver must name an absolute path in UTF-8"))
+fn container_options(
+    from_stdin: bool,
+    container: bool,
+    credentials_from_stdin: bool,
+    no_local_api: bool,
+    tool_user: Option<&str>,
+) -> Result<Option<(Option<execution::isolation::RunAs>, bool)>, CommandError> {
+    if !container {
+        if credentials_from_stdin || no_local_api || tool_user.is_some() {
+            return Err(invalid_arguments(
+                "--credentials-from-stdin, --no-local-api and --tool-user go only with --container",
+            ));
+        }
+        return Ok(None);
+    }
+    if from_stdin && credentials_from_stdin {
+        return Err(invalid_arguments(
+            "--from-stdin installs the bootstrap on disk and --credentials-from-stdin keeps it only in memory, so they do not go together",
+        ));
+    }
+    if !cfg!(target_os = "linux") {
+        return Err(invalid_arguments("--container runs only on Linux"));
+    }
+    let run_as = tool_user
+        .map(execution::isolation::RunAs::parse)
+        .transpose()
+        .map_err(invalid_arguments)?;
+    if !credentials_from_stdin && run_as.is_none() {
+        return Err(invalid_arguments(
+            "--container needs --credentials-from-stdin or --tool-user, so that no tool can read the credential",
+        ));
+    }
+    Ok(Some((run_as, !no_local_api)))
 }
 
-fn invalid_arguments(message: impl Into<String>) -> CommandError {
+fn server_name(name: &str) -> Result<McpServerName, CommandError> {
+    McpServerName::new(name)
+        .ok_or_else(|| invalid_arguments("a server name is 1 to 64 ASCII letters, digits, _ or -"))
+}
+
+fn mcp_server(url: Option<&str>, program: &[OsString]) -> Result<McpServer, CommandError> {
+    match (url, program) {
+        (Some(url), []) => McpServer::http(url).ok_or_else(|| {
+            invalid_arguments(
+                "--url must be an http URL whose host is localhost, 127.0.0.1 or [::1]",
+            )
+        }),
+        (None, [command, args @ ..]) => {
+            let args = args
+                .iter()
+                .map(|arg| arg.to_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| invalid_arguments("the program's arguments must be UTF-8"))?;
+            command
+                .to_str()
+                .and_then(|command| McpServer::stdio(command, args))
+                .ok_or_else(|| invalid_arguments("the program must be an absolute path in UTF-8"))
+        }
+        _ => Err(invalid_arguments(
+            "mcp add takes either --url or a program after --",
+        )),
+    }
+}
+
+pub(crate) fn invalid_arguments(message: impl Into<String>) -> CommandError {
     CommandError::new(Code::InvalidArguments, message)
-}
-
-pub(crate) fn app_mismatch() -> CommandError {
-    CommandError::new(Code::AppMismatch, "the state root belongs to another app")
 }
 
 pub(crate) fn io_failed(failure: IoFailure) -> CommandError {

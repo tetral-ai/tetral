@@ -1,0 +1,18 @@
+[package]
+name = "tetral-runtime-grpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost = { workspace = true }
+tetral-runtime-protocol = { workspace = true }
+tonic = { workspace = true }
+tonic-prost = { workspace = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "allow"

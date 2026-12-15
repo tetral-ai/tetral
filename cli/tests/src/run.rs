@@ -1,6 +1,3 @@
-//! Runs the `tetral` under test as a child process with a given environment
-//! and stdin, and reads its one result object.
-
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -21,7 +18,6 @@ use crate::seams::{SOCKET_VARIABLE, Seams, WAIT_LIMIT};
 use crate::socket_directory::{self, SocketContext};
 use crate::timeline;
 
-/// A finished run.
 #[derive(Debug)]
 pub struct Run {
     pub status: ExitStatus,
@@ -30,8 +26,6 @@ pub struct Run {
 }
 
 impl Run {
-    /// The one JSON object of stdout; fails unless stdout is exactly one
-    /// compact JSON object and a newline.
     pub fn object(&self) -> Value {
         let text = std::str::from_utf8(&self.stdout).expect("stdout is UTF-8");
         let line = text
@@ -52,8 +46,6 @@ impl Run {
         object
     }
 
-    /// The failure's code, after checking the exit status and the object's
-    /// shape `{"error": {"code", "message"}}`.
     pub fn error_code(&self) -> String {
         assert_eq!(self.status.code(), Some(1), "exit status of a failure");
         let object = self.object();
@@ -79,14 +71,11 @@ impl Run {
             .to_owned()
     }
 
-    /// How the run exited, for a record.
     pub fn exit(&self) -> String {
         self.status.to_string()
     }
 }
 
-/// A `tetral` command line with an environment that holds only what the
-/// test sets.
 pub struct Tetral {
     command: Command,
     stdin: Vec<u8>,
@@ -94,8 +83,7 @@ pub struct Tetral {
     sockets: SocketContext,
     stderr_backpressure: bool,
     output_limit: usize,
-    /// What the timeline calls the process: its program and the words of
-    /// its command line before the first option.
+    inherited: Vec<OwnedFd>,
     kind: String,
 }
 
@@ -108,8 +96,6 @@ impl Tetral {
         Tetral::at(binaries::tetral(), arguments)
     }
 
-    /// A command line of the `tetral` at `program`, such as a copy of
-    /// [`binaries::tetral`] in a directory of the test's.
     pub fn at<I, S>(program: &Path, arguments: I) -> Tetral
     where
         I: IntoIterator<Item = S>,
@@ -143,12 +129,11 @@ impl Tetral {
             sockets,
             stderr_backpressure: false,
             output_limit: OUTPUT_LIMIT,
+            inherited: Vec::new(),
             kind,
         }
     }
 
-    /// Runs the program under the file name `argv0`, which selects an entry
-    /// point of `tetral`.
     pub fn arg0(mut self, argv0: &str) -> Tetral {
         self.command.arg0(argv0);
         self
@@ -160,7 +145,6 @@ impl Tetral {
         self
     }
 
-    /// Makes the process read its clock, barriers and counters from `seams`.
     pub fn seams(mut self, seams: &Seams) -> Tetral {
         self.command.env(SOCKET_VARIABLE, seams.socket());
         self
@@ -181,11 +165,25 @@ impl Tetral {
         self
     }
 
-    /// Keeps stdin open after the provided bytes, until the child exits or
-    /// its owning guard is dropped. This distinguishes bounded readers from
-    /// readers that wait for EOF before rejecting oversized input.
     pub fn keep_stdin_open(mut self) -> Self {
         self.stdin_open = true;
+        self
+    }
+
+    pub fn inherit_descriptor(mut self, number: std::os::fd::RawFd) -> Tetral {
+        let null = std::fs::File::open("/dev/null").expect("/dev/null opens");
+        let source = std::os::fd::AsRawFd::as_raw_fd(&null);
+        self.inherited.push(OwnedFd::from(null));
+        let placed = move || {
+            let mut target = unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(number) };
+            let duplicated = rustix::io::dup2(
+                unsafe { std::os::fd::BorrowedFd::borrow_raw(source) },
+                &mut target,
+            );
+            std::mem::forget(target);
+            duplicated.map_err(io::Error::from)
+        };
+        unsafe { self.command.pre_exec(placed) };
         self
     }
 
@@ -193,24 +191,16 @@ impl Tetral {
         &self.sockets
     }
 
-    /// A dedicated log-backpressure scenario. Ordinary runs always drain
-    /// stderr immediately; this mode fills its pipe before spawn and retains
-    /// the reader until explicitly drained. Prefill consists of blank lines.
     pub fn stderr_backpressure(mut self) -> Self {
         self.stderr_backpressure = true;
         self
     }
 
-    /// Retains up to `bytes` of each output stream instead of
-    /// [`OUTPUT_LIMIT`], for a run whose whole log a test reads.
     pub fn output_limit(mut self, bytes: usize) -> Self {
         self.output_limit = bytes;
         self
     }
 
-    /// Gives the child a soft limit of `soft` open descriptors, which it
-    /// sets and reads back before it becomes the program; the start fails
-    /// when the limit is not in effect then.
     pub fn soft_descriptor_limit(mut self, soft: u64) -> Tetral {
         use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
         let limited = move || {
@@ -227,14 +217,10 @@ impl Tetral {
             }
             Ok(())
         };
-        // SAFETY: between fork and exec the closure calls only getrlimit
-        // and setrlimit, which are async-signal-safe, and allocates nothing.
         unsafe { self.command.pre_exec(limited) };
         self
     }
 
-    /// Starts the child with concurrent, bounded output capture and an
-    /// owned stdin writer. Dropping the returned handle reaps the child.
     pub fn spawn(mut self) -> RunningChild {
         let (stderr, blocked_stderr) = if self.stderr_backpressure {
             let (reader, mut writer) = std::io::pipe().expect("stderr pipe");
@@ -282,14 +268,12 @@ impl Tetral {
     }
 }
 
-/// Maximum retained diagnostics per stream. Excess bytes are still drained;
-/// ordinary acceptance runs fail explicitly rather than inspect partial logs.
 const OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
+
+pub const INHERITED_DESCRIPTOR: std::os::fd::RawFd = 40;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const READER_WAIT_LIMIT: Duration = Duration::from_secs(1);
 
-/// A child and all its I/O workers, owned from the instant it is spawned.
-/// The socket context stays alive until the process and its readers end.
 pub struct RunningChild {
     child: Child,
     label: String,
@@ -298,7 +282,6 @@ pub struct RunningChild {
     blocked_stderr: Option<std::fs::File>,
     input: Option<Input>,
     output_limit: usize,
-    /// Set once the test has reaped the process and noted its exit.
     exit_noted: Arc<AtomicBool>,
     _at_failure: timeline::Registered,
     _sockets: SocketContext,
@@ -379,14 +362,12 @@ impl RunningChild {
         self.child.kill()
     }
 
-    /// Notes the exit once, at the first wait that sees it.
     fn exited(&mut self, status: ExitStatus) {
         if !self.exit_noted.swap(true, Ordering::SeqCst) {
             timeline::note(&self.label, format!("exits: {status}"));
         }
     }
 
-    /// Releases the explicit backpressure mode while the process still runs.
     pub fn drain_stderr(&mut self) {
         if let Some(pipe) = self.blocked_stderr.take() {
             self.stderr = Some(Reader::start(
@@ -422,14 +403,9 @@ impl Drop for RunningChild {
             let _ = self.child.kill();
         }
         let _ = self.wait();
-        // Worker drops cancel nonblocking operations before joining; inherited
-        // pipe handles cannot leave a reader or stdin writer waiting forever.
     }
 }
 
-/// At a failure, whether the process `pid` still runs or has exited without
-/// the test having waited for it, read without reaping it, so its pid stays
-/// its own; nothing once the test has reaped it.
 fn unnoticed_exit(pid: u32, exit_noted: &AtomicBool) -> Option<String> {
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
     if exit_noted.load(Ordering::SeqCst) {
@@ -454,8 +430,6 @@ fn unnoticed_exit(pid: u32, exit_noted: &AtomicBool) -> Option<String> {
     })
 }
 
-/// Waits for a started process and collects output already being drained.
-/// Timeout and panic leave the same owning handle responsible for cleanup.
 pub fn finish(mut child: RunningChild) -> Run {
     let deadline = Instant::now() + WAIT_LIMIT;
     let status = loop {
@@ -526,8 +500,6 @@ struct Reader {
 }
 
 impl Reader {
-    /// Reads `pipe` until its end, keeping `limit` bytes, and notes each of
-    /// its lines that holds more than blanks on the timeline as `source`.
     fn start(mut pipe: impl Read + AsFd + Send + 'static, limit: usize, source: String) -> Self {
         nonblocking(&pipe);
         let stop = Arc::new(AtomicBool::new(false));
@@ -649,7 +621,6 @@ impl Drop for Input {
     }
 }
 
-/// The most bytes of one output line the timeline gets.
 const LONGEST_NOTED_LINE: usize = 4 * 1024;
 
 fn note_line(source: &str, line: &[u8]) {

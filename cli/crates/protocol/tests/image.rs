@@ -1,10 +1,5 @@
-//! The format and the dimensions that image acceptance reads, from images
-//! that encoders wrote: one of each format, JPEG both baseline and
-//! progressive, and WebP with each of its three kinds of first chunk.
-
 use protocol::image::{Dimensions, Format, SIGNATURE_BYTES};
 
-/// The image file `name` of `tests/images/` with its format.
 macro_rules! image {
     ($name:literal, $format:ident) => {
         (

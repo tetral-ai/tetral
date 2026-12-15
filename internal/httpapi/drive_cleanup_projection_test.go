@@ -12,13 +12,14 @@ import (
 )
 
 func TestDriveRetrieveReportsStoredBytesAfterCleanup(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	for _, body := range []string{"first", "current"} {
 		decodeDrive(t, api.upload(id, "file.txt", body), http.StatusCreated, nil)
 	}
-	cleanerRole := storagetest.OpenWorkloadDB(t, api.env.admin, "cleanup")
-	cleaner := drive.NewCleaner(dbconnect.NewClientForTesting(cleanerRole.DB), api.blobs)
+	cleanerRole := storagetest.OpenRuntimeRoleDBWithTracer(t, api.env.admin, nil)
+	cleaner := drive.NewCleaner(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, cleanerRole, nil)), api.blobs)
 	for range 2 {
 		if err := cleaner.CleanDrive(context.Background(), workspace.DefaultID, id); err != nil {
 			t.Fatal(err)

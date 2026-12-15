@@ -1,28 +1,31 @@
-// Layer 1: the public catalog against the Gateway's catalog, read by Bun as a
-// tool.
 package httpapi
 
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/tetral-ai/tetral/internal/agent"
 )
 
-// The public catalog and the Gateway's routing catalog are written apart and
-// must agree: the API tells a caller a model's limits and the Gateway enforces
-// them. Both are compared as their code evaluates them.
-//
-// Only base limits are compared. A model reached through a caller's own OAuth
-// credential can have a smaller window than on a platform key, and /v1/models
-// has no route dimension to say so.
-func TestModelCatalogLimitsMatchTheGateway(t *testing.T) {
+type gatewayCatalogLimits struct {
+	ID     string
+	Input  int
+	Output int
+}
+
+func TestModelCatalogIsTheLineupWithTheGatewayLimits(t *testing.T) {
+	t.Parallel()
 	command := exec.Command("bun", "-e", `
 import { GatewayModelCatalog } from "./packages/provider-gateway/src/providers/catalog.ts";
-console.log(JSON.stringify(Object.fromEntries(GatewayModelCatalog.map((entry) =>
-  [entry.providerId + "/" + entry.modelId, [entry.modelContextWindowTokens, entry.modelOutputTokenLimit]]))));`)
+console.log(JSON.stringify(GatewayModelCatalog.map((entry) => ({
+  ID: entry.providerId + "/" + entry.modelId,
+  Input: entry.modelContextWindowTokens,
+  Output: entry.modelOutputTokenLimit,
+}))));`)
 	command.Dir = filepath.Join("..", "..", "services", "gateway")
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
@@ -30,15 +33,20 @@ console.log(JSON.stringify(Object.fromEntries(GatewayModelCatalog.map((entry) =>
 	if err != nil {
 		t.Fatalf("evaluate the Gateway catalog: %v\n%s", err, stderr.String())
 	}
-	var gateway map[string][2]int
+	var gateway []gatewayCatalogLimits
 	if err := json.Unmarshal(output, &gateway); err != nil {
 		t.Fatalf("decode the Gateway catalog %q: %v", output, err)
 	}
-	served := map[string][2]int{}
+	var served []gatewayCatalogLimits
+	var servedIDs []string
 	for _, entry := range currentModelCatalog() {
-		served[entry.ID] = [2]int{entry.MaxInputTokens, entry.MaxTokens}
+		served = append(served, gatewayCatalogLimits{ID: entry.ID, Input: entry.MaxInputTokens, Output: entry.MaxTokens})
+		servedIDs = append(servedIDs, entry.ID)
 	}
-	if len(served) == 0 || !maps.Equal(served, gateway) {
-		t.Fatalf("/v1/models serves [input, output] limits %v; the Gateway routes %v", served, gateway)
+	if !slices.Equal(servedIDs, agent.SupportedModelIDs()) {
+		t.Fatalf("/v1/models serves %v; the API admits %v", servedIDs, agent.SupportedModelIDs())
+	}
+	if !slices.Equal(served, gateway) {
+		t.Fatalf("/v1/models serves %v; the Gateway routes %v", served, gateway)
 	}
 }

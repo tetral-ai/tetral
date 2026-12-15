@@ -36,8 +36,6 @@ type MCPOAuthValidationResult struct {
 	RefreshedAuth *CredentialAuth
 }
 
-// HTTPMCPOAuthValidator performs the bounded external refresh/probe checks for
-// the public MCP OAuth credential diagnostic endpoint.
 type HTTPMCPOAuthValidator struct {
 	Resolver interface {
 		LookupIPAddr(context.Context, string) ([]net.IPAddr, error)
@@ -80,8 +78,6 @@ func (v HTTPMCPOAuthValidator) Validate(ctx context.Context, input MCPOAuthValid
 		}
 	}
 
-	// Like the official API, report only a failing probe, and report a refresh
-	// only when an exchange ran or a 401 found no refresh token to try.
 	probe, probeOutcome := v.probe(ctx, authForProbe, redactionCorpus)
 	if probeOutcome != "valid" {
 		out.MCPProbe = probe
@@ -143,7 +139,7 @@ func (v HTTPMCPOAuthValidator) dialValidatedDestination(ctx context.Context, net
 	if err != nil || host == "" || port == "" {
 		return nil, errors.New("credential validation destination is invalid")
 	}
-	if isClusterInternalHost(host) {
+	if isLocalHost(host) {
 		return nil, errors.New("credential validation destination is not public")
 	}
 	addresses, err := v.resolveDestination(ctx, host)
@@ -221,6 +217,8 @@ func connectedIP(address net.Addr) (netip.Addr, error) {
 }
 
 var disallowedCredentialDestinationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("::/96"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
@@ -245,10 +243,9 @@ func isPublicCredentialDestination(address netip.Addr) bool {
 	return true
 }
 
-func isClusterInternalHost(host string) bool {
+func isLocalHost(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	return host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "svc" || strings.HasSuffix(host, ".svc") ||
-		host == "cluster.local" || strings.HasSuffix(host, ".cluster.local")
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
 type mcpOAuthRefreshResult struct {
@@ -493,7 +490,7 @@ func scrubCredentialValidationBody(body []byte, secrets []string) string {
 }
 
 func validateCredentialValidationURL(parsed *url.URL) error {
-	if parsed == nil || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil || parsed.Hostname() == "" || isClusterInternalHost(parsed.Hostname()) {
+	if parsed == nil || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil || parsed.Hostname() == "" || isLocalHost(parsed.Hostname()) {
 		return errors.New("credential validation URL is invalid")
 	}
 	if port := parsed.Port(); port != "" {

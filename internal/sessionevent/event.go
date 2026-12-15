@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -15,29 +15,15 @@ const RuntimeInputIDPrefix = "rin_"
 const EventTypeUserMessage = "user.message"
 const EventTypeUserInterrupt = "user.interrupt"
 const EventTypeUserToolConfirmation = "user.tool_confirmation"
+const EventTypeUserCustomToolResult = "user.custom_tool_result"
 
 const RuntimeInputKindMessages = "messages"
 const RuntimeInputKindInterruptControl = "interrupt_control"
 const RuntimeInputKindToolConfirmation = "tool_confirmation"
+const RuntimeInputKindCustomToolResult = "custom_tool_result"
 
 const ContentBlockTypeText = "text"
-const ContentBlockTypeImage = "image"
-const ContentBlockTypeDocument = "document"
-
-const ContentSourceTypeFile = "file"
-
-// MaxProviderRequestAttachments bounds the file-backed media references one
-// events request may admit. The front-door check rejects an over-limit request
-// at admission with a 400 invalid_request_error, never a silent later drop.
-// The literal 32 is one shared bound with three copies that must stay equal:
-// this events-admission front door, the provider-request assembly cap in the
-// gateway protocol, and the runtime pending-attachment window. At runtime
-// lowering, transient (tool-produced) and file-backed origins count toward that
-// shared bound together. 32 is narrower than the upstream per-request image
-// allowance of 600 images for this context class (100 for 200k-context models).
-// UPDATE-WITH: services/gateway/packages/protocol/src/bounds.ts,
-// services/agent-runtime/packages/core/src/thread-loop/thread-state.ts.
-const MaxProviderRequestAttachments = 32
+const ContentBlockTypeSearchResult = "search_result"
 
 const ToolConfirmationResultAllow = "allow"
 const ToolConfirmationResultDeny = "deny"
@@ -62,15 +48,61 @@ func NewRuntimeInputID() string {
 	return id.New(RuntimeInputIDPrefix)
 }
 
-type ContentSource struct {
-	Type   string `json:"type"`
-	FileID string `json:"file_id"`
+type ContentBlock struct {
+	Type         string         `json:"type"`
+	Text         string         `json:"text,omitempty"`
+	Source       *ContentSource `json:"source,omitempty"`
+	SearchResult *SearchResult  `json:"-"`
 }
 
-type ContentBlock struct {
-	Type   string         `json:"type"`
-	Text   string         `json:"text,omitempty"`
-	Source *ContentSource `json:"source,omitempty"`
+type SearchResult struct {
+	Source    string
+	Title     string
+	Texts     []string
+	Citations *bool
+}
+
+type searchResultText struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type searchResultCitations struct {
+	Enabled bool `json:"enabled"`
+}
+
+type searchResultBlock struct {
+	Type      string                 `json:"type"`
+	Source    string                 `json:"source"`
+	Title     string                 `json:"title"`
+	Content   []searchResultText     `json:"content"`
+	Citations *searchResultCitations `json:"citations,omitempty"`
+}
+
+func (r *SearchResult) validate() error {
+	if r == nil {
+		return &ValidationError{Message: "search_result block is incomplete"}
+	}
+	if r.Source == "" || r.Title == "" {
+		return &ValidationError{Message: "search_result block source and title must not be empty"}
+	}
+	if len(r.Texts) == 0 {
+		return &ValidationError{Message: "search_result block content must be a non-empty array of text blocks"}
+	}
+	for _, text := range r.Texts {
+		if text == "" {
+			return &ValidationError{Message: "search_result block text must not be empty"}
+		}
+	}
+	return nil
+}
+
+func (r *SearchResult) textBytes() int {
+	total := len(r.Source) + len(r.Title)
+	for _, text := range r.Texts {
+		total += len(text)
+	}
+	return total
 }
 
 func (b ContentBlock) MarshalJSON() ([]byte, error) {
@@ -85,6 +117,18 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 			Type   string         `json:"type"`
 			Source *ContentSource `json:"source"`
 		}{Type: b.Type, Source: b.Source})
+	case ContentBlockTypeSearchResult:
+		if b.SearchResult == nil {
+			return nil, &ValidationError{Message: "search_result block is incomplete"}
+		}
+		block := searchResultBlock{Type: b.Type, Source: b.SearchResult.Source, Title: b.SearchResult.Title, Content: make([]searchResultText, 0, len(b.SearchResult.Texts))}
+		for _, text := range b.SearchResult.Texts {
+			block.Content = append(block.Content, searchResultText{Type: ContentBlockTypeText, Text: text})
+		}
+		if b.SearchResult.Citations != nil {
+			block.Citations = &searchResultCitations{Enabled: *b.SearchResult.Citations}
+		}
+		return json.Marshal(block)
 	default:
 		type contentBlockAlias ContentBlock
 		return json.Marshal(contentBlockAlias(b))
@@ -100,6 +144,8 @@ type IncomingEvent struct {
 	ToolUseID       string         `json:"tool_use_id,omitempty"`
 	Result          string         `json:"result,omitempty"`
 	DenyMessage     string         `json:"deny_message,omitempty"`
+	CustomToolUseID string         `json:"custom_tool_use_id,omitempty"`
+	IsError         bool           `json:"is_error,omitempty"`
 }
 
 type AppendRequest struct {
@@ -119,13 +165,7 @@ type Event struct {
 }
 
 type AppendResult struct {
-	Data []*Event
-}
-
-func RuntimeInputPartitionKey(workspaceID workspace.ID, sessionID string) string {
-	return queue.FormatSessionPartitionKey(workspaceID, sessionID)
-}
-
-func RuntimeInputDedupeKey(workspaceID workspace.ID, sessionID string, runtimeInputID string) string {
-	return queue.FormatRuntimeInputDedupeKey(workspaceID, sessionID, runtimeInputID)
+	Data     []*Event
+	Replayed bool
+	Admitted map[string]eventwire.ResolvedAttachment
 }

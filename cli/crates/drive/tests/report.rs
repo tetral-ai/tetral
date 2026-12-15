@@ -1,5 +1,3 @@
-//! Durable background rejection delivery through real SQLite settlement.
-
 mod support;
 
 use std::sync::atomic::Ordering;
@@ -28,7 +26,6 @@ fn rejected_all(changes: usize) -> Vec<Value> {
         .collect()
 }
 
-/// Uploaded writes at `paths`, recorded with `tasks`.
 fn seed_tasks(paths: &[(&str, Option<&str>)]) -> drive::state::Write {
     let names: Vec<String> = paths.iter().map(|(path, _)| (*path).to_owned()).collect();
     let mut write = seed(&names, &[]);
@@ -110,7 +107,6 @@ async fn a_background_upload_refused_413_gives_its_task_a_limit_report() {
     let session = env
         .session("sess_a", drive::state::Write::default(), true)
         .await;
-    // A background write of task 1, after its first sync point.
     outcome(session.sync_point(Some(task(1)), Duration::ZERO, None)).await;
     session.write("big", "large", 1).await;
     session.task_exited(1);
@@ -145,7 +141,6 @@ async fn a_task_recorded_before_its_state_was_reloaded_is_named_on_the_new_conne
     session.sync.close().await;
     let session = env.reopen("sess_a", false).await;
     let resent = env.call().await;
-    // Without a current binding the report waits for the next one.
     session.sync.binding_gone();
     session.tables().await;
     resent.answer(rejected_all(1));
@@ -160,7 +155,6 @@ async fn a_task_recorded_before_its_state_was_reloaded_is_named_on_the_new_conne
     assert_eq!(report["connection_id"], "conn_b");
     assert_eq!(report["binding_id"], "bind_b");
 
-    // A matching ACK removes its durable notices; the next connection sends nothing.
     env.reports.outcome(1, ReportOutcome::Acked);
     session
         .until(|tables| tables.failure_notices.is_empty())
@@ -255,7 +249,6 @@ async fn settled_notices_survive_a_reloaded_state_a_disconnect_and_a_missing_or_
     assert_eq!(second["connection_id"], "conn_b");
     assert_eq!(second["binding_id"], "bind_b");
     assert_eq!(second["task_id"], "task_t");
-    // Loss of an ACK permits a duplicate after restart, without another write.
     session.sync.close().await;
     let session = env.reopen("sess_a", false).await;
     support::eventually(|| env.reports.sent.lock().unwrap().len() == 3).await;

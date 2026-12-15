@@ -13,10 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// TestWorkloadRunServeErrorFlipsReadinessFalseDuringDrain proves the serve-error
-// branch drains symmetrically with the signal branch: when server.Serve fails, the
-// workload flips /ready false before draining so a load balancer stops routing while
-// an in-flight request is still completing, and Run still surfaces the serve error.
 func TestWorkloadRunServeErrorFlipsReadinessFalseDuringDrain(t *testing.T) {
 	readiness := workload.NewReadiness()
 	readiness.MarkReady()
@@ -36,7 +32,7 @@ func TestWorkloadRunServeErrorFlipsReadinessFalseDuringDrain(t *testing.T) {
 	runDone := make(chan error, 1)
 	go func() {
 		runDone <- workload.Run(context.Background(), workload.Config{
-			ServiceName:     "api",
+			ServiceName:     "entry",
 			Listener:        listener,
 			Handler:         handler,
 			Readiness:       readiness,
@@ -44,7 +40,6 @@ func TestWorkloadRunServeErrorFlipsReadinessFalseDuringDrain(t *testing.T) {
 		})
 	}()
 
-	// Start an in-flight request and wait until the handler is executing.
 	responseBody := make(chan string, 1)
 	go func() {
 		resp, err := http.Get("http://" + base.Addr().String() + "/slow")
@@ -62,10 +57,8 @@ func TestWorkloadRunServeErrorFlipsReadinessFalseDuringDrain(t *testing.T) {
 		t.Fatal("handler did not start")
 	}
 
-	// Force server.Serve to return a fatal accept error while the request is in flight.
 	listener.triggerServeFailure()
 
-	// Readiness must flip false during the drain window, before the in-flight request completes.
 	deadline := time.Now().Add(2 * time.Second)
 	for readiness.Ready() {
 		if time.Now().After(deadline) {
@@ -94,9 +87,6 @@ func TestWorkloadRunServeErrorFlipsReadinessFalseDuringDrain(t *testing.T) {
 	}
 }
 
-// serveErrorListener accepts real connections until triggerServeFailure is called,
-// after which Accept returns a permanent error so http.Server.Serve exits with a
-// non-ErrServerClosed error, exercising the serve-error branch deterministically.
 type serveErrorListener struct {
 	net.Listener
 	fail     chan struct{}

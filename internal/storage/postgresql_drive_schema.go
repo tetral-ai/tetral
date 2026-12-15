@@ -1,10 +1,5 @@
 package storage
 
-// A drive is a Workspace object holding files at paths relative to its root;
-// internal/drive owns these tables and their transitions. Paths and fold keys
-// use the C collation, so ordering and prefix scans follow UTF-8 bytes.
-// deleted_at marks a deleted drive whose content and row the daily cleanup
-// removes later.
 const createPostgreSQLDrivesTable = `CREATE TABLE drives (
  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
  drive_id TEXT NOT NULL,
@@ -35,9 +30,6 @@ const createPostgreSQLDriveWorkspaceUsageTable = `CREATE TABLE drive_workspace_u
  PRIMARY KEY(workspace_id)
 )`
 
-// One row per current file: a path whose current version is not a deletion.
-// fold_key is the path under full Unicode case folding; its unique index keeps
-// two paths that differ only in case out of one drive.
 const createPostgreSQLDriveFilesTable = `CREATE TABLE drive_files (
  workspace_id TEXT NOT NULL,
  drive_id TEXT NOT NULL,
@@ -51,8 +43,6 @@ const createPostgreSQLDriveFilesTable = `CREATE TABLE drive_files (
  FOREIGN KEY(workspace_id,drive_id) REFERENCES drives(workspace_id,drive_id)
 )`
 
-// A writer is stored as its kind plus its ID; a session_actor also names the
-// computer. A deletion holds no content (size 0, not executable).
 const createPostgreSQLDriveVersionsTable = `CREATE TABLE drive_versions (
  workspace_id TEXT NOT NULL,
  drive_id TEXT NOT NULL,
@@ -81,8 +71,6 @@ const createPostgreSQLDriveVersionsTable = `CREATE TABLE drive_versions (
  CHECK((redacted_by_kind IS NOT DISTINCT FROM 'session_actor')=(redacted_by_computer_id IS NOT NULL))
 )`
 
-// A change record copies its version's content fields and writer, so it stays
-// listable after the version is removed.
 const createPostgreSQLDriveChangesTable = `CREATE TABLE drive_changes (
  workspace_id TEXT NOT NULL,
  drive_id TEXT NOT NULL,
@@ -104,7 +92,6 @@ const createPostgreSQLDriveChangesTable = `CREATE TABLE drive_changes (
  CHECK((writer_kind='session_actor')=(writer_computer_id IS NOT NULL))
 )`
 
-// Content a drive holds, stored once per drive and hash at blob_key.
 const createPostgreSQLDriveContentsTable = `CREATE TABLE drive_contents (
  workspace_id TEXT NOT NULL,
  drive_id TEXT NOT NULL,
@@ -116,8 +103,6 @@ const createPostgreSQLDriveContentsTable = `CREATE TABLE drive_contents (
  FOREIGN KEY(workspace_id,drive_id) REFERENCES drives(workspace_id,drive_id)
 )`
 
-// Blobs to delete once delete_after has passed: every upload records its key
-// here before it writes, so a crash leaves nothing the cleanup cannot find.
 const createPostgreSQLDriveBlobCleanupTable = `CREATE TABLE drive_blob_cleanup (
  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
  blob_key TEXT NOT NULL,
@@ -125,8 +110,6 @@ const createPostgreSQLDriveBlobCleanupTable = `CREATE TABLE drive_blob_cleanup (
  PRIMARY KEY(workspace_id,blob_key)
 )`
 
-// One row per Workspace that has taken from its upload budget; a Workspace
-// without one has a full budget.
 const createPostgreSQLDriveUploadBudgetsTable = `CREATE TABLE drive_upload_budgets (
  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
  tokens NUMERIC NOT NULL CHECK(tokens>=0),
@@ -134,10 +117,6 @@ const createPostgreSQLDriveUploadBudgetsTable = `CREATE TABLE drive_upload_budge
  PRIMARY KEY(workspace_id)
 )`
 
-// A Session drive binding is one drive a Session binds, with its access. The
-// primary key orders a Session's bindings by drive_id in UTF-8 byte order. A
-// deleted drive is bound only by deleted Sessions, whose bindings go with
-// the drive's row when the drive cleanup deletes it.
 const createPostgreSQLSessionDriveBindingsTable = `CREATE TABLE session_drive_bindings (
  workspace_id TEXT NOT NULL,
  session_id TEXT NOT NULL,
@@ -149,10 +128,6 @@ const createPostgreSQLSessionDriveBindingsTable = `CREATE TABLE session_drive_bi
  FOREIGN KEY(workspace_id,drive_id) REFERENCES drives(workspace_id,drive_id) ON DELETE CASCADE
 )`
 
-// A binding drive set row is one drive, with its access, of a session.prepare
-// or session.drives sent to a computer binding. send_seq is that
-// instruction's issue_seq on the binding's connection, so a binding's sends
-// are ordered as issued.
 const createPostgreSQLDriveBindingSetsTable = `CREATE TABLE drive_binding_sets (
  workspace_id TEXT NOT NULL,
  binding_id TEXT NOT NULL,

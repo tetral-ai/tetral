@@ -1,12 +1,3 @@
-//! The drive transfer messages: listings of a drive's files and changes,
-//! content uploads and downloads with their headers, and commits
-//! (`drive-transfer-v1.schema.json`). Query, path and header objects hold the
-//! decoded HTTP parameters as strings.
-//!
-//! A response is read with [`decode_answer`](crate::decode_answer) against
-//! the request it answers, so a page that is not after its cursor or a commit
-//! result that does not fit its change is refused.
-
 use serde::{Deserialize, Serialize};
 
 use crate::connection::{Downstream, DownstreamPayload, MESSAGE_MAX_BYTES, QueryProtocolVersion};
@@ -19,8 +10,6 @@ use crate::path::{DrivePath, case_folded};
 use crate::tool::{DriveWriter, ProtocolVersion, RejectionReason};
 use crate::{Answer, DecodeError, Message, Received, rule};
 
-/// The limits of `DriveTransferLimits` that the messages below are checked
-/// against.
 pub mod limits {
     pub const LIST_PAGE_MAX_ITEMS: usize = 1_000;
     pub const LIST_PAGE_MAX_JSON_BYTES: usize = 4_194_304;
@@ -39,8 +28,6 @@ pub type FileSize = Bounded<0, { limits::FILE_MAX_BYTES }>;
 pub type Seq = PositiveInt;
 pub type Index = Bounded<0, { i64::MAX }>;
 
-/// A nonnegative decimal integer within the signed 64-bit range, as a query
-/// or header value.
 pub type Decimal = Text<DecimalRule>;
 
 pub enum DecimalRule {}
@@ -59,7 +46,6 @@ fn decimal(text: &str) -> Option<i64> {
         .flatten()
 }
 
-/// The value of a [`Decimal`].
 pub fn decimal_value(text: &Decimal) -> i64 {
     decimal(text).expect("a decimal holds a signed 64-bit integer")
 }
@@ -80,7 +66,6 @@ pub struct ListFilesQuery {
     pub protocol_version: QueryProtocolVersion,
     pub connection_id: Id,
     pub binding_id: Id,
-    /// The last path of the previous page; absent for the first page.
     #[serde(
         default,
         deserialize_with = "field::present",
@@ -99,7 +84,6 @@ pub struct ListChangesQuery {
     pub connection_id: Id,
     pub binding_id: Id,
     pub after_seq: Decimal,
-    /// Present to continue inside the commit `after_seq` names.
     #[serde(
         default,
         deserialize_with = "field::present",
@@ -143,7 +127,6 @@ impl ConstText for OctetStream {
 pub struct UploadContentRequestHeaders {
     #[serde(rename = "Content-Type")]
     pub content_type: Fixed<OctetStream>,
-    /// Required: Engine refuses an upload without it.
     #[serde(rename = "Content-Length")]
     pub content_length: Decimal,
 }
@@ -159,14 +142,12 @@ impl Message for UploadContentRequestHeaders {
     }
 }
 
-/// One range of a `Range` header: `first-last`, `first-` or the suffix `-n`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ByteRange {
     From { first: i64, last: Option<i64> },
     Suffix(i64),
 }
 
-/// A `Range` value of the form `bytes=<range>[, <range>…]`.
 pub type RangeHeader = Text<RangeRule>;
 
 pub enum RangeRule {}
@@ -190,7 +171,6 @@ fn byte_ranges(text: &str) -> Option<Vec<ByteRange>> {
         .into_iter()
         .enumerate()
         .map(|(position, spec)| {
-            // Spaces and tabs may stand only next to a comma.
             let blank = [' ', '\t'];
             let spec = if position > 0 {
                 spec.trim_start_matches(blank)
@@ -223,8 +203,6 @@ impl RangeRule {
         byte_ranges(header).expect("a range header parses")
     }
 
-    /// The bytes `first..=last` that a 206 answer to `range` over `total`
-    /// bytes holds, or `None` where the answer is 416.
     pub fn answer(range: ByteRange, total: i64) -> Option<(i64, i64)> {
         let (first, last) = match range {
             ByteRange::Suffix(length) => (
@@ -251,7 +229,6 @@ pub struct DownloadContentRequestHeaders {
 }
 
 impl DownloadContentRequestHeaders {
-    /// The one range asked for, or `None` for the whole content.
     pub fn range(&self) -> Option<ByteRange> {
         self.range
             .as_ref()
@@ -281,7 +258,6 @@ impl Message for DownloadContentRequestHeaders {
     }
 }
 
-/// A `Content-Range` value `bytes <first>-<last>/<total>`.
 pub type ContentRange = Text<ContentRangeRule>;
 
 pub enum ContentRangeRule {}
@@ -306,7 +282,6 @@ pub struct PartialContentResponseHeaders {
 }
 
 impl PartialContentResponseHeaders {
-    /// `(first, last, total)`.
     pub fn bounds(&self) -> (i64, i64, i64) {
         content_range(&self.content_range).expect("a content range parses")
     }
@@ -337,7 +312,6 @@ impl Answer<DownloadContentRequestHeaders> for PartialContentResponseHeaders {
     }
 }
 
-/// A `Retry-After` value: whole seconds from 1 to 60.
 pub type RetryAfter = Text<RetryAfterRule>;
 
 pub enum RetryAfterRule {}
@@ -376,8 +350,6 @@ pub struct FileEntry {
 pub struct ListFilesResponse {
     pub files: List<FileEntry, 0, { limits::LIST_PAGE_MAX_ITEMS }>,
     pub has_more: bool,
-    /// The drive's change sequence at the first page, from which catch-up
-    /// lists changes; only the first page carries it.
     #[serde(
         default,
         deserialize_with = "field::present",
@@ -391,7 +363,6 @@ impl Message for ListFilesResponse {
 
     fn check(&self, _received: &Received<'_>) -> Result<(), DecodeError> {
         let paths: Vec<&str> = self.files.iter().map(|entry| entry.path.as_str()).collect();
-        // Strictly increasing, so no path is listed twice.
         rule(
             paths
                 .windows(2)
@@ -450,7 +421,6 @@ pub struct ChangeRecord {
     pub path: DrivePath,
     pub operation: Operation,
     pub version_id: Id,
-    /// `None` exactly for a deletion.
     pub content_sha256: Nullable<Sha256>,
     pub size_bytes: FileSize,
     pub executable: bool,
@@ -486,7 +456,6 @@ impl Message for ListChangesResponse {
         for record in self.records.iter() {
             record.check()?;
         }
-        // Within one commit, records count up from index 0, deletions first.
         for pair in self.records.windows(2) {
             let (earlier, later) = (&pair[0], &pair[1]);
             rule(earlier.key() < later.key(), "records not in order")?;
@@ -529,7 +498,6 @@ impl Answer<ListChangesQuery> for ListChangesResponse {
     }
 }
 
-/// A `drive.changed` event of the connection's stream.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "Downstream", into = "Downstream")]
 pub struct DriveChanged(pub Downstream);
@@ -569,7 +537,6 @@ impl Message for UploadContentResponse {
     const MAX_BYTES: usize = MESSAGE_MAX_BYTES;
 }
 
-/// What an upload response answers: the content's URL and its headers.
 pub struct UploadRequest<'a> {
     pub path: &'a ContentPathParams,
     pub headers: &'a UploadContentRequestHeaders,
@@ -588,16 +555,11 @@ impl Answer<UploadRequest<'_>> for UploadContentResponse {
     }
 }
 
-/// One change of a commit. A closed object: a member the hub does not know,
-/// such as a writer, is refused rather than ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommitChange {
     Write {
-        /// Any string; the hub refuses a path that breaks the path rules in
-        /// that change's result.
         path: String,
-        /// The content this machine last saw, `None` for a new file.
         base_sha256: Nullable<Sha256>,
         content_sha256: Sha256,
         executable: bool,
@@ -646,7 +608,6 @@ impl Message for CommitRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CurrentVersion {
     pub version_id: Id,
-    /// `None` when the path's current version is a deletion.
     pub content_sha256: Nullable<Sha256>,
     pub size_bytes: FileSize,
     pub executable: bool,
@@ -657,12 +618,10 @@ pub struct CurrentVersion {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum CommitResult {
     Accepted {
-        /// `None` only for the deletion of a path that holds no file.
         version_id: Nullable<Id>,
     },
     Rejected {
         reason: RejectionReason,
-        /// The rule broken, for `path_rule` and `limit`.
         #[serde(
             default,
             deserialize_with = "field::present",
@@ -708,9 +667,6 @@ impl CommitResult {
         )
     }
 
-    /// The relations between a change, its result and the path's current
-    /// version: a rejection says why the hub did not take a change it could
-    /// not have taken, in the order the hub decides.
     fn check_decision(&self, change: &CommitChange) -> Result<(), DecodeError> {
         let (reason, current) = match self {
             CommitResult::Accepted { version_id } => {
@@ -753,8 +709,6 @@ impl CommitResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CommitResponse {
-    /// The drive's new change sequence, `None` when the commit made no new
-    /// version.
     pub seq: Nullable<Seq>,
     pub results: List<CommitResult, { limits::COMMIT_MIN_CHANGES }, { limits::COMMIT_MAX_CHANGES }>,
 }

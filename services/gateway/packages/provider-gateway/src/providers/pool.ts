@@ -1,33 +1,11 @@
-/**
- * Implements provider-failure classification and the in-memory platform key
- * pool used by the provider-gateway process.
- *
- * Active keys for one provider share a cache scope. Selection considers only
- * the available keys in the lowest numeric priority tier, applies a fixed
- * weight floor, and treats cooling and quarantine as disposable per-process
- * observations. The module neither persists credential state nor retries a
- * provider stream.
- *
- * `CachedPlatformCredentialPool` loads and decrypts row snapshots before
- * replacing the pool, while the credential resolver selects through its
- * boundary. Provider clients and `ProviderGatewayServiceShell` use the failure
- * classifier and `ProviderKeyFailureError`; this module delegates bounded error
- * normalization to gateway lowering and key decryption to the provider crypto
- * module.
- *
- * @packageDocumentation
- */
 import { classifyOpenAIProviderError, normalizeProviderError } from "@tetral/gateway-lowering/src/errors.js";
 import { decryptAES256GCM } from "./crypto.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
 
-/** Provider identifiers understood by provider-failure classification. */
 export type GatewayCatalogProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai";
 
-/** Providers eligible to use credentials from the platform-owned key pool. */
 export type PlatformHostedProviderId = "anthropic" | "openai" | "deepseek";
 
-/** Encrypted platform-key row read from durable credential storage. */
 export interface EncryptedPlatformProviderKeyRow {
   readonly keyId: string;
   readonly providerId: PlatformHostedProviderId;
@@ -40,7 +18,6 @@ export interface EncryptedPlatformProviderKeyRow {
   readonly updatedAt: string;
 }
 
-/** Decrypted, active platform key held only for gateway request processing. */
 export interface PlatformProviderKey {
   readonly keyId: string;
   readonly providerId: PlatformHostedProviderId;
@@ -50,38 +27,31 @@ export interface PlatformProviderKey {
   readonly cacheScope: string;
 }
 
-/** Injectable clock, randomness, and quarantine observer for a key pool. */
 export interface PlatformKeyPoolOptions {
   readonly now?: () => number;
   readonly random?: () => number;
   readonly onQuarantine?: (event: PlatformKeyPoolQuarantineEvent) => void;
 }
 
-/** Per-selection exclusions, normally keys already attempted by the current turn. */
 export interface PlatformKeySelectionOptions {
   readonly excludeKeyIds?: ReadonlySet<string> | undefined;
 }
 
-/** Either one selected platform key or a bounded, retryable exhaustion error. */
 export type PlatformKeySelection =
   | { readonly ok: true; readonly key: PlatformProviderKey }
   | { readonly ok: false; readonly error: ProviderErrorInput };
 
-/** State transition or caller behavior produced by provider-failure classification. */
 export type ProviderFailureAction = "cooling" | "quarantine" | "retryable" | "fail-fast";
 
-/** A normalized provider error paired with its platform-key handling action. */
 export interface ProviderFailureClassification {
   readonly action: ProviderFailureAction;
   readonly providerError: ProviderErrorInput;
   readonly cooldownMs?: number | undefined;
-  /** Captured semantic evidence allowed to survive a status-less transport origin. */
   readonly semanticSignal?: "deepseek_insufficient_balance" | undefined;
 }
 
 export type ProviderFailureOrigin = "http_rejection" | "transport_failure";
 
-/** Carries a classified key-attempt failure from a provider client to orchestration. */
 export class ProviderKeyFailureError extends Error {
   constructor(
     readonly classification: ProviderFailureClassification,
@@ -92,27 +62,12 @@ export class ProviderKeyFailureError extends Error {
   }
 }
 
-/** Notification emitted when this process quarantines a known platform key. */
 export interface PlatformKeyPoolQuarantineEvent {
   readonly keyId: string;
   readonly providerId: PlatformHostedProviderId;
   readonly providerError: ProviderErrorInput;
 }
 
-// Frozen platform-key pool constants.
-// PoolReadCacheTtlMs (30 s) bounds how long one whole-pool table read is reused,
-//   so an operator key-row change (weight, priority, status='disabled') takes
-//   effect within 30 s with no restart.
-// DefaultCooldownMs (5 s) is the COOLING TTL used when a rate-limit carries no
-//   retry-after/reset hint.
-// CooldownCapMs (60 s) clamps any retry-after: a provider asking for a longer
-//   cooldown still returns to ACTIVE within 60 s.
-// MaxKeySwitchesPerTurn (3) caps pre-first-byte failover; the effective ceiling is
-//   min(healthy keys, 3), enforced against platformAttempts in service.ts.
-// KeySwitchDelayMs (0): no backoff between keys, because a DIFFERENT key is not
-//   re-hitting the throttled endpoint that cooled the previous one.
-// WeightFloor (10) is added to each key's configured weight in weightedPick, so a
-//   weight-0 key still receives a share of traffic.
 const PoolReadCacheTtlMs = 30_000;
 const DefaultCooldownMs = 5_000;
 const CooldownCapMs = 60_000;
@@ -120,7 +75,6 @@ const MaxKeySwitchesPerTurn = 3;
 const KeySwitchDelayMs = 0;
 const WeightFloor = 10;
 
-/** Frozen timing, attempt, and weighting values shared with pool orchestration. */
 export const PlatformKeyPoolConstants = {
   poolReadCacheTtlMs: PoolReadCacheTtlMs,
   defaultCooldownMs: DefaultCooldownMs,
@@ -130,10 +84,6 @@ export const PlatformKeyPoolConstants = {
   weightFloor: WeightFloor,
 } as const;
 
-/**
- * Validates the active-row cache scopes, decrypts active rows, and omits
- * disabled rows from the runtime pool.
- */
 export async function decryptPlatformProviderKeyRows(
   rows: readonly EncryptedPlatformProviderKeyRow[],
   masterKeyHex: string,
@@ -157,7 +107,6 @@ export async function decryptPlatformProviderKeyRows(
   return output;
 }
 
-/** Ensures all active rows for each provider name exactly one cache scope. */
 export function validatePlatformProviderKeyRows(rows: readonly EncryptedPlatformProviderKeyRow[]): void {
   const activeScopes = new Map<PlatformHostedProviderId, string>();
   for (const row of rows) {
@@ -172,26 +121,6 @@ export function validatePlatformProviderKeyRows(rows: readonly EncryptedPlatform
   }
 }
 
-// Per-key state machine, held per-replica and in-memory (a disposable local
-// observation, never state of record). recordFailure is the only writer; select
-// and availableKeys are the readers.
-//
-//   | state       | meaning                     | writers       | readers          | legal transitions            |
-//   | ----------- | --------------------------- | ------------- | ---------------- | ---------------------------- |
-//   | ACTIVE      | selectable                  | (initial /    | availableKeys,   | ACTIVE -> COOLING,           |
-//   |             |                             | cooling expiry)| select           | ACTIVE -> QUARANTINED        |
-//   | COOLING     | rate-limited, temporarily   | recordFailure | availableKeys    | COOLING -> ACTIVE on TTL     |
-//   |             | unavailable (coolingUntilMs)|               |                  | expiry (retry-after clamped  |
-//   |             |                             |               |                  | to CooldownCapMs)            |
-//   | QUARANTINED | auth-dead or quota/billing  | recordFailure | availableKeys    | terminal for this process    |
-//   |             | exhausted (401/403, etc.)   |               |                  | (no in-process exit)         |
-//
-// The sole DURABLE removal is an operator UPDATE status='disabled' on the row,
-// which this gateway never writes; it is picked up on the next 30 s pool read.
-/**
- * Selects platform keys and tracks cooling or quarantine state for one gateway
- * process. Durable key status remains owned by credential storage.
- */
 export class PlatformKeyPool {
   private readonly keysByProvider = new Map<PlatformHostedProviderId, readonly PlatformProviderKey[]>();
   private readonly coolingUntilMs = new Map<string, number>();
@@ -207,7 +136,6 @@ export class PlatformKeyPool {
     this.replaceKeys(keys);
   }
 
-  /** Replaces the loaded key snapshot after validating provider cache scopes. */
   replaceKeys(keys: readonly PlatformProviderKey[]): void {
     validatePlatformProviderKeys(keys);
     for (const providerId of ["anthropic", "openai", "deepseek"] as const) {
@@ -215,7 +143,6 @@ export class PlatformKeyPool {
     }
   }
 
-  /** Selects a weighted key from the first available priority tier. */
   select(providerId: PlatformHostedProviderId, options: PlatformKeySelectionOptions = {}): PlatformKeySelection {
     const now = this.now();
     const available = this.availableKeys(providerId, now, options.excludeKeyIds);
@@ -235,7 +162,6 @@ export class PlatformKeyPool {
     return { ok: true, key: this.weightedPick(available) };
   }
 
-  /** Applies a classified cooling or quarantine transition to one key. */
   recordFailure(keyId: string, classification: ProviderFailureClassification): void {
     if (classification.action === "cooling") {
       this.coolingUntilMs.set(keyId, this.now() + clampCooldown(classification.cooldownMs));
@@ -250,13 +176,11 @@ export class PlatformKeyPool {
         try {
           this.onQuarantine?.({ keyId, providerId: key.providerId, providerError: classification.providerError });
         } catch {
-          // Quarantine is authoritative for this process; observability is best-effort.
         }
       }
     }
   }
 
-  /** Reports whether this process has quarantined the key. */
   isQuarantined(keyId: string): boolean {
     return this.quarantined.has(keyId);
   }
@@ -314,13 +238,6 @@ export class PlatformKeyPool {
   }
 }
 
-/**
- * Classifies a provider attempt into a redacted Runtime-facing error and a
- * candidate platform-key action. Orchestration records the action for every
- * platform-owned attempt so later turns avoid a proven-bad key, but switches
- * credentials within the current turn only before its first downstream event.
- * Session-owned failures use only the normalized error.
- */
 export function classifyProviderFailure(
   providerId: GatewayCatalogProviderId,
   input: { readonly statusCode?: number | undefined; readonly body?: unknown; readonly headers?: Readonly<Record<string, string | undefined>> | undefined; readonly networkError?: boolean | undefined; readonly timeout?: boolean | undefined },

@@ -1,12 +1,8 @@
-//! Each case keeps a process that has exited unreaped as its own child, as a
-//! parent or subreaper that does not reap it would.
-
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use super::*;
 
-/// Waits up to ten seconds for `done`, failing with `what`.
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
@@ -15,8 +11,6 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// A child killed and reaped when the case ends, a failed assertion
-/// included.
 struct Owned(Child);
 
 impl Drop for Owned {
@@ -66,8 +60,6 @@ fn a_process_group_whose_members_have_exited_is_empty() {
     );
 }
 
-/// A root-owned process that leads its own process group, other than the
-/// system's first processes.
 #[cfg(target_os = "macos")]
 fn root_group_leader() -> u64 {
     let listing = Command::new("/bin/ps")
@@ -102,20 +94,12 @@ mod namespace {
 
     const STACK: usize = 64 * 1024;
 
-    /// What the namespace's first process needs: the pipe end it waits on
-    /// and the stack of the thread it starts.
     struct Plan {
         reader: libc::c_int,
         stack: *mut libc::c_void,
     }
 
-    /// The first process of a new PID namespace: starts a second thread,
-    /// waits for a byte, then ends its own thread only, so that it reads
-    /// `Z` while the second runs. Only async-signal-safe calls follow the
-    /// clone of a threaded process.
     extern "C" fn first(plan: *mut libc::c_void) -> libc::c_int {
-        // SAFETY: `plan` points at the parent's `Plan`, copied with its
-        // memory into this process; the thread's stack lies in that copy.
         unsafe {
             let plan = &*plan.cast::<Plan>();
             let thread = libc::CLONE_VM
@@ -136,24 +120,19 @@ mod namespace {
 
     extern "C" fn second(_: *mut libc::c_void) -> libc::c_int {
         loop {
-            // SAFETY: no argument; it returns only after a signal handler.
             unsafe { libc::pause() };
         }
     }
 
-    /// The highest 16-byte aligned address of `stack`, where a downward
-    /// stack starts.
     fn top(stack: &mut [u8]) -> *mut libc::c_void {
         let end = stack.as_mut_ptr_range().end as usize;
         (end & !15) as *mut libc::c_void
     }
 
-    /// The namespace's first process, killed and reaped when the case ends.
     struct First(libc::pid_t);
 
     impl Drop for First {
         fn drop(&mut self) {
-            // SAFETY: the process is this one's child, not yet reaped.
             unsafe {
                 libc::kill(self.0, libc::SIGKILL);
                 libc::waitpid(self.0, std::ptr::null_mut(), 0);
@@ -177,7 +156,6 @@ mod namespace {
             stack: top(thread),
         };
         let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::SIGCHLD;
-        // SAFETY: `first` runs on its own stack in a copy of this memory.
         let pid =
             unsafe { libc::clone(first, top(own), flags, (&raw const plan).cast_mut().cast()) };
         assert!(pid > 0, "clone: {}", std::io::Error::last_os_error());
@@ -199,7 +177,6 @@ mod namespace {
             "a process whose first thread exited while another runs counts"
         );
 
-        // SAFETY: the process is this one's child, not yet reaped.
         assert_eq!(unsafe { libc::kill(first.0, libc::SIGKILL) }, 0);
         wait_until("the namespace of a killed, unreaped process empty", || {
             namespace_empty(namespace)

@@ -6,7 +6,6 @@ import {
 } from "../../src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
   ProviderRequest,
-  RunWebRequest,
 } from "../../src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
 export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
@@ -27,7 +26,7 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
     runtimeBindingToken: "binding-token",
     model: {
       providerId: "openai",
-      modelId: "gpt-5.5",
+      modelId: "gpt-6.2-astra",
       variant: "",
     },
     system: [
@@ -54,19 +53,6 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
         function: { inputSchemaJson: JSON.stringify({ type: "object" }), outputSchemaJson: undefined },
       },
     ],
-    attachments: [
-      {
-        transient: {
-          attachmentRef: "att_1",
-          sourcePath: "/tmp/image.png",
-          pageRange: "",
-          detail: "auto",
-        },
-        fileBacked: undefined,
-        mime: "image/png",
-        filename: "image.png",
-      },
-    ],
     limits: {
       maxOutputTokens: 1024,
       timeoutMs: 30_000,
@@ -75,20 +61,3 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
   return { ...request, ...overrides };
 }
 
-export function validRunWebRequest(): RunWebRequest {
-  return {
-    workspaceId: "wksp_1",
-    sessionId: "sesn_1",
-    sessionThreadId: "thrd_1",
-    bindingId: "bind_1",
-    bindingGeneration: 42,
-    runtimeProcessId: "process-test",
-    runtimeBindingToken: "binding-token",
-    toolUseEventId: "sevt_tool_1",
-    input: {
-      searchQuery: [{ q: "tetral", domains: [] }],
-      open: [],
-      find: [],
-    },
-  };
-}

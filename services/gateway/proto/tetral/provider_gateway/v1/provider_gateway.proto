@@ -6,7 +6,7 @@ option go_package = "github.com/tetral-ai/tetral/services/gateway/gen/tetral/pro
 
 service ProviderGatewayService {
   rpc StreamProviderRequest(ProviderRequest) returns (stream ProviderStreamEvent);
-  rpc RunWeb(RunWebRequest) returns (RunWebResponse);
+  rpc DescribeModelLimits(DescribeModelLimitsRequest) returns (DescribeModelLimitsResponse);
 }
 
 service McpConnectorService {
@@ -27,9 +27,11 @@ enum SystemSegmentKind {
   SYSTEM_SEGMENT_KIND_BASE = 1;
   SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE = 2;
   SYSTEM_SEGMENT_KIND_AGENT = 3;
-  SYSTEM_SEGMENT_KIND_SKILL = 4;
   SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY = 5;
-  SYSTEM_SEGMENT_KIND_MEMORY = 6;
+  SYSTEM_SEGMENT_KIND_DRIVES = 7;
+  SYSTEM_SEGMENT_KIND_COMPUTERS = 8;
+  reserved 4, 6;
+  reserved "SYSTEM_SEGMENT_KIND_SKILL", "SYSTEM_SEGMENT_KIND_MEMORY";
 }
 
 enum SystemCacheHint {
@@ -47,18 +49,16 @@ enum ProviderContextRole {
 
 enum ProviderStreamEventType {
   PROVIDER_STREAM_EVENT_TYPE_UNSPECIFIED = 0;
-  reserved 1 to 10;
-  reserved "PROVIDER_STREAM_EVENT_TYPE_TEXT_START", "PROVIDER_STREAM_EVENT_TYPE_TEXT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TEXT_END", "PROVIDER_STREAM_EVENT_TYPE_REASONING_START", "PROVIDER_STREAM_EVENT_TYPE_REASONING_DELTA", "PROVIDER_STREAM_EVENT_TYPE_REASONING_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_START", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_CALL";
+  reserved 1 to 10, 13;
+  reserved "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS", "PROVIDER_STREAM_EVENT_TYPE_TEXT_START", "PROVIDER_STREAM_EVENT_TYPE_TEXT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TEXT_END", "PROVIDER_STREAM_EVENT_TYPE_REASONING_START", "PROVIDER_STREAM_EVENT_TYPE_REASONING_DELTA", "PROVIDER_STREAM_EVENT_TYPE_REASONING_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_START", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_CALL";
   PROVIDER_STREAM_EVENT_TYPE_FINISH = 11;
   PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR = 12;
-  PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS = 13;
   PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED = 14;
   PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE = 15;
   PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE = 16;
   PROVIDER_STREAM_EVENT_TYPE_TOOL_CALL_COMPLETE = 17;
 }
 
-// Loaded thread identity; unspecified values never authorize previews.
 enum ProviderThreadRole {
   PROVIDER_THREAD_ROLE_UNSPECIFIED = 0;
   PROVIDER_THREAD_ROLE_MAIN = 1;
@@ -72,12 +72,6 @@ enum ProviderThreadVisibility {
   PROVIDER_THREAD_VISIBILITY_INTERNAL = 2;
 }
 
-enum ProviderAttachmentRejectionReason {
-  PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED = 0;
-  PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED = 1;
-  PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE = 2;
-}
-
 enum ProviderFinishReason {
   PROVIDER_FINISH_REASON_UNSPECIFIED = 0;
   PROVIDER_FINISH_REASON_STOP = 1;
@@ -89,23 +83,18 @@ enum ProviderFinishReason {
   PROVIDER_FINISH_REASON_UNKNOWN = 7;
 }
 
-enum RunWebStatus {
-  RUN_WEB_STATUS_UNSPECIFIED = 0;
-  RUN_WEB_STATUS_COMPLETED = 1;
-  RUN_WEB_STATUS_TOOL_ERROR = 2;
-  RUN_WEB_STATUS_RUNTIME_ERROR = 3;
-}
-
 enum RunMcpToolStatus {
   RUN_MCP_TOOL_STATUS_UNSPECIFIED = 0;
+  reserved 2;
+  reserved "RUN_MCP_TOOL_STATUS_TOOL_ERROR";
   RUN_MCP_TOOL_STATUS_COMPLETED = 1;
-  RUN_MCP_TOOL_STATUS_TOOL_ERROR = 2;
   RUN_MCP_TOOL_STATUS_RUNTIME_ERROR = 3;
 }
 
 enum McpErrorKind {
+  reserved 1;
+  reserved "MCP_ERROR_KIND_TOOL_ERROR";
   MCP_ERROR_KIND_UNSPECIFIED = 0;
-  MCP_ERROR_KIND_TOOL_ERROR = 1;
   MCP_ERROR_KIND_INVALID_INPUT = 2;
   MCP_ERROR_KIND_CONNECTION_FAILED = 3;
   MCP_ERROR_KIND_AUTHENTICATION_FAILED = 4;
@@ -116,13 +105,7 @@ enum McpErrorKind {
   MCP_ERROR_KIND_CREDENTIAL_REQUIRED = 9;
   MCP_ERROR_KIND_INTERNAL = 10;
   MCP_ERROR_KIND_CUSTODY_LOST = 11;
-}
-
-enum McpRetryStatus {
-  MCP_RETRY_STATUS_UNSPECIFIED = 0;
-  MCP_RETRY_STATUS_RETRYING = 1;
-  MCP_RETRY_STATUS_EXHAUSTED = 2;
-  MCP_RETRY_STATUS_TERMINAL = 3;
+  MCP_ERROR_KIND_RESULT_TOO_LARGE = 12;
 }
 
 message ProviderRequest {
@@ -132,8 +115,8 @@ message ProviderRequest {
   string workspace_id = 4;
   string session_id = 5;
   string session_thread_id = 6;
-  reserved 7;
-  reserved "parent_thread_id";
+  reserved 7, 15;
+  reserved "parent_thread_id", "attachments";
   string binding_id = 8;
   int64 binding_generation = 9;
   string runtime_binding_token = 10;
@@ -141,15 +124,32 @@ message ProviderRequest {
   repeated SystemSegment system = 12;
   repeated ProviderContextEntry context = 13;
   repeated RuntimeToolDefinition tools = 14;
-  repeated ProviderRequestAttachment attachments = 15;
   ProviderRequestLimits limits = 16;
   optional string output_schema_json = 17;
   string runtime_process_id = 18;
-  // Version 2 is mandatory; there is no fragment-wire fallback.
   uint32 output_contract_version = 19;
   string model_request_start_event_id = 20;
   ProviderThreadRole thread_role = 21;
   ProviderThreadVisibility thread_visibility = 22;
+}
+
+message DescribeModelLimitsRequest {
+  string workspace_id = 1;
+  string session_id = 2;
+  string session_thread_id = 3;
+  string binding_id = 4;
+  int64 binding_generation = 5;
+  string runtime_binding_token = 6;
+  string runtime_process_id = 7;
+  ProviderRequestKind request_kind = 8;
+  ModelRef model = 9;
+}
+
+message DescribeModelLimitsResponse {
+  int64 context_window_tokens = 1;
+  optional int64 input_limit_tokens = 2;
+  int64 output_token_limit = 3;
+  int64 native_context_window_tokens = 4;
 }
 
 message ModelRef {
@@ -175,7 +175,13 @@ message ProviderContextItem {
     ProviderContextReasoning reasoning = 2;
     ProviderToolCall tool_call = 3;
     ProviderToolResult tool_result = 4;
+    ProviderMediaRef media = 5;
   }
+}
+
+message ProviderMediaRef {
+  string attachment_ref = 1;
+  string mime = 2;
 }
 
 message ProviderContextText {
@@ -195,60 +201,31 @@ message ProviderToolCall {
 
 message ProviderToolResult {
   string model_tool_call_id = 1;
-  oneof outcome {
-    ProviderCompletedToolResult completed = 2;
-    ProviderErrorToolResult error = 3;
-    ProviderCancelledToolResult cancelled = 4;
+  reserved 2, 3, 4;
+  reserved "completed", "error", "cancelled";
+  bool is_error = 5;
+  optional string text = 6;
+  repeated ProviderToolResultPart parts = 7;
+}
+
+message ProviderToolResultPart {
+  oneof value {
+    string text = 1;
+    ProviderMediaRef media = 2;
   }
 }
-
-message ProviderCompletedToolResult {
-  string output_json = 1;
-}
-
-message ProviderErrorToolResult {
-  string error_json = 1;
-}
-
-message ProviderCancelledToolResult {}
 
 message RuntimeToolDefinition {
   string name = 1;
   string description = 2;
-  oneof declaration {
-    RuntimeFunctionToolDefinition function = 3;
-    RuntimeFreeformToolDefinition freeform = 4;
-  }
+  RuntimeFunctionToolDefinition function = 3;
+  reserved 4;
+  reserved "freeform";
 }
 
 message RuntimeFunctionToolDefinition {
   string input_schema_json = 1;
   optional string output_schema_json = 2;
-}
-
-message RuntimeFreeformToolDefinition {
-  string lark_grammar = 1;
-}
-
-message ProviderRequestAttachment {
-  oneof origin {
-    ProviderRequestTransientAttachment transient = 1;
-    ProviderRequestFileAttachment file_backed = 2;
-  }
-  string mime = 3;
-  string filename = 4;
-}
-
-message ProviderRequestTransientAttachment {
-  string attachment_ref = 1;
-  string source_path = 2;
-  string page_range = 3;
-  string detail = 4;
-}
-
-message ProviderRequestFileAttachment {
-  string source_event_id = 1;
-  string file_id = 2;
 }
 
 message ProviderRequestLimits {
@@ -259,10 +236,9 @@ message ProviderRequestLimits {
 message ProviderStreamEvent {
   reserved 1, 2;
   reserved "request_id", "model_request_id";
-  reserved 4 to 7;
-  reserved "text", "reasoning", "tool_input", "tool_call";
+  reserved 4 to 7, 10;
+  reserved "text", "reasoning", "tool_input", "tool_call", "attachment_rejections";
   ProviderStreamEventType type = 3;
-  // Consecutive from one across every frame of this RPC, including controls.
   uint32 frame_sequence = 11;
   oneof payload {
     ProviderThinkingStartedPayload thinking_started = 12;
@@ -271,23 +247,9 @@ message ProviderStreamEvent {
     ProviderToolCallCompletePayload tool_call_complete = 15;
     ProviderFinishPayload finish = 8;
     ProviderErrorPayload provider_error = 9;
-    ProviderAttachmentRejectionsPayload attachment_rejections = 10;
   }
 }
 
-message ProviderAttachmentRejection {
-  oneof origin {
-    string transient_attachment_ref = 1;
-    ProviderRequestFileAttachment file_backed = 2;
-  }
-  ProviderAttachmentRejectionReason reason = 3;
-}
-
-message ProviderAttachmentRejectionsPayload {
-  repeated ProviderAttachmentRejection rejections = 1;
-}
-
-// Public progress control: no reasoning body or provider metadata.
 message ProviderThinkingStartedPayload {
   string provider_part_id = 1;
   string event_id = 2;
@@ -347,69 +309,6 @@ message ProviderErrorPayload {
   string metadata_json = 2;
 }
 
-message RunWebRequest {
-  string workspace_id = 1;
-  string session_id = 2;
-  string session_thread_id = 3;
-  string tool_use_event_id = 4;
-  WebToolInput input = 5;
-  string binding_id = 6;
-  int64 binding_generation = 7;
-  string runtime_binding_token = 8;
-  string runtime_process_id = 9;
-}
-
-message RunWebResponse {
-  RunWebStatus status = 1;
-  string result_text = 2;
-  repeated WebRef refs = 3;
-  optional int32 next_lineno = 4;
-  bool window_truncated = 5;
-  bool source_incomplete = 6;
-  optional WebUsage usage = 7;
-}
-
-message WebUsage {
-  string operation = 1;
-  int64 backend_tokens = 2;
-  optional int32 target_http_status = 3;
-  int64 stored_bytes = 4;
-  int64 duration_ms = 5;
-  int64 web_search_requests = 6;
-  int64 web_fetch_requests = 7;
-}
-
-message WebToolInput {
-  repeated WebSearchQuery search_query = 1;
-  repeated WebOpenRequest open = 2;
-  repeated WebFindRequest find = 3;
-}
-
-message WebSearchQuery {
-  string q = 1;
-  repeated string domains = 2;
-}
-
-message WebOpenRequest {
-  optional string url = 1;
-  optional string ref_id = 2;
-  optional int32 lineno = 3;
-}
-
-message WebFindRequest {
-  string ref_id = 1;
-  string pattern = 2;
-}
-
-message WebRef {
-  string ref_id = 1;
-  string url = 2;
-  optional string title = 3;
-  optional int32 line_start = 4;
-  optional int32 line_end = 5;
-  optional int32 total_lines = 6;
-}
-
 message RunMcpToolRequest {
   reserved 1, 6, 7, 8;
   reserved "request_id", "mcp_server_name", "tool_name", "input_json";
@@ -421,41 +320,45 @@ message RunMcpToolRequest {
   int64 binding_generation = 10;
   string runtime_binding_token = 11;
   string runtime_process_id = 12;
+  string agent_name = 13;
 }
 
 message RunMcpToolResponse {
   RunMcpToolStatus status = 1;
-  string result_text = 2;
-  repeated McpAttachmentRef attachments = 3;
+  reserved 2, 3, 5, 6;
+  reserved "result_text", "attachments", "retry_status", "materialization_handle";
   optional McpErrorKind error_kind = 4;
-  optional McpRetryStatus retry_status = 5;
-  reserved 6;
-  reserved "materialization_handle";
-}
-
-message McpAttachmentRef {
-  string attachment_ref = 1;
-  string mime = 2;
-  int64 size_bytes = 3;
-  string suggested_filename = 4;
+  optional string result_json = 7;
+  string error_message = 8;
+  bool call_sent = 9;
 }
 
 message ListMcpToolsRequest {
   string workspace_id = 1;
   string session_id = 2;
   string mcp_server_name = 3;
+  string agent_name = 4;
+  bool refresh = 5;
 }
 
 message ListMcpToolsResponse {
   repeated McpToolDefinition tools = 1;
-  string manifest_etag = 2;
+  reserved 2;
+  reserved "manifest_etag";
   repeated McpOmittedTool omitted_tools = 3;
+  string server_title = 4;
 }
 
 message McpToolDefinition {
   string name = 1;
   string description = 2;
   string input_schema_json = 3;
+  string title = 4;
+  optional string output_schema_json = 5;
+  optional bool read_only_hint = 6;
+  optional bool destructive_hint = 7;
+  optional bool idempotent_hint = 8;
+  optional bool open_world_hint = 9;
 }
 
 message McpOmittedTool {

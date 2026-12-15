@@ -15,6 +15,7 @@ func TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative(t *te
 		"agent.message",
 		json.RawMessage(`{"id":"payload-id","type":"wrong","processed_at":"wrong","content":[{"type":"text","text":"hello"}]}`),
 		&processedAt,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("MarshalPublicEvent: %v", err)
@@ -34,7 +35,7 @@ func TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative(t *te
 	}
 }
 
-func TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage(t *testing.T) {
+func TestMarshalPublicEventProjectsRuntimeAPIChildVariantsWithExactLineage(t *testing.T) {
 	t.Parallel()
 
 	processedAt := "2026-07-14T12:34:56Z"
@@ -69,13 +70,12 @@ func TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage(t *testin
 			},
 		},
 		{
-			name:      "thread created uses callable task name",
+			name:      "thread created uses its agent's name",
 			eventType: "session.thread_created",
-			payload:   `{"type":"session.thread_created","session_thread_id":"sthr_created_distinct","parent_thread_id":"sthr_parent_distinct","role":"subagent","visibility":"public","agent_type":"worker","task_name":"callable_created","source_tool_use_event_id":"sevt_tool_created"}`,
+			payload:   `{"type":"session.thread_created","session_thread_id":"sthr_created_distinct","parent_thread_id":"sthr_parent_distinct","role":"subagent","visibility":"public","agent_name":"listed_worker","task_name":"callable_created","source_tool_use_event_id":"sevt_tool_created"}`,
 			want: map[string]any{
 				"session_thread_id": "sthr_created_distinct",
-				"agent_name":        "callable_created",
-				"workflow_run_id":   nil,
+				"agent_name":        "listed_worker",
 			},
 		},
 		{
@@ -88,10 +88,10 @@ func TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage(t *testin
 			},
 		},
 		{
-			name:      "session idle adds null stop details",
+			name:      "session idle keeps its stop reason alone",
 			eventType: "session.status_idle",
 			payload:   `{"type":"session.status_idle","stop_reason":{"type":"end_turn"}}`,
-			want:      map[string]any{"stop_reason": map[string]any{"type": "end_turn"}, "stop_details": nil},
+			want:      map[string]any{"stop_reason": map[string]any{"type": "end_turn"}},
 		},
 		{
 			name:      "thread idle retains stop reason and callable task name",
@@ -100,7 +100,6 @@ func TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage(t *testin
 			want: map[string]any{
 				"session_thread_id": "sthr_idle_distinct",
 				"agent_name":        "callable_idle",
-				"stop_details":      nil,
 				"stop_reason": map[string]any{
 					"type":      "requires_action",
 					"event_ids": []any{"sevt_wait_second", "sevt_wait_first"},
@@ -136,6 +135,7 @@ func TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage(t *testin
 				test.eventType,
 				json.RawMessage(test.payload),
 				&processedAt,
+				"",
 			)
 			if err != nil {
 				t.Fatalf("MarshalPublicEvent: %v", err)
@@ -184,7 +184,7 @@ func TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			body, err := eventwire.MarshalPublicEvent("sevt_primary", test.eventType, json.RawMessage(test.payload), nil)
+			body, err := eventwire.MarshalPublicEvent("sevt_primary", test.eventType, json.RawMessage(test.payload), nil, "")
 			if err != nil {
 				t.Fatalf("MarshalPublicEvent: %v", err)
 			}
@@ -199,30 +199,45 @@ func TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases(t *testing.T) {
 	}
 }
 
-func TestMarshalPublicEventRedactsInternalModelRequestEndFields(t *testing.T) {
+func TestUnservedStoredKeyNamesAnInternalModelRequestEndField(t *testing.T) {
+	internal := json.RawMessage(`{"type":"span.model_request_end","model_request_start_id":"evt_start","is_error":true,"model_usage":{"input_tokens":3,"output_tokens":1},"request_kind":"approval_reviewer"}`)
+	key, err := eventwire.UnservedStoredKey("span.model_request_end", internal)
+	if err != nil || key != "request_kind" {
+		t.Fatalf("unserved key of an internal request-end field = %q, %v; want request_kind", key, err)
+	}
+	served := json.RawMessage(`{"type":"span.model_request_end","model_request_start_id":"evt_start","is_error":true,"model_usage":{"input_tokens":3,"output_tokens":1}}`)
+	if key, err := eventwire.UnservedStoredKey("span.model_request_end", served); err != nil || key != "" {
+		t.Fatalf("unserved key of the served request-end fields = %q, %v; want none", key, err)
+	}
 	processedAt := "2026-07-10T00:00:00Z"
-	body, err := eventwire.MarshalPublicEvent(
-		"evt_end",
-		"span.model_request_end",
-		json.RawMessage(`{"model_request_id":"mreq_internal","model_request_start_id":"evt_start","request_kind":"approval_reviewer","is_error":true,"finish_reason":"error","model_usage":{"input_tokens":3,"output_tokens":1},"request_usage":{"provider_usage_json":"secret"},"error_kind":"runtime_persistence_error"}`),
-		&processedAt,
-	)
+	body, err := eventwire.MarshalPublicEvent("evt_end", "span.model_request_end", served, &processedAt, "")
 	if err != nil {
 		t.Fatalf("MarshalPublicEvent: %v", err)
 	}
-	var event map[string]json.RawMessage
-	if err := json.Unmarshal(body, &event); err != nil {
-		t.Fatalf("decode event: %v", err)
+	want := `{"id":"evt_end","is_error":true,"model_request_start_id":"evt_start","model_usage":{"input_tokens":3,"output_tokens":1},"processed_at":"2026-07-10T00:00:00Z","type":"span.model_request_end"}`
+	if string(body) != want {
+		t.Fatalf("public request-end event = %s; want %s", body, want)
 	}
-	for _, forbidden := range []string{"model_request_id", "request_kind", "finish_reason", "request_usage", "error_kind"} {
-		if _, exists := event[forbidden]; exists {
-			t.Fatalf("public request-end event leaked %q: %s", forbidden, body)
-		}
-	}
-	if string(event["model_request_start_id"]) != `"evt_start"` || string(event["is_error"]) != "true" {
-		t.Fatalf("public request-end fields = %s; want SDK fields retained", body)
-	}
-	if string(event["model_usage"]) != `{"input_tokens":3,"output_tokens":1}` {
-		t.Fatalf("public model_usage = %s; want public usage retained", event["model_usage"])
+}
+
+func TestAnUndeliveredUserMessageCarriesItsDeliveryStatusAndNoOtherEventDoes(t *testing.T) {
+	processedAt := "2026-11-29T00:00:00Z"
+	content := `{"content":[{"type":"text","text":"hello"}]}`
+	for _, test := range []struct {
+		name, eventType, payload, status, want string
+	}{
+		{"an undelivered message", "user.message", content, "undelivered",
+			`{"content":[{"type":"text","text":"hello"}],"delivery_status":"undelivered","id":"evt_message","processed_at":"2026-11-29T00:00:00Z","type":"user.message"}`},
+		{"a message with no status", "user.message", content, "",
+			`{"content":[{"type":"text","text":"hello"}],"id":"evt_message","processed_at":"2026-11-29T00:00:00Z","type":"user.message"}`},
+		{"another event with a status", "agent.message", content, "undelivered",
+			`{"content":[{"type":"text","text":"hello"}],"id":"evt_message","processed_at":"2026-11-29T00:00:00Z","type":"agent.message"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := eventwire.MarshalPublicEvent("evt_message", test.eventType, json.RawMessage(test.payload), &processedAt, test.status)
+			if err != nil || string(body) != test.want {
+				t.Fatalf("MarshalPublicEvent = %s, %v; want %s", body, err, test.want)
+			}
+		})
 	}
 }

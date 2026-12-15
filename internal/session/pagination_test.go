@@ -28,14 +28,10 @@ func TestSessionListOrderDefaultsToDescendingAndHonorsAscending(t *testing.T) {
 	}
 }
 
-func TestSessionListQueryPinsSDKStatusAndUnsupportedDeploymentFilters(t *testing.T) {
+func TestSessionListQueryFiltersByEffectiveStatus(t *testing.T) {
 	query, args := buildListSessionsQuery(workspace.DefaultID, ListOptions{
-		DeploymentID: "deployment_unsupported",
-		Statuses:     []Status{StatusRunning, StatusIdle},
+		Statuses: []Status{StatusRunning, StatusIdle},
 	}, 20)
-	if !strings.Contains(query, "FALSE") {
-		t.Fatalf("deployment-filter query = %s; want contract-empty predicate", query)
-	}
 	if !strings.Contains(query, "END IN ($2, $3)") {
 		t.Fatalf("status-filter query = %s; want effective-status predicate", query)
 	}
@@ -68,45 +64,6 @@ func TestPostgreSQLTransactionListSessionsRejectsInvalidOrderBeforeQuery(t *test
 	}
 }
 
-func TestResourcePageTokenPayloadUsesOnlyPublicCursor(t *testing.T) {
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	associatedData := resourceListAssociatedData(workspace.DefaultID, "sesn_resource_token")
-	payload := resourcePageTokenPayload(&Resource{
-		ID:              "sesrsc_cursor",
-		StorageSequence: 42,
-	})
-	token, err := encodePageToken(secret, payload, associatedData)
-	if err != nil {
-		t.Fatalf("encodePageToken: %v", err)
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil {
-		t.Fatalf("decode page token: %v", err)
-	}
-	if strings.Contains(string(raw), "storage_sequence") {
-		t.Fatalf("decoded resource page token = %s; must not expose storage_sequence", raw)
-	}
-	var envelope struct {
-		Payload map[string]any `json:"payload"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		t.Fatalf("unmarshal page token envelope: %v", err)
-	}
-	if envelope.Payload["resource_id"] != "sesrsc_cursor" {
-		t.Fatalf("resource_id = %#v; want cursor resource id", envelope.Payload["resource_id"])
-	}
-	if _, ok := envelope.Payload["storage_sequence"]; ok {
-		t.Fatalf("payload = %#v; must not include storage_sequence", envelope.Payload)
-	}
-	decoded, err := decodeResourcePageTokenForTest(secret, token, associatedData)
-	if err != nil {
-		t.Fatalf("decode resource page token: %v", err)
-	}
-	if decoded.ResourceID != "sesrsc_cursor" {
-		t.Fatalf("ResourceID = %q; want cursor resource id", decoded.ResourceID)
-	}
-}
-
 func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	base := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
@@ -114,7 +71,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 		IncludeArchived: true,
 		AgentID:         "agent_token",
 		AgentVersion:    2,
-		MemoryStoreID:   "memstore_token",
 		CreatedAtGT:     timePointer(base.Add(-4 * time.Hour)),
 		CreatedAtGTE:    timePointer(base.Add(-3 * time.Hour)),
 		CreatedAtLT:     timePointer(base.Add(3 * time.Hour)),
@@ -154,7 +110,7 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 			name: "wrong_kind",
 			token: signedPageTokenForTest(t, secret, pageTokenPayload{
 				Version:   pageTokenVersion,
-				Kind:      pageKindResources,
+				Kind:      pageKindThreads,
 				CreatedAt: base.Format(pageTokenTimeFormat),
 				SessionID: "sesn_cursor",
 			}, associatedData),
@@ -201,7 +157,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 				IncludeArchived: false,
 				AgentID:         options.AgentID,
 				AgentVersion:    options.AgentVersion,
-				MemoryStoreID:   options.MemoryStoreID,
 				CreatedAtGT:     options.CreatedAtGT,
 				CreatedAtGTE:    options.CreatedAtGTE,
 				CreatedAtLT:     options.CreatedAtLT,
@@ -216,7 +171,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 				IncludeArchived: options.IncludeArchived,
 				AgentID:         options.AgentID,
 				AgentVersion:    options.AgentVersion,
-				MemoryStoreID:   options.MemoryStoreID,
 				CreatedAtGT:     timePointer(base.Add(-5 * time.Hour)),
 				CreatedAtGTE:    options.CreatedAtGTE,
 				CreatedAtLT:     options.CreatedAtLT,
@@ -231,7 +185,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 				IncludeArchived: options.IncludeArchived,
 				AgentID:         options.AgentID,
 				AgentVersion:    options.AgentVersion,
-				MemoryStoreID:   options.MemoryStoreID,
 				CreatedAtGT:     options.CreatedAtGT,
 				CreatedAtGTE:    timePointer(base.Add(-2 * time.Hour)),
 				CreatedAtLT:     options.CreatedAtLT,
@@ -246,7 +199,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 				IncludeArchived: options.IncludeArchived,
 				AgentID:         options.AgentID,
 				AgentVersion:    options.AgentVersion,
-				MemoryStoreID:   options.MemoryStoreID,
 				CreatedAtGT:     options.CreatedAtGT,
 				CreatedAtGTE:    options.CreatedAtGTE,
 				CreatedAtLT:     timePointer(base.Add(2 * time.Hour)),
@@ -261,7 +213,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 				IncludeArchived: options.IncludeArchived,
 				AgentID:         options.AgentID,
 				AgentVersion:    options.AgentVersion,
-				MemoryStoreID:   options.MemoryStoreID,
 				CreatedAtGT:     options.CreatedAtGT,
 				CreatedAtGTE:    options.CreatedAtGTE,
 				CreatedAtLT:     options.CreatedAtLT,
@@ -276,7 +227,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 				IncludeArchived: options.IncludeArchived,
 				AgentID:         "agent_other",
 				AgentVersion:    options.AgentVersion,
-				MemoryStoreID:   options.MemoryStoreID,
 				CreatedAtGT:     options.CreatedAtGT,
 				CreatedAtGTE:    options.CreatedAtGTE,
 				CreatedAtLT:     options.CreatedAtLT,
@@ -291,7 +241,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 				IncludeArchived: options.IncludeArchived,
 				AgentID:         options.AgentID,
 				AgentVersion:    options.AgentVersion,
-				MemoryStoreID:   options.MemoryStoreID,
 				CreatedAtGT:     options.CreatedAtGT,
 				CreatedAtGTE:    options.CreatedAtGTE,
 				CreatedAtLT:     options.CreatedAtLT,
@@ -318,92 +267,6 @@ func TestSessionPageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
 	}
 }
 
-func TestResourcePageTokenRejectsInvalidEnvelopeOrContext(t *testing.T) {
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	associatedData := resourceListAssociatedData(workspace.DefaultID, "sesn_resource_token")
-	validPayload := pageTokenPayload{
-		Version:    pageTokenVersion,
-		Kind:       pageKindResources,
-		ResourceID: "sesrsc_cursor",
-	}
-	valid := signedPageTokenForTest(t, secret, validPayload, associatedData)
-
-	cases := []struct {
-		name           string
-		token          string
-		associatedData pageTokenAssociatedData
-	}{
-		{
-			name:           "malformed",
-			token:          "not-a-token",
-			associatedData: associatedData,
-		},
-		{
-			name: "wrong_version",
-			token: signedPageTokenForTest(t, secret, pageTokenPayload{
-				Version:    pageTokenVersion + 1,
-				Kind:       pageKindResources,
-				ResourceID: "sesrsc_cursor",
-			}, associatedData),
-			associatedData: associatedData,
-		},
-		{
-			name: "wrong_kind",
-			token: signedPageTokenForTest(t, secret, pageTokenPayload{
-				Version:    pageTokenVersion,
-				Kind:       pageKindSessions,
-				ResourceID: "sesrsc_cursor",
-			}, associatedData),
-			associatedData: associatedData,
-		},
-		{
-			name: "missing_cursor",
-			token: signedPageTokenForTest(t, secret, pageTokenPayload{
-				Version: pageTokenVersion,
-				Kind:    pageKindResources,
-			}, associatedData),
-			associatedData: associatedData,
-		},
-		{
-			name: "bad_signature",
-			token: pageTokenEnvelopeForTest(t, validPayload,
-				base64.RawURLEncoding.EncodeToString([]byte("not the expected signature"))),
-			associatedData: associatedData,
-		},
-		{
-			name:           "byte_tamper",
-			token:          tamperPageTokenCursorForTest(t, valid, "sesrsc_cursor"),
-			associatedData: associatedData,
-		},
-		{
-			name:           "changed_session",
-			token:          valid,
-			associatedData: resourceListAssociatedData(workspace.DefaultID, "sesn_other"),
-		},
-		{
-			name:           "changed_workspace",
-			token:          valid,
-			associatedData: resourceListAssociatedData("workspace_b", "sesn_resource_token"),
-		},
-	}
-
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			if _, err := decodeResourcePageTokenForTest(secret, testCase.token, testCase.associatedData); err == nil {
-				t.Fatal("decode resource page token succeeded; want invalid page token")
-			}
-		})
-	}
-
-	payload, err := decodeResourcePageTokenForTest(secret, valid, associatedData)
-	if err != nil {
-		t.Fatalf("valid resource page token rejected: %v", err)
-	}
-	if payload.ResourceID != "sesrsc_cursor" {
-		t.Fatalf("ResourceID = %q; want cursor resource id", payload.ResourceID)
-	}
-}
-
 func decodeSessionPageTokenForTest(secret []byte, token string, associatedData pageTokenAssociatedData) (pageTokenPayload, error) {
 	payload, err := decodePageToken(secret, token, associatedData)
 	if err != nil {
@@ -413,17 +276,6 @@ func decodeSessionPageTokenForTest(secret []byte, token string, associatedData p
 		return pageTokenPayload{}, &ValidationError{Message: "invalid page token"}
 	}
 	if _, err := time.Parse(pageTokenTimeFormat, payload.CreatedAt); err != nil {
-		return pageTokenPayload{}, &ValidationError{Message: "invalid page token"}
-	}
-	return payload, nil
-}
-
-func decodeResourcePageTokenForTest(secret []byte, token string, associatedData pageTokenAssociatedData) (pageTokenPayload, error) {
-	payload, err := decodePageToken(secret, token, associatedData)
-	if err != nil {
-		return pageTokenPayload{}, err
-	}
-	if payload.Kind != pageKindResources || payload.ResourceID == "" {
 		return pageTokenPayload{}, &ValidationError{Message: "invalid page token"}
 	}
 	return payload, nil

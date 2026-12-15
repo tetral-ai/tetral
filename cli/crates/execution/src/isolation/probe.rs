@@ -1,7 +1,3 @@
-//! A run of a program that the availability check judges: an empty
-//! environment, each output stream read up to the probe's limit, and the
-//! probe's timeout on the seam clock.
-
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
@@ -18,18 +14,13 @@ pub(super) struct ProbeOutput {
     pub(super) stderr: String,
 }
 
-/// How a probe's run ended.
 pub(super) enum Probed {
     Exited(ProbeOutput),
-    /// It did not exit within the probe timeout, and was killed.
     TimedOut,
-    /// It could not be started or waited for.
     Failed(#[cfg_attr(not(target_os = "macos"), expect(dead_code))] io::Error),
 }
 
 impl Isolation {
-    /// Runs `program` with an empty environment, reading at most the output
-    /// limit of each stream, and kills it at the probe timeout.
     pub(super) async fn probe(&self, program: &Path, args: &[&str]) -> Probed {
         let spawned = tokio::process::Command::new(program)
             .args(args)

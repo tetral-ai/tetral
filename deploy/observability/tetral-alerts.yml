@@ -1,0 +1,68 @@
+groups:
+  - name: tetral
+    rules:
+      - alert: TetralProcessDown
+        expr: up{job="tetral"} == 0
+        for: 5m
+        annotations:
+          summary: "{{ $labels.process }} has not answered for 5 minutes"
+          handbook: "bootstrap.md, Alerts: journalctl -u tetral-{{ $labels.process }} and tetral-server status"
+
+      - alert: TetralProcessNotReady
+        expr: runtime_ready{job="tetral"} == 0 or providergateway_ready{job="tetral"} == 0
+        for: 5m
+        annotations:
+          summary: "{{ $labels.process }} answers but has not been ready for 5 minutes"
+          handbook: "bootstrap.md, Alerts"
+
+      - alert: TetralSessionStalled
+        expr: tetral_agent_controller_stalled_sessions{job="tetral"} > 0
+        for: 2m
+        annotations:
+          summary: "{{ $value }} Sessions have owed work at every scan for longer than the stall limit; a backlog that may still be moving"
+          handbook: "bootstrap.md, A Session that does not move"
+
+      - alert: TetralInternalErrors
+        expr: sum by (cause) (increase(tetral_session_internal_errors_total{job="tetral"}[15m])) > 0
+        annotations:
+          summary: "developers were answered internal error (cause {{ $labels.cause }}) in the last 15 minutes"
+          handbook: "bootstrap.md, A Session that does not move"
+
+      - alert: TetralDiskFilling
+        expr: 1 - node_filesystem_avail_bytes{job="node", fstype!~"tmpfs|overlay|squashfs|ramfs"} / node_filesystem_size_bytes{job="node", fstype!~"tmpfs|overlay|squashfs|ramfs"} > 0.8
+        for: 10m
+        annotations:
+          summary: "{{ $labels.mountpoint }} is more than 80% full"
+          handbook: "bootstrap.md, Alerts"
+
+      - alert: TetralDiskGrowthStopped
+        expr: tetral_disk_growth_stopped{job="tetral"} == 1
+        annotations:
+          summary: "the {{ $labels.process }} refuses what would store: a disk it watches fell below TETRAL_DISK_STOP_FREE_BYTES and does not yet have one and a half times it free"
+          handbook: "bootstrap.md, Alerts: journalctl -u tetral-{{ $labels.process }} -o cat | grep disk.growth"
+
+      - alert: TetralMemoryLow
+        expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.1
+        for: 10m
+        annotations:
+          summary: "less than 10% of the server's memory has been available for 10 minutes"
+          handbook: "bootstrap.md, Alerts"
+
+      - alert: TetralBackupFailed
+        expr: tetral_backup_last_run_succeeded{job="node"} == 0
+        annotations:
+          summary: "the last backup failed"
+          handbook: "bootstrap.md, Backup and restore: journalctl -u tetral-backup"
+
+      - alert: TetralBackupStale
+        expr: time() - tetral_backup_last_success_timestamp_seconds{job="node"} > 36 * 3600
+        annotations:
+          summary: "the newest backup is older than 36 hours"
+          handbook: "bootstrap.md, Backup and restore"
+
+      - alert: TetralBackupNeverTaken
+        expr: absent(tetral_backup_last_success_timestamp_seconds{job="node"})
+        for: 36h
+        annotations:
+          summary: "no backup has succeeded on this server in 36 hours"
+          handbook: "bootstrap.md, Backup and restore"

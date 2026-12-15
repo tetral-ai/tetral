@@ -12,14 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// issueClose closes the binding of a computer that Detach has detached and
-// holds locked: when bindingID is preparing, prepared or failed on
-// connectionID, the live connection of the computer's current instance, it
-// issues session.close {session_id, binding_id} there, records it as the
-// binding's close_message_id and sets the binding and the computer closing.
-// It returns the close's message ID, or "" when it issued nothing: the
-// computer has no binding, the binding is no longer active, or its
-// connection is no longer live.
 func issueClose(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string, currentInstanceID, connectionID, bindingID sql.NullString) (string, error) {
 	if !currentInstanceID.Valid || !connectionID.Valid || !bindingID.Valid {
 		return "", nil
@@ -56,8 +48,6 @@ func issueClose(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionI
 	return messageID, err
 }
 
-// LockClose matches a closed report to the close instruction recorded for its
-// binding on this connection. Preparation IDs and other bindings cannot close it.
 func LockClose(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID, sessionID, bindingID, messageID string) (Binding, error) {
 	binding, err := scanBinding(tx.QueryRow(ctx, `SELECT `+bindingColumns+` FROM computer_bindings
  WHERE workspace_id=$1 AND binding_id=$2 AND connection_id=$3 AND session_id=$4 AND close_message_id=$5
@@ -68,16 +58,6 @@ func LockClose(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectio
 	return binding, err
 }
 
-// StoreClosed stores a closed report of binding, in the report's
-// transaction: the binding becomes closed, and so does the computer whose
-// binding it is, an ordinary close's or a late close's, and the instance's
-// unused is refreshed. A computer_cleanup_error for the report's cleanup
-// failures and the report's lost_changes (RecordLostChanges) are written
-// with the transition. Closed ends execution and access, not necessarily
-// local file retention: residual paths require operator cleanup. A second
-// report of this close instruction changes nothing, even with a new
-// upstream message ID. It returns the lost_changes entries skipped, for the
-// caller to log only after commit.
 func StoreClosed(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, binding Binding, report protocol.SessionStatus, now time.Time) ([]SkippedLostChange, error) {
 	if binding.State != BindingClosing {
 		return nil, nil

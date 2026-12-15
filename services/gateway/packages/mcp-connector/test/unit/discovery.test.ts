@@ -12,9 +12,9 @@ import { SQLMcpServerResolver } from "../../src/server-resolver.js";
 import type { McpSDKClientOptions } from "../../src/client.js";
 import { createMcpConnectorGrpcServer } from "../../src/server.js";
 import { McpConnectorServiceShell } from "../../src/service.js";
-import { InMemoryMcpIdempotencyStore } from "../../src/idempotency.js";
+import { InMemoryMcpIdempotencyStore } from "../fixtures/in-memory-idempotency.js";
 import { createJsonLogger } from "../../src/logger.js";
-import { McpConnectorServiceClient, McpErrorKind } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { McpConnectorServiceClient, McpErrorKind, RunMcpToolStatus } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
 const identity = { workspaceId: "wksp_test", sessionId: "sesn_test", mcpServerName: "github" };
 const credential = { ok: true, mode: "bearer", token: "test-only", tokenHash: "test", vaultId: "v", credentialId: "c" } as const;
@@ -30,7 +30,6 @@ function fixture(pages: (params: ListToolsRequest["params"]) => ListToolsResult 
   const written = createJsonLogger({ write: (line) => { logs.push(JSON.parse(line) as Record<string, unknown>); } });
   const client = new McpSDKClient({serverResolver: fixtureServerResolver,
     credentialResolver: { resolve: async () => credential, refresh: async () => credential },
-    onToolsListChanged: async () => {},
     logger: { error: (record) => written.error(record) },
     ...options,
     createTransport: () => {
@@ -45,33 +44,83 @@ function fixture(pages: (params: ListToolsRequest["params"]) => ListToolsResult 
   });
   cleanups.push(() => client.closeAll());
   const call = (toolName: string, input = {}) => client.callTool({ ...identity, sessionThreadId: "thr_test", toolName, input });
-  // Discovery does not use execution custody; exercise real shell auth and gRPC serialization.
   const shell = new McpConnectorServiceShell({
     client, ready: () => true,
     runtimeBindingTokenVerifier: { verify: () => false },
     idempotencyStore: new InMemoryMcpIdempotencyStore({ mcpServerName: "github", toolName: "checked", inputJson: "{}" }),
-    authenticator: { authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "bridge", podUid: "test" } }) },
+    authenticator: { authenticate: async () => ({ ok: true, runtimeId: "test" }) },
     logger: { info: () => {}, error: (record) => written.error(record) },
   });
   return { client, call, calls, requests, logs, shell };
 }
 
-test("complete SDK pagination retains first-page output validation and required-task guards", async () => {
+test("complete SDK pagination keeps the required-task guard and passes structured results through without output validation", async () => {
   const f = fixture(params => params?.cursor === "page2"
     ? { tools: [tool("actions_list"), tool("actions_get"), tool("get_job_logs"), tool("actions_run_trigger")] }
     : { tools: [checked, { ...tool("task_only"), execution: { taskSupport: "required" } }], nextCursor: "page2" });
-  expect((await f.client.listTools(identity)).map(t => t.name)).toEqual(["checked", "task_only", "actions_list", "actions_get", "get_job_logs", "actions_run_trigger"]);
-  await expect(f.call("checked")).rejects.toMatchObject({ code: "mcp_invalid_input" });
-  await expect(f.call("task_only")).rejects.toThrow("requires task-based execution");
-  expect(f.calls).toHaveLength(1); // required-task guard rejects before sending a tool call
+  expect((await f.client.listTools(identity)).tools.map(t => t.name)).toEqual(["checked", "task_only", "actions_list", "actions_get", "get_job_logs", "actions_run_trigger"]);
+  await expect(f.call("checked")).resolves.toEqual({ content: [], structuredContent: { ok: "invalid" }, refreshTriggered: false });
+  const progress = { sent: false };
+  await expect(f.client.callTool({ ...identity, sessionThreadId: "thr_test", toolName: "task_only", input: {} }, { progress })).rejects.toMatchObject({ code: "mcp_invalid_input", message: "tool not available" });
+  expect(progress.sent).toBe(false);
+  expect(f.calls).toHaveLength(1);
   await f.call("actions_run_trigger", { method: "run_workflow", owner: "tetral-ai", repo: "tetral", workflow_id: "ci.yaml", ref: "main" });
   expect(f.calls[1]).toMatchObject({ name: "actions_run_trigger", arguments: { method: "run_workflow", owner: "tetral-ai", repo: "tetral" } });
 });
 
+test("each refresh a list change starts leaves no listener on the connector's lifetime once it ends, eviction adds none, and a refresh still running stops at shutdown", async () => {
+  let server!: Server;
+  let lists = 0;
+  let holdNext = false;
+  const waits: { held?: () => void; idle?: () => void } = {};
+  const client = new McpSDKClient({ serverResolver: fixtureServerResolver,
+    credentialResolver: { resolve: async () => credential, refresh: async () => credential },
+    setTimer: (callback) => { waits.idle = callback; return 0 as unknown as ReturnType<typeof setTimeout>; },
+    clearTimer: () => { delete waits.idle; },
+    createTransport: () => {
+      server = new Server({ name: "test", version: "1" }, { capabilities: { tools: { listChanged: true } } });
+      server.setRequestHandler(ListToolsRequestSchema, async () => {
+        lists += 1;
+        if (holdNext) {
+          holdNext = false;
+          await new Promise<void>((resolve) => { waits.held = resolve; });
+        }
+        return { tools: [tool("listed")] };
+      });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      void server.connect(serverTransport);
+      cleanups.push(() => server.close());
+      return clientTransport;
+    },
+  });
+  cleanups.push(() => client.closeAll());
+  const drained = () => new Promise<void>((resolve) => setImmediate(resolve));
+  await client.listTools(identity);
+  await drained();
+  const baseline = client.lifetimeListenerCount();
+  for (let refresh = 1; refresh <= 5; refresh += 1) {
+    await server.sendToolListChanged();
+    while (lists < 1 + refresh) await drained();
+    await client.listTools(identity);
+    await drained();
+  }
+  expect([lists, client.lifetimeListenerCount()]).toEqual([6, baseline]);
+  waits.idle?.();
+  while (client.connectionCount() > 0) await drained();
+  expect(client.lifetimeListenerCount()).toBe(baseline);
+  await client.listTools(identity);
+  holdNext = true;
+  await server.sendToolListChanged();
+  while (waits.held === undefined) await drained();
+  await client.closeAll();
+  expect(client.connectionCount()).toBe(0);
+  waits.held();
+});
+
 test("empty opaque cursor is followed and each complete listing restarts without a cursor", async () => {
   const f = fixture(params => params?.cursor === "" ? { tools: [tool("second")] } : { tools: [tool("first")], nextCursor: "" });
-  expect(await f.client.listTools(identity)).toHaveLength(2);
-  expect(await f.client.listTools(identity)).toHaveLength(2);
+  expect((await f.client.listTools(identity)).tools.map(t => t.name)).toEqual(["first", "second"]);
+  expect((await f.client.listTools({ ...identity, refresh: true })).tools.map(t => t.name)).toEqual(["first", "second"]);
   expect(f.requests.map(p => p?.cursor)).toEqual([undefined, "", undefined, ""]);
 });
 
@@ -108,8 +157,11 @@ test("failed later page preserves the previous SDK metadata and publishes no par
   });
   await f.client.listTools(identity);
   refresh = true;
-  await expect(f.client.listTools(identity)).rejects.toThrow("synthetic failure");
-  await expect(f.call("checked")).rejects.toMatchObject({ code: "mcp_invalid_input" });
+  await expect(f.client.listTools({ ...identity, refresh: true })).rejects.toThrow("synthetic failure");
+  const requests = f.requests.length;
+  expect((await f.client.listTools(identity)).tools.map(t => t.name)).toEqual(["checked"]);
+  await expect(f.call("checked")).resolves.toEqual({ content: [], structuredContent: { ok: "invalid" }, refreshTriggered: false });
+  expect(f.requests).toHaveLength(requests);
 });
 
 test("JSON-RPC authentication-number errors discard partial discovery without token refresh", async () => {
@@ -129,14 +181,13 @@ test("repeated cursor crosses actual gRPC as manifest_invalid with safe diagnost
   cleanups.push(() => server.shutdown());
   const rpc = new McpConnectorServiceClient(`127.0.0.1:${port}`, credentials.createInsecure());
   cleanups.push(async () => rpc.close());
-  const error = await new Promise<import("@grpc/grpc-js").ServiceError | null>((resolve) => rpc.listMcpTools(identity, new Metadata(), (error) => resolve(error)));
+  const error = await new Promise<import("@grpc/grpc-js").ServiceError | null>((resolve) => rpc.listMcpTools({ ...identity, agentName: "", refresh: false }, new Metadata(), (error) => resolve(error)));
   expect(error?.code).toBe(9);
   expect(error?.metadata.get("tetral-mcp-failure-kind")).toEqual(["manifest_invalid"]);
   expect(f.logs).toContainEqual(expect.objectContaining({ "mcp.discovery.failure_reason": "repeated_cursor", "error.message": "MCP tool discovery failed (repeated_cursor)." }));
   expect(JSON.stringify(f.logs)).not.toContain("private_cursor_do_not_log");
 });
 
-// The database is an Engine dependency: its error holds no MCP server text.
 for (const [name, options] of [
   ["the server resolver", (sql: McpCredentialSQL) => ({ serverResolver: new SQLMcpServerResolver(sql) })],
   ["the credential lookup", (sql: McpCredentialSQL) => ({ credentialResolver: new SQLMcpCredentialResolver(sql, "00".repeat(32)) })],
@@ -151,7 +202,7 @@ for (const [name, options] of [
     cleanups.push(() => server.shutdown());
     const rpc = new McpConnectorServiceClient(`127.0.0.1:${port}`, credentials.createInsecure());
     cleanups.push(async () => rpc.close());
-    const error = await new Promise<import("@grpc/grpc-js").ServiceError | null>((resolve) => rpc.listMcpTools(identity, new Metadata(), (error) => resolve(error)));
+    const error = await new Promise<import("@grpc/grpc-js").ServiceError | null>((resolve) => rpc.listMcpTools({ ...identity, agentName: "", refresh: false }, new Metadata(), (error) => resolve(error)));
     expect(error).not.toBeNull();
     expect(contacted).toBe(false);
     expect(f.logs.filter((record) => record["error.code"] !== undefined).map((record) => [record.event, record["error.message"]])).toEqual([
@@ -166,15 +217,11 @@ for (const [name, options] of [
     const f = fixture(() => { contacted = true; return { tools: [checked] }; }, options(sql), async () => { contacted = true; return { content: [] }; });
     const response = await runCheckedTool(f);
     expect(contacted).toBe(false);
-    // The model is told only that the connector failed; the record names the database's error.
-    expect(response).toMatchObject({ resultText: "MCP connector failed.", errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL });
-    expect(failureRecords(f)).toEqual([["mcpconnector.call", "MCP connector failed: connection terminated unexpectedly"]]);
+    expect(response).toEqual({ status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR, errorMessage: "internal error", errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL, callSent: false });
+    expect(failureRecords(f)).toEqual([["mcpconnector.call", "internal error: connection terminated unexpectedly"]]);
   });
 }
 
-// A typed error's cause is the connector's own (its credential store and its
-// decryption), never the MCP server's: the record names it after the sentence
-// the model is told.
 for (const [name, broken, resultText, errorKind, cause] of [
   ["the local decryption", "ciphertext", "MCP authentication failed after refresh.", McpErrorKind.MCP_ERROR_KIND_AUTHENTICATION_FAILED, "ciphertext is too short"],
   ["the refresh transaction", "transaction", "MCP credential refresh is temporarily unavailable.", McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED, "connection terminated unexpectedly"],
@@ -187,24 +234,23 @@ for (const [name, broken, resultText, errorKind, cause] of [
     const f = fixture(() => { contacted = true; return { tools: [checked] }; }, { credentialResolver: new SQLMcpCredentialResolver(sql, credentialKey, undefined, refreshed) }, async () => { contacted = true; return { content: [] }; });
     const response = await runCheckedTool(f);
     expect(contacted).toBe(false);
-    expect(response).toMatchObject({ resultText, errorKind });
+    expect(response).toEqual({ status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR, errorMessage: resultText, errorKind, callSent: false });
     expect(failureRecords(f)).toEqual([["mcpconnector.call", `${resultText.replace(/\.$/, "")}: ${cause}`]]);
   });
 }
 
-/** Runs the tool `checked` through the shell's RunMcpTool with the fixture's client, writing its records into the fixture's logs. */
 async function runCheckedTool(f: ReturnType<typeof fixture>) {
   const written = createJsonLogger({ write: (line) => { f.logs.push(JSON.parse(line) as Record<string, unknown>); } });
   const shell = new McpConnectorServiceShell({
     client: f.client, ready: () => true,
     runtimeBindingTokenVerifier: { verify: () => true },
     idempotencyStore: new InMemoryMcpIdempotencyStore({ mcpServerName: "github", toolName: "checked", inputJson: "{}" }),
-    authenticator: { authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "runtime", podUid: "test" } }) },
+    authenticator: { authenticate: async () => ({ ok: true, runtimeId: "test" }) },
     logger: { info: (record) => written.info(record), error: (record) => written.error(record) },
   });
   return await shell.runMcpTool({
     ...identity, sessionThreadId: "thr_test", toolUseEventId: "sevt_test",
-    bindingId: "bind_test", bindingGeneration: 1, runtimeProcessId: "process-test", runtimeBindingToken: "test-only",
+    bindingId: "bind_test", bindingGeneration: 1, runtimeProcessId: "process-test", runtimeBindingToken: "test-only", agentName: "",
   }, new Metadata());
 }
 
@@ -214,11 +260,6 @@ function failureRecords(f: ReturnType<typeof fixture>) {
 
 const credentialKey = "00".repeat(32);
 
-/**
- * A credential store holding one expired OAuth credential of the server, so
- * that resolving it refreshes it, broken at one place: its ciphertext, the
- * refresh's transaction, or the refresh's UPDATE.
- */
 async function expiredCredentialSQL(broken: "ciphertext" | "transaction" | "update"): Promise<McpCredentialSQL> {
   const endpoint = "https://api.githubcopilot.com/mcp/";
   const auth = {
@@ -240,7 +281,6 @@ async function expiredCredentialSQL(broken: "ciphertext" | "transaction" | "upda
   }) as McpCredentialSQL;
   let transactions = 0;
   sql.begin = async (fn) => {
-    // The first transaction reads the credential; the second is the refresh's.
     if (++transactions === 2 && broken === "transaction") throw new Error("connection terminated unexpectedly");
     return await fn(sql);
   };
@@ -296,7 +336,7 @@ test("gRPC cancellation stops pagination without canceling an in-flight tool cal
   cleanups.push(() => server.shutdown());
   const rpc = new McpConnectorServiceClient(`127.0.0.1:${port}`, credentials.createInsecure());
   cleanups.push(async () => rpc.close());
-  await new Promise<void>(resolve => rpc.listMcpTools(identity, new Metadata(), { deadline: Date.now() + 20 }, () => resolve()));
+  await new Promise<void>(resolve => rpc.listMcpTools({ ...identity, agentName: "", refresh: true }, new Metadata(), { deadline: Date.now() + 20 }, () => resolve()));
   const requests = f.requests.length;
   releaseCall();
   await expect(calling).resolves.toMatchObject({ content: [] });

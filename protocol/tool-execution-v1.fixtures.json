@@ -930,6 +930,180 @@
     }
   },
   {
+    "name": "ready_container_permissive",
+    "schema": "ReadyExtension",
+    "valid": true,
+    "value": {
+      "tool_execution": {
+        "schema_version": 1,
+        "tools": [
+          "exec_command",
+          "edit",
+          "view_image"
+        ],
+        "controls": [
+          "stdin",
+          "cancel"
+        ],
+        "sandbox_policy_versions": [
+          1
+        ],
+        "network_modes": [
+          "direct"
+        ],
+        "isolation": "container_permissive",
+        "limits": {
+          "metadata_json_bytes": 65536,
+          "tool_input_json_bytes": 4194304,
+          "execute_sse_json_bytes": 4259840,
+          "stdin_utf8_bytes": 32768,
+          "stdin_sse_json_bytes": 262144,
+          "default_message_json_bytes": 65536,
+          "helper_result_json_bytes": 262144,
+          "drive_sync_json_bytes": 65536,
+          "ordinary_tool_status_json_bytes": 327680,
+          "drive_sync_report_json_bytes": 131072,
+          "view_image_decoded_bytes": 10485760,
+          "media_tool_status_json_bytes": 14680064
+        }
+      },
+      "local_mcp": {
+        "schema_version": 1
+      }
+    }
+  },
+  {
+    "name": "ready_sandboxed_isolation",
+    "schema": "ReadyExtension",
+    "valid": true,
+    "value": {
+      "tool_execution": {
+        "schema_version": 1,
+        "tools": [
+          "exec_command",
+          "edit",
+          "view_image"
+        ],
+        "controls": [
+          "stdin",
+          "cancel"
+        ],
+        "sandbox_policy_versions": [
+          1
+        ],
+        "network_modes": [
+          "disabled",
+          "direct"
+        ],
+        "isolation": "sandboxed",
+        "limits": {
+          "metadata_json_bytes": 65536,
+          "tool_input_json_bytes": 4194304,
+          "execute_sse_json_bytes": 4259840,
+          "stdin_utf8_bytes": 32768,
+          "stdin_sse_json_bytes": 262144,
+          "default_message_json_bytes": 65536,
+          "helper_result_json_bytes": 262144,
+          "drive_sync_json_bytes": 65536,
+          "ordinary_tool_status_json_bytes": 327680,
+          "drive_sync_report_json_bytes": 131072,
+          "view_image_decoded_bytes": 10485760,
+          "media_tool_status_json_bytes": 14680064
+        }
+      },
+      "local_mcp": {
+        "schema_version": 1
+      }
+    }
+  },
+  {
+    "name": "ready_container_permissive_with_disabled",
+    "schema": "ReadyExtension",
+    "valid": false,
+    "value": {
+      "tool_execution": {
+        "schema_version": 1,
+        "tools": [
+          "exec_command",
+          "edit",
+          "view_image"
+        ],
+        "controls": [
+          "stdin",
+          "cancel"
+        ],
+        "sandbox_policy_versions": [
+          1
+        ],
+        "network_modes": [
+          "disabled",
+          "direct"
+        ],
+        "isolation": "container_permissive",
+        "limits": {
+          "metadata_json_bytes": 65536,
+          "tool_input_json_bytes": 4194304,
+          "execute_sse_json_bytes": 4259840,
+          "stdin_utf8_bytes": 32768,
+          "stdin_sse_json_bytes": 262144,
+          "default_message_json_bytes": 65536,
+          "helper_result_json_bytes": 262144,
+          "drive_sync_json_bytes": 65536,
+          "ordinary_tool_status_json_bytes": 327680,
+          "drive_sync_report_json_bytes": 131072,
+          "view_image_decoded_bytes": 10485760,
+          "media_tool_status_json_bytes": 14680064
+        }
+      },
+      "local_mcp": {
+        "schema_version": 1
+      }
+    }
+  },
+  {
+    "name": "ready_unknown_isolation",
+    "schema": "ReadyExtension",
+    "valid": false,
+    "value": {
+      "tool_execution": {
+        "schema_version": 1,
+        "tools": [
+          "exec_command",
+          "edit",
+          "view_image"
+        ],
+        "controls": [
+          "stdin",
+          "cancel"
+        ],
+        "sandbox_policy_versions": [
+          1
+        ],
+        "network_modes": [
+          "direct"
+        ],
+        "isolation": "unsandboxed",
+        "limits": {
+          "metadata_json_bytes": 65536,
+          "tool_input_json_bytes": 4194304,
+          "execute_sse_json_bytes": 4259840,
+          "stdin_utf8_bytes": 32768,
+          "stdin_sse_json_bytes": 262144,
+          "default_message_json_bytes": 65536,
+          "helper_result_json_bytes": 262144,
+          "drive_sync_json_bytes": 65536,
+          "ordinary_tool_status_json_bytes": 327680,
+          "drive_sync_report_json_bytes": 131072,
+          "view_image_decoded_bytes": 10485760,
+          "media_tool_status_json_bytes": 14680064
+        }
+      },
+      "local_mcp": {
+        "schema_version": 1
+      }
+    }
+  },
+  {
     "name": "managed_explicit_rules",
     "schema": "SandboxPolicy",
     "valid": true,

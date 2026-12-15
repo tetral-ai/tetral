@@ -15,13 +15,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/endpointurl"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/quota"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// PostgreSQLVaultStore is the PG-backed VaultStore. Workspace identity
-// is required on every method call; the resolver layer takes it from
-// the authenticated request context. Cascade delete on credentials
-// is enforced by the composite (workspace_id, vault_id) FK.
 type PostgreSQLVaultStore struct {
 	client *dbconnect.Client
 }
@@ -46,6 +43,9 @@ func (s *PostgreSQLVaultStore) Create(ctx context.Context, ws workspace.ID, requ
 		return nil, err
 	}
 	if err := s.client.WithWorkspaceTx(ctx, string(ws), "vault.transaction", func(tx *dbconnect.Tx) error {
+		if err := quota.Admit(ctx, tx.Exec, ws, quota.Vaults); err != nil {
+			return err
+		}
 		_, execErr := tx.Exec(ctx,
 			`INSERT INTO vaults (id, workspace_id, display_name, metadata_json, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)`,
 			vaultID, string(ws), normalized.DisplayName, string(metadataJSON), now.Format(time.RFC3339),
@@ -285,17 +285,6 @@ func (s *PostgreSQLVaultStore) Delete(ctx context.Context, ws workspace.ID, vaul
 		return nil, &ValidationError{Message: "workspace_id is required"}
 	}
 	if err := s.client.WithWorkspaceTx(ctx, string(ws), "vault.transaction", func(tx *dbconnect.Tx) error {
-		// As when one credential is deleted: selectors of deleted Sessions go
-		// with it, and a selector still in use refuses the delete.
-		if _, execErr := tx.Exec(ctx,
-			`DELETE FROM session_provider_auth
-			  WHERE workspace_id = $1
-			    AND vault_id = $2
-			    AND deleted_at IS NOT NULL`,
-			string(ws), vaultID,
-		); execErr != nil {
-			return execErr
-		}
 		result, execErr := tx.Exec(ctx,
 			`DELETE FROM vaults WHERE id = $1 AND workspace_id = $2`,
 			vaultID, string(ws),
@@ -314,10 +303,6 @@ func (s *PostgreSQLVaultStore) Delete(ctx context.Context, ws workspace.ID, vaul
 	return &DeleteResult{ID: vaultID, Type: "vault_deleted"}, nil
 }
 
-// PostgreSQLCredentialStore is the workspace-aware PG-backed
-// CredentialStore. Encryption-at-rest is preserved (encrypted_auth
-// BYTEA), and DecryptCredential is workspace-scoped so a resolver
-// for workspace B cannot decrypt a workspace A credential by id.
 type PostgreSQLCredentialStore struct {
 	client    *dbconnect.Client
 	encryptor CredentialEncryptor
@@ -352,7 +337,7 @@ func (s *PostgreSQLCredentialStore) Create(ctx context.Context, ws workspace.ID,
 	if err != nil {
 		return nil, err
 	}
-	authJSON, err := json.Marshal(normalized.Auth) //nolint:gosec // intentional: marshaling secrets for encryption at rest
+	authJSON, err := json.Marshal(normalized.Auth) //nolint:gosec
 	if err != nil {
 		return nil, err
 	}
@@ -499,9 +484,6 @@ func (s *PostgreSQLCredentialStore) GetSecret(ctx context.Context, ws workspace.
 	return meta, auth, nil
 }
 
-// DecryptCredential returns the full credential auth (including
-// secrets) — scoped to workspaceID so a resolver for one tenant
-// cannot decrypt another tenant's row by id alone.
 func (s *PostgreSQLCredentialStore) DecryptCredential(ctx context.Context, ws workspace.ID, credentialID string) (*CredentialAuth, error) {
 	if ws == "" {
 		return nil, &ValidationError{Message: "workspace_id is required"}
@@ -679,7 +661,7 @@ func (s *PostgreSQLCredentialStore) Update(ctx context.Context, ws workspace.ID,
 		if err != nil {
 			return err
 		}
-		authJSON, err := json.Marshal(nextSecret) //nolint:gosec // intentional: marshaling secrets for encryption at rest
+		authJSON, err := json.Marshal(nextSecret) //nolint:gosec
 		if err != nil {
 			return err
 		}
@@ -786,7 +768,7 @@ func (s *PostgreSQLCredentialStore) UpdateWithLockedCredential(ctx context.Conte
 		if err != nil {
 			return err
 		}
-		authJSON, err := json.Marshal(nextSecret) //nolint:gosec // intentional: marshaling secrets for encryption at rest
+		authJSON, err := json.Marshal(nextSecret) //nolint:gosec
 		if err != nil {
 			return err
 		}
@@ -881,16 +863,6 @@ func (s *PostgreSQLCredentialStore) Delete(ctx context.Context, ws workspace.ID,
 		return nil, &ValidationError{Message: "workspace_id is required"}
 	}
 	err := s.client.WithWorkspaceTx(ctx, string(ws), "vault.transaction", func(tx *dbconnect.Tx) error {
-		if _, execErr := tx.Exec(ctx,
-			`DELETE FROM session_provider_auth
-			  WHERE workspace_id = $1
-			    AND vault_id = $2
-			    AND credential_id = $3
-			    AND deleted_at IS NOT NULL`,
-			string(ws), vaultID, credentialID,
-		); execErr != nil {
-			return execErr
-		}
 		result, execErr := tx.Exec(ctx,
 			`DELETE FROM credentials WHERE id = $1 AND vault_id = $2 AND workspace_id = $3`,
 			credentialID, vaultID, string(ws),

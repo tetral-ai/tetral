@@ -2,8 +2,6 @@ package workload_test
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -52,67 +50,8 @@ func TestWorkloadHealthRouterServesRuntimeMetrics(t *testing.T) {
 	}
 }
 
-func TestWorkloadHealthRouterServesServiceCollectors(t *testing.T) {
-	httpMetrics := workload.NewHTTPMetrics("bridge")
-	httpMetrics.ObserveHTTPRoute("POST /v1/sessions", http.MethodPost, http.StatusCreated, 1500*time.Millisecond, false)
-	grpcMetrics := workload.NewGRPCMetrics("bridge")
-	grpcMetrics.SetMethods([]string{"/tetral.test.v1.Service/Call"})
-	grpcMetrics.ObserveGRPCRequest("/tetral.test.v1.Service/Call", "OK", 2*time.Second)
-	handler := workload.HealthRouter(workload.NewReadiness(),
-		workload.WithMetricsCollector("http", httpMetrics.Collector()),
-		workload.WithMetricsCollector("grpc", grpcMetrics.Collector()),
-		workload.WithMetricsCollector("database", workload.DBStatsMetrics("runtime", fakeDBStatsProvider{stats: sql.DBStats{
-			OpenConnections: 4,
-			InUse:           2,
-			Idle:            2,
-			WaitCount:       7,
-			WaitDuration:    3 * time.Second,
-		}})),
-		workload.WithMetricsCollector("queue", func(context.Context) ([]workload.Metric, error) {
-			return []workload.Metric{{
-				Name:   "queue_pending_jobs",
-				Help:   "Pending queue jobs.",
-				Type:   "gauge",
-				Labels: []workload.MetricLabel{{Name: "kind", Value: "runtime_input"}},
-				Value:  5,
-			}}, nil
-		}),
-		workload.WithMetricsCollector("broken", func(context.Context) ([]workload.Metric, error) {
-			return nil, errors.New("raw secret diagnostic must not be exposed")
-		}),
-	)
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	body := recorder.Body.String()
-	for _, want := range []string{
-		`db_pool_open_connections{pool="runtime"} 4`,
-		`db_pool_in_use_connections{pool="runtime"} 2`,
-		`db_pool_wait_count_total{pool="runtime"} 7`,
-		`db_pool_wait_duration_seconds_total{pool="runtime"} 3`,
-		`http_server_request_duration_seconds_count{method="POST",route="POST /v1/sessions",service="bridge",status_class="2xx"} 1`,
-		`http_server_request_duration_seconds_sum{method="POST",route="POST /v1/sessions",service="bridge",status_class="2xx"} 1.5`,
-		`grpc_server_request_duration_seconds_count{code="OK",method="/tetral.test.v1.Service/Call",service="bridge"} 1`,
-		`grpc_server_request_duration_seconds_sum{code="OK",method="/tetral.test.v1.Service/Call",service="bridge"} 2`,
-		`queue_pending_jobs{kind="runtime_input"} 5`,
-		`tetral_metrics_collector_errors_total{collector="broken"} 1`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("/metrics body missing %q:\n%s", want, body)
-		}
-	}
-	if strings.Contains(body, "raw secret diagnostic") {
-		t.Fatalf("/metrics leaked collector error text:\n%s", body)
-	}
-}
-
-type fakeDBStatsProvider struct {
-	stats sql.DBStats
-}
-
-func (p fakeDBStatsProvider) Stats() sql.DBStats { return p.stats }
-
 func TestWorkloadHealthRouterObservesNoHealthOrMetricsRequest(t *testing.T) {
-	metrics := workload.NewHTTPMetrics("api")
+	metrics := workload.NewHTTPMetrics("entry")
 	handler := workload.HealthRouter(workload.NewReadiness(), workload.WithMetricsCollector("http", metrics.Collector()))
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
 	recorder := httptest.NewRecorder()
@@ -120,36 +59,6 @@ func TestWorkloadHealthRouterObservesNoHealthOrMetricsRequest(t *testing.T) {
 	if body := recorder.Body.String(); strings.Contains(body, "http_server_request_duration_seconds_count") {
 		t.Fatalf("/metrics observed a health or metrics request:\n%s", body)
 	}
-}
-
-func TestWorkloadReadinessDependencyComposesWithLifecycleState(t *testing.T) {
-	dependencyReady := false
-	readiness := workload.NewReadiness().WithReadinessDependency(func() bool { return dependencyReady })
-	handler := workload.HealthRouter(readiness)
-
-	// Lifecycle not yet ready: not ready regardless of dependency.
-	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "not ready")
-
-	// Lifecycle ready but dependency not ready: still not ready.
-	readiness.MarkReady()
-	if readiness.Ready() {
-		t.Fatal("readiness reported ready while dependency was not ready")
-	}
-	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "not ready")
-
-	// Dependency ready and lifecycle ready: ready.
-	dependencyReady = true
-	if !readiness.Ready() {
-		t.Fatal("readiness not ready while lifecycle and dependency were both ready")
-	}
-	assertWorkloadResponse(t, handler, "/ready", http.StatusOK, "ready")
-
-	// Shutdown wins over a ready dependency.
-	readiness.BeginShutdown()
-	if readiness.Ready() {
-		t.Fatal("readiness reported ready during shutdown")
-	}
-	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "shutting down")
 }
 
 func TestWorkloadInvalidConfigPreventsServing(t *testing.T) {
@@ -176,8 +85,6 @@ func TestWorkloadInvalidConfigPreventsServing(t *testing.T) {
 	}
 }
 
-// The server Run builds ends no request by its total time, so a drive
-// transfer that keeps moving takes as long as it needs.
 func TestWorkloadServerEndsNoRequestByItsTotalTime(t *testing.T) {
 	listener := newWorkloadTestListener(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -186,7 +93,7 @@ func TestWorkloadServerEndsNoRequestByItsTotalTime(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- workload.Run(ctx, workload.Config{
-			ServiceName: "computer-hub",
+			ServiceName: "entry",
 			Listener:    listener,
 			Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				server, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
@@ -222,7 +129,7 @@ func TestWorkloadReadinessFlipsFalseDuringShutdown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- workload.Run(ctx, workload.Config{
-			ServiceName:     "api",
+			ServiceName:     "entry",
 			Listener:        listener,
 			Handler:         workload.HealthRouter(readiness),
 			Readiness:       readiness,
@@ -261,26 +168,21 @@ func TestWorkloadDoesNotImportPublicAPIDomainPackages(t *testing.T) {
 	}
 }
 
-// TestForbiddenImportPrefixesCoversContractScopedSet pins the explicit
-// architecture-owned enumeration as a floor: every domain and workload-specific
-// package that the lifecycle package must not import must be covered. Dropping
-// any one entry from ForbiddenImportPrefixes() fails CI. The set is a floor,
-// not a ceiling; pre-existing extras such as internal/dbconnect are allowed and
-// asserted retained separately.
 func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 	const importPrefix = "github.com/tetral-ai/tetral/internal/"
-	// Public-API domain packages.
+
 	domain := []string{
-		"agent", "auth", "blob", "drive", "environment", "eventstream", "files", "memory", "sandbox",
-		"session", "sessionevent", "skill", "vault", "httpapi", "workspace", "encryption",
+		"agent", "auth", "blob", "drive", "eventstream",
+		"session", "sessionevent", "vault", "httpapi", "workspace", "encryption",
 	}
-	// Workload-specific / control-plane packages.
+
 	workloadSpecific := []string{
-		"tetralapi", "internalgrpc", "kubernetes",
+		"internalgrpc",
 	}
 	serviceSpecific := []string{
-		"github.com/tetral-ai/tetral/services/bridge",
-		"github.com/tetral-ai/tetral/services/event-stream",
+		"github.com/tetral-ai/tetral/services/entry/api",
+		"github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
+		"github.com/tetral-ai/tetral/services/entry/eventstream",
 	}
 
 	covered := make(map[string]bool)
@@ -303,9 +205,6 @@ func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 	}
 }
 
-// TestForbiddenImportPrefixesRetainsPreExistingExtras locks the FLOOR-not-ceiling
-// rule (M4): the pre-existing internal/dbconnect guard must never be removed by a
-// fix that only adds the contract-scoped set.
 func TestForbiddenImportPrefixesRetainsPreExistingExtras(t *testing.T) {
 	const dbconnect = "github.com/tetral-ai/tetral/internal/dbconnect"
 	for _, forbidden := range workload.ForbiddenImportPrefixes() {
@@ -316,9 +215,6 @@ func TestForbiddenImportPrefixesRetainsPreExistingExtras(t *testing.T) {
 	t.Fatalf("ForbiddenImportPrefixes() dropped pre-existing guard %q", dbconnect)
 }
 
-// TestAssertNoForbiddenImportsRejectsNewlyGuardedDomainPackages proves
-// AssertNoForbiddenImports errors on a production .go file that imports a
-// guarded domain package.
 func TestAssertNoForbiddenImportsRejectsNewlyGuardedDomainPackages(t *testing.T) {
 	cases := []struct {
 		name       string

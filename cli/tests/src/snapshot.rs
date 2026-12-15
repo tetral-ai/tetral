@@ -1,7 +1,3 @@
-//! A snapshot of a directory tree: every path with its type, owner, mode,
-//! and its bytes or link target, so a test can show that a command changed
-//! nothing.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -17,9 +13,6 @@ pub struct Entry {
 
 pub type Snapshot = BTreeMap<PathBuf, Entry>;
 
-/// The tree at `root`, not following symbolic links; an absent root gives
-/// an empty snapshot, and a directory this user cannot read is recorded
-/// without its entries.
 pub fn snapshot(root: &Path) -> Snapshot {
     let mut entries = Snapshot::new();
     walk(root, &mut entries);

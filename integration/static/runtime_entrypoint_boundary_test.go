@@ -25,7 +25,7 @@ type runtimeEntrypointBoundaryViolation struct {
 
 func TestRuntimeEntrypointDeclarationBoundary(t *testing.T) {
 	engineRoot := finalArchitectureEngineRoot(t)
-	workspaceRoot := filepath.Join(engineRoot, "services", "agent-runtime")
+	workspaceRoot := filepath.Join(engineRoot, "services", "gateway")
 	typescriptPath, err := filepath.Abs(filepath.Join(workspaceRoot, "node_modules", "typescript", "lib", "typescript.js"))
 	if err != nil {
 		t.Fatalf("resolve TypeScript parser: %v", err)
@@ -53,7 +53,7 @@ func TestRuntimeEntrypointDeclarationBoundary(t *testing.T) {
 		t.Fatalf("write TypeScript boundary parser: %v", err)
 	}
 
-	command := exec.Command(bunPath, scriptPath, typescriptPath, filesPath) //nolint:gosec // repository parser and test-owned paths.
+	command := exec.Command(bunPath, scriptPath, typescriptPath, filesPath) //nolint:gosec
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("run TypeScript runtime-entrypoint boundary parser: %v\n%s", err, output)
@@ -78,7 +78,6 @@ func runtimeEntrypointTypeScriptFiles(t *testing.T, engineRoot string) []string 
 	t.Helper()
 	var files []string
 	for _, root := range []string{
-		filepath.Join(engineRoot, "services", "agent-runtime"),
 		filepath.Join(engineRoot, "services", "gateway"),
 	} {
 		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {

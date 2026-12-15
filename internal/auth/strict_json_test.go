@@ -3,6 +3,7 @@ package auth
 import "testing"
 
 func TestDecodeStrictJSONRejectsCaseEquivalentSecurityFields(t *testing.T) {
+	t.Parallel()
 	type selectors struct {
 		WorkspaceID string `json:"workspace_id"`
 		Kind        string `json:"kind"`
@@ -22,7 +23,6 @@ func TestDecodeStrictJSONRejectsCaseEquivalentSecurityFields(t *testing.T) {
 	if err := DecodeStrictJSON([]byte(`{"workspace_id":"a","kind":"human"}`), &decoded); err != nil || decoded.WorkspaceID != "a" {
 		t.Fatalf("valid selectors rejected: %v", err)
 	}
-	// Unicode simple-fold cycles must match encoding/json rather than only ASCII.
 	if foldJSONField("S") != foldJSONField("\u017f") || foldJSONField("Σ") != foldJSONField("ς") || foldJSONField("K") != foldJSONField("K") {
 		t.Fatal("Unicode folding differs from struct decoder")
 	}

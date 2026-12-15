@@ -1,119 +1,89 @@
-// Package eventstream serves the read-only public event list and Server-Sent
-// Events change feed over the session event ledger. It never writes events,
-// consumes queue jobs, executes tools, or calls Runtime Pod.
-//
-// OWNS:
-//
-//	Read RPCs over the ledger:
-//	  ListSessionEvents / ListThreadEvents                 paged list APIs over session_events
-//	  ListSessionEventChanges / ListThreadEventChanges     SSE change feed
-//	  CurrentStreamPosition / CurrentThreadStreamPosition  exact SSE feed head (retained or pruned)
-//	  ReadPreviewRequest                                   exact scoped Start/thread admission descriptor for a private preview frame
-//	  ListRequestFinalMessages                             database-proven End expansion, one complete agent.message per page
-//	  ReadSessionSignals                                   coarse per-Session idle signal for Event Stream's shared idle checks
-//	Bounds: MaxStreamBatchSize (100) caps rows per change-feed fetch;
-//	  MaxSessionSignalBatch (128) caps Sessions per signal statement;
-//	  defaultListLimit (20) and maxListLimit (100) bound the list page size;
-//	  a request-final page holds exactly one message (limit 1).
-//	Signed session_events page token (resource "session_events", version 3), in pagination.go.
-//	Reads, never writes, five tables:
-//	  session_event_stream_changes  SSE cursor movement (stream_position)
-//	  session_event_feed_retention  per-feed pruned_through watermark (head, gap check and Session signal)
-//	  session_events                event body (type, payload_json, processed_at) and list paging keys
-//	  session_threads               thread visibility/role gate joined into every public read
-//	  sessions                      lifecycle_state readability guard (deletion rules under INVARIANTS)
-//
-// STATE MACHINE (durable ledger keys this reader pages on; every writer named
-// here lives OUTSIDE this package — internal/sessioneventwrite, called by the
-// event append paths in internal/sessionevent, internal/session,
-// internal/runtimecontrol, services/bridge and services/job-runner):
-//
-//	key                                          | states                     | writer (external) | reader (this pkg)                            | transitions
-//	session_event_stream_changes.stream_position | absent -> N (IDENTITY)     | append path       | change feed + Current*StreamPosition (head)  | append-only, strictly increasing per (workspace,session) in commit order under the Session fence; rows are never rewritten; Cleanup deletes rows older than 24 h
-//	session_event_feed_retention.pruned_through  | absent -> N, increasing    | Cleanup retention | feed head + change-feed gap check            | highest deleted eligible position of one feed ('session' or 'thread:<id>'); never decreases
-//	session_events.insert_stream_position        | N at the event INSERT      | append path       | ListSessionEvents ordering + session cursor  | the revision-1 change position, written with the event and immutable thereafter
-//	session_events.sequence                      | assigned (thread-local) | append path       | ListThreadEvents ordering + thread cursor    | unique and stable per (workspace,session,thread); the thread-scoped paging key
-//
-// INVARIANTS:
-//
-//   - SSE cursor movement is read from session_event_stream_changes
-//     (stream_position); the event body on each change is JOINed in from
-//     session_events. The SSE head is GREATEST(newest retained eligible change,
-//     the feed's pruned_through) in one statement, so a fully pruned feed keeps
-//     its head. The list APIs read session_events only and never page over the
-//     change log.
-//   - A change-feed batch, its lifecycle gate and its retention watermark share
-//     one short repeatable-read snapshot. When pruned_through exceeds the actual
-//     cursor, eligible history the viewer never read is gone: the read returns
-//     ErrRetainedHistoryGap and the stream closes through its reader-failure
-//     path. Equality is not a gap; sequence gaps, the oldest retained row and
-//     connection age are never evidence of loss.
-//   - The session list orders and pages by the immutable insert_stream_position
-//     (event_id tie-break), giving a stable session-global order across threads; the
-//     thread list orders and pages by the thread-local sequence.
-//   - Every read runs inside a workspace read-only transaction; the reader issues no
-//     writes and touches no queue, tool, or Runtime Pod surface.
-//   - Every public read excludes internal-visibility rows (visibility = 'public').
-//     The session-hidden gate (session_visible = TRUE) is applied only by the
-//     session-scoped reads — ListSessionEvents, CurrentStreamPosition,
-//     ListSessionEventChanges; the thread-scoped reads (ListThreadEvents,
-//     CurrentThreadStreamPosition, ListThreadEventChanges) intentionally omit it.
-//     session_visible is independent of visibility, so a public but session-hidden
-//     event (e.g. a non-whitelisted sub-thread agent.tool_use) is filtered from the
-//     session views yet is still returned and counted by the thread views once the
-//     thread passes the readability guard.
-//   - Non-public and approval_reviewer threads are excluded two ways: the session
-//     reads drop such events per row through the session_threads join, while the
-//     thread reads gate the whole read once — a missing, non-public, or
-//     approval_reviewer thread reads as not-found (ensureReadableThreadTx).
-//   - A deleted session reads as not-found for opening reads (Current*StreamPosition),
-//     lists, preview admission and every thread-scoped read. An already-open
-//     Session feed is the exception: ensureReadableSessionFeedTx keeps it
-//     readable until the insert position of its permanent session.deleted event
-//     is behind the cursor, and the Session End-group expansion uses the same
-//     gate keyed by the End's own position, so an End ordered before the
-//     deletion still publishes. The gate never reads the expiring change row.
-//   - Change-feed agent.message rows linked to a model request select no payload
-//     (NULL payload_json, DeferredMessage). Their bodies are read only through
-//     ListRequestFinalMessages after the exact scoped End/Start lookup.
-//
-// UPDATE-WITH:
-//
-//   - internal/eventstream/postgresql_reader.go — the read queries themselves.
-//   - internal/eventstream/request_final_messages.go — preview admission and
-//     End-group reads.
-//   - services/event-stream/preview_writer.go — the SSE writer that consumes the
-//     deferred-message and End-group contract.
-//   - services/event-stream/idle_checks.go — the shared idle checks that read
-//     ReadSessionSignals and wake viewers on a changed signal.
-//   - internal/eventstream/pagination.go — page-token position/sequence keys.
-//   - internal/eventstream/list.go — list limit bounds and query options.
-//   - internal/storage/postgresql_schema.go — stream_position IDENTITY,
-//     insert_stream_position default, and thread sequence uniqueness.
-//   - internal/sessioneventwrite/sessioneventwrite.go — the one writer that
-//     reserves stream_position and writes insert_stream_position with the event.
 package eventstream
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/httpapi"
+	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 const MaxStreamBatchSize = 100
 
+var errNoAttachmentStore = errors.New("eventstream: an attachment reference needs the object store")
+
 type PostgreSQLReader struct {
-	client          *dbconnect.Client
-	pageTokenSecret []byte
+	client             *dbconnect.Client
+	pageTokenSecret    []byte
+	blobs              blob.BlobStore
+	attachmentLifetime time.Duration
+	renderedBytes      int
 }
 
 type ReaderOption func(*PostgreSQLReader)
+
+func WithAttachments(blobs blob.BlobStore, lifetime time.Duration) ReaderOption {
+	return func(r *PostgreSQLReader) {
+		r.blobs = blobs
+		r.attachmentLifetime = lifetime
+	}
+}
+
+func (r *PostgreSQLReader) RenderPayload(ctx context.Context, ws workspace.ID, sessionID, eventType string, payload json.RawMessage) (json.RawMessage, error) {
+	if !eventwire.CarriesAttachmentReference(eventType, payload) {
+		return payload, nil
+	}
+	var rendered json.RawMessage
+	err := r.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "eventstream.render_attachments", func(tx *dbconnect.Tx) error {
+		var err error
+		rendered, err = r.renderPayloadTx(ctx, tx, ws, sessionID, eventType, payload)
+		return err
+	})
+	return rendered, err
+}
+
+func (r *PostgreSQLReader) renderPayloadTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, eventType string, payload json.RawMessage) (json.RawMessage, error) {
+	return eventwire.RenderAttachments(eventType, payload, func(attachmentID string) (eventwire.ResolvedAttachment, bool, error) {
+		if r.blobs == nil {
+			return eventwire.ResolvedAttachment{}, false, errNoAttachmentStore
+		}
+		attachment, live, err := imagestore.Resolve(ctx, tx, r.blobs, ws, sessionID, attachmentID, r.attachmentLifetime)
+		return eventwire.ResolvedAttachment{MediaType: attachment.MediaType, Data: attachment.Data}, live, err
+	})
+}
+
+func (r *PostgreSQLReader) renderWithinBoundTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID string, events []*Event) (int, error) {
+	total := 0
+	for index, event := range events {
+		rendered, err := r.renderPayloadTx(ctx, tx, ws, sessionID, event.Type, event.Payload)
+		if err != nil {
+			if index > 0 {
+				return index, nil
+			}
+			return 0, err
+		}
+		if index > 0 && total+len(rendered) > r.renderedBytes {
+			return index, nil
+		}
+		total += len(rendered)
+		event.Payload = rendered
+	}
+	return len(events), nil
+}
+
+func WithRenderedBytes(limit int) ReaderOption {
+	return func(r *PostgreSQLReader) {
+		r.renderedBytes = limit
+	}
+}
 
 func WithPageTokenSecret(secret []byte) ReaderOption {
 	return func(r *PostgreSQLReader) {
@@ -122,7 +92,7 @@ func WithPageTokenSecret(secret []byte) ReaderOption {
 }
 
 func NewPostgreSQLReader(client *dbconnect.Client, opts ...ReaderOption) *PostgreSQLReader {
-	reader := &PostgreSQLReader{client: client}
+	reader := &PostgreSQLReader{client: client, renderedBytes: httpapi.SessionEventBodyByteCap}
 	for _, opt := range opts {
 		opt(reader)
 	}
@@ -176,7 +146,8 @@ func (r *PostgreSQLReader) ListSessionEvents(ctx context.Context, ws workspace.I
 		args = append(args, options.Limit+1)
 
 		query := fmt.Sprintf(
-			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.insert_stream_position, e.type, e.payload_json, e.processed_at
+			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.insert_stream_position, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, ''),
+			        CASE WHEN t.role IS DISTINCT FROM 'main' THEN COALESCE(e.session_thread_id, '') ELSE '' END
 			   FROM session_events e
 			   LEFT JOIN session_threads t
 			     ON t.workspace_id = e.workspace_id
@@ -207,9 +178,22 @@ func (r *PostgreSQLReader) ListSessionEvents(ctx context.Context, ws workspace.I
 		if err != nil {
 			return err
 		}
-		if len(events) > options.Limit {
+		_ = rows.Close()
+		more := len(events) > options.Limit
+		if more {
 			events = events[:options.Limit]
 			cursors = cursors[:options.Limit]
+		}
+		rendered, err := r.renderWithinBoundTx(ctx, tx, ws, sessionID, eventPointers(events))
+		if err != nil {
+			return err
+		}
+		if rendered < len(events) {
+			more = true
+			events = events[:rendered]
+			cursors = cursors[:rendered]
+		}
+		if more {
 			last := cursors[len(cursors)-1]
 			encoded, err := encodeSessionEventsPageToken(r.pageTokenSecret, sessionEventsPageToken{
 				Version:      sessionEventsPageTokenVersion,
@@ -287,7 +271,7 @@ func (r *PostgreSQLReader) ListThreadEvents(ctx context.Context, ws workspace.ID
 		args = append(args, options.Limit+1)
 
 		query := fmt.Sprintf(
-			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.sequence, e.type, e.payload_json, e.processed_at
+			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.sequence, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, ''), ''
 			   FROM session_events e
 			  WHERE e.workspace_id = $1
 			    AND e.session_id = $2
@@ -312,9 +296,22 @@ func (r *PostgreSQLReader) ListThreadEvents(ctx context.Context, ws workspace.ID
 		if err != nil {
 			return err
 		}
-		if len(events) > options.Limit {
+		_ = rows.Close()
+		more := len(events) > options.Limit
+		if more {
 			events = events[:options.Limit]
 			cursors = cursors[:options.Limit]
+		}
+		rendered, err := r.renderWithinBoundTx(ctx, tx, ws, sessionID, eventPointers(events))
+		if err != nil {
+			return err
+		}
+		if rendered < len(events) {
+			more = true
+			events = events[:rendered]
+			cursors = cursors[:rendered]
+		}
+		if more {
 			encoded, err := encodeSessionEventsPageToken(r.pageTokenSecret, sessionEventsPageToken{
 				Version:      sessionEventsPageTokenVersion,
 				Resource:     sessionEventsPageTokenResource,
@@ -383,10 +380,6 @@ func (r *PostgreSQLReader) CurrentThreadStreamPosition(ctx context.Context, ws w
 	return position, nil
 }
 
-// sessionFeedHeadQuery is the exact Session feed head in one statement:
-// GREATEST(newest retained eligible change, the feed's pruned_through, 0). The
-// retained seek walks the Session head index newest first and joins the
-// permanent event and Thread headers for exact eligibility.
 const sessionFeedHeadQuery = `SELECT GREATEST(
   COALESCE((SELECT c.stream_position
      FROM session_event_stream_changes c
@@ -410,8 +403,6 @@ const sessionFeedHeadQuery = `SELECT GREATEST(
   COALESCE((SELECT r.pruned_through FROM session_event_feed_retention r
     WHERE r.workspace_id = $1 AND r.session_id = $2 AND r.feed_key = 'session'), 0))`
 
-// threadFeedHeadQuery is the exact Thread feed head in one statement, over the
-// Thread head index. The caller has already gated the Thread itself.
 const threadFeedHeadQuery = `SELECT GREATEST(
   COALESCE((SELECT c.stream_position
      FROM session_event_stream_changes c
@@ -430,10 +421,6 @@ const threadFeedHeadQuery = `SELECT GREATEST(
   COALESCE((SELECT r.pruned_through FROM session_event_feed_retention r
     WHERE r.workspace_id = $1 AND r.session_id = $2 AND r.feed_key = 'thread:' || $3), 0))`
 
-// ErrRetainedHistoryGap reports that change retention has pruned an eligible
-// position after the caller's cursor, so the feed can no longer be delivered
-// completely from that cursor. It is an internal read failure: the stream
-// closes through its ordinary reader-failure path.
 var ErrRetainedHistoryGap = errors.New("eventstream: retained history gap")
 
 func (r *PostgreSQLReader) ListSessionEventChanges(ctx context.Context, ws workspace.ID, sessionID string, after int64, limit int) ([]StreamChange, error) {
@@ -458,13 +445,7 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 		limit = MaxStreamBatchSize
 	}
 	var changes []StreamChange
-	// One short repeatable-read snapshot covers the lifecycle gate, the
-	// retention watermark and the batch, so a prune committing after the
-	// snapshot cannot hide rows of this batch or fake a gap. The transaction ends
-	// before the caller writes to its socket.
 	err := r.client.WithWorkspaceReadOnlyRepeatableReadTx(ctx, string(scope.WorkspaceID), "eventstream.list_event_changes", func(tx *dbconnect.Tx) error {
-		// Session deletion remains observable on the session feed. Once its deletion
-		// event is behind the cursor (or absent), the lifecycle gate closes the reader.
 		feedKey := "session"
 		if scope.ThreadID != "" {
 			feedKey = "thread:" + scope.ThreadID
@@ -476,9 +457,6 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 				return err
 			}
 		}
-		// Retention has lost an unread eligible position only when its watermark
-		// passed the actual cursor. Equality is safe, and sequence gaps or the
-		// oldest retained row prove nothing.
 		var prunedThrough int64
 		if err := tx.QueryRow(ctx, `SELECT pruned_through FROM session_event_feed_retention
    WHERE workspace_id = $1 AND session_id = $2 AND feed_key = $3`, string(scope.WorkspaceID), scope.SessionID, feedKey).Scan(&prunedThrough); err != nil && !dbconnect.IsNoRows(err) {
@@ -489,8 +467,8 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 		}
 		rows, err := tx.Query(ctx, `SELECT c.stream_position, e.event_id, COALESCE(e.session_thread_id,''), e.sequence,e.type,
     CASE WHEN e.type = 'agent.message' AND e.model_request_id IS NOT NULL THEN NULL ELSE e.payload_json END,
-    e.processed_at, COALESCE(e.model_request_id,''),
-    COALESCE(started.event_id,''),COALESCE(started.insert_stream_position,0),COALESCE(started.projection_json::jsonb ->> 'request_kind',''),COALESCE(t.role,''),
+    e.processed_at, COALESCE(e.delivery_status,''), COALESCE(e.model_request_id,''),
+    COALESCE(started.event_id,''),COALESCE(started.insert_stream_position,0),COALESCE(request.request_kind,''),COALESCE(t.role,''),
     e.type = 'agent.message' AND e.model_request_id IS NOT NULL
    FROM session_event_stream_changes c
    JOIN session_events e ON e.workspace_id = c.workspace_id AND e.session_id = c.session_id
@@ -498,6 +476,8 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
    LEFT JOIN session_threads t ON t.workspace_id = c.workspace_id AND t.session_id = c.session_id AND t.id = c.session_thread_id
    LEFT JOIN session_events started ON started.workspace_id = e.workspace_id AND started.session_id = e.session_id
     AND started.session_thread_id = e.session_thread_id AND started.model_request_id = e.model_request_id AND started.type = 'span.model_request_start'
+   LEFT JOIN session_model_requests request ON request.workspace_id = e.workspace_id AND request.session_id = e.session_id
+    AND request.model_request_id = e.model_request_id
    WHERE c.workspace_id = $1 AND c.session_id = $2 AND c.visibility = 'public'
     AND (c.session_thread_id IS NULL OR (t.visibility = 'public' AND t.role <> 'approval_reviewer'))
     AND (($3 = '' AND c.session_visible = TRUE) OR c.session_thread_id = NULLIF($3,''))
@@ -511,10 +491,13 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 			var change StreamChange
 			var payload sql.NullString
 			var processedAt sql.NullTime
-			if err := rows.Scan(&change.StreamPosition, &change.Event.ID, &change.Event.ThreadID, &change.Sequence, &change.Event.Type, &payload, &processedAt, &change.ModelRequestID, &change.RequestStartEventID, &change.RequestStartStreamPosition, &change.RequestKind, &change.ThreadRole, &change.DeferredMessage); err != nil {
+			if err := rows.Scan(&change.StreamPosition, &change.Event.ID, &change.Event.ThreadID, &change.Sequence, &change.Event.Type, &payload, &processedAt, &change.Event.DeliveryStatus, &change.ModelRequestID, &change.RequestStartEventID, &change.RequestStartStreamPosition, &change.RequestKind, &change.ThreadRole, &change.DeferredMessage); err != nil {
 				return err
 			}
 			change.Event.SessionID = scope.SessionID
+			if scope.ThreadID == "" && change.ThreadRole != "main" {
+				change.Event.SubAgentThreadOnSessionFeed = change.Event.ThreadID
+			}
 			if payload.Valid {
 				change.Event.Payload = []byte(payload.String)
 			}
@@ -524,7 +507,21 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 			}
 			changes = append(changes, change)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		_ = rows.Close()
+		events := make([]*Event, 0, len(changes))
+		for index := range changes {
+			events = append(events, &changes[index].Event)
+		}
+		rendered, err := r.renderWithinBoundTx(ctx, tx, scope.WorkspaceID, scope.SessionID, events)
+		if err != nil {
+			return err
+		}
+		clear(changes[rendered:])
+		changes = changes[:rendered]
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -532,11 +529,6 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 	return changes, nil
 }
 
-// ensureReadableSessionFeedTx keeps an established Session feed, or an End
-// group selected at position after, readable while the Session's permanent
-// public session.deleted event lies beyond that position. It keys on the
-// event's immutable insert position, never on its expiring change row; a
-// deleted Session without that event is unreadable.
 func ensureReadableSessionFeedTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID string, after int64) error {
 	var readable bool
 	err := tx.QueryRow(ctx, `SELECT lifecycle_state <> 'deleted' OR EXISTS (
@@ -601,6 +593,14 @@ func ensureReadableThreadTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.
 	return nil
 }
 
+func eventPointers(events []Event) []*Event {
+	pointers := make([]*Event, 0, len(events))
+	for index := range events {
+		pointers = append(pointers, &events[index])
+	}
+	return pointers
+}
+
 type eventRowCursor struct {
 	sequence int64
 	position int64
@@ -629,6 +629,8 @@ func scanEventRows(rows interface {
 			&event.Type,
 			&payload,
 			&processedAt,
+			&event.DeliveryStatus,
+			&event.SubAgentThreadOnSessionFeed,
 		); err != nil {
 			return nil, nil, err
 		}

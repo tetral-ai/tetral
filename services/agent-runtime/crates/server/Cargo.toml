@@ -1,0 +1,49 @@
+[package]
+name = "tetral-runtime-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tetral-agent-runtime"
+path = "src/main.rs"
+
+[dependencies]
+bytes = { workspace = true }
+getrandom = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+prost = { workspace = true }
+ring = { workspace = true }
+tetral-observability = { workspace = true }
+tetral-runtime-core = { workspace = true }
+tetral-runtime-grpc = { workspace = true }
+tetral-runtime-kernel = { workspace = true }
+tetral-runtime-ports = { workspace = true }
+tetral-runtime-protocol = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "net", "sync"] }
+tonic = { workspace = true }
+tower = { workspace = true }
+tracing = { workspace = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "forbid"
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+print_stdout = "forbid"
+print_stderr = "forbid"
+dbg_macro = "forbid"
+let_underscore_future = "forbid"
+disallowed_methods = "forbid"
+disallowed_macros = "forbid"
+disallowed_types = "forbid"

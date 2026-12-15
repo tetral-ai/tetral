@@ -1,20 +1,21 @@
 # Testing and verification
 
 The repository holds two products, Engine and the Tetral CLI, and each is
-verified by its own command:
+verified by its own commands:
 
-- Engine: the runner in `internal/testinfra`, behind `make test`,
-  `make test-affected` and `make test-full`. It owns every path outside
-  `cli/`.
-- The CLI: `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>` at
-  the repository root.
-  It owns `cli/` and is described in
+- Engine: `make build`, `make lint`, `make test`
+  and the `go test` commands below, at the repository root. Engine is four
+  processes ([architecture](architecture.md)): `tetral-entry`,
+  `tetral-agent-controller`, the Runtime and the Gateway, started by
+  `tetral-server`.
+- The CLI, `cli/`: `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>`
+  at the repository root, described in
   [`cli/README.md`](../cli/README.md#build-and-test).
 
-A change under `cli/` runs the CLI's command; Engine's runner selects nothing
-for it. A change under `protocol/`, the contract between the two, runs both:
-Engine's runner falls back to its full profile. CI decides the same way (see
-[Continuous integration](#continuous-integration)).
+Each product tests its side of the public protocol and releases independently.
+[Before a push](#before-a-push) describes the local checks, also available to
+coding agents as the `verify` skill. [CI](#ci) describes how GitHub selects
+the products and when it can reuse a verified result.
 
 ## Test layers
 
@@ -23,8 +24,7 @@ by what it really touches, never by its directory or its name:
 
 - Layer 1 touches nothing outside the test process.
 - Layer 2 has exactly one real component of ours, real local infrastructure
-  (PostgreSQL, MinIO, NATS, Docker, Envoy, Keycloak) and stand-ins for the
-  rest.
+  (PostgreSQL, MinIO, Docker) and stand-ins for the rest.
 - Layer 3 has two or more components of one product over their deployed
   interfaces. The CLI is one component and has no layer 3.
 
@@ -32,240 +32,214 @@ The behaviour of a process itself (crash, kill, restart, startup
 configuration) is tested only with that component running as a separate
 process that the test kills for real.
 
-## Engine's local profiles
+## Engine's commands
 
-Engine uses one repository-owned test inventory and runner across local and CI
-verification. The profiles differ in scope, not in their interpretation of a
-passing test. Before pushing a change, run `make test-affected` and
-`make lint`.
-
-| Command | What it runs | Expected duration |
+| Command | What it runs | What it needs |
 | --- | --- | --- |
-| `make build` | Compiles every package of the root module. | About 10 seconds |
-| `make lint` | `go vet` and golangci-lint over the root module. | About 10 seconds |
-| `make test` | The fast edit loop: no Docker, PostgreSQL or MinIO. | About 4 minutes |
-| `make test-affected` | The current change's owners from the inventory, with only the disposable dependencies they declare. An unknown or infrastructure-owning change expands to Full. | Between the two, by what the change selects |
-| `make test-full` | The complete local evidence set, Go under Race. | About 24 minutes |
+| `make build` | Builds the four Go programs, the Gateway's bundle, the Runtime's release program, the code-mode host (through its builder) and the script host's release program into `bin/`, and installs the fake provider's packages. | Go, Bun, `rustup`, Python 3 |
+| `make lint` | `make lint-go` (`go vet` and golangci-lint over the root module), `make lint-runtime` (`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace and in the script host) and `make lint-gateway` (`bun run typecheck` in the Gateway). | golangci-lint v2.11.4 |
+| `make test` | The tests that need no infrastructure, below: `make test-go`, `make test-runtime` (after `code-mode-host` puts `bin/codex-code-mode-host` in place from its cache) and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3, and for `integration/static` Bun, npm, Buf v1.70.0 and `protoc-gen-prost` and `protoc-gen-tonic` (`./scripts/install-rust-proto-plugins.sh`) |
+| `make test-db` | `go test -race` over `./internal/... ./services/... ./cmd/...`, every Go test that needs a database and the object store tests. | `TETRAL_TEST_DATABASE_URL`, `TETRAL_TEST_MINIO_ENDPOINT`, Docker, Bun |
+| `make test-gateway-db` | All Gateway files named `*-postgresql.test.ts`. | `TETRAL_TEST_DATABASE_URL` |
+| `make test-fakeprovider` | The fake provider's typecheck and tests. | Bun |
+| `make vulncheck` | `govulncheck` over the root module. | network access |
+| `make audit` | `make vulncheck`, `bun audit` of the Gateway's and the fake provider's lockfiles (`scripts/run-bun-audit.sh`), and `cargo deny --locked check` in the Runtime's workspace and in the script host, each against its own `deny.toml`. | network access, cargo-deny (`./scripts/install-cargo-deny.sh`) |
+| `make integration-pr` | The Gateway's and the fake provider's packages, then `go test -race -skip 'Storm' ./integration` (every deterministic whole-system test) with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
+| `make integration-test` | The Gateway's and the fake provider's packages, then `go test -race ./integration`, the whole-system tests (including the storms) and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
+| `make test-full` | `make build`, then the Rust, Go, Gateway and fake-provider suites, then `make test-gateway-db` and `make integration-test` on the programs it built. Each Go package runs once, with the race detector for `cmd`, `internal`, `services` and the whole-system tests. | all the dependencies above |
 
-The durations were measured on a 12-CPU, 31 GiB Linux workstation with a warm
-Go build cache. The Go build cache is the directory `go env GOCACHE` names; it
-is warm when it already holds what the command compiles, because the same
-command ran before on the same Go version and dependencies. The first run
-after a fresh clone, `go clean -cache`, a Go version change or a dependency
-change is cold and adds the compilation of every package it touches, and it
-warms the cache for the next run. `make lint` also reads golangci-lint's own
-cache. The largest single process peaked at about 2.4 GiB of memory in
-`make test` and about 3 GiB in `make test-full`, whose Docker dependencies run
-beside it; `make test-affected` runs a part of Full.
+The Go version is the one `go.mod` names, the Bun version the one each Bun
+workspace's `packageManager` names, and each Rust toolchain the one its
+workspace's `rust-toolchain.toml` names, which `rustup` installs at the first
+`cargo` command there.
 
-Affected compares HEAD and the staged, unstaged and untracked files with the
-merge base of HEAD and `origin/main` as last fetched; the runner's
-`--base <ref>` names another base. It falls back to Full in a shallow clone,
-with no changed path, and when a changed path matches `full_fallback_paths` in
-`internal/testinfra/inventory.json` (CI files, the runner, the Makefile,
-`go.mod`, `go.sum`, the Bun lockfiles, the protocol, the database schema). `make test-runner && .test-results/bin/tetral-test --profile affected
---plan-only` prints the comparison commit, the Full fallback and its cause, and
-the selected groups without running them.
+### `make test`
 
-The tools are those `AGENTS.md` lists. Bun must be the version the workspaces'
-`packageManager` fields name, 1.3.14: download the archive for the machine
-(`bun-linux-x64.zip`, `bun-darwin-aarch64.zip`, …) and `SHASUMS256.txt` from
-`https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14`, check the archive
-against it, and put its `bun` first on PATH. Use the helm version CI installs,
-v4.2.0: `https://get.helm.sh/helm-v4.2.0-<os>-<arch>.tar.gz` (for example
-`linux-amd64`) with its `.sha256sum` file beside it.
+`make test`, `make lint` and the first batch of suites in `make test-full`
+run up to two independent targets at a time. Use `TEST_JOBS=1` to run
+them serially on a smaller machine. The Gateway install finishes before
+any target reads its dependencies. The full run separates Rust compilation
+from PostgreSQL checkpoints. The Go database, Gateway database and
+whole-system suites then run in that order. `make -j2 build` can build Go
+and the Gateway alongside Rust.
 
-`make vulncheck` is the complete symbol-level dependency vulnerability scan.
-It is CI's check: `.github/workflows/engine-vulncheck.yml` runs the scan split
-by package tree, the sandbox service's closure scanned by module, on pull
-requests that change `go.mod`, `go.sum` or the other paths it lists, and once
-a day.
-It is not one of the commands to run before pushing; run it locally only to
-judge a finding CI reports. It needs about 24 GiB of free memory, and a scan
-that ends by a signal, the kernel's out-of-memory killer included, fails it.
+`make test` starts no Docker container and reads no database or object store.
+The Rust tests depend on `bin/codex-code-mode-host`, built from the pinned
+Codex commit on a cache miss. The four parts are:
 
-A profile runs its groups one after another and stops at the first that
-fails; the Go packages run last, so a failure in another group leaves Go
-unrun. To run one group, pass its name to the runner:
-`make test-runner && .test-results/bin/tetral-test --profile fast --groups go`.
+- `go test`, after `bun install --frozen-lockfile` in `services/gateway`,
+  over every package of the root module whose test program does
+  not depend on `internal/storage/storagetest`, the package that gives a test
+  its database, but `integration/transporttest`, which needs Docker.
+  `integration/static` is one of them: it reads the Gateway's TypeScript
+  parser with Bun and runs the three `buf generate` templates. The two tests left in those packages
+  that need a service of their own, the MinIO tests of `internal/blob`, are
+  left out by name.
+- `cargo nextest run --locked` in `services/agent-runtime`.
+- `cargo nextest run --locked` in `services/script-host`: the real host and
+  supervisor processes, as [its README](../services/script-host/README.md#build-and-test)
+  lists them.
+- `bun run test` in `services/gateway`, after `bun install --frozen-lockfile`,
+  excluding `*-postgresql.test.ts`. The database suite runs those files
+  with `TETRAL_TEST_DATABASE_URL` set.
 
-To stop a run, press Ctrl-C or send the run command SIGTERM (`make` or the
-built runner; `go run` does not pass SIGTERM on to the program). It cancels
-the running commands, ends each one's whole process group, writes its result
-(status `fail`, with what stopped it as the first failure of the step that was
-running, the `plan` step while it lists packages) and removes the containers,
-networks and volumes of the dependencies it started before it returns. A
-runner killed outright (SIGKILL) cannot clean up. Its `go test` processes
-run on until they end, at the latest at their package watchdog below. Every
-Docker object the runner and the tests create carries
-its owner's process ID and start time, and the next owner-aware cleanup, in
-the orphaned tests or in the next run, removes those whose owner is gone.
+`integration/static` holds the rules of the repository that are checked
+without running it. When one fails, the failing test is the rule's text.
 
-A whole run has a wall-clock limit: 12 minutes for Fast, 90 minutes for
-Affected and Full. Each is above the limits of the commands inside it (Go's
-default 10-minute test timeout in Fast, the package watchdogs below
-otherwise). A run that reaches its limit stops as a
-stop does. Whatever the limit or a signal ends, the planning, a command, a Go
-or Bun suite or the start of the dependencies, the step's error is what ended
-it, such as `stopped by the run's limit of 1h30m0s` or `interrupt signal
-received`, not the report the stopped command did not finish. `--run-limit`
-sets another limit for one run.
+### Go tests that need a database
 
-Non-Fast Go commands use a 20-minute package watchdog. The exact `integration`
-package, run whole in one binary, has an 80-minute watchdog: more than twice
-its summed Race time in `internal/testinfra/go_shard_weights.json`, which a
-test holds it to as the package grows. A serial command containing that
-package applies 80 minutes to every package in that invocation. In a sharded
-run, such as a Go Race job, the integration package's slice has a 35-minute
-watchdog, more than twice the slowest slice measured, so Go names a hung test
-before the job's 60-minute limit ends the job. These are package-wide runaway
-limits, separate from each test's unchanged request, fault, recovery and
-cleanup deadlines.
-
-Engine's tests do not use the SDK. Every request a test sends to a public
-route goes through `enginetest.Developer` (`integration/enginetest`), which
-holds each request, answer, header and stream event to Engine's OpenAPI file.
-[`api/README.md`](../api/README.md) states the file and the coverage check
-the merge gate runs after the full suite.
-
-A Go test whose infrastructure its source does not show is declared in
-`internal/testinfra/inventory.json` under `go_tests`, with its exact package,
-test name and complete dependencies. Full runs it, Affected runs it when its
-package is in the dependency closure, and Fast compiles it without starting
-its infrastructure. Dependency setup failures and unexpected skips fail
-verification. To run the Go group with automatic setup, from a clean Engine
-checkout:
+A package whose tests depend on `internal/storage/storagetest` needs
+`TETRAL_TEST_DATABASE_URL`, the URL of a PostgreSQL account that may create
+databases and roles. Each test receives a private cloned database and a
+runtime role of its own, never a shared writable schema
+([storagetest](../internal/storage/storagetest/README.md)). The repository's
+compose file gives such a PostgreSQL:
 
 ```sh
-make test-runner && .test-results/bin/tetral-test --profile full --groups go
+docker compose up -d --wait
+export TETRAL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:7799/postgres?sslmode=disable'
+go test -race -count=1 ./internal/... ./services/... ./cmd/...
 ```
 
-The runner tears down dependencies before a profile returns.
+For disposable tests on Linux, the Go database job and the four CI
+integration shards put PostgreSQL data on a bounded tmpfs. Cloning and
+dropping databases then avoid contention with the compiler for disk I/O.
+PostgreSQL still uses its normal WAL, checkpoints and commit settings.
+To use the same storage locally, run a separate container on an unused
+port. Leave the persistent Compose database in place. Stopping this
+test container discards all its data.
 
-Bridge, Job Runner and their shared Runtime configuration, MCP manifest and
-durable-control packages form one verification boundary. Affected selection
-includes both Go owners, cross-service integration tests and Runtime/Gateway
-consumers; Go imports alone cannot describe their RPC and Bun test dependencies.
-Content lifecycle changes include the Runtime context and client adapters,
-Gateway assembly and transport, Bridge declarations and context loading, and
-the `integration/content_*` tests and the content-lifecycle drivers under the
-Runtime pod and Provider Gateway `test/fixtures/` directories.
-Each selects the durable Go compositions and both TypeScript consumers, even
-when the changed fixture has no Go import edge.
-Service-owned `k8s/` changes select deployment evidence, including the raw
-manifest invariants, Helm rendering tests and Helm lint. Deployment evidence
-also runs the tests of the nested `integration/envoy-gateway-secret-helper`
-module with the Go toolchain that `deploy/dependencies.lock.json` selects; the
-root package listing excludes nested modules, so no Go profile reaches them,
-and a change confined to that module selects deployment evidence. Helm chart
-changes under `deploy/helm/tetral/` also select the integration package,
-because its direct Runtime TLS and Envoy Gateway compositions render that
-chart. Changes under `deploy/envoy-gateway/` likewise select the integration
-package, because the Envoy Gateway translation reads its GatewayClass. Changes to
-`deploy/nats/values.yaml` or `values-hardened.yaml` select the integration and
-`internal/testinfra` packages, because the runner's broker and the integration
-TLS cluster project their client policy from those values. Unknown ownership
-continues to select Full. Service-owned `proto/` changes also select protocol
-generation and compatibility checks.
+```sh
+docker run --rm -d --name tetral-test-pg -p 127.0.0.1:7800:5432 \
+  --tmpfs /var/lib/postgresql:rw,size=4g -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_INITDB_ARGS='-c max_connections=300' \
+  ghcr.io/tetral-ai/mirror/postgres:18-alpine
+export TETRAL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:7800/postgres?sslmode=disable'
+docker exec tetral-test-pg pg_isready -h 127.0.0.1 -U postgres
+```
 
-The runner starts the selected dependencies before the first step and records
-each one's identity and setup time. Keycloak and egctl, which mostly wait on a
-JVM start or on a download and a helper build, start in the background while
-the others start one after another; setup ends when all are ready. The egctl
-archive download makes up to three attempts when the connection fails or the
-server answers 5xx or 429; any other status, or an archive that differs from
-its locked checksum, fails setup at once. The first
-failure cancels every start, waits for all of them and then removes what they
-created, including a container whose dispatch was still in flight; when the
-caller stopped setup, its cancellation is reported as the cause. The runner's
-containers that publish loopback ports start one at a time, from reserving a
-port until Docker has bound it, so none of them takes a port another reserved;
-their images are pulled before that, and fixtures that publish ports from test
-processes are outside this order.
+Run the suites once PostgreSQL accepts connections. This example allows up
+to six concurrent Engine stacks. With spare CPU and memory, set
+`max_connections=400` at initialization for up to eight. The harness budgets
+50 connections per stack and also respects the CPU and Go test parallelism
+limits. Each CI shard runs up to two with a 100-connection database.
+Stop the disposable database with `docker stop tetral-test-pg` when finished.
 
-The runner's own PostgreSQL is disposable and runs with `fsync`,
-`synchronous_commit` and `full_page_writes` off: no test restarts it or reads
-its write-ahead log, and the checkpoint each dropped test database requests no
-longer waits for the disk. Its evidence records these settings. A database
-named by `TETRAL_TEST_DATABASE_URL` keeps its own settings.
+Without the variable a test that asks for a database fails, and a few tests
+of `internal/httpapi` and `services/entry/eventstream` skip. The two MinIO
+tests of `internal/blob` and three tests of `internal/imagestore` need
+`TETRAL_TEST_MINIO_ENDPOINT` naming a MinIO, and `TETRAL_TEST_MINIO_ACCESS_KEY`,
+`TETRAL_TEST_MINIO_SECRET_KEY` and `TETRAL_TEST_MINIO_REGION` its account and
+region, which the tests of `internal/blob` alone take as `tetralminio`,
+`tetralminio123` and `us-east-1` when they are unset. Without the endpoint
+they fail, but for one of `internal/blob`, which skips. `make test-db` runs
+all of them.
 
-Local transport fixtures use pinned Envoy and Bun images and own their Docker
-containers and networks. PID and process-start labels protect live owners from
-orphan cleanup. Concurrent collectors join an already-started removal for at
-most two seconds, clipped by the caller's deadline; a resource still present or
-an unavailable daemon remains a cleanup failure. Containers close before their
-networks, including after partial fixture startup.
+### Whole-system tests
 
-The runner's NATS broker is shared across concurrent package consumers; tests
-may publish and subscribe but must not stop, restart or reconfigure its lifetime.
-Destructive broker cases use `testinfra.NewNATSFixture` with the same pinned image
-and the role permissions projected from the NATS release values. Register its
-cleanup before clients so they join first; cleanup removes even a stopped broker
-and its private credential files, including after partial startup, without
-changing the shared descriptor or environment.
+The tests of `integration/` start the built Engine on real PostgreSQL, call
+the public address as a developer does and read the resulting rows.
+[The integration guide](../integration/README.md) covers setup and individual
+tests. Set `TETRAL_TEST_ENGINE_BIN` to the absolute path of the `bin/` directory
+of `make build`. A test runs the programs in that directory, so rebuild after
+changing them. Missing programs fail the check in CI.
 
-OIDC integration uses the native `keycloak` dependency. Full and the normal
-Go Race CI shards execute `TestKeycloakHTTPSIdentityAndSigningKeyLifecycle`;
-Affected selects the dependency for its declared consumers, while Fast only
-compiles the real-issuer test. The runner starts the exact version and immutable
-image digest in `internal/testinfra/keycloak.lock.json`, verifies the running
-version, and records the digest and public realm-recipe checksum. The selected
-[Keycloak 26.7.5 release](https://www.keycloak.org/2026/09/keycloak-2675-released)
-is a test dependency, separate from Engine deployment.
+`make integration-pr` runs the deterministic suite and its API gate locally.
+CI compiles the same suite once with `-race` alongside the Engine build and
+runs four shards. Each runner has its own PostgreSQL 18 and starts with an
+empty API record. With the Engine and database ready, reproduce shard 2 with
+these commands.
 
-The fixture serves actual HTTPS with a generated CA and an IP SAN for its
-loopback endpoint. Its private descriptor, named by
-`TETRAL_TEST_KEYCLOAK_CONFIG`, supplies the CA and an explicit `127.0.0.1/32`
-destination allowance to the owning test. TLS verification stays enabled;
-fixture clients reject redirects and any other destination. Every HTTPS request
-has a five-second maximum, startup has a 120-second bound, and each independent
-realm provision has a separate 180-second bound, all clipped by cancellation.
-Realm consumers use the same fixed client, Engine audience, human username and
-service selector, with distinct immutable subjects for simultaneous realms.
-Credential files stay private and ephemeral. Actual realm signing-key controls
-support fresh-key issuance, old/new overlap, passive keys and disabled-key
-retirement; the fixture test independently verifies JWT signatures and claims
-against observed JWKS. Realm close deletes its IdP state and credential files;
-native dependency teardown removes the container, trust material and admin
-credentials. This fixture proof supports the Auth compositions without
-claiming their business behavior or later Kubernetes issuer routing.
+```sh
+make integration-deps
+python3 scripts/integration-shards.py build
+python3 scripts/integration-shards.py 2
+```
 
-Each invocation prints its Selection Plan and writes structured evidence below
-`.test-results/`. When a step fails, the runner also prints an excerpt of that
-step's diagnostic file: its first 20 and last 60 lines, after a `go test -json`
-report is reduced to the decoded output of the tests and packages that did not
-pass (a skipped test counts as not passing where the step rejects skips).
-Under GitHub Actions the same excerpt goes to the job summary; the complete
-diagnostic stays in the evidence artifact. Every other command the runner and
-its fixtures run (`go list`, `git`, `gh`, `docker` and the setup commands such as
-the Bun workspace installs, image pulls and the egctl SecretType helper build)
-fails with an error that names the program and its subcommand and ends with up
-to the last 20 lines it wrote to standard error, so a failed plan or setup shows
-its own cause in the console and in `result.json`.
+The script lists top-level tests from the built suite, excluding `Storm`.
+It assigns the longest tests first to the shard with the lowest estimated
+total time. Ties use the test name and then the shard number. Subtests stay
+with their parent. [The timing estimates](../scripts/integration-weights.json)
+keep the median in seconds and the outliers above twice the median. Unlisted
+tests use the median. Only the compiled test list controls membership.
+Each shard's `tests.json` pairs each test name with a scheduling weight in
+seconds or `null` for a skip. At each level the weight is the larger of the
+test's elapsed time and its children's combined weights. This includes work
+that Go omits from a parent while parallel children run. If shards drift apart,
+refresh the estimates from the four files of a successful run. Ignore skips,
+round to tenths of a second and commit the updated table with the change.
+The scheduler reads the table from the checkout, so replays use the same inputs.
 
-A run whose steps failed, or whose dependency did not become ready, keeps the
-whole log of each dependency container it started (PostgreSQL, MinIO, NATS,
-...) in `dependency-logs/` of its evidence, before it removes them. A test that
-starts containers through `testinfra.NewDockerResources` passes itself to it;
-when that test has failed by the fixture's `Close`, each container's log is kept
-in `container-logs/<test>/<image>-<container>.log` of the run's evidence (the
-runner names the directory in `TETRAL_TEST_EVIDENCE_DIR`; outside the runner
-nothing is kept). A test process that `go test -timeout` or a signal ended runs
-no cleanup, so its containers outlive it. Each container created in a test
-process of a run carries the run's evidence directory as a label, and whichever
-process collects it as an orphan (a later fixture or dependency start, or the
-end of a failed run) first keeps its log there, in
-`container-logs/orphaned/<image>-<container>.log`. When collectors of several
-processes reach the same orphan, the first complete read is kept; a read that
-failed keeps nothing.
+After running all four shards, `python3 scripts/integration-shards.py check`
+compares actual results with the suite's test list, then checks the union of
+the four API records with `api/unreached`. Missing or duplicate results fail
+the check. Only the transport probe test may skip when its separate binary
+is absent. Each shard keeps its results in `.test-results/integration-shard-N/`
+locally and in the matching artifact on GitHub. A failed shard keeps its log.
 
-Every run also writes `resources.jsonl` into its evidence: one JSON line at its
-start, every 15 seconds and at its end, with the host's available and total
-memory, its load averages and Docker's memory use of each running container.
-It is a record only; a value it cannot read is written as an error in that
-line, and it never fails a run. Native package
-commands remain appropriate while developing one owning package; the repository
-profiles are the pre-submission contract.
+### Connection tests and their Docker fixture
+
+`integration/transporttest` holds the fixture of the tests that need a
+container of their own: a PostgreSQL and a MinIO with TLS, and a pinned Bun.
+It needs Docker and no other setup:
+
+```sh
+go test -race -count=1 ./integration/transporttest
+go test -race -count=1 -run '^TestPostgreSQLProtectedStoreConnections$' ./integration
+```
+
+- Every container and network the fixture creates carries labels that name
+  the test process by its PID and start time. A fixture removes what it
+  created when its test ends, and a new fixture first removes the containers
+  and networks whose process no longer runs, so a killed run leaves nothing
+  for the next one.
+- With `TETRAL_TEST_EVIDENCE_DIR` naming a directory, a fixture whose test
+  failed writes each container's log to
+  `<directory>/container-logs/<test>/<image>-<container>.log` before it
+  removes the container, and the log of a container left by a dead process
+  to `container-logs/orphaned/` of the directory that process named.
+- The Bun image is named by digest. `TestPinnedTransportImagesRunCanonicalRuntimes`
+  pulls it when it is missing, checks the digest and runs `bun --version` in
+  it.
+
+The tests of `integration/transport_probe_*` drive the transport probe of the
+Runtime's `crates/testkit`, which reads one JSON step a line from its standard
+input and writes one JSON line of what it observed for each step. They take
+the built program's path from `TETRAL_TEST_TRANSPORT_PROBE` and skip without
+it.
+
+### The Runtime's Rust workspace
+
+Every `cargo` command of Engine runs in `services/agent-runtime` or
+`services/script-host` with `--locked`, except `cargo fmt`, which has no such
+flag:
+`TestEngineCargoCommandsRunWithTheLockedLockfile` reads Engine's Makefile and
+scripts for it, and any workflow or action added later. `make lint` runs
+`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`;
+`make test` runs `cargo nextest run --locked`, each test in a process of its
+own. cargo-nextest is the one `./scripts/install-cargo-nextest.sh` installs.
+The test profiles retain debug assertions and line numbers. The Runtime
+still uses optimization level 1, with level 2 for dependencies. Its testkit
+uses level 0 to avoid optimizing each test executable separately.
+
+The workspace's lints are the tables at `forbid` in each crate's
+`Cargo.toml` and the lists of `clippy.toml`. `crates/testkit/tests/lints.rs`
+copies the workspace, checks that the copy passes clippy, and then examines
+one crate at a time, so the crates it depends on stay compilable: it writes a
+probe of each forbidden item and an `allow` of each forbidden lint into that
+crate alone, checks that clippy refuses each one by its lint's name, or by
+`E0453` for an `allow`, and that no error comes from another crate, and checks
+that the lists leave `crates/kernel` and `internal/rs-observability` alone and
+accept the controls: a read from an in-memory `Cursor` in `crates/core` and
+the generated gRPC clients' asynchronous `connect` in `crates/ports`.
+`crates/testkit/tests/crate_graph.rs` holds each crate's dependencies on the
+other crates of the workspace to the table of layers in the Runtime's README.
+
+### Shared test vectors
+
+A file under `testdata/` is input to the tests of more than one service;
+[testdata/README.md](../testdata/README.md) names each file's writer and
+readers and how a vector is rewritten.
 
 ## The CLI's tests
 
@@ -288,21 +262,21 @@ One command runs each part, at the repository root, on Linux and on macOS:
 python3 scripts/verify-cli.py <profile> --evidence-dir <directory>
 ```
 
-| Profile | What it runs | Development host | CI job |
-|---|---|---|---|
-| `functional` | every unit and integration test of the workspace but the release test and, on Linux, the task-capacity test or, on macOS, the full-ledger test | 2 min | Linux 21 min, macOS 25 min |
-| `release` | the release build and its one test, that the build holds no test seam | 1 min | Linux 14 min, macOS 18 min |
-| `task-capacity` | the one test of 5,000 tasks on one stream (Linux only) | 4 min | 10 min |
-| `full-ledger` | the one test of a full replay ledger sent again at once, which on Linux `functional` also runs | 35 s | macOS 11 min |
-| `reference` | `go vet`, `golangci-lint run` and `go test -race` inside `cli/reference` | 20 s | inside the functional job |
+| Profile | What it runs | Development host |
+|---|---|---|
+| `functional` | every unit and integration test of the workspace but the release test and, on Linux, the task-capacity test or, on macOS, the full-ledger test | 2 min |
+| `release` | the release build and its one test, that the build holds no test seam | 1 min |
+| `task-capacity` | the one test of 5,000 tasks on one stream (Linux only) | 4 min |
+| `full-ledger` | the one test of a full replay ledger sent again at once, which on Linux `functional` also runs | 35 s |
+| `reference` | `go vet`, `golangci-lint run` and `go test -race` inside `cli/reference` | 20 s |
 
 A change to the CLI runs the profiles of its system before it is pushed. The command needs the
 pinned Rust toolchain of `cli/rust-toolchain.toml`, Go, cargo-nextest
 (`./scripts/install-cargo-nextest.sh`), on Linux bubblewrap 0.13.0 or later
 (`./scripts/install-bubblewrap.sh`) and unprivileged user namespaces, and for
 `reference` golangci-lint. The durations are those of a 12-core development
-host with the workspace already built, and of a GitHub-hosted runner without
-a restored build cache; a first build on the development host adds about 2 min to `functional`.
+host with the workspace already built; a first build adds about 2 min to
+`functional`.
 `cargo test` inside `cli/` stays the edit loop for one test or one crate and
 is not the check before a push.
 
@@ -310,7 +284,19 @@ The script builds the programs the tests start, lists the tests with
 cargo-nextest and checks the profile's selection against the listing, then
 runs each test in a process of its own. A test still running at its limit in
 `cli/.config/nextest.toml`, five minutes or fifteen for the tests listed
-there, is terminated and reported by name.
+there, is terminated and reported by name. The `drive-bulk` group runs the
+two large commit cases and the thousand-file enrollment case one at a time.
+On Linux, the App Server's Drive idle and transfer cases share this group
+and run at low priority to avoid competing for disk flushes after the build.
+Their three-second watchdog remains in force. Other tests can run alongside
+the group.
+
+Nextest starts the long ledger replay and late-ACK cases early so shorter
+tests can fill the remaining slots. Each dedicated profile selects its
+test target within the same Cargo workspace as `functional`. This keeps
+the dependency features identical and lets Cargo reuse the test binary.
+The exact test-name filters, the separate `drive-bulk` group and the time
+limits apply regardless of run order.
 
 `--evidence-dir` is required by every profile, `reference` included. The
 script creates the directory, with its parents, when it is missing, and
@@ -354,14 +340,11 @@ mount whose server has ended; the mounts at one depth are unmounted at
 once, so the time is that of the slowest, ten seconds or less, not the sum.
 Each command before the tests, and each of the `reference` profile, runs in
 a process group of its own, which a stop ends whole, so a build's children
-end with it. The `reference` profile stops its whole run at 480 s, below the
-10 minutes of its CI step, with `stopped by the run's limit of 480 s` as
-`error`. Every other profile stops its whole run, as a stop does, at 2,700 s
+end with it. The `reference` profile stops its whole run at 480 s, with
+`stopped by the run's limit of 480 s` as `error`. Every other profile stops its whole run, as a stop does, at 2,700 s
 (45 min) on Linux and 3,000 s (50 min) on macOS, with `stopped by the
 run's limit of <seconds> s` as `error`: more than twice the slowest run
-measured on each system, and below the 60 minutes of its CI job less the
-steps before and after it, on Linux the functional job's reference check
-among them. `--run-limit <seconds>` sets another limit for one run. A run
+measured on each system. `--run-limit <seconds>` sets another limit for one run. A run
 killed with SIGKILL
 clears nothing itself: the next run of the script, with any profile, first
 clears every run that has ended, and names what it cleared in
@@ -369,614 +352,273 @@ clears every run that has ended, and names what it cleared in
 tests' session, unless the host has restarted since or the session's ID now
 names a process started later, and the processes without a terminal whose
 working directory is below the run's directories, so never a shell. A run that cannot clear something lists it in
-`left` and fails. The tests create no container, volume or Docker network.
-On a hosted runner a cancelled job ends with its machine.
+`left` and fails. The tests create no volume or Docker network, and one container at a time
+only in `tests/container_tool_user.rs`: an `ubuntu:24.04` container named
+`tetral-tests-<label>-<pid>-<time>`, started with `--rm` and removed with
+`docker rm --force` when its test ends, so that an App Server that runs as
+root can drop its tasks to another user, which a user namespace allows only
+with `newuidmap`. It needs Docker. A run killed with SIGKILL can leave that
+container running; `docker rm --force` of its name ends it.
 
-## Continuous integration
+## Manual compatibility check
 
-CI Go Race evidence jobs using the shared evidence action run at most two Go
-package processes at a time. Each Race package can also run concurrent Go
-goroutines, Bun children, and shared database work; the package limit is
-intended to leave capacity for those owners on the four-CPU hosted runner.
-It changes package scheduling only. Shards, test selection, per-scenario
-concurrency, deadlines, and assertions retain their own policies. Local runs
-keep their existing default and can set `--workers` explicitly.
+Engine tests use a simulated client. The CLI tests use their own
+[reference control server](../cli/reference/README.md) over HTTP and SSE.
+For an optional check of two real binaries, run `scripts/smoke-engine-cli.py`
+by hand on Linux. Both products can merge and release independently of it.
 
-The readable CI topology is:
+It checks, in this order, and stops at the first check that fails:
 
-- **Pull Request Verification**: read-only, hermetic PR evidence for Engine,
-  split by ownership. It starts on every pull request; its first job, **Decide
-  What Runs**, reads the changed paths and selects Engine's jobs for any
-  change outside `cli/`, and none for a change inside it. Each selected job
-  runs `go run ./internal/testinfra/cmd/tetral-test --profile full --workers 2
-  --groups <group>` through `.github/actions/run-test-evidence`:
+1. **Strict mode.** A persistent `sandboxed` instance registered through the
+   public API, with a `tetral` configured from its credential in a state
+   root of its own, connects; its accepted ready declares no container
+   isolation and both network modes. A command the model calls on a
+   computer of that instance writes and reads back a file inside the
+   working directory, and its write outside the working directory, to a
+   directory the smoke has just written to itself, is refused by the
+   sandbox: the tool result holds both outcomes and the outside file does
+   not exist.
+2. **No bubblewrap, no container switch.** The same binary in an
+   `ubuntu:24.04` container, which has no `bwrap`, as a second persistent
+   `sandboxed` instance started without the container switch, refuses the
+   model's command with `sandbox_unavailable`: the call is settled as not
+   executed, the Session shows a `computer_sandbox_error`, and the file the
+   command would have made in a directory mounted from the host does not
+   exist.
+3. **Container mode.** A Session's ephemeral computer makes Engine open an
+   instance request; the smoke plays the Computer Controller, claims it
+   through the public API, and starts `tetral` with the container switch in
+   an `ubuntu:24.04` container, the credentials on standard input and held
+   in memory. Its accepted ready declares `container_permissive` and only
+   the `direct` network mode, the model's command runs and its output comes
+   back, and no `credentials.json` exists under the container's state root.
+4. **An `https` Engine address without CA certificates.** The same binary
+   in an `ubuntu:24.04` container, whose image holds no CA certificate,
+   given a credential whose `server_url` is `https`, starts nothing: it
+   exits 1 with one `io_failed` error whose message names the CA
+   certificates, and does not panic.
+5. **Local MCP sync** on the instance of check 1, reading
+   `instance_mcp_tool_lists` after each step: a server added with
+   `tetral mcp add` leaves exactly its row; a connection of an older client,
+   whose ready declares `local_mcp` without `servers`, keeps the row; after
+   `tetral mcp remove` the CLI's ready carries `servers: []` and the instance
+   has no row. The instance is never deregistered.
 
-  | Job | Groups | Measured run |
-  | --- | --- | --- |
-  | Go Race (shard 0 to 4) | `go`, one shard each | 13 to 21 min |
-  | Go Static Analysis | `go-static` | 6.5 min |
-  | Provider Gateway | `gateway` | 5 min |
-  | Repository, Security and Runtime | `repository`, `security`, `runtime` | 4 min |
-  | Sandbox Image | `sandbox-image` | 2.5 min |
-  | Deployment and Protocol | `deployment`, `protocol` | 9 min |
-  | Merge Gate | reconciles the results | under 1 min |
+Engine runs as the whole-system tests run it: a fresh database owned by a
+fresh account that is neither a superuser nor `BYPASSRLS`, a home and a
+block of 50 ports of its own, `tetral-server init`, `provider-key add`,
+`workspace create` and `start`. Every program of `tetral-server start` is the
+one `make build` built, but the Gateway, which is the Gateway's own code
+bundled by `integration/fakeprovider/gateway/build.ts` with its provider
+transport pointed at the fake provider of `integration/fakeprovider`
+([its README](../integration/fakeprovider/README.md)), which the smoke
+scripts with each model reply. No request reaches a real model provider.
 
-  The Go Race jobs, one per `go_shards` entry of
-  `internal/testinfra/pr_producers.json` (five), are balanced by duration and
-  cover every Go package under Race. A group's run stops at its own time limit
-  with a failed result, and every step runs even after an earlier group in its
-  job failed, so each group that reaches its run uploads its own result.
-  Re-running a failed shared job reruns all of its groups. **Merge Gate**
-  passes only when the deciding job succeeded and every job it selected
-  succeeded; a selected job that failed, was cancelled or was skipped fails
-  it. It reconciles exactly one result from every selected producer for the
-  same PR event, tested integration commit, workflow source and run, taking
-  each producer's result from the latest attempt that has one, and accepts
-  each only from the job that runs that producer. To stop a run, cancel it in
-  GitHub; its runners are discarded with everything they started, and its
-  gate fails.
+It needs Linux with Docker and the image `ubuntu:24.04`, a working `bwrap`
+on the host, `psql`, Bun on `PATH` with the fake provider's packages
+installed (`make integration-deps` installs them), and `TETRAL_TEST_DATABASE_URL`, the
+variable of [the database tests](#go-tests-that-need-a-database), naming an
+account that creates databases and roles and reads past row-level security,
+as a superuser does: the compose file's `postgres` account is one. Its
+password goes to `psql` and to `tetral-server` only in their environment,
+never on a command line, and appears in no output.
 
-  A run's speed is measured, not enforced: no step and no test fails a run or
-  a pull request for the time it took or waited for a runner, which follows
-  from how many jobs GitHub is running for the repository, not from the
-  change. Thirty minutes for a whole run is the target the measurements
-  below and [CI Benchmark](#ci-benchmark) work toward, not a limit. Every
-  time limit of a job, a step, a run or a package ends a hang and is no speed
-  rule: each is at least twice the slowest passing run measured of what it
-  bounds, and a limit that names what hung (a package watchdog, an evidence
-  step's time limit, the CLI script's run limit) is below the limit of the
-  step or job around it. To measure a
-  finished run, run `go run ./internal/testinfra/cmd/tetral-ci-flow duration
-  --run <ID> --gate "Merge Gate"` (or `--gate "CLI results"`) from a
-  checkout with `gh` signed in or `GH_TOKEN` set: it prints each job's runner
-  wait and run time and the run's time from its earliest job's creation to
-  the gate's end, and succeeds whatever the time. A job a partial rerun did
-  not run again keeps its first creation time, so the run's time covers every
-  attempt.
-- **CLI Verification**: reports on every pull request. Its `changed` job
-  takes the decision from `tetral-ci-flow decide` (package
-  `internal/testinfra/ciflow`): the CLI's jobs run for a change under `cli/`
-  or `protocol/`, for a change to a file only the CLI's CI uses (its
-  workflows, the build cache action, `scripts/verify-cli.py`,
-  `scripts/install-bubblewrap.sh`, `scripts/install-cargo-nextest.sh`,
-  `scripts/cli-build-cache.sh`), and when the changed paths cannot be read.
-  Three independent Linux matrix jobs cover ordinary functionality, the
-  release-without-test-seams check, and the serial 5,000-task regression.
-  Matrix failure does not cancel the other jobs. A `macos` matrix runs the
-  functional, the release and the full-ledger profile natively on
-  `macos-15`, one job each (the 5,000-task test is compiled on Linux only;
-  the full-ledger test's 4,030 Seatbelt launches take minutes, so it has a
-  job of its own there), so the macOS adapters cannot reach `main`
-  unchecked. One job running both would build the CLI
-  twice on one runner and take the time of both, whether the two builds run
-  one after the other or together. **CLI results** applies the shared gate rule (`tetral-ci-flow
-  needs`): the deciding job succeeded and every matrix job ended `success`, or
-  `skipped` when the CLI was not selected. Each job runs its profile
-  through `scripts/verify-cli.py` under cargo-nextest, which
-  `scripts/install-cargo-nextest.sh` installs at a pinned version after its
-  SHA-256 check: each test runs in a process of its own, and one that passes
-  its limit in `cli/.config/nextest.toml` (five minutes, fifteen for the
-  listed tests whose work is minutes long) is terminated and reported by
-  name. The script first builds the programs the tests start, as steps of
-  their own, so that no test's limit holds a build; it then checks, from
-  cargo-nextest's listing, that each isolated test exists exactly once and
-  that the profile's filter selects exactly what it should, before running
-  it. The functional profile runs every other unit and integration test of
-  the workspace, which has no documentation tests. Each job uploads command
-  logs, timings, the selection, each test's result and time (`junit.xml`),
-  acceptance records and setup outcomes even on failure; a runner forcibly
-  cancelled before upload can still lose evidence.
-  The functional job also checks the reference control server inside its own
-  Go module, `cli/reference`, which no workflow of Engine builds or tests:
-  `scripts/verify-cli.py reference` runs `go vet`, `golangci-lint run` with
-  the module's `.golangci.yml`, and `go test -race`, also when the Cargo
-  tests failed.
-  Each `linux` job installs bubblewrap 0.13.0 as `/usr/bin/bwrap`, where the
-  tests find the host's `bwrap`, built from the upstream release tarball after
-  its SHA-256 check (`scripts/install-bubblewrap.sh`), and `scripts/verify-cli.py`
-  refuses to start with an older one: before 0.13.0, bubblewrap remounts each
-  submount from a snapshot of the mount table, and a launch fails when a mount
-  goes away in between, as a concurrent test's drive mount does.
-  Each `macos` job uploads the same evidence, as `cli-macos-<profile>`.
-  Engine's runner has no part of the CLI: a change under `cli/` runs these
-  jobs and no job of Pull Request Verification.
-  Manual dispatch with `measure-builds` disables remote cache restore and
-  measures the relevant compilation phases cold and warm on each `linux` matrix
-  job's runner before executing its full test selection; the `macos` jobs
-  neither restore nor measure. These are compilation
-  measurements, not cache-transfer or repeated runtime measurements.
-  Label events never start CLI Verification.
-- **CLI Dependency Check**: runs on pull requests that change
-  `cli/Cargo.toml`, `cli/Cargo.lock`, `cli/deny.toml`, the reference control
-  server's `cli/reference/go.mod` or `go.sum`, or the workflow, and once a
-  day. Its job `cargo-deny` checks the `cli/` workspace's advisories,
-  licences and sources with `cargo deny check advisories licenses sources`.
-  Its job `govulncheck` scans the reference control server's Go module, which
-  no scan of Engine's module reads, with the govulncheck version the workflow
-  pins.
-- **CLI Release**: a pushed tag `cli-v*` starts it, and the label
-  `cli-release-check` on a pull request starts its release check, which runs
-  the four `build` jobs only and publishes nothing. Its jobs are `tag-check`,
-  which accepts only a tag that names `cli/Cargo.toml`'s version on a commit
-  of `main`; `build`, one per target, which packages the target's archive
-  with `cli/scripts/package.sh` on a runner of that target and tests it with
-  `cargo test --test release_archive -- --ignored`; and `release`, which on a
-  tag publishes the CLI's GitHub Release with the four archives and
-  `SHA256SUMS`, a prerelease while `cli_version` has a prerelease part.
-- **Main Branch Verification**: Engine's evidence owners run independently on
-  the exact merged commit; a push that changes only the CLI's tree runs none of
-  them, and a run started by hand runs them all. Go Race runs the same shards; repository, static,
-  Runtime, Gateway, protocol, deployment, image, and security evidence run in
-  parallel. A push to main does not collect coverage.
-- **Scheduled Verification**: bounded repetitions of named concurrency owners
-  each week; daily compatibility and repository-health checks; a separate
-  daily **Dependency Advisories** job for the online dependency audits, so a
-  new advisory and a compatibility regression fail different jobs; and daily
-  ordinary Go, Runtime, and Gateway coverage as a separate report-only
-  artifact. A manual dispatch runs all of them, and the CI health
-  job reports on each run after its other jobs finish. A later pass is
-  recorded but never erases the first failure.
-- **Go Build Cache**: after every push to main and daily, compiles what Go
-  Race jobs compile and saves it as main's Go build cache entry; see
-  [Go build cache](#go-build-cache).
-- **CI Benchmark**: dispatched by hand to measure a speed change; see
-  [CI Benchmark](#ci-benchmark). Nothing gates on it.
-
-Every workflow with a schedule (Scheduled Verification, engine-vulncheck, CLI
-Dependency Check, Go Build Cache) ends with the job **Report a Red Scheduled
-Run**, which waits for all its other jobs whatever their result and acts only
-on a scheduled run (`tetral-ci-flow scheduled-issue`, with `actions: read` to
-read the run's jobs, `checks: read` to read a job's annotations and
-`issues: write`). Each schedule has its own issue,
-since a workflow's schedules can run different jobs: a run with a failed job
-opens the issue `Scheduled check red on main: <workflow name> (<cron>)`,
-labelled `scheduled-check-red`, or adds a comment to it while it is open; the
-schedule's next run whose jobs all succeeded comments and closes it. A skipped
-job did not run and counts for neither, so a run whose other jobs succeeded is
-green. GitHub reports a job that ran past its `timeout-minutes` as cancelled,
-with the annotation "The job has exceeded the maximum execution time of ...";
-such a job failed, and that message is its cause. A run with any other
-cancelled job and none failed leaves the issue as it is. Each failed job is
-listed with the cause its log prints: the advisory IDs it reports (`GO-`,
-`GHSA-`, `RUSTSEC-`), the tests that failed, or the error of a run that failed
-before its tests, and "no cause recorded" when the log names none, which is a
-defect of that job's output to fix. A job whose log or annotations cannot be
-read is listed with the read error. Every run also closes the open issues of
-schedules that no workflow at its commit declares any more, after a cron was
-edited or a workflow renamed, since no run would close them.
-
-`internal/testinfra/go_shard_weights.json` balances the Go Race shards. It
-holds medians of Go Race evidence in milliseconds: every package's `Elapsed`
-(summed over its slices in a run) and its overhead per step (step time outside
-its units, mostly compile), and for each package listed as `sliceable` every
-top-level test's active time. A test's active time runs from its `run` event
-to its final event less the time it spent paused, so a top-level
-`t.Parallel()` test's wait is left out and a test whose subtests run in
-parallel, which reports an `Elapsed` near 0, counts their time. The file also
-names its source runs, the commit they all contain and the date. Only the
-`sliceable` list is chosen by hand; the generator keeps it as it is.
-
-GitHub assigns runner CPU models at random, and in the source runs an EPYC
-7763 ran the same tests about 1.4 times slower than an EPYC 9V45. All weights
-are on one machine scale: every sample is divided by a factor for its job's
-recorded CPU model before medians are taken. The generator fits the factors
-jointly with unit weights, alternating the two until they settle, from the
-tests of sliceable packages and the whole Elapsed of other packages that
-weigh at least a second. Within the fit a unit's weight is the geometric
-mean of its scaled samples, which stays stable with three source runs where
-a median would pin the fit to one sample; the weights written are medians. A
-unit measured on one model only is still scaled by that model's factor, which
-the units it shares with other models fix. The scale is the median source
-job, the slower of the two middle jobs when their count is even: its CPU
-model's factor is 1. The file records
-each model's factor, jobs, fit samples and shared units. Generation stops
-when a result records no CPU model or a model shares fewer than five units
-with the others, rather than guess its factor.
-
-The planner splits each sliceable package by top-level test and keeps other
-packages whole. It places these units longest first, each on the shard whose
-simulated makespan is lowest after taking it, the lowest-numbered shard on a
-tie; the simulation runs a shard's steps on its two workers and charges a
-package's overhead once per shard. The runner starts each shard's steps
-longest first, as planned. A test the file does not know costs its package's
-median test weight, a package it does not know costs its test count times the
-repository's median test weight, and names the plan no longer has are
-ignored. Planning reads no network, so
-`make test-runner && .test-results/bin/tetral-test --profile full --groups go --shard-index N --shard-count K`,
-where K is the number of `go_shards` in `internal/testinfra/pr_producers.json`,
-reproduces CI shard N locally.
-
-The predicted makespan is on that scale and leaves out the speed of the
-machines a run draws, so a run's slowest shard is mostly set by the slowest
-machine it drew. A job's speed is the median, over its passed units that the
-weights give at least a second, of measured time ÷ weight, pricing units as
-the weights do; a job with fewer than five such units has no speed and is
-reported unnormalized, never given a guessed one. Drift checks and CI
-Benchmark compare steps phases divided by their job's speed.
-
-To regenerate the file, download the Go Race evidence (the `*-evidence-go-*`
-artifacts) of at least three Pull Request or Main Branch Verification runs,
-fetch the commits they tested, and run:
+It takes the release `tetral`, built without test seams, and the CLI's
+test MCP server `mcp-test-server`, a program of the `tetral-tests` package,
+both built in `cli/`:
 
 ```sh
-go run ./internal/testinfra/cmd/tetral-shard-weights --base <commit> <evidence-dir>...
+(cd cli && cargo build --locked --release -p tetral \
+  && cargo build --locked -p tetral-tests --bin mcp-test-server)
+python3 scripts/smoke-engine-cli.py --engine-bin "$PWD/bin" \
+  --tetral "$PWD/cli/target/release/tetral" \
+  --mcp-server "$PWD/cli/target/debug/mcp-test-server" \
+  --evidence-dir <directory> [--port-base <port>]
 ```
 
-`--base` is the newest change to test durations that the weights must
-reflect. The generator uses only runs whose tested commit contains it and
-whose every shard restored the Go build cache, and refuses to write the file
-when fewer than three runs qualify. It counts only passed units and gives a
-unit a new weight only from three samples; a unit that ran with fewer keeps
-its current weight, or falls back to the median weights when it has none. It
-lists the runs it left out and both kinds of short units, and warns when a
-package that is not sliceable takes more than one worker's share of the total
-over the `go_shards` and their two workers each.
+`--port-base` is the first of the 50 ports, 9400 when left out; a block
+that reaches 7700 to 7799 is refused, the whole-system tests draw theirs
+from 10000 to 31999, and every port of the block must be free. The smoke
+records the MCP server with one argument, the path of a scenario it writes
+for `mcp-test-server` that lists one tool, `echo`. Each container gets the
+binary read-only, the host's network and no AppArmor profile, as the CLI's
+own container tests do, and no CA certificate: the image holds none, and
+checks 2 and 3 reach Engine at its `http` address without one.
 
-The daily CI health job checks the weights against the newest verification
-runs whose base contains the weights' base commit. It downloads the Go Race
-evidence of each of the last two weeks' ten newest Pull Request and Main
-Branch Verification runs whose Go Race shards ran (a change outside Engine's
-tree skips them) and raises a warning annotation, repeated in its
-step summary, when over at least three such runs the median speed-normalized
-slowest steps phase (each shard's steps phase divided by its job's speed) of
-the runs whose shards all passed exceeds the weights' predicted makespan for
-their plans by more than 60 s, when a unit's median, with every sample
-divided by its CPU model's factor, or by its job's speed for a model the file
-has no factor for, differs from its weight by more than 30 s, or when a
-top-level test of 10 s or more in a sliceable package, or in a package the
-file does not know, has no weight of its own. Samples with neither a factor
-nor a job speed are left out and counted by model in the summary. With fewer
-runs it reports
-insufficient data. The summary lists each run's measured slowest steps
-phase, its normalized one and its jobs' range of speeds, and compares summed
-Go test work with the weights' total: about 10 more minutes of it (one per Go
-package process, the `go_shards` times two) add a minute of solo wall time.
-For each of the two weeks it counts the Pull Request
-Verification first attempts that ended in success or failure, and from those
-of up to 40 of them spread across the week whose Go Race shards ran shows the share queued, the median solo
-wall time as measured and normalized by the week's Go test work, and the
-runner-minutes. A check makes about 200 GitHub API requests. A warning calls
-for a pull request with regenerated weights; nothing rewrites the file
-automatically.
+The smoke prints one line for each check it passes and, at a failure, what
+it saw and what it wanted, and exits 1. It writes
+`smoke-engine-cli.json` into the evidence directory after each check: each
+check with its status, its seconds and the values it observed, the error,
+and what the teardown could not remove; after a failure, the processes'
+logs go to `logs/` beside it. API keys, connection keys, credentials and
+database passwords are masked in all of it. Whether it passes, fails or is
+stopped by SIGINT or SIGTERM, it ends what it started: the CLI and
+the fake provider by their process IDs, Engine with `tetral-server stop`,
+the containers it named `tetral-smoke-<hex>`, the database and the account
+it named `tetral_smoke_<hex>`, its temporary directory
+`tetral-smoke-*` in `TMPDIR`, and what the CLI on the host keeps in `/tmp`
+for the state root of check 1, its task parent and a socket left behind,
+which the evidence names as `cli_files_removed_from_tmp`; a thing it could
+not remove fails the run and is named.
 
-Report-only coverage runs `go test ./...` once without Race, so the integration
-package executes every top-level test sequentially in one binary. Its Go
-budget is 80 minutes: more than twice the 21 to 38 minutes that package took
-in the coverage runs of Scheduled Verification runs 43446807422, 43601344163,
-43723360527 and 43906321371. Coverage times are not part of the repository's evidence, so
-`TestCoverageInstallsCrossLanguageDependenciesBeforeGoTests` checks the budget
-against twice the package's summed Race time in `go_shard_weights.json`, a
-lower figure that grows with the package. The coverage job's 110-minute limit
-leaves room for dependency setup, compilation, and the Bun coverage commands
-around it.
+## Before a push
 
-Online Bun dependency audits are deliberately separated from deterministic
-security checks. Pull requests run them when a `package.json`, `bun.lock`, or
-the audit execution plumbing changes. The main-branch workflow does not repeat
-the same remote query after merge; Scheduled Verification's daily Dependency
-Advisories job catches advisories published after the dependency graph was
-accepted. One audit covers the Runtime and Gateway packages and prints every
-package's findings before it fails, so one package's advisories cannot hide
-another's. Secret, redaction, import, and boundary checks remain part of normal
-repository evidence at every layer, including the dependency setup they
-require.
+The author of a change runs this check before pushing it, and coding agents
+reach it as the `verify` skill (`.claude/skills/verify`,
+`.agents/skills/verify`). It has three steps.
 
-To force the online audit locally, run:
+**1. The cheapest checks of what changed.**
+
+| What changed | What runs |
+| --- | --- |
+| a Go package | `go vet` and `golangci-lint run` over it, and `go test -race -count=1` of it, with `TETRAL_TEST_DATABASE_URL` set when its tests need a database |
+| `services/agent-runtime/`, `internal/rs-observability/` | `make lint-runtime`, and `cargo nextest run --locked -p <crate>` of each changed crate |
+| `services/gateway/` | `make lint-gateway`, `bun test` of each changed package, and `make test-gateway-db` when a store changed |
+| `cli/`, `protocol/` | `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>` with the profiles of [the CLI's tests](#the-clis-tests) |
+
+**2. The five processes, once.** Any change of Engine's processes builds them
+and runs a whole-system test: the tests of the changed path when it has any,
+and in every case the shortest one, about 3 s:
 
 ```sh
-make test-runner && .test-results/bin/tetral-test \
-  --profile full \
-  --groups security \
-  --dependency-audit always
+make build
+TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -count=1 -v ./integration \
+  -run '^TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle$'
 ```
 
-The main-branch ruleset requires two checks: the **Merge Gate** produced by
-Pull Request Verification and **CLI results** produced by CLI Verification.
-Individual producer jobs are evidence inputs; none can bypass or substitute for
-the reconciled verdict.
+The test starts `tetral-server` in a home and on ports of its own, on the
+PostgreSQL of `TETRAL_TEST_DATABASE_URL` and the fake provider, sends a
+message through the public address and reads the answer and the rows; when
+it ends, it ends the processes and removes their directory. `pgrep -l
+'^tetral-'` then lists no process the run started.
 
-Merge Gate also checks that the Go Race results partition the Go selection
-exactly once. Each records `go_selection`: a digest of the complete Go
-selection before slicing (every package with its tests and every Go exclusion
-with its disposition), its shard index and the shard count. The Gate takes the
-Go shard producers from `go_shards` in `internal/testinfra/pr_producers.json`,
-not from producer names, and fails unless their indices are exactly 0..K−1 for
-the K shards listed, no test runs in two shards, each zero-test package is in
-exactly one shard, every shard carries the same exclusions, and the union of
-the shards hashes to every recorded digest. It does not plan again; the
-planner's own reconciliation owns the selection. Main Branch Verification has
-no Merge Gate: nothing reconciles its results, and its failed jobs are the
-signal.
+**3. The record.** The `Tests` heading of the pull request names each command
+that ran, with its counts and its time, or `none` and the reason.
 
-Pull request jobs have read-only repository permission, do not receive external
-service credentials, and never execute PR code through `pull_request_target`.
-External Provider, Daytona, MCP, publication, and deployment rehearsals remain
-operator-owned release activities.
-Their step-level report and protected publication handoff are described in
-[Rehearsal evidence and release](rehearsal-release.md).
+## CI
 
-Fork pull requests follow the repository's `all_external_contributors` policy:
-the workflow stays pending until a maintainer approves execution. Approval runs
-the same complete hermetic evidence as a same-repository pull request; it does
-not grant secrets or write permission and does not reduce the Merge Gate.
+The workflows in `.github/workflows/` run the commands above on GitHub.
+None calls a paid model, and none runs a failed step again; the one place
+that does call paid models is
+[the paid probe](../services/gateway/README.md#the-paid-probe), which no
+workflow runs. A release is rehearsed with no model costs on its server through
+[the free endpoint](../integration/fakeprovider/README.md#the-free-endpoint-of-a-releases-rehearsal).
 
-Third-party Actions are listed in `internal/testinfra/actions.json` by exact
-repository, immutable object SHA, exact release tag, object type, and resolved
-target commit. To update one, verify the release in the upstream repository,
-record the exact tag and peeled target, update every executable `uses` reference
-to the reviewed immutable object, advance `reviewed_at`, and run
-`TestRepositoryActionsMatchReviewedInventory`. A major moving tag alone is not
-provenance. A sub-path action such as `actions/cache/restore` runs code of its
-repository, so it is listed under that repository (`actions/cache`) and every
-sub-path of one repository uses the same SHA.
+- `pull-request-verification` starts on every pull request and push to
+  `main`. A newer revision cancels the previous run on that pull request.
+  [The selector](../scripts/ci-gate.py) reads the full Git diff, including
+  both paths of a move. The CLI owns `cli/`, its `cli-*.yml` workflows,
+  `scripts/verify-cli.py` and `scripts/install-bubblewrap.sh`. Both products
+  use `protocol/`, `scripts/install-cargo-nextest.sh`, the selector and its
+  workflow. Other paths select Engine. An empty or unavailable diff selects
+  both. A PR runs each selected product's complete regular suite once.
 
-### Go build cache
+  `Merge Gate` is the only required check. A selected product that fails,
+  is cancelled or gets skipped blocks the PR. For each selected product
+  the gate checks its evidence against the tested commit. Engine supplies
+  a conclusion and the CLI supplies seven profile reports.
+  On a pull request the gate also verifies the current head,
+  base and GitHub Actions check identity. It retains a verdict for 14 days.
 
-Go Race jobs and the Deployment and Protocol job restore one Go build cache
-entry, read-only, instead of setup-go's own cache: the build cache, the module
-cache and installed tools (`~/.cache/go-build`, `~/go/pkg/mod`, `~/go/bin`).
-Its key is
-`go-race-v1-Linux-<Go version>-cc<gcc fingerprint>-<go.sum hashes>-<commit>`,
-computed by `scripts/go-build-cache-key.sh` for every job that reads or
-writes the entry.
-A job restores the entry of its own commit, else the newest one for its
-`go.sum` files, else for its compiler, else for its Go version, and Go
-recompiles whatever differs. The entry extracts to about 8.4 GB, so a job with
-less than 25 GB of free disk before the restore, or whose free disk could not
-be measured, skips it and compiles cold.
-The result of the step that restores it records the restore: key, matched key,
-an exact, prefix, missed or skipped match, its duration and size, and free disk
-before and after.
+  On `main`, the selector looks up the merged PR and its successful workflow
+  run. It reuses that run only when the recorded PR, base commit, complete
+  Git tree and selected products match the push. A squash can change the
+  commit ID while preserving the tree. If the evidence is missing, expired
+  or different, the selected suites run on the pushed commit.
+- `engine-pr` is the reusable Engine workflow. The first job refuses
+  a change of the API file that may break a client against the pull
+  request's base, or the commit before the push, fetched when the checkout
+  lacks it (`make api-breaking`), then runs `make lint-go` and `make
+  test-go`, with Bun, Buf and the Rust generators the static rules run.
+  Beside it run `make lint-runtime` and `make test-runtime`, `make
+  lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
+  audit`. The Go database job starts alongside the build. `make test-db-pr`
+  runs the race suite with MinIO and Docker except for `internal/launcher`,
+  the one package that needs the built programs. The launcher job runs that
+  package with `-race -count=1` against the same `bin/` artifact as the
+  four [whole-system shards](#whole-system-tests). Local and release
+  `make test-db` runs still include the launcher. The Gateway
+  runs `make test-gateway-db` separately. Each database job gets its own
+  PostgreSQL 18. The long-running `Storm` suites run in `nightly-chaos` and
+  `release`. The Runtime's and the script host's cargo builds, the code-mode
+  host's checkout, Bun's downloads (by Bun's version and
+  both lockfiles, `.github/actions/bun`) and golangci-lint, Buf and the Rust
+  generators (by their versions, the architecture and the toolchains,
+  `.github/actions/static-tools`) are cached. The job `conclusion` passes only
+  when every other job passed: a job that failed, was skipped or was
+  cancelled fails it, and so does a job of the workflow that it does not
+  name.
+- `cli-pr` is the reusable CLI workflow. It runs
+  `scripts/verify-cli.py` with each profile of Linux and of
+  macOS, each with an evidence directory that the run keeps. The Linux
+  profiles run in parallel. The Go reference job skips Rust setup.
+  Linux `functional` populates the dependency cache that `task-capacity`
+  also reads. The two variants of the test CLI reuse dependency objects
+  and have separate executable paths, as they do locally.
+  Dev builds in these jobs omit debug symbols.
+  One `macos-26` ARM64 runner runs `functional`, `full-ledger` and
+  `release` in sequence. It uses four nextest slots, keeps the
+  `drive-bulk` limit and saves its own Rust dependency cache even when a
+  test fails. The release test builds the optimized CLI after the other
+  profiles finish to avoid contention between two cold builds. A failed
+  profile fails the job. The `cli-evidence-macos-26-all` artifact has a
+  directory per profile.
+- `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
+  differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
+  licenses sources`, builds each of the four release targets natively with
+  `cli/scripts/package.sh <target>`, verifies each archive with
+  `cargo test --locked --test release_archive -- --ignored`, and publishes all
+  four archives, their `.sha256` files and `SHA256SUMS` as the tag's GitHub
+  Release (marking prerelease tags with `--prerelease`).
+- `nightly-chaos` runs each night, and by hand with one seed of one's choice:
+  the storms of `integration/`, whose log, seed and the SHA-256 of each
+  program they ran the run keeps, and the five state machines of the Runtime's
+  testkit on a seed drawn for the night, which the run's summary names with
+  the cells each state machine reached, and whose reports the run keeps. The
+  night's seed is held to every rule; what a run must reach is judged on the
+  own seeds that each pull request runs; the
+  transport probe, the protected connections, `integration/transporttest`
+  and the MinIO tests of `internal/blob`; and `make vulncheck`.
+- `run-selected-test` runs by hand the tests that a `-run` pattern selects in
+  one package, a chosen number of times, at least one, with a chosen seed, on
+  programs it builds, and fails when the pattern selects no test. Its summary
+  names each test with how many of its runs passed, failed and were skipped,
+  and the run keeps the log and the SHA-256 of each program.
+- `release` runs on a pushed tag `v…`. One job runs `make test-full`, with
+  the Buf and the Rust generators of the static rules, and `make audit`.
+  `make test-full` runs each Go package once: the packages under
+  `internal/`, `services/` and `cmd/` in `make test-db` with `-race`, the
+  others in `make test-go-unraced`. Another job builds the archive once with
+  `make release`, the tag as `GIT_VERSION` and the repository variables
+  `TETRAL_CLI_MINIMUM` and `TETRAL_CLI_RECOMMENDED` as the CLI versions;
+  unpacks it with `scripts/check-release.sh`, which checks `checksums.txt`
+  with `sha256sum`, that no file of the archive holds a path of the machine
+  that built it (the checkout, `HOME`, the Go and cargo homes, a runner's
+  workspace), `tetral-server --version` against the tag and the release with
+  `verify-install`; writes the archive's SHA-256 beside it; and runs the
+  test of the next version's database on the unpacked programs. Once both
+  jobs pass, the publishing job verifies the downloaded archive's SHA-256
+  and publishes the archive and checksum as the tag's release.
+- `promote` runs by hand on the environment `dev` or `prod`, each with the
+  secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`;
+  `dev`, whose server is reachable only on the tailnet, also with
+  `TETRAL_TAILNET_OAUTH_CLIENT_ID` and `TETRAL_TAILNET_OAUTH_SECRET`, an
+  OAuth client that may add nodes with the tag `tag:ci` only, with which the
+  job joins the tailnet before it connects. A missing secret, a host key
+  other than the pinned one, a server it cannot reach or an account that
+  needs a password for `sudo` fails the job before anything changes. To
+  promote, it fetches the release that a tag names, refuses it unless it has
+  the SHA-256 given, checks the SHA-256 again on the server and runs the
+  `deploy/promote.sh` taken from that archive
+  ([bootstrap](bootstrap.md#upgrade-and-rollback)); to roll back, it runs
+  `deploy/rollback.sh` of the release the server runs.
 
-A job that runs several evidence groups restores a Go cache, either this entry
-or setup-go's own, in its first evidence step only. Its later steps pass
-`go-cache: none` and use what is already on disk: a second restore would
-download the archive again and cannot extract over the read-only module cache.
-`VerifyGoBuildCacheWorkflows` checks this for Pull Request Verification.
+`TestEngineCargoCommandsRunWithTheLockedLockfile` reads the workflows but
+`cli-*` for a `cargo` command without `--locked`.
 
-Only the **Go Build Cache** workflow (`.github/workflows/go-build-cache.yml`)
-writes these entries in main's scope. It runs `scripts/build-go-cache.sh`,
-which compiles every package's race test build and vet, the pinned SecretType
-helper, buf, the repository runner and two process fixtures that integration
-tests build (the web connector and the transport backend), each with the
-flags, environment and directory of the build it warms. It runs after every
-push to main, daily and on dispatch, and first looks up the entry for its
-commit: when one exists it stops, so the daily run rebuilds only after the Go
-or gcc version changed or the entry was evicted or expired (seven days
-unused). Per ref, a newer run replaces a pending one and never cancels a
-running one, so an upload always completes.
+## Diagnosis
 
-Pull request workflows only read the Actions cache: Pull Request Verification,
-CLI Verification, CLI Dependency Check, CLI Release and
-`engine-vulncheck.yml` declare `cache-mode: read`, which GitHub enforces with
-scoped cache tokens, and main's Go Race jobs restore with the same mode.
-`VerifyGoBuildCacheWorkflows` keeps writes explicit: only the Go Build Cache
-job, CI Benchmark's guarded `produce` job and the separately validated CLI
-Build Cache job declare a write-capable
-`cache-mode` or use `actions/cache/save`, no workflow uses `actions/cache`,
-whose post step saves, and pull request workflows declare `read`. Other
-main-branch jobs keep the default write access of trusted triggers, which
-setup-go uses for its own keys.
-
-The cache is trusted because of who can write it, not because of its content.
-Only main-branch runs of trusted triggers can write main's scope, and only the
-Go Build Cache job saves `go-race-` keys there; CI Benchmark's `produce` job
-saves them only in a non-main branch's scope. The build script executes no
-repository or test binary and stores no test result. Content addressing makes
-a stale entry harmless; it does not detect a tampered one. Runner checks still
-run on a hit, but they read binaries built from cached outputs, so they are as
-strong as the writers are trusted, as with setup-go's entry. Other main jobs
-could write any key, but they run merged code, which is trusted.
-
-### CLI build cache
-
-**CLI Build Cache** (`.github/workflows/cli-build-cache.yml`) is the only
-writer of `cli-build-v1-` entries. It runs on main pushes and manual dispatch,
-with a main-only job guard, read-only repository permissions and no persisted
-checkout credentials. Its runs queue without cancelling an upload. CLI
-Verification uses the read-only composite `.github/actions/cli-build-cache`;
-it never saves, including on benchmark dispatches.
-
-`scripts/cli-build-cache.sh` owns the path lists, compatible keys and build
-recipe. The producer looks up each exact key, then builds missing components
-once without executing repository test binaries: ordinary `cargo build
---locked`, `cargo test --locked --no-run`, the debug test-seams fixture, the
-digest fixture with the actual `/usr/bin/bwrap` SHA-256, and the release
-fixture. The producer installs bubblewrap with the same script as the
-consumers, whose build is reproducible, so their bubblewrap digests match. Cargo's build scripts still execute as part of compilation. Every
-Cargo command runs in `cli/` to select its pinned Rust toolchain. The existing
-four target directories remain distinct so nested fixture builds do not
-contend with the running test build's Cargo lock.
-Nested fixture commands remove the test harness's inherited package metadata;
-Cargo supplies each built package's own metadata. This keeps build-script
-environment fingerprints compatible with direct producer builds while
-preserving compiler flags, toolchain and Cargo configuration.
-
-| Entry | Paths | Consumers |
-| --- | --- | --- |
-| Common | Cargo registry index, archives and sources; Cargo Git databases and checkouts; `cli/target/debug`; `cli/target/test-seams` | Functional, release seams, 5,000 tasks |
-| Digest | `cli/target/test-seams-bwrap-digest/debug` | Functional |
-| Release | `cli/target/release-seams/release` | Release seams |
-
-All entries exclude incremental directories. They contain no Cargo credentials,
-user configuration, acceptance records or cached test outcomes. The common
-entry does not encompass `cli/target`, which would also restore the other
-variants. Keys contain a versioned component namespace, a hash of runner
-OS/architecture/image, Rust/Cargo/Go and native compiler identities, Cargo
-lock/manifests/build scripts and the shared recipe, followed by the producer
-commit. The digest component additionally includes the host bubblewrap digest.
-Consumers can fall back only within this compatible prefix. Cargo and fixture
-builders still check current sources and run every selected test on a hit.
-
-Local extracted outputs were about 8 GiB common, 4 GiB digest and 2 GiB release.
-Restoration requires those components plus 6 GiB headroom: 14 GiB for the
-5,000-task profile, 18 GiB for functional, 16 GiB for release, and 20 GiB for the
-producer's combined restore. Insufficient or unmeasurable free disk skips the
-restore and uses a cold build. These thresholds are an initial extraction and
-rebuild budget, not measured hosted-runner peak usage. Evidence records the
-requested/matched keys, exact/prefix/miss/skipped status, elapsed restore time,
-extracted bytes and free disk; the producer also records pre-save size. Actions
-cache logs supply compressed archive transfer sizes when available.
-
-`VerifyCLIBuildCacheWorkflows` validates this producer independently before the
-global writer scan allows its save steps. Mutation tests reject PR/off-main
-writers, implicit saving actions, unrecognized save jobs, mismatched keys or
-paths, unsafe fallbacks and unguarded variant restores. Script tests exercise
-the actual recipe boundary, build failures, compatible-key invalidation and
-low-disk fallback.
-
-There is no trusted CLI cache until this workflow lands on main and its first
-producer completes. A premerge cold/warm compilation measurement demonstrates
-local Cargo reuse only; it does not establish an Actions cache hit or net
-transfer benefit. The three verification jobs each download common outputs,
-so total runner-minutes and transferred bytes may rise even when feedback is
-faster. Report those separately from concurrent wall time.
-
-### CI Benchmark
-
-`.github/workflows/ci-benchmark.yml` runs Go Race for a base commit (side A)
-and for the dispatched branch head (side B) in one run, then compares them.
-Each side checks out its own commit and runs that commit's evidence action
-with the inputs of Pull Request Verification's Go Race job, so A really runs
-the base's runner. Each side runs as many shards as its own commit's
-`go_shards` lists, so a change of shard count is measured against the old
-count; the run fails before any Go Race job when a side's commit lists none.
-The workflow only reads: its token holds `contents: read` and `actions: read`,
-it uses no secrets, and `cache-mode: read` stops every job but the optional
-`produce` job from saving to the Actions cache. A dispatch runs the dispatched
-branch's copy of the workflow, so the branch must contain it. Dispatches on
-one ref queue rather than cancel each other; a run holds both sides' Go Race
-jobs (ten at five shards each), so dispatch one at a time.
-
-```sh
-gh workflow run ci-benchmark.yml --ref <branch> [-f base=<commit>] [-f produce-cache=true]
-```
-
-Without `base`, side A is the merge base of the branch with `origin/main`. A
-branch stacked on another passes its base branch head, as a SHA or
-`origin/<branch>`. A dispatch on `main` without `base` is an A/A run: both
-sides test the same commit.
-
-`produce-cache=true` measures a change to the Go build cache before it merges.
-On a branch other than main, the `produce` job first runs the branch's
-`scripts/build-go-cache.sh` on side A's commit and saves that entry into the
-branch's cache scope, unless one exists. Both sides start only once it has
-succeeded or was skipped, so B never measures a miss caused by a failed or
-cancelled `produce`. B then restores the entry by restore key, as a pull
-request restores main's entry. Pull requests based on that branch would also
-restore it before main's, so use it only on a branch nothing is based on.
-
-The **Compare A and B** job writes the report to the run summary and uploads
-`compare.json` as `ci-benchmark-compare-<run>-<attempt>`. It first checks that
-every result tested its side's commit. A side is complete when its results
-record the shard count K that `go_shards` lists at its commit, hold shard
-indices 0..K−1 and every shard ran all its steps. K is read from the commit,
-not from the workflow, so a wrong count given to a side's jobs leaves it
-incomplete with a warning naming both counts; `compare.json` and the summary
-report each side's K as `shard_count`. For a commit without `go_shards`, K is
-the count its results record; results from before shard identities were
-recorded cannot show a missing last shard. Per side and shard it reports the
-time before the runner starts (GitHub steps, `go run` and planning),
-dependency setup, preparation (job start to the first test), each step's
-compile time before its first test, fixed preparation (time before the runner,
-setup and the shard's longest step compile), the steps phase, job time, runner
-CPU model and image, the Go build cache restore, and Go Race runner-minutes.
-Metrics are d = A − B, so a positive d means B is faster. Two effects shape
-how to read them:
-
-- Hosted runners differ in speed, even within one run. A test's B/A ratio is
-  therefore divided by the relative speed of its two jobs: the median B/A
-  ratio of the unchanged top-level tests that passed and ran at least one
-  second in both. The report states how many tests support each factor and
-  leaves ratios unnormalized when fewer than eight do. Tests of packages whose
-  files differ between the two commits, and the tests named by
-  `--changed-tests` (full import path and test name), support no factor.
-  `changed_tests_duration` sums exactly the named tests: A's durations against
-  B's divided by their jobs' speed factor.
-- Adding, removing or re-weighting a test re-balances the shard plan, which
-  moves the slowest job by minutes regardless of the change. When A and B ran
-  different plans, the measured slowest job, steps phase and runner-minutes
-  are reported but not judged. Preparation depends on which step a plan puts
-  first, so it is only reported. `fixed_preparation` counts the shard's
-  longest compile wherever it runs, so it is nearly plan-invariant: only that
-  compile depends on which packages share a shard. The replays are
-  plan-invariant: two workers take a shard plan's steps in order. A whole
-  package costs its measured step; a slice of a split package costs its tests'
-  active times, as the shard weights count them, plus the overhead (step time
-  outside them, mostly compile) of that package's step in the same shard, or
-  the package's mean overhead when that shard ran no step of it, so a run's
-  own plan replays to its measured steps phase. Per-test ratios, speed factors
-  and `changed_tests_duration` compare Go's reported `Elapsed` instead.
-  `normalized_replayed_slowest_steps_phase` replays both plans over A's
-  durations, taking B's only for packages A never ran, after dividing every
-  unit by the speed of the job that measured it, so neither plan keeps the
-  machines A's jobs drew; the report lists every job's speed, computed with
-  the shard weights built into the tool, so a side from an older runner gets
-  speeds too. `replayed_slowest_steps_phase` is the same replay without that
-  division: A's plan keeps A's machine draw and B's mixes it, so it is only
-  reported;
-  `plan_fixed_slowest_job` prices A's plan with each side's durations and adds
-  that side's mean time before the runner and setup;
-  `plan_fixed_runner_minutes` adds each side's durations replayed through A's
-  plan to the runner time outside the steps phase (before the runner, setup,
-  teardown and upload) of every job that side ran, so a side with more shards
-  pays for each extra job; the package overhead its own plan repeats on those
-  shards is left out.
-
-The same command compares any two downloaded Go Race evidence sets, for
-example a pull request run against a main run. A side's commit is the
-`plan.revision.head` its results record, which for a pull request run is the
-test merge commit; `--repo` must hold both commits.
-
-```sh
-go run ./internal/testinfra/cmd/tetral-ci-bench compare \
-  --a <downloaded-a> --a-sha <commit> --b <downloaded-b> --b-sha <commit>
-```
-
-A change is judged from downloaded `compare.json` files. `noise` reads those of
-A/A runs and reports s_D, the standard deviation of the paired difference, per
-metric with its sample count. It is estimated from per-shard pairs: a mean of
-K shards divides it by √K, a sum multiplies it by √K, and a slowest-shard
-metric uses it as is. `verdict` applies the rule for one metric and the
-expected reduction E: E ≥ 10 s_D needs one run, 3 s_D ≤ E < 10 s_D three, and
-2 s_D ≤ E < 3 s_D five. It passes when d > 0 in every run and the mean d is at
-least E/2; below 2 s_D there is no measurable change. Every verdict also
-requires B's plan-fixed runner-minutes and plan-fixed slowest job to stay
-within A + 2 s_D, and refuses plan-dependent metrics from runs whose plans
-differ.
-`normalized_replayed_slowest_steps_phase` prices both plans over the same
-durations, so A/A runs give it no s_D: its verdict always takes five runs. A
-shard plan change, including a change of shard count, is judged on it:
-`verdict --metric normalized_replayed_slowest_steps_phase --effect E` passes
-when d > 0 in all five runs and the mean d is at least E/2.
-
-```sh
-go run ./internal/testinfra/cmd/tetral-ci-bench noise --output noise.json aa-1.json aa-2.json aa-3.json
-go run ./internal/testinfra/cmd/tetral-ci-bench verdict \
-  --metric fixed_preparation --effect 270 --noise noise.json run-1.json run-2.json run-3.json
-```
-
-A/A runs change no test, so the s_D of `changed_tests_duration` comes from
-`noise --changed-tests <list>` with the change's own list: it sums the listed
-tests in each A/A `compare.json` (kept 30 days). A comparison keeps a test
-under one second only when it was made with that list; rerun `compare
---changed-tests` on the A/A run's Go Race evidence while it is kept (14 days),
-or dispatch new A/A runs.
-
-Benchmark evidence never feeds the shard weights or the CI health job:
-`tetral-shard-weights` and the health job's weights check use only Pull
-Request and Main Branch Verification runs.
-
-## Evidence and diagnosis
-
-Structured results include the exact tested revision, selection, dependency
-identity, command outcome, each step's start, end and duration, first failure,
-and the CI execution envelope with the runner's CPU model and image and the Go
-build cache restore. The isolated TLS, OIDC, public streaming process and
-platform key integration roots run their body in a child of the test binary
-and log the child's combined output with every line prefixed by the seconds
-since the child started.
-Do not treat a rerun as erasing an earlier failure. Preserve the first result,
-classify apparatus failures separately from product failures, and diagnose
-with the printed `Reproduce:` command, which repeats the whole profile, with
-`--groups` naming the group that failed.
+Do not treat a rerun as erasing an earlier failure. Keep the first result,
+tell a failure of the test's own apparatus from a failure of the product, and
+read the failing test's message and the lines it names before running
+anything again.

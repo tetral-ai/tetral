@@ -14,34 +14,26 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/quota"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
+	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 type PostgreSQLSessionStore struct {
-	client                      *dbconnect.Client
-	pageTokenSecret             []byte
-	sessionDeleteSandboxRelease SessionDeleteSandboxReleaseFunc
+	client          *dbconnect.Client
+	pageTokenSecret []byte
 }
 
 type StoreOption func(*PostgreSQLSessionStore)
 
-// SessionDeleteSandboxReleaseFunc records the Sandbox release fence and its
-// durable provider job inside the Session deletion transaction.
-type SessionDeleteSandboxReleaseFunc func(context.Context, *dbconnect.Tx, workspace.ID, string, time.Time) error
-
 func WithPageTokenSecret(secret []byte) StoreOption {
 	return func(s *PostgreSQLSessionStore) {
 		s.pageTokenSecret = append([]byte(nil), secret...)
-	}
-}
-
-func WithSessionDeleteSandboxRelease(release SessionDeleteSandboxReleaseFunc) StoreOption {
-	return func(s *PostgreSQLSessionStore) {
-		s.sessionDeleteSandboxRelease = release
 	}
 }
 
@@ -63,7 +55,6 @@ func (s *PostgreSQLSessionStore) WithWorkspaceTx(ctx context.Context, ws workspa
 	if ws == "" {
 		return &ValidationError{Message: "workspace_id is required"}
 	}
-	// This boundary owns the literal diagnostic label for generic Session transactions.
 	var committed *postgresqlTransaction
 	err := s.client.WithWorkspaceTx(ctx, string(ws), "session.transaction", func(tx *dbconnect.Tx) error {
 		committed = &postgresqlTransaction{
@@ -206,8 +197,7 @@ func (s *PostgreSQLSessionStore) ListThreads(ctx context.Context, ws workspace.I
 			return err
 		}
 		for _, thread := range data {
-			thread.Usage, err = postgresTx.loadThreadUsage(ctx, sessionID, thread.ID)
-			if err != nil {
+			if err = postgresTx.loadThreadTokens(ctx, sessionID, thread); err != nil {
 				return err
 			}
 		}
@@ -246,8 +236,7 @@ func (s *PostgreSQLSessionStore) GetThread(ctx context.Context, ws workspace.ID,
 		if err != nil {
 			return err
 		}
-		thread.Usage, err = postgresTx.loadThreadUsage(ctx, sessionID, threadID)
-		return err
+		return postgresTx.loadThreadTokens(ctx, sessionID, thread)
 	}); err != nil {
 		return nil, err
 	}
@@ -269,43 +258,11 @@ func (s *PostgreSQLSessionStore) ArchiveThread(ctx context.Context, ws workspace
 		if err != nil {
 			return err
 		}
-		thread.Usage, err = postgresTx.loadThreadUsage(ctx, sessionID, threadID)
-		return err
+		return postgresTx.loadThreadTokens(ctx, sessionID, thread)
 	}); err != nil {
 		return nil, err
 	}
 	return thread, nil
-}
-
-func (s *PostgreSQLSessionStore) ListResources(ctx context.Context, ws workspace.ID, sessionID string, options ResourceListOptions) (*StoreResourceListResult, error) {
-	var (
-		data    []*Resource
-		hasMore bool
-	)
-	if err := s.WithWorkspaceTx(ctx, ws, func(tx Transaction) error {
-		var err error
-		if _, err = tx.GetSession(ctx, sessionID); err != nil {
-			return err
-		}
-		data, hasMore, err = tx.ListResources(ctx, sessionID, options)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	var nextPage *string
-	if hasMore && len(data) > 0 {
-		last := data[len(data)-1]
-		token, err := encodePageToken(
-			s.pageTokenSecret,
-			resourcePageTokenPayload(last),
-			resourceListAssociatedData(ws, sessionID),
-		)
-		if err != nil {
-			return nil, err
-		}
-		nextPage = &token
-	}
-	return &StoreResourceListResult{Data: data, NextPage: nextPage}, nil
 }
 
 type postgresqlTxAdapter struct {
@@ -353,6 +310,9 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if sess.WorkspaceID != t.workspaceID {
 		return &ValidationError{Message: "workspace_id mismatch"}
 	}
+	if err := quota.Admit(ctx, t.tx.Exec, t.workspaceID, quota.Sessions); err != nil {
+		return err
+	}
 	if sess.Type == "" {
 		sess.Type = "session"
 	}
@@ -371,11 +331,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if sess.ConfigGeneration <= 0 {
 		sess.ConfigGeneration = 1
 	}
-	approvalMode, err := normalizeApprovalMode(sess.ApprovalMode)
-	if err != nil {
-		return err
-	}
-	sess.ApprovalMode = approvalMode
 	metadataJSON, err := json.Marshal(nonNilMetadata(sess.Metadata))
 	if err != nil {
 		return err
@@ -388,26 +343,11 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if err != nil {
 		return err
 	}
-	resolvedSkills := sess.ResolvedSkills
-	if resolvedSkills == nil {
-		resolvedSkills = []ResolvedSkillReference{}
-	}
-	resolvedSkillsJSON, err := json.Marshal(resolvedSkills)
-	if err != nil {
-		return err
-	}
-	if sess.AgentVersionID == "" {
-		versionID, err := lookupAgentVersionID(ctx, t.tx, t.workspaceID, sess.AgentID, sess.AgentVersion)
-		if err != nil {
-			return err
-		}
-		sess.AgentVersionID = versionID
-	}
 	if _, err := t.tx.Exec(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, title, metadata_json, status, lifecycle_state, archived_at,
-			config_generation, approval_mode, installed_tools_json, resolved_skills_json, agent_id, agent_version_id, agent_version, environment_id, vault_ids_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+			config_generation, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, reviewer_instructions, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		string(t.workspaceID),
 		sess.ID,
 		sess.Type,
@@ -417,14 +357,12 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		string(sess.LifecycleState),
 		sess.ArchivedAt,
 		sess.ConfigGeneration,
-		string(sess.ApprovalMode),
 		runtimeAgentConfigJSON,
-		string(resolvedSkillsJSON),
 		sess.AgentID,
 		sess.AgentVersionID,
 		sess.AgentVersion,
-		sess.EnvironmentID,
 		string(vaultIDsJSON),
+		nullablePointerString(sess.ReviewerInstructions),
 		sess.CreatedAt,
 		sess.UpdatedAt,
 	); err != nil {
@@ -449,40 +387,7 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	); err != nil {
 		return mapPostgreSQLSessionError(err)
 	}
-	for _, resource := range sess.Resources {
-		if resource.WorkspaceID == "" {
-			resource.WorkspaceID = t.workspaceID
-		}
-		if resource.SessionID == "" {
-			resource.SessionID = sess.ID
-		}
-		if err := t.CreateResource(ctx, resource); err != nil {
-			return err
-		}
-	}
 	return nil
-}
-
-func lookupAgentVersionID(ctx context.Context, tx txExecutor, ws workspace.ID, agentID string, version int) (string, error) {
-	var versionID string
-	err := tx.QueryRowScanner(ctx,
-		`SELECT id
-		   FROM agent_versions
-		  WHERE workspace_id = $1
-		    AND agent_id = $2
-		    AND version = $3`,
-		string(ws), agentID, version,
-	).Scan(&versionID)
-	if dbconnect.IsNoRows(err) {
-		return "", &ValidationError{Message: "agent version is required"}
-	}
-	if err != nil {
-		return "", err
-	}
-	if versionID == "" {
-		return "", &ValidationError{Message: "agent version is required"}
-	}
-	return versionID, nil
 }
 
 func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread *Thread) error {
@@ -528,8 +433,13 @@ func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread 
 	if err := validateThreadStatus(thread.Status); err != nil {
 		return err
 	}
-	if thread.AgentType == "" {
-		thread.AgentType = "default"
+	var agentJSON *string
+	if thread.Agent != nil {
+		text, err := thread.Agent.JSON()
+		if err != nil {
+			return err
+		}
+		agentJSON = &text
 	}
 	if thread.CreatedAt.IsZero() {
 		thread.CreatedAt = storage.Now()
@@ -540,28 +450,28 @@ func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread 
 	if thread.UpdatedAt.IsZero() {
 		thread.UpdatedAt = thread.CreatedAt
 	}
-	if _, err := t.tx.Exec(ctx,
-		`INSERT INTO session_threads (
-				workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-				agent_type, title, task_name, is_trunk, created_at, last_active_at, closed_at, archived_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-		string(t.workspaceID),
-		thread.ID,
-		thread.SessionID,
-		nullablePointerString(thread.ParentThreadID),
-		string(thread.Role),
-		string(thread.Visibility),
-		string(thread.Status),
-		thread.AgentType,
-		nullablePointerString(thread.Title),
-		nullablePointerString(thread.TaskName),
-		thread.IsTrunk,
-		thread.CreatedAt,
-		thread.LastActiveAt,
-		thread.ClosedAt,
-		thread.ArchivedAt,
-		thread.UpdatedAt,
-	); err != nil {
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return err
+	}
+	if err := runtimecontrol.InsertSessionThreadTx(ctx, rawTx, runtimecontrol.SessionThreadRow{
+		WorkspaceID:    string(t.workspaceID),
+		ID:             thread.ID,
+		SessionID:      thread.SessionID,
+		ParentThreadID: thread.ParentThreadID,
+		Role:           string(thread.Role),
+		Visibility:     string(thread.Visibility),
+		Status:         string(thread.Status),
+		AgentJSON:      agentJSON,
+		Title:          thread.Title,
+		TaskName:       thread.TaskName,
+		IsTrunk:        thread.IsTrunk,
+		CreatedAt:      thread.CreatedAt,
+		LastActiveAt:   thread.LastActiveAt,
+		ClosedAt:       thread.ClosedAt,
+		ArchivedAt:     thread.ArchivedAt,
+		UpdatedAt:      thread.UpdatedAt,
+	}); err != nil {
 		return mapPostgreSQLSessionError(err)
 	}
 	result, err := t.tx.Exec(ctx,
@@ -581,14 +491,9 @@ func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread 
 		return &ConflictError{Message: "session primary thread already exists"}
 	}
 	payload := map[string]any{
-		"type":                     "session.thread_created",
-		"session_thread_id":        thread.ID,
-		"parent_thread_id":         nil,
-		"role":                     string(thread.Role),
-		"visibility":               string(thread.Visibility),
-		"agent_type":               thread.AgentType,
-		"task_name":                nil,
-		"source_tool_use_event_id": nil,
+		"type":              "session.thread_created",
+		"session_thread_id": thread.ID,
+		"task_name":         nil,
 	}
 	return t.appendPublicProcessedSessionEvent(ctx, thread.SessionID, thread.ID, "session.thread_created", payload, thread.CreatedAt)
 }
@@ -602,11 +507,6 @@ func (t *postgresqlTransaction) LockSession(ctx context.Context, sessionID strin
 	if err != nil {
 		return nil, err
 	}
-	resources, err := t.loadActiveResources(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	sess.Resources = resources
 	return sess, nil
 }
 
@@ -618,14 +518,9 @@ func (t *postgresqlTransaction) LockSessionForDelete(ctx context.Context, sessio
 	if sess.LifecycleState == LifecycleStateArchiving {
 		return nil, &ConflictError{Message: "session lifecycle transition is already in progress", InvalidRequest: true}
 	}
-	if sess.Status == StatusRunning {
-		return nil, &ConflictError{Message: "running sessions cannot be deleted", InvalidRequest: true}
+	if sess.Status == StatusRunning || sess.Status == StatusRescheduling {
+		return nil, &ConflictError{Message: sessionNotIdleForDelete, InvalidRequest: true}
 	}
-	resources, err := t.loadActiveResources(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	sess.Resources = resources
 	return sess, nil
 }
 
@@ -670,13 +565,6 @@ func (t *postgresqlTransaction) ListSessions(ctx context.Context, options ListOp
 	if err := rows.Close(); err != nil {
 		return nil, false, err
 	}
-	for _, sess := range results {
-		resources, err := t.loadActiveResources(ctx, sess.ID)
-		if err != nil {
-			return nil, false, err
-		}
-		sess.Resources = resources
-	}
 	hasMore := len(results) > limit
 	if hasMore {
 		results = results[:limit]
@@ -698,108 +586,18 @@ func (t *postgresqlTransaction) RequireSessionUsableForMutation(ctx context.Cont
 	if err := rejectUnusableSession(usable); err != nil {
 		return err
 	}
-	return t.rejectRuntimeConfigUpdateRaces(ctx, sessionID)
+	return t.rejectRunningSession(ctx, sessionID)
 }
 
-func (t *postgresqlTransaction) RecordSessionResourceMutation(ctx context.Context, sessionID string, now time.Time) error {
-	if sessionID == "" {
-		return &ValidationError{Message: "session_id is required"}
-	}
-	if now.IsZero() {
-		now = storage.Now()
-	}
-	now = now.UTC()
-	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
-		return err
-	}
-	var resourceRevision int64
-	if err := t.tx.QueryRowScanner(ctx,
-		`UPDATE sessions
-		    SET sandbox_resource_revision = sandbox_resource_revision + 1,
-		        updated_at = $3
-		  WHERE workspace_id = $1 AND id = $2
-		  RETURNING sandbox_resource_revision`,
-		string(t.workspaceID), sessionID, now,
-	).Scan(&resourceRevision); err != nil {
-		return err
-	}
-	var logicalSandboxID, providerResourceID string
-	var bindingRevision, environmentGeneration int64
-	err := t.tx.QueryRowScanner(ctx,
-		`SELECT logical_sandbox_id, provider_resource_id, binding_revision, environment_generation
-		   FROM session_sandbox_bindings
-		  WHERE workspace_id = $1 AND session_id = $2
-		    AND provider_resource_id IS NOT NULL
-		    AND release_requested_at IS NULL
-		  FOR UPDATE`,
-		string(t.workspaceID), sessionID,
-	).Scan(&logicalSandboxID, &providerResourceID, &bindingRevision, &environmentGeneration)
-	if dbconnect.IsNoRows(err) {
-		return nil
-	}
+func (t *postgresqlTransaction) RequireSessionUsableForUpdate(ctx context.Context, sessionID string) error {
+	usable, err := t.loadSessionUsabilityForUpdate(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	var existingOperationID string
-	err = t.tx.QueryRowScanner(ctx,
-		`SELECT operation_id
-		   FROM sandbox_lifecycle_operations
-		  WHERE workspace_id = $1 AND logical_sandbox_id = $2
-		    AND kind = 'materialize'
-		    AND state IN ('pending', 'waiting_activation', 'running')
-		  FOR UPDATE`,
-		string(t.workspaceID), logicalSandboxID,
-	).Scan(&existingOperationID)
-	if err == nil {
-		return nil
-	}
-	if !dbconnect.IsNoRows(err) {
+	if err := rejectUnusableSession(usable); err != nil {
 		return err
 	}
-	rawTx, err := t.rawDBTx()
-	if err != nil {
-		return err
-	}
-	resources, err := t.loadResourceMaterializationSnapshot(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	resourcesJSON, err := json.Marshal(resources)
-	if err != nil {
-		return err
-	}
-	operationID := id.New("sop_")
-	queueJobID := queue.NewJobID()
-	partitionKey := queue.FormatSandboxLifecyclePartitionKey(t.workspaceID, logicalSandboxID)
-	dedupeKey := queue.FormatSandboxLifecycleDedupeKey(queue.KindSandboxMaterialize, t.workspaceID, logicalSandboxID, operationID)
-	payloadJSON, err := json.Marshal(map[string]string{
-		"workspace_id": string(t.workspaceID), "session_id": sessionID,
-		"logical_sandbox_id": logicalSandboxID, "operation_id": operationID,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := t.tx.Exec(ctx,
-		`INSERT INTO sandbox_lifecycle_operations (
-			workspace_id, operation_id, session_id, logical_sandbox_id,
-			kind, state, observed_binding_revision, target_environment_generation,
-			target_resource_revision, target_provider_resource_id,
-			materialization_resources_json, queue_job_id, queue_kind,
-			queue_partition_key, queue_dedupe_key, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'materialize', 'pending', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
-		string(t.workspaceID), operationID, sessionID, logicalSandboxID,
-		bindingRevision, environmentGeneration, resourceRevision, providerResourceID,
-		string(resourcesJSON), queueJobID, queue.KindSandboxMaterialize,
-		partitionKey, dedupeKey, now,
-	); err != nil {
-		return err
-	}
-	_, err = queue.EnqueueTx(ctx, rawTx, queue.EnqueueRequest{
-		ID: queueJobID, WorkspaceID: t.workspaceID, Kind: queue.KindSandboxMaterialize,
-		PartitionKey: partitionKey, DedupeKey: dedupeKey, PayloadVersion: 1,
-		PayloadJSON: payloadJSON, MaxAttempts: 5, Now: now,
-	})
-	return err
+	return t.rejectRunningSession(ctx, sessionID)
 }
 
 func (t *postgresqlTransaction) rawDBTx() (*dbconnect.Tx, error) {
@@ -833,7 +631,7 @@ func (t *postgresqlTransaction) requireIdleRuntimeStatusForResourceMutation(ctx 
 	case "running":
 		return &ConflictError{Message: "session must be idle for resource mutation", InvalidRequest: true}
 	default:
-		return &ValidationError{Message: "session runtime status is invalid"}
+		return errors.New("session: session_runtime_status holds a status that is neither idle nor running")
 	}
 }
 
@@ -852,22 +650,13 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 	if err := rejectUnusableSession(usable); err != nil {
 		return nil, err
 	}
-	if err := t.rejectRuntimeConfigUpdateRaces(ctx, sessionID); err != nil {
-		return nil, err
-	}
-	approvalMode := current.ApprovalMode
-	runtimeAgentConfig := cloneRuntimeAgentConfigPointer(current.RuntimeAgentConfig)
-	runtimeConfigChanged := false
-	if update.ApprovalMode != nil {
-		nextApprovalMode, err := normalizeApprovalMode(*update.ApprovalMode)
-		if err != nil {
+	if update.RuntimeAgentConfig != nil {
+		if err := t.rejectRunningSession(ctx, sessionID); err != nil {
 			return nil, err
 		}
-		if nextApprovalMode != current.ApprovalMode {
-			approvalMode = nextApprovalMode
-			runtimeConfigChanged = true
-		}
 	}
+	runtimeAgentConfig := cloneRuntimeAgentConfigPointer(current.RuntimeAgentConfig)
+	runtimeConfigChanged := false
 	if update.RuntimeAgentConfig != nil {
 		nextRuntimeAgentConfig := normalizeRuntimeAgentConfig(*update.RuntimeAgentConfig)
 		if runtimeAgentConfig == nil || !runtimeAgentConfigEqual(*runtimeAgentConfig, nextRuntimeAgentConfig) {
@@ -896,13 +685,6 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 	if titlePresent {
 		title = update.Title
 	}
-	nextConfigGeneration := current.ConfigGeneration
-	if nextConfigGeneration <= 0 {
-		nextConfigGeneration = 1
-	}
-	if runtimeConfigChanged {
-		nextConfigGeneration++
-	}
 	var installedToolsJSON any
 	if update.RuntimeAgentConfig != nil {
 		encodedRuntimeAgentConfig, err := encodeRuntimeAgentConfig(runtimeAgentConfig)
@@ -919,15 +701,11 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		`UPDATE sessions
 		    SET title = $1,
 		        metadata_json = $2,
-		        approval_mode = $3,
-		        config_generation = $4,
-		        installed_tools_json = COALESCE($5, installed_tools_json),
-		        updated_at = $6
-		  WHERE workspace_id = $7 AND id = $8`,
+		        installed_tools_json = COALESCE($3, installed_tools_json),
+		        updated_at = $4
+		  WHERE workspace_id = $5 AND id = $6`,
 		nullablePointerString(title),
 		string(metadataJSON),
-		string(approvalMode),
-		nextConfigGeneration,
 		installedToolsJSON,
 		updatedAt,
 		string(t.workspaceID),
@@ -940,12 +718,11 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	if runtimeConfigChanged {
-		if err := t.enqueueRuntimeConfigUpdate(ctx, sessionID, nextConfigGeneration, updatedAt); err != nil {
+		if err := t.advanceConfigGeneration(ctx, sessionID); err != nil {
 			return nil, err
 		}
 	}
 	if err := t.appendPublicProcessedSessionEvent(ctx, sessionID, "", "session.updated", map[string]string{
-		"id":   sessionID,
 		"type": "session.updated",
 	}, updatedAt); err != nil {
 		return nil, err
@@ -953,103 +730,35 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 	return t.loadSession(ctx, sessionID)
 }
 
-func (t *postgresqlTransaction) rejectRuntimeConfigUpdateRaces(ctx context.Context, sessionID string) error {
-	var activeJobKind sql.NullString
+func (t *postgresqlTransaction) rejectRunningSession(ctx context.Context, sessionID string) error {
+	var status string
 	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT kind
-		   FROM queue_jobs
-		  WHERE workspace_id = $1
-		    AND partition_key = $2
-		    AND kind IN ('runtime_input', 'runtime_config_update', 'cleanup_session')
-		    AND status IN ('pending', 'leased')
-		    AND NOT (kind = 'runtime_input' AND dedupe_key LIKE ANY($3))
-		  ORDER BY queue_partition_sequence ASC
-		  LIMIT 1`,
-		string(t.workspaceID),
-		queue.FormatSessionPartitionKey(t.workspaceID, sessionID),
-		nonStartingInputDedupePatterns(t.workspaceID, sessionID),
-	).Scan(&activeJobKind); err != nil && !dbconnect.IsNoRows(err) {
-		return err
-	}
-	if activeJobKind.Valid {
-		switch activeJobKind.String {
-		case queue.KindRuntimeInput:
-			return &ConflictError{Message: "session has pending runtime input", InvalidRequest: true}
-		case queue.KindRuntimeConfigUpdate:
-			return &ConflictError{Message: "session has pending runtime config update", InvalidRequest: true}
-		case queue.KindCleanupSession:
-			return &ConflictError{Message: "session cleanup is in progress", InvalidRequest: true}
-		default:
-			return &ConflictError{Message: "session has conflicting runtime work", InvalidRequest: true}
-		}
-	}
-	var inboxExists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_runtime_inbox
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND status IN ('accepted', 'delivering', 'parked')
-			   AND input_kind <> ALL($3)
-		)`,
-		string(t.workspaceID),
-		sessionID,
-		queue.NonStartingRuntimeInputKinds(),
-	).Scan(&inboxExists); err != nil {
-		return err
-	}
-	if inboxExists {
-		return &ConflictError{Message: "session has pending runtime input", InvalidRequest: true}
-	}
-	var runtimeStatus string
-	var cleanupClaimedAt sql.NullTime
-	var cleanupJobID sql.NullString
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT status, cleanup_claimed_at, cleanup_job_id
+		`SELECT status
 		   FROM session_runtime_status
 		  WHERE workspace_id = $1 AND session_id = $2
 		  FOR UPDATE`,
 		string(t.workspaceID),
 		sessionID,
-	).Scan(&runtimeStatus, &cleanupClaimedAt, &cleanupJobID); dbconnect.IsNoRows(err) {
-		return &ConflictError{Message: "session runtime status is unavailable", InvalidRequest: true}
+	).Scan(&status); dbconnect.IsNoRows(err) {
+		return errors.New("session: session_runtime_status invariant missing")
 	} else if err != nil {
 		return err
 	}
-	if runtimeStatus == "running" {
-		return &ConflictError{Message: "session must be idle for runtime config update", InvalidRequest: true}
-	}
-	if cleanupClaimedAt.Valid || cleanupJobID.Valid {
-		return &ConflictError{Message: "session cleanup is in progress", InvalidRequest: true}
+	if status == "running" {
+		return &ConflictError{Message: "session must not be running", InvalidRequest: true}
 	}
 	return nil
 }
 
-func (t *postgresqlTransaction) enqueueRuntimeConfigUpdate(ctx context.Context, sessionID string, configGeneration int64, now time.Time) error {
-	configGenerationToken := fmt.Sprintf("%d", configGeneration)
-	payloadMap := map[string]any{
-		"workspace_id":      string(t.workspaceID),
-		"session_id":        sessionID,
-		"config_generation": configGeneration,
-	}
-	payload, err := json.Marshal(payloadMap)
+func (t *postgresqlTransaction) notifyDelivery(ctx context.Context) error {
+	rawTx, err := t.rawDBTx()
 	if err != nil {
 		return err
 	}
-	_, err = queue.EnqueueTx(ctx, t.tx, queue.EnqueueRequest{
-		WorkspaceID:    t.workspaceID,
-		Kind:           queue.KindRuntimeConfigUpdate,
-		PartitionKey:   queue.FormatSessionPartitionKey(t.workspaceID, sessionID),
-		DedupeKey:      queue.FormatRuntimeConfigUpdateDedupeKey(t.workspaceID, sessionID, configGenerationToken),
-		PayloadVersion: 2,
-		PayloadJSON:    payload,
-		Now:            now,
-	})
-	return err
+	return dbnotify.NotifyDeliveryTx(ctx, rawTx)
 }
 
-func (t *postgresqlTransaction) UpsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error {
+func (t *postgresqlTransaction) InsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error {
 	if selector.SessionID == "" {
 		return &ValidationError{Message: "session_id is required"}
 	}
@@ -1069,32 +778,10 @@ func (t *postgresqlTransaction) UpsertSessionProviderAuth(ctx context.Context, s
 	if updatedAt.IsZero() {
 		updatedAt = storage.Now()
 	}
-	if _, err := t.tx.Exec(ctx,
-		`UPDATE session_provider_auth
-		    SET deleted_at = COALESCE(deleted_at, $1),
-		        updated_at = $1
-		  WHERE workspace_id = $2
-		    AND session_id = $3
-		    AND provider_id <> $4
-		    AND deleted_at IS NULL`,
-		updatedAt,
-		string(t.workspaceID),
-		selector.SessionID,
-		selector.ProviderID,
-	); err != nil {
-		return err
-	}
 	_, err := t.tx.Exec(ctx,
 		`INSERT INTO session_provider_auth (
-			workspace_id, session_id, provider_id, vault_id, credential_id, access_mode, created_at, updated_at, deleted_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, NULL)
-		ON CONFLICT (workspace_id, session_id, provider_id)
-		DO UPDATE SET
-			vault_id = EXCLUDED.vault_id,
-			credential_id = EXCLUDED.credential_id,
-			access_mode = EXCLUDED.access_mode,
-			updated_at = EXCLUDED.updated_at,
-			deleted_at = NULL`,
+			workspace_id, session_id, provider_id, vault_id, credential_id, access_mode, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
 		string(t.workspaceID),
 		selector.SessionID,
 		selector.ProviderID,
@@ -1112,7 +799,6 @@ func (t *postgresqlTransaction) ListSessionProviderAuth(ctx context.Context, ses
 		   FROM session_provider_auth
 		  WHERE workspace_id = $1
 		    AND session_id = $2
-		    AND deleted_at IS NULL
 		  ORDER BY provider_id ASC`,
 		string(t.workspaceID),
 		sessionID,
@@ -1194,6 +880,11 @@ func (t *postgresqlTransaction) GetProviderCredentialForAdmission(ctx context.Co
 	return &matches[0], nil
 }
 
+const (
+	sessionNotIdleForArchive = "session must be idle or terminated to be archived"
+	sessionNotIdleForDelete  = "session must be idle or terminated to be deleted"
+)
+
 func (t *postgresqlTransaction) ArchiveSession(ctx context.Context, sessionID string, archivedAt time.Time) (*Session, error) {
 	if archivedAt.IsZero() {
 		archivedAt = storage.Now()
@@ -1205,11 +896,24 @@ func (t *postgresqlTransaction) ArchiveSession(ctx context.Context, sessionID st
 	if current.LifecycleState == LifecycleStateDeleted {
 		return nil, &ConflictError{Message: "session lifecycle transition is already in progress", InvalidRequest: true}
 	}
+	if current.LifecycleState == LifecycleStateArchived {
+		return current, nil
+	}
 	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
 		var running *ConflictError
 		if errors.As(err, &running) {
-			return nil, &ConflictError{Message: "running sessions cannot be archived", InvalidRequest: true}
+			return nil, &ConflictError{Message: sessionNotIdleForArchive, InvalidRequest: true}
 		}
+		return nil, err
+	}
+	if current.Status != StatusIdle && current.Status != StatusTerminated {
+		return nil, &ConflictError{Message: sessionNotIdleForArchive, InvalidRequest: true}
+	}
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return nil, err
+	}
+	if err := runtimecontrol.VoidSessionInputsTx(ctx, rawTx, string(t.workspaceID), sessionID, archivedAt); err != nil {
 		return nil, err
 	}
 	if current.LifecycleState == LifecycleStateActive {
@@ -1247,6 +951,12 @@ func (t *postgresqlTransaction) ArchiveSession(ctx context.Context, sessionID st
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return nil, &NotFoundError{Message: "session not found"}
 	}
+	if err := runtimecontrol.MakeSessionCleanupDueTx(ctx, rawTx, string(t.workspaceID), sessionID, archivedAt); err != nil {
+		return nil, err
+	}
+	if err := runtimecontrol.CloseOutArchivedApprovalsTx(ctx, rawTx, string(t.workspaceID), sessionID, archivedAt); err != nil {
+		return nil, err
+	}
 	return t.loadSession(ctx, sessionID)
 }
 
@@ -1262,39 +972,18 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 		return nil
 	}
 	if current.Status == StatusRunning || current.Status == StatusRescheduling {
-		return &ConflictError{Message: "running or rescheduling sessions cannot be deleted", InvalidRequest: true}
+		return &ConflictError{Message: sessionNotIdleForDelete, InvalidRequest: true}
 	}
 	deleteCleanupID := id.New("delcln_")
 	timestamp := storage.Now()
-	if t.store.sessionDeleteSandboxRelease == nil {
-		return errors.New("session: delete sandbox release recorder is unavailable")
-	}
 	rawTx, err := t.rawDBTx()
 	if err != nil {
 		return err
 	}
-	if err := cancelSessionRuntimeCustodyForDelete(ctx, rawTx, t.workspaceID, sessionID, timestamp); err != nil {
-		return err
-	}
-	// Deletion commits its Sandbox release fence before cleanup can be leased;
-	// a later cleanup pass may join this operation but cannot be its producer.
-	if err := t.store.sessionDeleteSandboxRelease(ctx, rawTx, t.workspaceID, sessionID, timestamp); err != nil {
+	if err := runtimecontrol.VoidSessionInputsTx(ctx, rawTx, string(t.workspaceID), sessionID, timestamp); err != nil {
 		return err
 	}
 	if err := t.appendSessionDeletedEvent(ctx, sessionID, timestamp); err != nil {
-		return err
-	}
-	if _, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET detached_at = COALESCE(detached_at, $1),
-		        updated_at = $1
-		  WHERE workspace_id = $2
-		    AND session_id = $3
-		    AND detached_at IS NULL`,
-		timestamp,
-		string(t.workspaceID),
-		sessionID,
-	); err != nil {
 		return err
 	}
 	result, err := t.tx.Exec(ctx,
@@ -1312,94 +1001,11 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return &NotFoundError{Message: "session not found"}
 	}
-	if err := t.markSessionResourcePrefixGC(ctx, sessionID, timestamp); err != nil {
-		return err
-	}
-	return t.enqueueSessionDeleteCleanup(ctx, sessionID, deleteCleanupID, timestamp)
-}
-
-// cancelSessionRuntimeCustodyForDelete revokes every current Runtime delivery
-// authority while the delete owner holds the common Session arbitration lock.
-// Queue rows are locked before Inbox rows to preserve the cross-table order.
-func cancelSessionRuntimeCustodyForDelete(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
-	rows, err := tx.Query(ctx,
-		`SELECT id
-		   FROM queue_jobs
-		  WHERE workspace_id = $1
-		    AND causal_session_id = $2
-		    AND kind IN ($3, $4, $5, $6)
-		    AND status IN ('pending', 'leased')
-		  ORDER BY id
-		  FOR UPDATE`,
-		string(workspaceID), sessionID,
-		queue.KindRuntimeInput, queue.KindRuntimeRecovery, queue.KindRuntimeConfigUpdate, queue.KindCleanupSession,
-	)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var jobID string
-		if err := rows.Scan(&jobID); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return errors.Join(err, rows.Close())
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE queue_jobs
-		    SET status='cancelled', cancelled_at=$3,
-		        lease_token=NULL, leased_by=NULL, leased_at=NULL, leased_until=NULL,
-		        lease_previous_attempt_count=NULL, updated_at=$3
-		  WHERE workspace_id=$1
-		    AND causal_session_id=$2
-		    AND kind IN ($4, $5, $6, $7)
-		    AND status IN ('pending', 'leased')`,
-		string(workspaceID), sessionID, now,
-		queue.KindRuntimeInput, queue.KindRuntimeRecovery, queue.KindRuntimeConfigUpdate, queue.KindCleanupSession,
-	); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx,
-		`UPDATE session_runtime_inbox
-		    SET status='cancelled', updated_at=$3
-		  WHERE workspace_id=$1
-		    AND session_id=$2
-		    AND status IN ('queued', 'delivering', 'accepted', 'parked')`,
-		string(workspaceID), sessionID, now,
-	)
-	return err
-}
-
-func (t *postgresqlTransaction) enqueueSessionDeleteCleanup(ctx context.Context, sessionID string, deleteCleanupID string, timestamp time.Time) error {
-	payload, err := json.Marshal(map[string]string{
-		"workspace_id":      string(t.workspaceID),
-		"session_id":        sessionID,
-		"delete_cleanup_id": deleteCleanupID,
-	})
-	if err != nil {
-		return err
-	}
-	now := timestamp
-	_, err = queue.EnqueueTx(ctx, t.tx, queue.EnqueueRequest{
-		WorkspaceID:    t.workspaceID,
-		Kind:           queue.KindSessionDeleteCleanup,
-		PartitionKey:   queue.FormatSessionPartitionKey(t.workspaceID, sessionID),
-		DedupeKey:      queue.FormatSessionDeleteCleanupDedupeKey(t.workspaceID, sessionID, deleteCleanupID),
-		PayloadVersion: 1,
-		PayloadJSON:    payload,
-		MaxAttempts:    0,
-		Now:            now,
-	})
-	return err
+	return t.notifyDelivery(ctx)
 }
 
 func (t *postgresqlTransaction) appendSessionDeletedEvent(ctx context.Context, sessionID string, timestamp time.Time) error {
 	return t.appendPublicProcessedSessionEvent(ctx, sessionID, "", "session.deleted", map[string]string{
-		"id":   sessionID,
 		"type": "session.deleted",
 	}, timestamp)
 }
@@ -1423,7 +1029,7 @@ func (t *postgresqlTransaction) appendPublicProcessedSessionEvent(ctx context.Co
 	_, err = sessioneventwrite.InsertInitialTx(ctx, rawTx, sessioneventwrite.InitialEvent{
 		WorkspaceID: string(t.workspaceID), SessionID: sessionID, SessionThreadID: sessionThreadID,
 		EventID: eventID, Sequence: sequence, Type: eventType,
-		PayloadJSON: string(payload), ProjectionJSON: string(payload), Visibility: "public", SessionVisible: sessionVisible,
+		PayloadJSON: string(payload), Visibility: "public", SessionVisible: sessionVisible,
 		CreatedAt: eventTimestamp, ProcessedAt: &eventTimestamp,
 	})
 	return err
@@ -1460,27 +1066,6 @@ func controlPlaneEventSessionVisible(eventType string, sessionThreadID string) b
 	default:
 		return false
 	}
-}
-
-func (t *postgresqlTransaction) markSessionResourcePrefixGC(ctx context.Context, sessionID string, timestamp time.Time) error {
-	prefix := "workspaces/" + string(t.workspaceID) + "/sessions/" + sessionID + "/"
-	_, err := t.tx.Exec(ctx,
-		`INSERT INTO session_resource_prefix_gc (
-			workspace_id, session_id, prefix, status, created_at, updated_at
-		) VALUES ($1, $2, $3, 'pending', $4, $4)
-		ON CONFLICT (workspace_id, session_id) DO UPDATE
-		    SET prefix = EXCLUDED.prefix,
-		        status = 'pending',
-		        next_attempt_at = NULL,
-		        completed_at = NULL,
-		        last_error_kind = NULL,
-		        updated_at = EXCLUDED.updated_at`,
-		string(t.workspaceID),
-		sessionID,
-		prefix,
-		timestamp,
-	)
-	return err
 }
 
 func (t *postgresqlTransaction) ListThreads(ctx context.Context, sessionID string, options ThreadListOptions) ([]*Thread, bool, error) {
@@ -1539,6 +1124,19 @@ func (t *postgresqlTransaction) GetThread(ctx context.Context, sessionID string,
 	return scanThreadRow(row, t.workspaceID)
 }
 
+func (t *postgresqlTransaction) loadThreadTokens(ctx context.Context, sessionID string, thread *Thread) error {
+	var err error
+	if thread.Usage, err = t.loadThreadUsage(ctx, sessionID, thread.ID); err != nil {
+		return err
+	}
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return err
+	}
+	thread.ContextTokens, err = runtimecontrol.CurrentContextTokensTx(ctx, rawTx, string(t.workspaceID), sessionID, thread.ID)
+	return err
+}
+
 func (t *postgresqlTransaction) loadThreadUsage(ctx context.Context, sessionID string, threadID string) (Usage, error) {
 	var (
 		requestCount int64
@@ -1551,10 +1149,11 @@ func (t *postgresqlTransaction) loadThreadUsage(ctx context.Context, sessionID s
 		        COALESCE(SUM(r.output_total_tokens), 0),
 		        COALESCE(SUM(r.input_cache_read_tokens), 0),
 		        COALESCE(SUM(r.input_cache_write_tokens), 0)
-		   FROM request_usage_details r
+		   FROM session_model_requests r
 		  WHERE r.workspace_id = $1
 		    AND r.session_id = $2
-		    AND r.session_thread_id = $3`,
+		    AND r.session_thread_id = $3
+		    AND r.state <> 'open'`,
 		string(t.workspaceID), sessionID, threadID,
 	).Scan(
 		&requestCount,
@@ -1578,6 +1177,30 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 	if archivedAt.IsZero() {
 		archivedAt = storage.Now()
 	}
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return nil, err
+	}
+	if err := storage.AcquireSessionRuntimeMutationLock(ctx, rawTx, string(t.workspaceID), sessionID); err != nil {
+		return nil, err
+	}
+	var mainThreadID, runtimeStatus string
+	if err := t.tx.QueryRowScanner(ctx,
+		`SELECT main_thread_id FROM sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		string(t.workspaceID), sessionID,
+	).Scan(&mainThreadID); errors.Is(err, sql.ErrNoRows) {
+		return nil, &NotFoundError{Message: "session not found"}
+	} else if err != nil {
+		return nil, err
+	}
+	if err := t.tx.QueryRowScanner(ctx,
+		`SELECT status FROM session_runtime_status WHERE workspace_id = $1 AND session_id = $2 FOR UPDATE`,
+		string(t.workspaceID), sessionID,
+	).Scan(&runtimeStatus); errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("session: the Session has no runtime status row")
+	} else if err != nil {
+		return nil, err
+	}
 	thread, err := t.lockPublicThreadForArchive(ctx, sessionID, threadID)
 	if err != nil {
 		return nil, err
@@ -1585,97 +1208,22 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 	if thread.ArchivedAt != nil {
 		return thread, nil
 	}
-	if err := t.rejectActivePrimaryThreadArchive(ctx, sessionID, threadID); err != nil {
-		return nil, err
+	if threadID == mainThreadID && runtimeStatus != "idle" {
+		return nil, &ConflictError{Message: "the primary session thread can be archived only while the session is idle", InvalidRequest: true}
 	}
 	if thread.Status == ThreadStatusRunning || thread.Status == ThreadStatusRescheduling {
-		return nil, &ConflictError{Message: "running or rescheduling session threads cannot be archived", InvalidRequest: true}
+		return nil, &ConflictError{Message: "session thread must be idle to be archived", InvalidRequest: true}
 	}
-	if err := t.rejectActiveThreadRuntimeInput(ctx, sessionID, threadID); err != nil {
+	if err := runtimecontrol.CloseOutArchivedThreadApprovalsTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
 		return nil, err
 	}
-	if err := t.rejectUnprocessedThreadInput(ctx, sessionID, threadID); err != nil {
+	if err := runtimecontrol.VoidThreadInputsTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
 		return nil, err
 	}
-	if err := t.rejectUnresolvedThreadWait(ctx, sessionID, threadID); err != nil {
+	if _, err := runtimecontrol.ArchiveThreadTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
 		return nil, err
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_threads
-		    SET archived_at = $4,
-		        updated_at = $4
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND id = $3
-		    AND archived_at IS NULL`,
-		string(t.workspaceID),
-		sessionID,
-		threadID,
-		archivedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return t.GetThread(ctx, sessionID, threadID)
 	}
 	return t.GetThread(ctx, sessionID, threadID)
-}
-
-func (t *postgresqlTransaction) rejectUnprocessedThreadInput(ctx context.Context, sessionID string, threadID string) error {
-	var exists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_events e
-			 WHERE e.workspace_id = $1
-			   AND e.session_id = $2
-			   AND e.session_thread_id = $3
-			   AND e.processed_at IS NULL
-			   AND e.type IN ('user.message', 'user.interrupt', 'user.tool_confirmation')
-			   AND (
-			     e.type <> 'user.message'
-			     OR NOT EXISTS (
-			       SELECT 1
-			         FROM session_events interrupt
-			        WHERE interrupt.workspace_id = e.workspace_id
-			          AND interrupt.session_id = e.session_id
-			          AND interrupt.session_thread_id = e.session_thread_id
-			          AND interrupt.type = 'user.interrupt'
-			          AND interrupt.sequence > e.sequence
-			     )
-			   )
-		)`,
-		string(t.workspaceID), sessionID, threadID,
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session thread has unprocessed runtime input", InvalidRequest: true}
-	}
-	return nil
-}
-
-func (t *postgresqlTransaction) rejectActivePrimaryThreadArchive(ctx context.Context, sessionID string, threadID string) error {
-	var mainThreadID string
-	var runtimeStatus string
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT s.main_thread_id, rs.status
-		   FROM sessions s
-		   JOIN session_runtime_status rs
-		     ON rs.workspace_id = s.workspace_id
-		    AND rs.session_id = s.id
-		  WHERE s.workspace_id = $1
-		    AND s.id = $2
-		  FOR UPDATE OF s, rs`,
-		string(t.workspaceID), sessionID,
-	).Scan(&mainThreadID, &runtimeStatus); err != nil {
-		return err
-	}
-	if threadID == mainThreadID && runtimeStatus != "idle" {
-		return &ConflictError{Message: "primary session thread can only be archived while runtime is idle", InvalidRequest: true}
-	}
-	return nil
 }
 
 func (t *postgresqlTransaction) lockPublicThreadForArchive(ctx context.Context, sessionID string, threadID string) (*Thread, error) {
@@ -1690,283 +1238,6 @@ func (t *postgresqlTransaction) lockPublicThreadForArchive(ctx context.Context, 
 		string(t.workspaceID), sessionID, threadID,
 	)
 	return scanThreadRow(row, t.workspaceID)
-}
-
-func (t *postgresqlTransaction) rejectActiveThreadRuntimeInput(ctx context.Context, sessionID string, threadID string) error {
-	var exists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_runtime_inbox
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND session_thread_id = $3
-			   AND status IN ('delivering', 'accepted')
-			   AND input_kind <> ALL($4)
-		)`,
-		string(t.workspaceID), sessionID, threadID, queue.NonStartingRuntimeInputKinds(),
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session thread has active runtime input", InvalidRequest: true}
-	}
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM queue_jobs
-			 WHERE workspace_id = $1
-			   AND kind = 'runtime_input'
-			   AND status IN ('pending', 'leased')
-			   AND payload_json::jsonb ->> 'session_id' = $2
-			   AND payload_json::jsonb ->> 'session_thread_id' = $3
-			   AND NOT dedupe_key LIKE ANY($4)
-		)`,
-		string(t.workspaceID), sessionID, threadID, nonStartingInputDedupePatterns(t.workspaceID, sessionID),
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session thread has active runtime input", InvalidRequest: true}
-	}
-	return nil
-}
-
-// nonStartingInputDedupePatterns are LIKE patterns matching the dedupe keys of
-// the Session's runtime_input jobs of kinds that never start a run, whose
-// runtime input IDs start with the kind and a colon. Such an input never makes
-// an idle Session look busy.
-func nonStartingInputDedupePatterns(ws workspace.ID, sessionID string) []string {
-	kinds := queue.NonStartingRuntimeInputKinds()
-	patterns := make([]string, 0, len(kinds))
-	escape := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	for _, kind := range kinds {
-		patterns = append(patterns, escape.Replace(queue.FormatRuntimeInputDedupeKey(ws, sessionID, kind+":"))+"%")
-	}
-	return patterns
-}
-
-func (t *postgresqlTransaction) rejectUnresolvedThreadWait(ctx context.Context, sessionID string, threadID string) error {
-	var exists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_pending_tool_uses
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND session_thread_id = $3
-			   AND status IN ('pending', 'resolving')
-		)`,
-		string(t.workspaceID), sessionID, threadID,
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session thread has unresolved pending external wait", InvalidRequest: true}
-	}
-	return nil
-}
-
-func (t *postgresqlTransaction) CreateResource(ctx context.Context, resource *Resource) error {
-	if resource == nil {
-		return &ValidationError{Message: "session resource is required"}
-	}
-	if resource.WorkspaceID == "" {
-		resource.WorkspaceID = t.workspaceID
-	}
-	if resource.WorkspaceID != t.workspaceID {
-		return &ValidationError{Message: "workspace_id mismatch"}
-	}
-	if resource.CreatedAt.IsZero() {
-		resource.CreatedAt = storage.Now()
-	}
-	if resource.UpdatedAt.IsZero() {
-		resource.UpdatedAt = resource.CreatedAt
-	}
-	if _, err := t.tx.Exec(ctx,
-		`INSERT INTO session_resources (
-			workspace_id, session_id, resource_id, type, created_at, updated_at, detached_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		string(t.workspaceID),
-		resource.SessionID,
-		resource.ID,
-		string(resource.Type),
-		resource.CreatedAt,
-		resource.UpdatedAt,
-		resource.DetachedAt,
-	); err != nil {
-		return mapPostgreSQLSessionError(err)
-	}
-	switch resource.Type {
-	case ResourceTypeFile:
-		if resource.File == nil {
-			return &ValidationError{Message: "file resource detail is required"}
-		}
-		_, err := t.tx.Exec(ctx,
-			`INSERT INTO session_file_resources (
-				workspace_id, session_id, resource_id, source_file_id, file_id, mount_path
-			) VALUES ($1, $2, $3, $4, $5, $6)`,
-			string(t.workspaceID), resource.SessionID, resource.ID,
-			resource.File.SourceFileID, resource.File.FileID, resource.File.MountPath,
-		)
-		return mapPostgreSQLSessionError(err)
-	case ResourceTypeMemoryStore:
-		if resource.MemoryStore == nil {
-			return &ValidationError{Message: "memory_store resource detail is required"}
-		}
-		_, err := t.tx.Exec(ctx,
-			`INSERT INTO session_memory_store_resources (
-				workspace_id, session_id, resource_id, memory_store_id, access, instructions, name, description, mount_path
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			string(t.workspaceID), resource.SessionID, resource.ID,
-			resource.MemoryStore.MemoryStoreID, resource.MemoryStore.Access, resource.MemoryStore.Instructions,
-			resource.MemoryStore.Name, resource.MemoryStore.Description, resource.MemoryStore.MountPath,
-		)
-		return mapPostgreSQLSessionError(err)
-	case ResourceTypeGitHubRepository:
-		if resource.GitHubRepository == nil {
-			return &ValidationError{Message: "github_repository resource detail is required"}
-		}
-		var gitIdentityName, gitIdentityEmail any
-		if resource.GitHubRepository.GitIdentity != nil {
-			gitIdentityName = resource.GitHubRepository.GitIdentity.Name
-			gitIdentityEmail = resource.GitHubRepository.GitIdentity.Email
-		}
-		_, err := t.tx.Exec(ctx,
-			`INSERT INTO session_github_repository_resources (
-				workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-				git_identity_name, git_identity_email, authorization_token_encrypted, computer_id, path
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-			string(t.workspaceID), resource.SessionID, resource.ID,
-			resource.GitHubRepository.URL, resource.GitHubRepository.RequestedMountPath,
-			nullableEmptyString(resource.GitHubRepository.CheckoutType),
-			nullableEmptyString(resource.GitHubRepository.CheckoutRef),
-			gitIdentityName, gitIdentityEmail,
-			resource.GitHubRepository.AuthorizationTokenEncrypted,
-			resource.GitHubRepository.ComputerID, resource.GitHubRepository.MountPath,
-		)
-		return mapPostgreSQLSessionError(err)
-	default:
-		return &ValidationError{Message: "invalid session resource type"}
-	}
-}
-
-func (t *postgresqlTransaction) UpdateGitHubRepositoryToken(ctx context.Context, sessionID string, resourceID string, encryptedToken []byte, updatedAt time.Time) (*Resource, error) {
-	if updatedAt.IsZero() {
-		updatedAt = storage.Now()
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_github_repository_resources gr
-		    SET authorization_token_encrypted = $1
-		   FROM session_resources sr
-		  WHERE gr.workspace_id = $2
-		    AND gr.session_id = $3
-		    AND gr.resource_id = $4
-		    AND sr.workspace_id = gr.workspace_id
-		    AND sr.session_id = gr.session_id
-		    AND sr.resource_id = gr.resource_id
-		    AND sr.type = 'github_repository'
-		    AND sr.detached_at IS NULL
-		    AND sr.delete_requested_at IS NULL`,
-		encryptedToken,
-		string(t.workspaceID),
-		sessionID,
-		resourceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	if _, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET updated_at = $1
-		  WHERE workspace_id = $2 AND session_id = $3 AND resource_id = $4`,
-		updatedAt,
-		string(t.workspaceID),
-		sessionID,
-		resourceID,
-	); err != nil {
-		return nil, err
-	}
-	return t.GetResource(ctx, sessionID, resourceID)
-}
-
-func (t *postgresqlTransaction) ListResources(ctx context.Context, sessionID string, options ResourceListOptions) ([]*Resource, bool, error) {
-	limit := normalizeLimit(options.Limit)
-	if options.Page != "" {
-		payload, err := decodePageToken(t.store.pageTokenSecret, options.Page, resourceListAssociatedData(t.workspaceID, sessionID))
-		if err != nil {
-			return nil, false, err
-		}
-		if payload.Kind != pageKindResources || payload.ResourceID == "" {
-			return nil, false, &ValidationError{Message: "invalid page token"}
-		}
-		sequence, err := t.loadResourceCursorSequence(ctx, sessionID, payload.ResourceID)
-		if err != nil {
-			return nil, false, err
-		}
-		options.cursorSequence = sequence
-		options.cursorID = payload.ResourceID
-	}
-	rows, err := t.tx.QueryRows(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1
-		    AND sr.session_id = $2
-		    AND sr.detached_at IS NULL
-		    AND sr.delete_requested_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		           AND f.deleted_at IS NULL
-		      )
-		    )
-		    AND ($3::bigint = 0 OR (sr.storage_sequence, sr.resource_id) > ($3::bigint, $4))
-		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC
-		  LIMIT $5`,
-		string(t.workspaceID), sessionID, options.cursorSequence, options.cursorID, limit+1,
-	)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = rows.Close() }()
-	resources, err := scanResourceRows(rows, t.workspaceID)
-	if err != nil {
-		return nil, false, err
-	}
-	hasMore := len(resources) > limit
-	if hasMore {
-		resources = resources[:limit]
-	}
-	return resources, hasMore, nil
-}
-
-func (t *postgresqlTransaction) loadResourceCursorSequence(ctx context.Context, sessionID string, resourceID string) (int64, error) {
-	row := t.tx.QueryRowScanner(ctx,
-		`SELECT storage_sequence
-		   FROM session_resources
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND resource_id = $3`,
-		string(t.workspaceID), sessionID, resourceID,
-	)
-	var sequence int64
-	if err := row.Scan(&sequence); dbconnect.IsNoRows(err) {
-		return 0, &ValidationError{Message: "invalid page token"}
-	} else if err != nil {
-		return 0, err
-	}
-	if sequence <= 0 {
-		return 0, &ValidationError{Message: "invalid page token"}
-	}
-	return sequence, nil
 }
 
 func (t *postgresqlTransaction) loadThreadCursorSequence(ctx context.Context, sessionID string, threadID string) (int64, error) {
@@ -1992,168 +1263,6 @@ func (t *postgresqlTransaction) loadThreadCursorSequence(ctx context.Context, se
 	return sequence, nil
 }
 
-func (t *postgresqlTransaction) GetResource(ctx context.Context, sessionID string, resourceID string) (*Resource, error) {
-	row := t.tx.QueryRowScanner(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1
-		    AND sr.session_id = $2
-		    AND sr.resource_id = $3
-		    AND sr.detached_at IS NULL
-		    AND sr.delete_requested_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		           AND f.deleted_at IS NULL
-		      )
-		    )
-		    AND EXISTS (
-			SELECT 1 FROM sessions s
-			 WHERE s.workspace_id = sr.workspace_id
-			   AND s.id = sr.session_id
-			   AND `+publicSessionVisiblePredicate("s")+`
-		    )`,
-		string(t.workspaceID), sessionID, resourceID,
-	)
-	return scanResourceRow(row, t.workspaceID)
-}
-
-func (t *postgresqlTransaction) RequestResourceDelete(ctx context.Context, sessionID string, resourceID string, requestedAt time.Time) (*Resource, error) {
-	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
-		return nil, err
-	}
-	row := t.tx.QueryRowScanner(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1
-		    AND sr.session_id = $2
-		    AND sr.resource_id = $3
-		    AND sr.detached_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		      )
-		    )`,
-		string(t.workspaceID), sessionID, resourceID,
-	)
-	resource, err := scanResourceRow(row, t.workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	if resource.DeleteRequestedAt != nil {
-		return nil, &ConflictError{Message: "session resource deletion is already in progress", InvalidRequest: true}
-	}
-	if requestedAt.IsZero() {
-		requestedAt = storage.Now()
-	}
-	var materialized bool
-	err = t.tx.QueryRowScanner(ctx,
-		`SELECT provider_resource_id IS NOT NULL AND materialized_resource_revision > 0
-		   FROM session_sandbox_bindings
-		  WHERE workspace_id = $1 AND session_id = $2
-		  FOR UPDATE`,
-		string(t.workspaceID), sessionID,
-	).Scan(&materialized)
-	if dbconnect.IsNoRows(err) {
-		materialized = false
-	} else if err != nil {
-		return nil, err
-	}
-	var result interface {
-		RowsAffected() (int64, error)
-	}
-	if materialized {
-		result, err = t.tx.Exec(ctx,
-			`UPDATE session_resources
-			    SET delete_requested_at = COALESCE(delete_requested_at, $1),
-			        updated_at = $1
-			  WHERE workspace_id = $2
-			    AND session_id = $3
-			    AND resource_id = $4
-			    AND detached_at IS NULL`,
-			requestedAt, string(t.workspaceID), sessionID, resourceID,
-		)
-	} else {
-		result, err = t.tx.Exec(ctx,
-			`UPDATE session_resources
-			    SET detached_at = COALESCE(detached_at, $1),
-			        updated_at = $1
-			  WHERE workspace_id = $2
-			    AND session_id = $3
-			    AND resource_id = $4
-			    AND detached_at IS NULL`,
-			requestedAt, string(t.workspaceID), sessionID, resourceID,
-		)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	if materialized {
-		resource.DeleteRequestedAt = &requestedAt
-	} else {
-		resource.DetachedAt = &requestedAt
-	}
-	resource.UpdatedAt = requestedAt
-	return resource, nil
-}
-
-func (t *postgresqlTransaction) DetachResource(ctx context.Context, sessionID string, resourceID string, detachedAt time.Time) (*Resource, error) {
-	resource, err := t.GetResource(ctx, sessionID, resourceID)
-	if err != nil {
-		return nil, err
-	}
-	if detachedAt.IsZero() {
-		detachedAt = storage.Now()
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET detached_at = $1, updated_at = $1
-		  WHERE workspace_id = $2 AND session_id = $3 AND resource_id = $4 AND detached_at IS NULL`,
-		detachedAt, string(t.workspaceID), sessionID, resourceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	resource.DetachedAt = &detachedAt
-	resource.UpdatedAt = detachedAt
-	return resource, nil
-}
-
-func (t *postgresqlTransaction) ReattachResource(ctx context.Context, sessionID string, resourceID string, updatedAt time.Time) (*Resource, error) {
-	if updatedAt.IsZero() {
-		updatedAt = storage.Now()
-	}
-	result, err := t.tx.Exec(ctx,
-		`UPDATE session_resources
-		    SET detached_at = NULL, updated_at = $1
-		  WHERE workspace_id = $2 AND session_id = $3 AND resource_id = $4 AND detached_at IS NOT NULL`,
-		updatedAt, string(t.workspaceID), sessionID, resourceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	return t.GetResource(ctx, sessionID, resourceID)
-}
-
 func (t *postgresqlTransaction) loadSession(ctx context.Context, sessionID string) (*Session, error) {
 	row := t.tx.QueryRowScanner(ctx,
 		sessionSelectSQL("s")+` WHERE s.workspace_id = $1 AND s.id = $2 AND `+publicSessionVisiblePredicate("s"),
@@ -2163,11 +1272,6 @@ func (t *postgresqlTransaction) loadSession(ctx context.Context, sessionID strin
 	if err != nil {
 		return nil, err
 	}
-	resources, err := t.loadActiveResources(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	sess.Resources = resources
 	if err := t.attachComputers(ctx, []*Session{sess}); err != nil {
 		return nil, err
 	}
@@ -2265,32 +1369,6 @@ func rejectUnusableSession(usable sessionUsability) error {
 	return nil
 }
 
-func (t *postgresqlTransaction) loadActiveResources(ctx context.Context, sessionID string) ([]*Resource, error) {
-	rows, err := t.tx.QueryRows(ctx,
-		resourceSelectSQL+`
-		  WHERE sr.workspace_id = $1 AND sr.session_id = $2 AND sr.detached_at IS NULL AND sr.delete_requested_at IS NULL
-		    AND (
-		      sr.type <> 'file'
-		      OR EXISTS (
-		        SELECT 1
-		          FROM files f
-		         WHERE f.workspace_id = sr.workspace_id
-		           AND f.file_id = sfr.file_id
-		           AND f.scope_type = 'session'
-		           AND f.scope_id = sr.session_id
-		           AND f.deleted_at IS NULL
-		      )
-		    )
-		  ORDER BY sr.storage_sequence ASC, sr.resource_id ASC`,
-		string(t.workspaceID), sessionID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	return scanResourceRows(rows, t.workspaceID)
-}
-
 func sessionSelectSQL(alias string) string {
 	return fmt.Sprintf(`SELECT
 	%[1]s.workspace_id, %[1]s.id, %[1]s.type, %[1]s.title, %[1]s.metadata_json,
@@ -2299,8 +1377,8 @@ func sessionSelectSQL(alias string) string {
 		ELSE COALESCE(srs.status, %[1]s.status)
 	END AS status,
 	%[1]s.lifecycle_state, %[1]s.archived_at,
-	%[1]s.config_generation, %[1]s.approval_mode, %[1]s.installed_tools_json, %[1]s.resolved_skills_json,
-	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.environment_id, %[1]s.vault_ids_json, %[1]s.usage_json,
+	%[1]s.config_generation, %[1]s.installed_tools_json,
+	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.vault_ids_json, %[1]s.reviewer_instructions, %[1]s.usage_json,
 	srs.running_since, COALESCE(srs.active_seconds_total, 0), main_thread.closed_at,
 	%[1]s.created_at, %[1]s.updated_at
 	FROM sessions %[1]s
@@ -2310,22 +1388,9 @@ func sessionSelectSQL(alias string) string {
 	  ON main_thread.workspace_id = %[1]s.workspace_id AND main_thread.session_id = %[1]s.id AND main_thread.role = 'main'`, alias)
 }
 
-const resourceSelectSQL = `SELECT
-	sr.session_id, sr.resource_id, sr.type, sr.created_at, sr.updated_at, sr.detached_at, sr.delete_requested_at, sr.storage_sequence,
-	sfr.source_file_id, sfr.file_id, sfr.mount_path,
-	smr.memory_store_id, smr.access, smr.instructions, smr.name, smr.description, smr.mount_path,
-	sgr.url, sgr.path, sgr.checkout_type, sgr.checkout_ref, sgr.git_identity_name, sgr.git_identity_email
-	FROM session_resources sr
-	LEFT JOIN session_file_resources sfr
-	  ON sfr.workspace_id = sr.workspace_id AND sfr.session_id = sr.session_id AND sfr.resource_id = sr.resource_id
-	LEFT JOIN session_memory_store_resources smr
-	  ON smr.workspace_id = sr.workspace_id AND smr.session_id = sr.session_id AND smr.resource_id = sr.resource_id
-	LEFT JOIN session_github_repository_resources sgr
-	  ON sgr.workspace_id = sr.workspace_id AND sgr.session_id = sr.session_id AND sgr.resource_id = sr.resource_id`
-
 const threadSelectSQL = `SELECT
 	workspace_id, session_id, id, parent_thread_id, role, visibility, status,
-	agent_type, title, task_name, is_trunk, storage_sequence,
+	agent_json, title, task_name, is_trunk, storage_sequence,
 	created_at, last_active_at, closed_at, archived_at, updated_at
 	FROM session_threads`
 
@@ -2349,22 +1414,6 @@ func buildListSessionsQuery(ws workspace.ID, options ListOptions, limit int) (st
 	}
 	if options.AgentVersion > 0 {
 		add(fmt.Sprintf("s.agent_version = $%d", len(args)+1), options.AgentVersion)
-	}
-	if options.MemoryStoreID != "" {
-		add(fmt.Sprintf(`EXISTS (
-			SELECT 1
-			  FROM session_resources sr
-			  JOIN session_memory_store_resources smr
-			    ON smr.workspace_id = sr.workspace_id AND smr.session_id = sr.session_id AND smr.resource_id = sr.resource_id
-			 WHERE sr.workspace_id = s.workspace_id
-			   AND sr.session_id = s.id
-			   AND sr.detached_at IS NULL
-			   AND sr.delete_requested_at IS NULL
-			   AND smr.memory_store_id = $%d
-		)`, len(args)+1), options.MemoryStoreID)
-	}
-	if options.DeploymentID != "" {
-		clauses = append(clauses, "FALSE")
 	}
 	if len(options.Statuses) > 0 {
 		placeholders := make([]string, 0, len(options.Statuses))
@@ -2413,44 +1462,38 @@ func scanSessionRows(rows QueryRows) (*Session, error) {
 
 func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error) {
 	var (
-		workspaceIDValue   string
-		sessionID          string
-		typeValue          string
-		title              nullableString
-		metadataJSON       string
-		status             string
-		lifecycleState     string
-		archivedAt         sql.NullTime
-		configGeneration   int64
-		approvalMode       string
-		runtimeConfigJSON  string
-		resolvedSkillsJSON string
-		agentID            string
-		agentVersionID     string
-		agentVersion       int
-		environmentID      string
-		vaultIDsJSON       string
-		usageJSON          string
-		runningSince       sql.NullTime
-		activeSeconds      float64
-		terminatedAt       sql.NullTime
-		createdAt          time.Time
-		updatedAt          time.Time
+		workspaceIDValue  string
+		sessionID         string
+		typeValue         string
+		title             nullableString
+		metadataJSON      string
+		status            string
+		lifecycleState    string
+		archivedAt        sql.NullTime
+		configGeneration  int64
+		runtimeConfigJSON string
+		agentID           string
+		agentVersionID    string
+		agentVersion      int
+		vaultIDsJSON      string
+		reviewerText      nullableString
+		usageJSON         string
+		runningSince      sql.NullTime
+		activeSeconds     float64
+		terminatedAt      sql.NullTime
+		createdAt         time.Time
+		updatedAt         time.Time
 	)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &typeValue, &title, &metadataJSON, &status, &lifecycleState, &archivedAt,
-		&configGeneration, &approvalMode, &runtimeConfigJSON, &resolvedSkillsJSON,
-		&agentID, &agentVersionID, &agentVersion, &environmentID, &vaultIDsJSON, &usageJSON,
+		&configGeneration, &runtimeConfigJSON,
+		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &reviewerText, &usageJSON,
 		&runningSince, &activeSeconds, &terminatedAt, &createdAt, &updatedAt,
 	)
 	if dbconnect.IsNoRows(err) {
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	if err != nil {
-		return nil, err
-	}
-	resolvedSkills := []ResolvedSkillReference{}
-	if err := json.Unmarshal([]byte(resolvedSkillsJSON), &resolvedSkills); err != nil {
 		return nil, err
 	}
 	metadata := map[string]string{}
@@ -2494,6 +1537,10 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	if title.Valid {
 		titlePtr = &title.String
 	}
+	var reviewerInstructions *string
+	if reviewerText.Valid {
+		reviewerInstructions = &reviewerText.String
+	}
 	statusValue := Status(status)
 	if err := validateStatus(statusValue); err != nil {
 		return nil, err
@@ -2505,34 +1552,28 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	if err := validateLifecycleState(lifecycleStateValue); err != nil {
 		return nil, err
 	}
-	normalizedApprovalMode, err := normalizeApprovalMode(ApprovalMode(approvalMode))
-	if err != nil {
-		return nil, err
-	}
 	return &Session{
-		ID:                 sessionID,
-		Type:               typeValue,
-		WorkspaceID:        workspace.ID(workspaceIDValue),
-		Title:              titlePtr,
-		Metadata:           metadata,
-		Status:             statusValue,
-		LifecycleState:     lifecycleStateValue,
-		ConfigGeneration:   configGeneration,
-		ApprovalMode:       normalizedApprovalMode,
-		RuntimeAgentConfig: runtimeAgentConfig,
-		ResolvedSkills:     resolvedSkills,
-		ArchivedAt:         archived,
-		AgentID:            agentID,
-		AgentVersionID:     agentVersionID,
-		AgentVersion:       agentVersion,
-		EnvironmentID:      environmentID,
-		VaultIDs:           vaultIDs,
-		Usage:              usage,
-		RunningSince:       runningSincePtr,
-		ActiveSecondsTotal: activeSeconds,
-		TerminatedAt:       terminatedAtPtr,
-		CreatedAt:          created,
-		UpdatedAt:          updated,
+		ID:                   sessionID,
+		Type:                 typeValue,
+		WorkspaceID:          workspace.ID(workspaceIDValue),
+		Title:                titlePtr,
+		Metadata:             metadata,
+		Status:               statusValue,
+		LifecycleState:       lifecycleStateValue,
+		ConfigGeneration:     configGeneration,
+		RuntimeAgentConfig:   runtimeAgentConfig,
+		ArchivedAt:           archived,
+		AgentID:              agentID,
+		AgentVersionID:       agentVersionID,
+		AgentVersion:         agentVersion,
+		VaultIDs:             vaultIDs,
+		ReviewerInstructions: reviewerInstructions,
+		Usage:                usage,
+		RunningSince:         runningSincePtr,
+		ActiveSecondsTotal:   activeSeconds,
+		TerminatedAt:         terminatedAtPtr,
+		CreatedAt:            created,
+		UpdatedAt:            updated,
 	}, nil
 }
 
@@ -2564,7 +1605,7 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 		role             string
 		visibility       string
 		status           string
-		agentType        string
+		agentJSON        nullableString
 		title            nullableString
 		taskName         nullableString
 		isTrunk          bool
@@ -2577,7 +1618,7 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 	)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &threadID, &parentThreadID, &role, &visibility, &status,
-		&agentType, &title, &taskName, &isTrunk, &sequence,
+		&agentJSON, &title, &taskName, &isTrunk, &sequence,
 		&createdAt, &lastActiveAt, &closedAt, &archivedAt, &updatedAt,
 	)
 	if dbconnect.IsNoRows(err) {
@@ -2629,8 +1670,13 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 	if err := validateThreadStatus(statusValue); err != nil {
 		return nil, err
 	}
-	if agentType == "" {
-		agentType = "default"
+	var agent *threadagent.Stored
+	if agentJSON.Valid {
+		parsed, err := threadagent.Parse(agentJSON.String)
+		if err != nil {
+			return nil, err
+		}
+		agent = &parsed
 	}
 	return &Thread{
 		ID:              threadID,
@@ -2640,7 +1686,7 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 		Role:            roleValue,
 		Visibility:      visibilityValue,
 		Status:          statusValue,
-		AgentType:       agentType,
+		Agent:           agent,
 		Title:           titlePtr,
 		TaskName:        taskNamePtr,
 		IsTrunk:         isTrunk,
@@ -2651,119 +1697,6 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 		ArchivedAt:      archived,
 		UpdatedAt:       updated,
 	}, nil
-}
-
-func scanResourceRows(rows QueryRows, ws workspace.ID) ([]*Resource, error) {
-	resources := []*Resource{}
-	for rows.Next() {
-		resource, err := scanResource(rows, ws)
-		if err != nil {
-			return nil, err
-		}
-		resources = append(resources, resource)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return resources, nil
-}
-
-func scanResourceRow(row RowScanner, ws workspace.ID) (*Resource, error) {
-	return scanResource(row, ws)
-}
-
-func scanResource(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (*Resource, error) {
-	var (
-		sessionID     string
-		resourceID    string
-		typeValue     string
-		createdAt     time.Time
-		updatedAt     time.Time
-		detachedAt    sql.NullTime
-		deleteAt      sql.NullTime
-		sequence      int64
-		sourceFileID  nullableString
-		fileID        nullableString
-		fileMount     nullableString
-		memoryID      nullableString
-		access        nullableString
-		instructions  nullableString
-		memoryName    nullableString
-		description   nullableString
-		memoryMount   nullableString
-		githubURL     nullableString
-		githubMount   nullableString
-		checkoutType  nullableString
-		checkoutRef   nullableString
-		identityName  nullableString
-		identityEmail nullableString
-	)
-	err := scanner.Scan(
-		&sessionID, &resourceID, &typeValue, &createdAt, &updatedAt, &detachedAt, &deleteAt, &sequence,
-		&sourceFileID, &fileID, &fileMount,
-		&memoryID, &access, &instructions, &memoryName, &description, &memoryMount,
-		&githubURL, &githubMount, &checkoutType, &checkoutRef, &identityName, &identityEmail,
-	)
-	if dbconnect.IsNoRows(err) {
-		return nil, &NotFoundError{Message: "session resource not found"}
-	}
-	if err != nil {
-		return nil, err
-	}
-	created := createdAt.UTC()
-	updated := updatedAt.UTC()
-	var detached *time.Time
-	if detachedAt.Valid {
-		parsed := detachedAt.Time.UTC()
-		detached = &parsed
-	}
-	var deleteRequested *time.Time
-	if deleteAt.Valid {
-		parsed := deleteAt.Time.UTC()
-		deleteRequested = &parsed
-	}
-	resource := &Resource{
-		ID:                resourceID,
-		SessionID:         sessionID,
-		WorkspaceID:       ws,
-		StorageSequence:   sequence,
-		Type:              ResourceType(typeValue),
-		CreatedAt:         created,
-		UpdatedAt:         updated,
-		DetachedAt:        detached,
-		DeleteRequestedAt: deleteRequested,
-	}
-	switch resource.Type {
-	case ResourceTypeFile:
-		resource.File = &FileResource{SourceFileID: sourceFileID.String, FileID: fileID.String, MountPath: fileMount.String}
-	case ResourceTypeMemoryStore:
-		resource.MemoryStore = &MemoryStoreResource{
-			MemoryStoreID: memoryID.String,
-			Access:        access.String,
-			Instructions:  instructions.String,
-			Name:          memoryName.String,
-			Description:   description.String,
-			MountPath:     memoryMount.String,
-		}
-	case ResourceTypeGitHubRepository:
-		resource.GitHubRepository = &GitHubRepositoryResource{
-			URL:          githubURL.String,
-			MountPath:    githubMount.String,
-			CheckoutType: checkoutType.String,
-			CheckoutRef:  checkoutRef.String,
-			GitIdentity:  scanGitIdentity(identityName, identityEmail),
-		}
-	default:
-		return nil, &ValidationError{Message: "invalid session resource type"}
-	}
-	return resource, nil
-}
-
-func scanGitIdentity(name, email nullableString) *GitIdentity {
-	if !name.Valid || !email.Valid || name.String == "" || email.String == "" {
-		return nil
-	}
-	return &GitIdentity{Name: name.String, Email: email.String}
 }
 
 type nullableString struct {
@@ -2830,10 +1763,6 @@ func nullableEmptyString(value string) any {
 	return value
 }
 
-// nullableNullTime hands a nullable durable timestamp to the driver as either a
-// time value or SQL NULL, without a string detour that would carry the process
-// timezone into the column.
-
 func nonNilMetadata(metadata map[string]string) map[string]string {
 	out := map[string]string{}
 	for key, value := range metadata {
@@ -2870,9 +1799,6 @@ func mapPostgreSQLSessionError(err error) error {
 	return err
 }
 
-// LookupSession, LookupThread and LookupResource each run one SELECT of the
-// canonical ID in a read-only workspace transaction. They state the workspace
-// predicate explicitly in addition to row-level security.
 func (s *PostgreSQLSessionStore) LookupSession(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup", func(tx *dbconnect.Tx) error {
@@ -2892,8 +1818,6 @@ func (s *PostgreSQLSessionStore) LookupSession(ctx context.Context, ws workspace
 	return resolved, err
 }
 
-// LookupThread does not filter archived_at: an archived public Thread remains
-// the target of a repeated archive.
 func (s *PostgreSQLSessionStore) LookupThread(ctx context.Context, ws workspace.ID, sessionID, threadID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_thread", func(tx *dbconnect.Tx) error {
@@ -2918,75 +1842,12 @@ func (s *PostgreSQLSessionStore) LookupThread(ctx context.Context, ws workspace.
 	return resolved, err
 }
 
-// LookupResource applies GetResource's visibility relation without assembling
-// the resource. Unlike LookupResourceDeletion it rejects a pending delete and a
-// tombstoned file.
-func (s *PostgreSQLSessionStore) LookupResource(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	var resolved string
-	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource", func(tx *dbconnect.Tx) error {
-		err := tx.QueryRow(ctx,
-			`SELECT sr.resource_id
-			   FROM session_resources sr
-			   LEFT JOIN session_file_resources sfr
-			     ON sfr.workspace_id = sr.workspace_id AND sfr.session_id = sr.session_id AND sfr.resource_id = sr.resource_id
-			  WHERE sr.workspace_id = $1
-			    AND sr.session_id = $2
-			    AND sr.resource_id = $3
-			    AND sr.detached_at IS NULL
-			    AND sr.delete_requested_at IS NULL
-			    AND EXISTS (
-			      SELECT 1
-			        FROM sessions s
-			       WHERE s.workspace_id = sr.workspace_id
-			         AND s.id = sr.session_id
-			         AND s.lifecycle_state <> 'deleted'
-			    )
-			    AND (
-			      sr.type <> 'file'
-			      OR EXISTS (
-			        SELECT 1
-			          FROM files f
-			         WHERE f.workspace_id = sr.workspace_id
-			           AND f.file_id = sfr.file_id
-			           AND f.scope_type = 'session'
-			           AND f.scope_id = sr.session_id
-			           AND f.deleted_at IS NULL
-			      )
-			    )`,
-			string(ws), sessionID, resourceID,
-		).Scan(&resolved)
-		if dbconnect.IsNoRows(err) {
-			return &NotFoundError{Message: "session resource not found"}
-		}
-		return err
-	})
-	return resolved, err
-}
-
 func (s *PostgreSQLSessionStore) LookupSessionDeletion(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	var resolved string
 	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_deletion", func(tx *dbconnect.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE workspace_id=$1 AND id=$2`, string(ws), sessionID).Scan(&resolved)
 		if err == sql.ErrNoRows {
 			return &NotFoundError{Message: "session not found"}
-		}
-		return err
-	})
-	return resolved, err
-}
-
-func (s *PostgreSQLSessionStore) LookupResourceDeletion(ctx context.Context, ws workspace.ID, sessionID, resourceID string) (string, error) {
-	var resolved string
-	err := s.client.WithWorkspaceReadOnlyTx(ctx, string(ws), "session.lookup_resource_deletion", func(tx *dbconnect.Tx) error {
-		// Match RequestResourceDelete's retained row relation, including a pending
-		// delete and its tombstoned file; detached resources remain unavailable.
-		err := tx.QueryRow(ctx, `SELECT sr.resource_id FROM session_resources sr
-   LEFT JOIN session_file_resources sfr ON sfr.workspace_id=sr.workspace_id AND sfr.session_id=sr.session_id AND sfr.resource_id=sr.resource_id
-   WHERE sr.workspace_id=$1 AND sr.session_id=$2 AND sr.resource_id=$3 AND sr.detached_at IS NULL
-   AND EXISTS (SELECT 1 FROM sessions s WHERE s.workspace_id=sr.workspace_id AND s.id=sr.session_id AND s.lifecycle_state<>'deleted')
-   AND (sr.type<>'file' OR EXISTS (SELECT 1 FROM files f WHERE f.workspace_id=sr.workspace_id AND f.file_id=sfr.file_id AND f.scope_type='session' AND f.scope_id=sr.session_id))`, string(ws), sessionID, resourceID).Scan(&resolved)
-		if err == sql.ErrNoRows {
-			return &NotFoundError{Message: "session resource not found"}
 		}
 		return err
 	})

@@ -1,27 +1,9 @@
-//! The strict pass that every decoder runs over the raw bytes before typed
-//! decoding.
-//!
-//! JSON parsers commonly keep the last of two equal member names, replace a
-//! lone surrogate, turn `1e400` into infinity or round a large integer through
-//! a float. Two readers that disagree on such input could read one message
-//! two ways, so the protocol rejects all of it before any type sees it.
-
 use std::fmt;
 
-/// Maximum object/array nesting in the complete JSON value, including its
-/// envelope and unknown fields. The outer container is level one; scalars
-/// and strings add no level. This also fits the typed decoder's limit.
 pub const MAX_NESTING: usize = 127;
 
-/// Maximum JSON values in a complete tool-status or local MCP tool-list
-/// report: the root, each object and array, and each string, number, boolean
-/// and null, unknown members included; a member name is not a value. The
-/// strict pass refuses the next value before the typed decoder builds any
-/// tree, so a report within its byte limit cannot make the reader build an
-/// unbounded one.
 pub const MAX_REPORT_VALUES: usize = 524_288;
 
-/// Why the strict pass rejected the input, with the byte offset where it did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StrictError {
     pub kind: StrictErrorKind,
@@ -60,17 +42,10 @@ impl fmt::Display for StrictError {
 
 impl std::error::Error for StrictError {}
 
-/// Accepts exactly one JSON value with only whitespace around it, in valid
-/// UTF-8, with no repeated member name in any object, no `\u` escape of a lone
-/// surrogate, no number that is infinite as a 64-bit float and no integer
-/// token outside the signed 64-bit range.
 pub fn check(input: &[u8]) -> Result<(), StrictError> {
     read(input, usize::MAX).map(drop)
 }
 
-/// The bytes of `json`, a text that [`check`] accepts, without its
-/// insignificant whitespace: the size of the JSON as written, every string and
-/// number token counted with its escapes and form.
 pub(crate) fn compact_len(json: &[u8]) -> usize {
     let mut in_string = false;
     let mut escaped = false;
@@ -93,9 +68,6 @@ pub(crate) fn compact_len(json: &[u8]) -> usize {
         .count()
 }
 
-/// [`check`] that also refuses more than `max_values` JSON values, counted
-/// as [`MAX_REPORT_VALUES`] counts them, at the first value over the budget,
-/// returning the offset of each integer token `-0`.
 pub(crate) fn read(input: &[u8], max_values: usize) -> Result<Vec<usize>, StrictError> {
     if let Err(error) = std::str::from_utf8(input) {
         return Err(StrictError {
@@ -254,8 +226,6 @@ impl Reader<'_> {
         }
     }
 
-    /// Reads a string token and returns its decoded text, so that two member
-    /// names that differ only in escaping compare equal.
     fn string(&mut self) -> Result<String, StrictError> {
         self.expect(b'"')?;
         let mut text = String::new();
@@ -290,8 +260,6 @@ impl Reader<'_> {
                 }
                 Some(byte) if byte < 0x20 => return Err(self.error(StrictErrorKind::Syntax)),
                 Some(_) => {
-                    // The input is valid UTF-8, so the run up to the next quote,
-                    // backslash or control byte is whole characters.
                     let run = self.input[self.at..]
                         .iter()
                         .position(|&byte| byte == b'"' || byte == b'\\' || byte < 0x20)
@@ -305,8 +273,6 @@ impl Reader<'_> {
         }
     }
 
-    /// Reads the four hexadecimal digits after `\u`, and the low half that a
-    /// high surrogate needs.
     fn unicode_escape(&mut self, escape_start: usize) -> Result<char, StrictError> {
         let lone = StrictError {
             kind: StrictErrorKind::LoneSurrogate,

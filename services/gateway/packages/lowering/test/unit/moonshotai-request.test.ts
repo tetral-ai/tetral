@@ -6,14 +6,13 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "../../src/request.js";
-import { MoonshotKimiK3Rules } from "../../src/rules/moonshotai.js";
+import { lowerProviderRequest, type ResolvedRequestMedia } from "../../src/request.js";
+import { MoonshotKimiK31ProRules } from "../../src/rules/moonshotai.js";
 
 describe("moonshotai Kimi request lowering", () => {
-  // Kimi inherits the Anthropic-family content and media behavior without Claude tool-id scrubbing.
   test("kimi-content-media-lowering inherits Anthropic reasoning/media handling but does not scrub non-Claude tool ids", () => {
-    expect(MoonshotKimiK3Rules.supportedMedia).toEqual({
-      exactMimes: ["application/pdf", "text/plain"],
+    expect(MoonshotKimiK31ProRules.supportedMedia).toEqual({
+      exactMimes: [],
       mimePrefixes: ["image/"],
     });
 
@@ -29,9 +28,9 @@ describe("moonshotai Kimi request lowering", () => {
           } },
           { toolResult: {
               modelToolCallId: "call:with/slashes and spaces",
-              completed: { outputJson: JSON.stringify({ text: "ok" }) },
-              error: undefined,
-              cancelled: undefined,
+              isError: false,
+              text: JSON.stringify({ text: "ok" }),
+              parts: [],
           } },
         ],
       }],
@@ -49,9 +48,13 @@ describe("moonshotai Kimi request lowering", () => {
       content: [{ type: "tool-result", toolCallId: "call:with/slashes and spaces" }],
     });
 
-    const attachment = resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png" });
-    const withAttachment = lowerKimiRequest(kimiRequest({ attachments: [attachment] }), { resolvedAttachments: [attachment] });
-    expect(withAttachment.messages.at(-1)).toEqual({
+    const withImage = lowerKimiRequest(kimiRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [{ media: { attachmentRef: "att_image", mime: "image/png" } }],
+      }],
+    }), { resolvedMedia: [{ kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2, 3]) }] });
+    expect(withImage.messages.at(-1)).toEqual({
       role: "user",
       content: [{
         type: "image",
@@ -62,35 +65,26 @@ describe("moonshotai Kimi request lowering", () => {
     });
   });
 
-  test("kimi-content-media-lowering keeps plain text on the Anthropic document-text path", () => {
-    const attachment = resolvedAttachment({
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
-      mime: "text/plain",
-      filename: "notes.txt",
-      data: new TextEncoder().encode("hello"),
-    });
-    const lowered = lowerKimiRequest(kimiRequest({ attachments: [attachment] }), { resolvedAttachments: [attachment] });
+  test("kimi-content-media-lowering sends a plain text document as its content", () => {
+    const lowered = lowerKimiRequest(kimiRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [{ media: { attachmentRef: "att_text", mime: "text/plain" } }],
+      }],
+    }), { resolvedMedia: [{ kind: "text", text: "hello" }] });
 
     expect(lowered.messages.at(-1)).toMatchObject({
       role: "user",
-      content: [{
-        type: "file",
-        data: new TextEncoder().encode("hello"),
-        filename: "notes.txt",
-        mediaType: "text/plain",
-      }],
+      content: [{ type: "text", text: "hello" }],
     });
-    expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
-  // Kimi cache markers are attached to selected content parts rather than whole messages.
   test("kimi-cache-placement places Kimi cache markers on selected content parts", () => {
     const lowered = lowerKimiRequest(kimiRequest({
       system: [
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "stable one", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, text: "stable two", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_SESSION },
-        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
       ],
       context: [
         textMessage("first"),
@@ -112,7 +106,6 @@ describe("moonshotai Kimi request lowering", () => {
     expect(messageCacheControlType(lowered.messages[5])).toBeUndefined();
   });
 
-  // The non-Claude Anthropic transport disables fine-grained Kimi tool streaming.
   test("kimi-tool-streaming disables fine-grained tool streaming on the Anthropic transport", () => {
     const lowered = lowerKimiRequest(kimiRequest());
 
@@ -121,11 +114,9 @@ describe("moonshotai Kimi request lowering", () => {
     });
   });
 
-  // K3 realizes its only supported max posture through the coding endpoint's
-  // native default, without sending Anthropic effort or thinking controls.
   test("kimi-beta-effort-absence sends no beta, effort, or thinking fields", () => {
     const lowered = lowerKimiRequest(kimiRequest({
-      model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "max" },
+      model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "max" },
     }));
 
     expect(lowered.options.headers).toEqual({});
@@ -133,7 +124,6 @@ describe("moonshotai Kimi request lowering", () => {
     expect(lowered.options.providerOptions.anthropic).not.toHaveProperty("thinking");
   });
 
-  // K3 uses provider-default sampling for its native-thinking path.
   test("kimi-sampling-defaults freezes K3 sampling to provider defaults", () => {
     const lowered = lowerKimiRequest(kimiRequest());
 
@@ -142,7 +132,6 @@ describe("moonshotai Kimi request lowering", () => {
     expect(lowered.options.topK).toBeUndefined();
   });
 
-  // from opencode:packages/opencode/test/provider/transform.test.ts "ProviderTransform.schema - moonshot $ref siblings"
   test("kimi-schema-lowering applies Moonshot $ref collapse and tuple items schema surgery", () => {
     const inputSchema = {
       type: "object",
@@ -188,9 +177,8 @@ describe("moonshotai Kimi request lowering", () => {
     });
   });
 
-  // Kimi uses only the generic provider error classifier.
   test("kimi-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
-    expect(MoonshotKimiK3Rules.providerSpecificErrorRules).toEqual([]);
+    expect(MoonshotKimiK31ProRules.providerSpecificErrorRules).toEqual([]);
   });
 
   test("kimi-output-limit sends the catalog's documented model output limit when the request sets none", () => {
@@ -202,12 +190,12 @@ describe("moonshotai Kimi request lowering", () => {
 
 function lowerKimiRequest(
   request: ProviderRequest,
-  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 32_000,
+  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedMedia?: readonly ResolvedRequestMedia[] } = 32_000,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
-  return lowerProviderRequest(request, MoonshotKimiK3Rules, {
+  return lowerProviderRequest(request, MoonshotKimiK31ProRules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 32_000,
-    resolvedAttachments: normalized.resolvedAttachments,
+    resolvedMedia: normalized.resolvedMedia,
   });
 }
 
@@ -227,11 +215,10 @@ function kimiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest 
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "moonshotai", modelId: "kimi-k3", variant: "" },
+    model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
     system: [{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "You are concise.", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE }],
     context: [textMessage("hello")],
     tools: [],
-    attachments: [],
     limits: { maxOutputTokens: 2048, timeoutMs: 30_000 },
     ...overrides,
   };
@@ -241,28 +228,6 @@ function textMessage(text: string): ProviderContextEntry {
   return {
     role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
     content: [{ text: { text } }],
-  };
-}
-
-function resolvedAttachment(
-  overrides: Partial<ResolvedProviderRequestAttachment> = {},
-): ResolvedProviderRequestAttachment {
-  return {
-    transient: transientOrigin("att_1"),
-    fileBacked: undefined,
-    mime: "image/png",
-    filename: "image.png",
-    data: new Uint8Array([1, 2, 3]),
-    ...overrides,
-  };
-}
-
-function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderRequestAttachment["transient"]> {
-  return {
-    attachmentRef,
-    sourcePath: "/tmp/image.png",
-    pageRange: "",
-    detail: "auto",
   };
 }
 

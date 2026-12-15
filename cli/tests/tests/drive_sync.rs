@@ -1,8 +1,3 @@
-//! Layer 2. Drive sync of the real App Server against the reference control server,
-//! through real mounts: what a result says of the changes it covers when
-//! another writer, a refused upload or a slow transfer is in the way, and
-//! what the machine holds afterwards.
-
 use serde_json::{Value, json};
 use tetral_tests::app_server::wait_until;
 use tetral_tests::drives::{
@@ -12,7 +7,6 @@ use tetral_tests::machine::answer_fault;
 
 const OTHER: &str = "drive_b";
 
-/// The one rejection of a result's `drive_sync`.
 fn rejection(terminal: &Value) -> Value {
     let rejected = outcome(terminal).2["rejected"]
         .as_array()
@@ -43,8 +37,6 @@ fn a_delete_of_a_file_another_writer_changed_meanwhile_is_rejected_and_the_file_
         release.display()
     ));
     wait_until("the deleting command started", || started.exists());
-    // The machine learns of the other writer's change only through its
-    // change listings, held until its deletion's commit is answered.
     answer_fault(
         &machine.engine,
         json!({"endpoint": "list_changes", "action": "hold_request", "count": 8}),

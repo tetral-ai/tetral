@@ -1,8 +1,3 @@
-//! Layer 2. The real App Server's content cache on a state root whose
-//! volume runs short of free space, against the reference control server
-//! and through a real mount: which committed content it deletes, when, and
-//! what it keeps.
-
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -16,13 +11,10 @@ use tetral_tests::tasks::SESSION;
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// The free space the App Server keeps on its state root's volume.
 const FLOOR: u64 = 5 * GIB;
 
-/// The size of each committed file.
 const FILE: u64 = 64 * MIB;
 
-/// Appends zeros to `filler` until `free` bytes of its volume are free.
 fn fill_to(filler: &Path, free: u64) {
     let volume = filler.parent().unwrap();
     let mut left = free_space(volume)
@@ -42,7 +34,6 @@ fn fill_to(filler: &Path, free: u64) {
     file.sync_all().unwrap();
 }
 
-/// Sets the last read time of `blob` to `ago` before now.
 fn read_ago(blob: &Path, ago: Duration) {
     std::fs::File::options()
         .write(true)
@@ -91,14 +82,11 @@ fn evicts(volume: &Path) {
             .filter(|request| request["content_sha256"] == sums[index].as_str())
             .count()
     };
-    // Reads from outside the CLI: a command would commit the pending file.
     let read = |index: usize| {
         let content = std::fs::read(mount.join(names[index])).unwrap();
         assert_eq!(sha256(&content), sums[index], "{}", names[index]);
     };
     let pending = vec![b'p'; 16 << 20];
-    // A Mac's NFS client may answer the read from its own memory: the
-    // Session's data holds the file's content too.
     let stored = machine
         .root
         .join("sessions")
@@ -127,8 +115,6 @@ fn evicts(volume: &Path) {
     };
     std::fs::write(mount.join("pending.bin"), &pending).unwrap();
     if cfg!(target_os = "macos") {
-        // A Mac keeps a file's attributes in a drive in a `._` file beside
-        // it, as some Macs do for every file a program writes.
         let set = std::process::Command::new("/usr/bin/xattr")
             .args(["-w", "com.example.k", "kept"])
             .arg(mount.join("pending.bin"))
@@ -137,16 +123,8 @@ fn evicts(volume: &Path) {
         assert!(set.status.success(), "{set:?}");
     }
 
-    // Filled before the reads, so that they are seconds old when the space
-    // runs short: after the second read 32 MiB are missing, after the third
-    // 96 MiB, between one file's size and two. The App Server reads the free
-    // space after each download.
     let filler = volume.join("filler");
     fill_to(&filler, FLOOR + 3 * FILE - 96 * MIB);
-    // A Mac's NFS client answers the read of bytes it has read before from
-    // its own memory, with no request to the App Server. Of each file it
-    // reads only the first bytes here, so that the file's next read must ask
-    // for the rest.
     let read_head = |index: usize| {
         let mut head = [0; 4096];
         std::fs::File::open(mount.join(names[index]))
@@ -173,8 +151,6 @@ fn evicts(volume: &Path) {
         "with {short} bytes free and each file read within the last minute, the cache held all three"
     ));
 
-    // The listing that the last download made due runs a second after the
-    // listing before it, while every file was read within the last minute.
     machine.step(Duration::from_secs(1));
     std::thread::sleep(PAUSE);
     assert!((0..3).all(|index| blob(index).exists()));
@@ -235,7 +211,6 @@ fn evicts(volume: &Path) {
     let before: Vec<usize> = (0..3).map(downloads).collect();
     for index in 0..3 {
         read(index);
-        // On a Mac the client has read all of a.bin and c.bin before.
         if cfg!(target_os = "linux") || index == 1 {
             assert_eq!(downloads(index), before[index] + 1, "{}", names[index]);
         }

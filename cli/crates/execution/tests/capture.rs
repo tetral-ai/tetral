@@ -1,13 +1,7 @@
-//! The capture buffer of a task's stream: head and tail retention, the
-//! cumulative counters, the byte and line budgets of a snapshot, UTF-8
-//! boundaries, and windows that each take only the output since the last.
-
 use execution::capture::{STORED_HALF_BYTES, StreamCapture};
 use execution::report::StreamOutput;
 use protocol::tool::StreamSnapshot;
 
-/// A capture whose buffers each keep `store` bytes, split evenly between
-/// head and tail.
 fn capture(store: usize) -> StreamCapture {
     StreamCapture::with_halves(store / 2, store - store / 2)
 }
@@ -18,7 +12,6 @@ fn written(store: usize, bytes: &[u8]) -> StreamCapture {
     capture
 }
 
-/// `(text, total_bytes, total_lines, returned_bytes, truncated)`.
 fn parts(snapshot: StreamSnapshot) -> (String, i64, i64, i64, bool) {
     (
         snapshot.text,

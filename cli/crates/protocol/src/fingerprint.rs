@@ -1,13 +1,6 @@
-//! Content fingerprints: what makes two JSON messages the same content.
-
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-/// The lowercase hexadecimal SHA-256 of `value` re-encoded with object
-/// members sorted by name and no whitespace, so that member order and
-/// whitespace are no change while an omitted member or another value is.
-/// The sorting is done here, not left to the JSON library, whose maps keep
-/// insertion order when a dependency turns that on.
 pub fn fingerprint(value: &Value) -> String {
     let mut encoded = Vec::new();
     canonical(value, &mut encoded);

@@ -11,7 +11,6 @@ import (
 	"golang.org/x/text/cases"
 )
 
-// Limits of drive-transfer-v1; byte sizes count the compact encoding.
 const (
 	ListPageMaxItems             = 1000
 	ListPageMaxJSONBytes         = 4194304
@@ -25,7 +24,6 @@ const (
 	driveTransferProtocolVersion = "1"
 )
 
-// canonicalDecimal is the Decimal pattern: digits without a leading zero.
 func canonicalDecimal(s string) string {
 	if !isDigits(s) || len(s) > 1 && s[0] == '0' {
 		return "not a canonical decimal integer"
@@ -35,8 +33,6 @@ func canonicalDecimal(s string) string {
 
 var decimalText = stringWith(canonicalDecimal)
 
-// decimal is the Decimal definition: a canonical decimal integer in a query
-// or header, parsed into int64.
 func decimal(d *decoder, ptr string, v *value) int64 {
 	s := decimalText(d, ptr, v)
 	if d.failed() {
@@ -49,16 +45,14 @@ func decimal(d *decoder, ptr string, v *value) int64 {
 	return n
 }
 
-// transferPath is the DrivePath of drive-transfer-v1, a path Engine returns.
 var transferPath = stringWith(relativePath(false))
 
 var fileSize = integer(0, FileMaxBytes)
 
-// ListFilesQuery is the query of a list files request.
 type ListFilesQuery struct {
 	ConnectionID string
 	BindingID    string
-	AfterPath    Optional[string] // the last path of the previous page
+	AfterPath    Optional[string]
 }
 
 func listFilesQuery(d *decoder, ptr string, v *value) ListFilesQuery {
@@ -87,8 +81,6 @@ func transferQuery(connectionID, bindingID string) map[string][]string {
 	}
 }
 
-// ListChangesQuery is the query of a list changes request: after the whole
-// commit AfterSeq, or after one of its records when AfterIndex is set.
 type ListChangesQuery struct {
 	ConnectionID string
 	BindingID    string
@@ -118,7 +110,6 @@ func (q ListChangesQuery) Query() map[string][]string {
 	return values
 }
 
-// CommonQuery is the query of a content upload or download.
 type CommonQuery struct {
 	ConnectionID string
 	BindingID    string
@@ -139,7 +130,6 @@ func (q CommonQuery) Query() map[string][]string {
 	return transferQuery(q.ConnectionID, q.BindingID)
 }
 
-// DrivePathParams are the path parameters of the list and commit endpoints.
 type DrivePathParams struct {
 	DriveID string
 }
@@ -155,7 +145,6 @@ func (p DrivePathParams) Params() map[string]string {
 	return map[string]string{"drive_id": p.DriveID}
 }
 
-// ContentPathParams are the path parameters of a content upload or download.
 type ContentPathParams struct {
 	DriveID string
 	SHA256  string
@@ -175,8 +164,6 @@ func (p ContentPathParams) Params() map[string]string {
 	return map[string]string{"drive_id": p.DriveID, "sha256": p.SHA256}
 }
 
-// UploadContentRequestHeaders are the headers of a content upload, whose body
-// is the raw content.
 type UploadContentRequestHeaders struct {
 	ContentLength Optional[int64]
 }
@@ -187,9 +174,6 @@ func uploadContentRequestHeaders(d *decoder, ptr string, v *value) UploadContent
 	length, lengthPtr := o.member("Content-Length")
 	var h UploadContentRequestHeaders
 	if length != nil {
-		// A canonical length above the signed 64-bit range is above the file
-		// limit as well, so it is kept as the largest int64 for
-		// CheckUploadLength to answer.
 		text := decimalText(d, lengthPtr, length)
 		if n, err := strconv.ParseInt(text, 10, 64); err == nil {
 			h.ContentLength = Some(n)
@@ -201,10 +185,6 @@ func uploadContentRequestHeaders(d *decoder, ptr string, v *value) UploadContent
 	return h
 }
 
-// CheckUploadLength applies the upload's length rules, which the hub answers
-// after the connection, binding and drive access checks and before reading
-// any byte: a missing Content-Length gets 400 invalid_message, and one above
-// the file limit 413 file_too_large.
 func CheckUploadLength(h UploadContentRequestHeaders) error {
 	switch {
 	case !h.ContentLength.Set:
@@ -224,8 +204,6 @@ func (h UploadContentRequestHeaders) Header() map[string][]string {
 	return header
 }
 
-// ByteRange is one RFC 9110 byte range: First-Last, First- to the end, or the
-// suffix -Last, the content's last Last bytes.
 type ByteRange struct {
 	First Optional[int64]
 	Last  Optional[int64]
@@ -244,8 +222,6 @@ func (r ByteRange) String() string {
 	return b.String()
 }
 
-// Answer returns the bytes First..Last of a content of total bytes that the
-// range selects, or false for 416 range_not_satisfiable.
 func (r ByteRange) Answer(total int64) (first, last int64, ok bool) {
 	switch {
 	case !r.First.Set:
@@ -261,14 +237,10 @@ func (r ByteRange) Answer(total int64) (first, last int64, ok bool) {
 	return first, last, first < total && first <= last
 }
 
-// DownloadContentRequestHeaders are the headers of a content download; Range
-// names at most one range.
 type DownloadContentRequestHeaders struct {
 	Range Optional[ByteRange]
 }
 
-// rangeSpecs is the Range pattern: "bytes=" and a list of a-b, a- or -n
-// separated by commas with optional blanks.
 func rangeSpecs(s string) ([]string, bool) {
 	list, ok := strings.CutPrefix(s, "bytes=")
 	if !ok {
@@ -344,15 +316,12 @@ func (h DownloadContentRequestHeaders) Header() map[string][]string {
 	return map[string][]string{"Range": {h.Range.Value.String()}}
 }
 
-// PartialContentResponseHeaders are the headers of a 206 download: the bytes
-// First..Last of a content of Total bytes.
 type PartialContentResponseHeaders struct {
 	First int64
 	Last  int64
 	Total int64
 }
 
-// PartialContentResponseContext is the request a 206 answers.
 type PartialContentResponseContext struct {
 	RequestHeaders Optional[DownloadContentRequestHeaders]
 }
@@ -383,7 +352,6 @@ func partialContentResponseHeaders(d *decoder, ptr string, v *value) PartialCont
 	return PartialContentResponseHeaders{First: numbers[0], Last: numbers[1], Total: numbers[2]}
 }
 
-// parseContentRange is the pattern "bytes a-b/n" with canonical decimals.
 func parseContentRange(s string) ([3]string, bool) {
 	rest, ok := strings.CutPrefix(s, "bytes ")
 	first, rest, ok1 := strings.Cut(rest, "-")
@@ -421,8 +389,6 @@ func (h PartialContentResponseHeaders) Header() map[string][]string {
 		strconv.FormatInt(h.Last, 10) + "/" + strconv.FormatInt(h.Total, 10)}}
 }
 
-// RateLimitedResponseHeaders are the headers of a 429 upload: the seconds
-// until the upload budget holds the request's count.
 type RateLimitedResponseHeaders struct {
 	RetryAfter int64
 }
@@ -444,7 +410,6 @@ func (h RateLimitedResponseHeaders) Header() map[string][]string {
 	return map[string][]string{"Retry-After": {strconv.FormatInt(h.RetryAfter, 10)}}
 }
 
-// FileEntry is one current file of a drive.
 type FileEntry struct {
 	Path          string
 	VersionID     string
@@ -476,16 +441,12 @@ func (f FileEntry) encode(e *encoder) {
 	e.endObject()
 }
 
-// ListFilesResponse is one page of a drive's current files in UTF-8 byte
-// order of path; the first page, requested without after_path, carries the
-// seq it was read at.
 type ListFilesResponse struct {
 	Files    []FileEntry
 	HasMore  bool
 	StartSeq Optional[int64]
 }
 
-// ListFilesResponseContext is the request a list files page answers.
 type ListFilesResponseContext struct {
 	Query Optional[ListFilesQuery]
 }
@@ -510,9 +471,6 @@ func (r ListFilesResponse) encode(e *encoder) {
 	e.endObject()
 }
 
-// foldCherokee completes cases.Fold as Unicode full case folding: cases.Fold
-// folds the Cherokee letters to their small forms, while CaseFolding.txt folds
-// the small forms to the capitals.
 func foldCherokee(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -525,11 +483,6 @@ func foldCherokee(s string) string {
 	}, s)
 }
 
-// checkListFiles applies the relations of a files page: at most 4 MiB, the
-// path rules, paths strictly increasing, distinct under Unicode full case
-// folding and none above another file, has_more only on a page with files,
-// and against its request start_seq exactly without after_path and a first
-// path after the cursor.
 func checkListFiles(ctx ListFilesResponseContext) func(ListFilesResponse, *value) error {
 	return func(r ListFilesResponse, v *value) error {
 		if compactSize(v) > ListPageMaxJSONBytes {
@@ -579,15 +532,13 @@ func checkListFiles(ctx ListFilesResponseContext) func(ListFilesResponse, *value
 	}
 }
 
-// ChangeRecord is one change of a drive: a commit's records are numbered from
-// 0, deletions first.
 type ChangeRecord struct {
 	Seq           int64
 	Index         int64
 	Path          string
-	Operation     string // created, modified or deleted
+	Operation     string
 	VersionID     string
-	ContentSHA256 Nullable[string] // null exactly for a deletion
+	ContentSHA256 Nullable[string]
 	SizeBytes     int64
 	Executable    bool
 }
@@ -630,14 +581,11 @@ func (r ChangeRecord) encode(e *encoder) {
 	e.endObject()
 }
 
-// ListChangesResponse is one page of change records in (seq, index) order
-// after the request's cursor.
 type ListChangesResponse struct {
 	Records []ChangeRecord
 	HasMore bool
 }
 
-// ListChangesResponseContext is the request a list changes page answers.
 type ListChangesResponseContext struct {
 	Query Optional[ListChangesQuery]
 }
@@ -660,10 +608,6 @@ func (r ListChangesResponse) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkListChanges applies the relations of a changes page: at most 4 MiB,
-// the path rules, records strictly in (seq, index) order with no index gap and
-// no deletion after a write within a commit, has_more only on a page with
-// records, and a first record right after the request's cursor.
 func checkListChanges(ctx ListChangesResponseContext) func(ListChangesResponse, *value) error {
 	return func(r ListChangesResponse, v *value) error {
 		if compactSize(v) > ListPageMaxJSONBytes {
@@ -719,8 +663,6 @@ func checkListChanges(ctx ListChangesResponseContext) func(ListChangesResponse, 
 	}
 }
 
-// DriveChanged is the drive.changed notice: a Downstream whose payload is a
-// DriveChangedPayload. It has no ACK.
 type DriveChanged Downstream
 
 func driveChanged(d *decoder, ptr string, v *value) DriveChanged {
@@ -735,13 +677,11 @@ func driveChanged(d *decoder, ptr string, v *value) DriveChanged {
 
 func (n DriveChanged) encode(e *encoder) { Downstream(n).encode(e) }
 
-// UploadContentResponse is the answer of a content upload.
 type UploadContentResponse struct {
 	ContentSHA256 string
 	SizeBytes     int64
 }
 
-// UploadContentResponseContext is the request an upload answers.
 type UploadContentResponseContext struct {
 	PathParams     Optional[ContentPathParams]
 	RequestHeaders Optional[UploadContentRequestHeaders]
@@ -776,14 +716,11 @@ func checkUploadResponse(ctx UploadContentResponseContext) func(UploadContentRes
 	}
 }
 
-// CommitChange is one change of a commit: a WriteChange or a DeleteChange.
 type CommitChange interface {
 	encodable
 	ChangePath() string
 }
 
-// WriteChange writes a file whose content the drive holds. A null base means
-// the file must not exist.
 type WriteChange struct {
 	Path          string
 	BaseSHA256    Nullable[string]
@@ -793,7 +730,6 @@ type WriteChange struct {
 
 func (c WriteChange) ChangePath() string { return c.Path }
 
-// DeleteChange deletes a file whose content is the base.
 type DeleteChange struct {
 	Path       string
 	BaseSHA256 string
@@ -801,8 +737,6 @@ type DeleteChange struct {
 
 func (c DeleteChange) ChangePath() string { return c.Path }
 
-// commitChange reads a change; its path is any string, since the commit
-// decides the path rules per change and a path never fails the request.
 func commitChange(d *decoder, ptr string, v *value) CommitChange {
 	o := d.object(ptr, v)
 	var c CommitChange
@@ -850,7 +784,6 @@ func (c DeleteChange) encode(e *encoder) {
 	e.endObject()
 }
 
-// CommitRequest is the closed body of a commit.
 type CommitRequest struct {
 	ConnectionID string
 	BindingID    string
@@ -890,8 +823,6 @@ func checkCommitRequest(r CommitRequest, _ *value) error {
 	return nil
 }
 
-// CurrentVersion is the current version of a rejected change's path; a
-// deletion has a null hash, no bytes and is not executable.
 type CurrentVersion struct {
 	VersionID     string
 	ContentSHA256 Nullable[string]
@@ -928,26 +859,19 @@ func (c CurrentVersion) encode(e *encoder) {
 	e.endObject()
 }
 
-// CommitResult is the outcome of one change: an AcceptedResult or a
-// RejectedResult.
 type CommitResult interface {
 	encodable
 	commitResult()
 }
 
-// AcceptedResult is an accepted change. VersionID is the new version, or the
-// current one when the path already held the change; it is null only for a
-// delete of a path of which the drive keeps no version.
 type AcceptedResult struct {
 	VersionID Nullable[string]
 }
 
 func (AcceptedResult) commitResult() {}
 
-// RejectedResult is a rejected change. Current is absent when the drive keeps
-// no version of the path.
 type RejectedResult struct {
-	Reason  string // conflict, path_rule or limit
+	Reason  string
 	Rule    Optional[string]
 	Current Optional[CurrentVersion]
 }
@@ -999,14 +923,11 @@ func (r RejectedResult) encode(e *encoder) {
 	e.endObject()
 }
 
-// CommitResponse answers a commit with one result per change in request
-// order; Seq is null when the commit created no version.
 type CommitResponse struct {
 	Seq     Nullable[int64]
 	Results []CommitResult
 }
 
-// CommitResponseContext is the commit a response answers.
 type CommitResponseContext struct {
 	Request Optional[CommitRequest]
 }
@@ -1034,17 +955,11 @@ func (r CommitResponse) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkCommitResponse applies the relations of a commit response: at most
-// 16 MiB, each rule at most 512 bytes, a seq only with an accepted change,
-// and against its request one result per change, decided in the commit's
-// rule order.
 func checkCommitResponse(ctx CommitResponseContext) func(CommitResponse, *value) error {
 	return func(r CommitResponse, v *value) error {
 		if compactSize(v) > CommitResponseMaxJSONBytes {
 			return invalid("", "commit response over 16 MiB")
 		}
-		// An accepted result's rule is a member its schema allows without
-		// defining, so the bound reads every result's rule from the tree.
 		results, _ := v.get("results")
 		for i, item := range results.items {
 			if rule, ok := item.get("rule"); ok && rule.kind == kindString && len(rule.text) > RuleMaxUTF8Bytes {
@@ -1074,11 +989,6 @@ func checkCommitResponse(ctx CommitResponseContext) func(CommitResponse, *value)
 	}
 }
 
-// decisionOrder checks a result against its change and the path's current
-// version: an accepted write names a version; a rejection is the first rule
-// that matches, so a change the current state already holds is never
-// rejected, a deletion is never a limit, a conflict has a base other than the
-// current state and a limit the current state as its base.
 func decisionOrder(change CommitChange, result CommitResult) string {
 	write, isWrite := change.(WriteChange)
 	if accepted, ok := result.(AcceptedResult); ok {
@@ -1118,8 +1028,6 @@ func decisionOrder(change CommitChange, result CommitResult) string {
 	return ""
 }
 
-// DriveTransferEndpoint names one endpoint of the drive transfer endpoint
-// table.
 type DriveTransferEndpoint string
 
 const (
@@ -1130,70 +1038,50 @@ const (
 	EndpointDownloadContent DriveTransferEndpoint = "download_content"
 )
 
-// DecodeListFilesQuery decodes the query of a list files request.
 func DecodeListFilesQuery(query url.Values) (ListFilesQuery, error) {
 	return decodeParameters(query, listFilesQuery)
 }
 
-// DecodeListChangesQuery decodes the query of a list changes request.
 func DecodeListChangesQuery(query url.Values) (ListChangesQuery, error) {
 	return decodeParameters(query, listChangesQuery)
 }
 
-// DecodeCommonQuery decodes the query of a content upload or download.
 func DecodeCommonQuery(query url.Values) (CommonQuery, error) {
 	return decodeParameters(query, commonQuery)
 }
 
-// DecodeDrivePathParams decodes the path parameters of the list and commit
-// endpoints.
 func DecodeDrivePathParams(params map[string]string) (DrivePathParams, error) {
 	return decodeParameters(singleValues(params), drivePathParams)
 }
 
-// DecodeContentPathParams decodes the path parameters of a content upload or
-// download.
 func DecodeContentPathParams(params map[string]string) (ContentPathParams, error) {
 	return decodeParameters(singleValues(params), contentPathParams)
 }
 
-// DecodeUploadContentRequestHeaders decodes the headers of a content upload
-// and checks only their form. The length rules are left to CheckUploadLength,
-// which the hub applies after the connection, binding and drive access checks.
 func DecodeUploadContentRequestHeaders(header http.Header) (UploadContentRequestHeaders, error) {
 	return decodeCheckedParameters(header, uploadContentRequestHeaders, nil)
 }
 
-// DecodeDownloadContentRequestHeaders decodes the headers of a content
-// download.
 func DecodeDownloadContentRequestHeaders(header http.Header) (DownloadContentRequestHeaders, error) {
 	return decodeCheckedParameters(header, downloadContentRequestHeaders, nil)
 }
 
-// DecodePartialContentResponseHeaders decodes the headers of a 206 download.
 func DecodePartialContentResponseHeaders(header http.Header, ctx PartialContentResponseContext) (PartialContentResponseHeaders, error) {
 	return decodeCheckedParameters(header, partialContentResponseHeaders, checkPartialContent(ctx))
 }
 
-// DecodeRateLimitedResponseHeaders decodes the headers of a 429 upload.
 func DecodeRateLimitedResponseHeaders(header http.Header) (RateLimitedResponseHeaders, error) {
 	return decodeCheckedParameters(header, rateLimitedResponseHeaders, nil)
 }
 
-// driveBodyChecked decodes a drive transfer body with f and check, requiring
-// protocol_version to be an integer token wherever the body carries it.
 func driveBodyChecked[T any](data []byte, f decodeFunc[T], check func(T, *value) error) (T, error) {
 	return decodeChecked(data, f, integerTokens(check, "protocol_version"))
 }
 
-// DecodeListFilesResponse decodes a files page against the request it
-// answers.
 func DecodeListFilesResponse(data []byte, ctx ListFilesResponseContext) (ListFilesResponse, error) {
 	return driveBodyChecked(data, listFilesResponse, checkListFiles(ctx))
 }
 
-// DecodeListChangesResponse decodes a changes page against the request it
-// answers.
 func DecodeListChangesResponse(data []byte, ctx ListChangesResponseContext) (ListChangesResponse, error) {
 	return driveBodyChecked(data, listChangesResponse, checkListChanges(ctx))
 }
@@ -1202,16 +1090,10 @@ func DecodeDriveChanged(data []byte) (DriveChanged, error) {
 	return driveBodyChecked(data, driveChanged, messageSizeCheck[DriveChanged](DriveChangedSSEMaxJSONBytes, "notice over 64 KiB"))
 }
 
-// DecodeUploadContentResponse decodes an upload's answer against its request.
 func DecodeUploadContentResponse(data []byte, ctx UploadContentResponseContext) (UploadContentResponse, error) {
 	return driveBodyChecked(data, uploadContentResponse, checkUploadResponse(ctx))
 }
 
-// DecodeCommitRequest answers a body over 16 MiB with 413 request_too_large
-// before any other rule. A body within the bound also compacts within it, so
-// the size rule is checked once, on the body. The change count is left to
-// CheckCommitChanges, which the hub applies after the connection, binding and
-// drive access checks.
 func DecodeCommitRequest(data []byte) (CommitRequest, error) {
 	if len(data) > CommitRequestMaxJSONBytes {
 		return CommitRequest{}, tooLarge("", "commit over 16 MiB")
@@ -1219,8 +1101,6 @@ func DecodeCommitRequest(data []byte) (CommitRequest, error) {
 	return driveBodyChecked(data, commitRequest, checkCommitRequest)
 }
 
-// CheckCommitChanges answers a commit of more than 10,000 changes with 413
-// request_too_large.
 func CheckCommitChanges(r CommitRequest) error {
 	if len(r.Changes) > CommitMaxChanges {
 		return tooLarge("/changes", "more than 10,000 changes")
@@ -1228,14 +1108,10 @@ func CheckCommitChanges(r CommitRequest) error {
 	return nil
 }
 
-// DecodeCommitResponse decodes a commit's answer against its request.
 func DecodeCommitResponse(data []byte, ctx CommitResponseContext) (CommitResponse, error) {
 	return driveBodyChecked(data, commitResponse, checkCommitResponse(ctx))
 }
 
-// DecodeDriveTransferError decodes the error body of a drive transfer
-// endpoint, rejecting a status and code pair the endpoint table does not list
-// for the endpoint.
 func DecodeDriveTransferError(endpoint DriveTransferEndpoint, status int, data []byte) (ErrorBody, error) {
 	return driveBodyChecked(data, errorBody, checkDriveTransferError(endpoint, status))
 }

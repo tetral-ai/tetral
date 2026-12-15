@@ -1,8 +1,3 @@
-//! Layer 2. The listings of a drive's mount on the real App Server against
-//! the reference control server, through real mounts: what a Session has of
-//! a drive whose listings fail, and what a mount holds after commits made
-//! while it lists, after a removed version and after an expired cursor.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -16,7 +11,6 @@ use tetral_tests::machine::answer_fault;
 
 const OTHER: &str = "drive_b";
 
-/// The `unmounted` entries of a result's `drive_sync`.
 fn unmounted(terminal: &Value) -> Vec<Value> {
     outcome(terminal).2["unmounted"]
         .as_array()
@@ -104,9 +98,6 @@ fn a_drive_whose_listings_fail_stays_unmounted_beside_the_other_until_they_pass(
     case.pass();
 }
 
-/// The paths and contents under `drive`'s mount as a command of the Session
-/// reads them, in path order. The command writes them into the project
-/// directory, since a result holds only so much output.
 fn mounted(machine: &DriveMachine, drive: &str) -> Vec<(String, String)> {
     let listing = machine.project.join("listing");
     let terminal = machine.command_within(
@@ -129,8 +120,6 @@ fn mounted(machine: &DriveMachine, drive: &str) -> Vec<(String, String)> {
     files
 }
 
-/// Waits until the server holds one request and has answered `answered`
-/// file listings of `drive`.
 fn wait_for_held_page(machine: &DriveMachine, drive: &str, answered: usize) {
     wait_until("the next page's request", || {
         drives::held(&machine.engine) == 1
@@ -162,9 +151,6 @@ fn a_first_mount_holds_the_commits_another_writer_made_between_its_pages() {
         );
     });
 
-    // Forty commits while each page waits: a path under 2,400, so some are
-    // new, some listed already and some still to list; one in three of the
-    // existing ones is deleted.
     let mut random = seed;
     let mut next = |below: u64| {
         random ^= random << 13;
@@ -322,7 +308,6 @@ fn a_catch_up_passes_a_removed_version_and_an_expired_cursor_lists_the_drive_aga
         .filter(|request| request["content_sha256"] == sha256(b"cached"))
         .count();
     assert_eq!(cached, 1, "cached.txt was downloaded again");
-    // A Mac's NFS client may have answered the read from its own memory.
     assert!(
         machine
             .root

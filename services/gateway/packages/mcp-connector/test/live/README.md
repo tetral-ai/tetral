@@ -1,7 +1,7 @@
 # GitHub and Slack interoperability runner
 
 This explicit command exercises a bound deployed Engine through its Runtime tool
-runner, Connector, Bridge and Vault. It is outside hermetic test discovery:
+runner, Connector, Agent Controller and Vault. It is outside hermetic test discovery:
 
 ```sh
 bun run packages/mcp-connector/test/live/github-slack-interoperability.ts \
@@ -35,7 +35,7 @@ observation on stdout. The exported TypeScript `DriverRequest` and
 fixture, operation, remaining time and remaining external-call/token/discovery
 budgets. Reads also contain cold/warm/refresh phase, fresh Tool Use identity and
 complete call JSON. The adapter must enforce those bounds before external
-traffic, including SDK authentication retries and Bridge acceptance verification;
+traffic, including SDK authentication retries;
 it cannot return a verdict in place of observations.
 
 The runner invokes:
@@ -46,8 +46,8 @@ The runner invokes:
 2. One cold and one warm read for each adapter, using fresh Tool Uses. Observe
    SDK client identity and cumulative initialize/list/call counts. Cold execution
    creates readiness; warm execution must retain its client without re-listing.
-   Record backend Pod identities, original claim, successful durable result and
-   matching Runtime result, with independent account oracles at every boundary. Every read reports transport/capability facts, the fresh claim, SDK client and backend Pod identities.
+   Record backend replica identities, original claim, successful durable result and
+   matching Runtime result, with independent account oracles at every boundary. Every read reports transport/capability facts, the fresh claim, SDK client and backend replica identities.
 3. `expire-slack`: make only the dedicated stored expiry due while preserving
    its real refresh material. Do not restore an invalidated refresh token.
 4. A fresh Slack read: observe actual token-endpoint success, encrypted
@@ -61,7 +61,7 @@ that total are reserved for cleanup. `externalCalls` counts every dispatched MCP
 The command adapter bounds stdout to 1 MiB and stderr to 64 KiB while streaming,
 terminates then kills an unjoined child within its deadline, and joins it before
 returning. Child output/errors and raw external results never enter evidence.
-Only fixed failure classifications, source hashes, fresh Tool Use IDs, named numeric counters, transport mode/version, safe advertised-capability flags and a full capability hash are persisted. Claim, SDK client and backend Pod identities are bounded, then hashed within the run; those hashes retain cold/warm and receipt correlation without persisting arbitrary child strings. Account identifiers and external result bodies are not persisted. Output creation is exclusive, preserving an
+Only fixed failure classifications, source hashes, fresh Tool Use IDs, named numeric counters, transport mode/version, safe advertised-capability flags and a full capability hash are persisted. Claim, SDK client and backend replica identities are bounded, then hashed within the run; those hashes retain cold/warm and receipt correlation without persisting arbitrary child strings. Account identifiers and external result bodies are not persisted. Output creation is exclusive, preserving an
 existing first result. Cleanup failure cannot erase an established contract FAIL.
 Setup/binding/provider unavailability is INCONCLUSIVE; external acceptance needs
 an actual live run. Synthetic offline tests never meet that gate.

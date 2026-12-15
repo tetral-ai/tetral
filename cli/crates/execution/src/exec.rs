@@ -1,6 +1,3 @@
-//! `exec_command` as a task runs it: the defaults and clamps of its waits,
-//! the directory and shell it runs in, and the results its reports carry.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,41 +9,31 @@ use protocol::tool::{
     StreamSnapshot, ToolError, ToolResult,
 };
 
-/// The initial wait when the call gives none, and its bounds.
 pub const DEFAULT_WAIT_MS: u64 = 10_000;
 pub const MIN_WAIT_MS: u64 = 250;
 pub const MAX_WAIT_MS: u64 = 50_000;
 
-/// A detached command's lifetime when the call gives none, and its bounds.
 pub const DEFAULT_LIFETIME_MS: u64 = 1_800_000;
 pub const MIN_LIFETIME_MS: u64 = 250;
 pub const MAX_LIFETIME_MS: u64 = 3_600_000;
 
-/// What ends the initial wait of a command still running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnExpiry {
-    /// The command is ended and its report is the error `timeout`.
     Kill,
-    /// A `running` report, and the task keeps running.
     Detach,
 }
 
-/// One `exec_command` call, resolved without touching the filesystem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecCall {
     pub cmd: String,
-    /// The directory the command runs in.
     pub directory: PathBuf,
     pub env: Option<BTreeMap<String, String>>,
     pub wait: Duration,
     pub on_expiry: OnExpiry,
-    /// Measured from the actual start; it applies to `detach` only.
     pub lifetime: Duration,
 }
 
 impl ExecCall {
-    /// The call `input` of a binding whose canonical working directory is
-    /// `binding`.
     pub fn new(input: &ExecInput, binding: &Path) -> ExecCall {
         let on_expiry = match input.on_wait_expiry.value() {
             Some(OnWaitExpiry::Detach) => OnExpiry::Detach,
@@ -76,8 +63,6 @@ fn clamped(value: &Maybe<i64>, default: u64, min: u64, max: u64) -> Duration {
     Duration::from_millis(millis.clamp(min, max))
 }
 
-/// The binding's directory for a missing, `null` or empty `cwd`; a relative
-/// one joined to it; an absolute one as given.
 fn directory(cwd: &Maybe<String>, binding: &Path) -> PathBuf {
     match cwd.value().filter(|cwd| !cwd.is_empty()) {
         Some(cwd) => binding.join(cwd),
@@ -85,7 +70,6 @@ fn directory(cwd: &Maybe<String>, binding: &Path) -> PathBuf {
     }
 }
 
-/// `/bin/bash`, or `/bin/sh` where `/bin/bash` does not exist.
 pub fn shell() -> &'static str {
     if Path::new("/bin/bash").exists() {
         "/bin/bash"
@@ -94,7 +78,6 @@ pub fn shell() -> &'static str {
     }
 }
 
-/// The `signal` of a death by each of the signals 1 to 31.
 const SIGNAL_NAMES: [&str; 31] = [
     "hangup",
     "interrupt",
@@ -129,8 +112,6 @@ const SIGNAL_NAMES: [&str; 31] = [
     "bad system call",
 ];
 
-/// The description of signal `number`: its name, or `signal <n>` for a
-/// number without one.
 pub fn signal_description(number: i32) -> String {
     usize::try_from(number - 1)
         .ok()
@@ -138,22 +119,16 @@ pub fn signal_description(number: i32) -> String {
         .map_or_else(|| format!("signal {number}"), |name| (*name).to_owned())
 }
 
-/// How a task ended, as far as it was observed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExitFacts {
     pub exit_code: Option<i64>,
     pub signal: Option<String>,
 }
 
-/// The exit statuses by which the Linux sandbox reports a death by signal
-/// `status - 128`: its stages exit with `128 + n` for a command that signal
-/// `n` ended, which a command's own exit with such a status cannot be told
-/// from.
 #[cfg(target_os = "linux")]
 const SIGNAL_STATUSES: std::ops::RangeInclusive<i32> = 129..=192;
 
 impl ExitFacts {
-    /// The facts of the launched process's wait status `status`.
     pub fn observed(status: std::process::ExitStatus) -> ExitFacts {
         use std::os::unix::process::ExitStatusExt;
         let signal = |number: i32| ExitFacts {
@@ -175,8 +150,6 @@ impl ExitFacts {
     }
 }
 
-/// The result envelope of an `exec_command` report or of its task's
-/// `stdin` or `cancel` reply.
 pub struct Outcome {
     pub tool: HelperTool,
     pub task_id: Id,
@@ -195,8 +168,6 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// The envelope, `truncated` when either stream's snapshot is; the
-    /// fitting of its report may mark it too (`report::fit`).
     pub fn envelope(self) -> HelperEnvelope {
         HelperEnvelope {
             tool: self.tool,
@@ -221,7 +192,6 @@ impl Outcome {
     }
 }
 
-/// A tool error of `kind` with `message`, about `path` when given.
 pub fn tool_error(kind: &str, message: &str, path: Option<String>) -> ToolError {
     ToolError {
         kind: NonEmptyString::new(kind).expect("an error kind is not empty"),
@@ -231,7 +201,6 @@ pub fn tool_error(kind: &str, message: &str, path: Option<String>) -> ToolError 
     }
 }
 
-/// An empty stream, as a task that never started reports it.
 pub fn empty_stream() -> StreamSnapshot {
     StreamSnapshot {
         text: String::new(),

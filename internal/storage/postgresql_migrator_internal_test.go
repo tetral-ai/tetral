@@ -11,6 +11,7 @@ import (
 )
 
 func TestPostgreSQLMigrationChecksumsMatchExactOrderedPayloads(t *testing.T) {
+	t.Parallel()
 	registry := postgresqlMigrationRegistry()
 	identities := schemaidentity.History()
 	if len(registry) != len(identities) {
@@ -30,6 +31,7 @@ func TestPostgreSQLMigrationChecksumsMatchExactOrderedPayloads(t *testing.T) {
 }
 
 func TestValidatePostgreSQLMigrationRegistryRejectsMalformedLocalRegistry(t *testing.T) {
+	t.Parallel()
 	validStep := postgresqlSchemaStep{name: "one", ddl: "SELECT 1"}
 	validChecksum := checksumPostgreSQLSchemaSteps([]postgresqlSchemaStep{validStep})
 	tests := []struct {
@@ -54,6 +56,7 @@ func TestValidatePostgreSQLMigrationRegistryRejectsMalformedLocalRegistry(t *tes
 }
 
 func TestSchemaMigrationErrorDoesNotExposeDriverCause(t *testing.T) {
+	t.Parallel()
 	const secret = "postgres://schema-user:do-not-leak@db.internal/tetral"
 	err := newSchemaMigrationError(SchemaErrorApply, 1, errors.New(secret))
 	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "postgres://") {
@@ -62,8 +65,6 @@ func TestSchemaMigrationErrorDoesNotExposeDriverCause(t *testing.T) {
 	if errors.Is(err, err.cause) {
 		t.Fatal("schema error must not unwrap to its private driver cause")
 	}
-	// A failed read names the database's refusal by its SQLSTATE alone; only
-	// a syntax or access refusal is a fault of the schema.
 	for i, row := range []struct {
 		cause error
 		kind  SchemaErrorKind

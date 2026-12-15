@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// Each row puts a result envelope into a terminal report and names the text
-// its refusal holds, or nothing when the report decodes.
 func TestAResultEnvelopeIsHeldToItsToolStatusAndErrorKind(t *testing.T) {
 	const (
 		noError = `null`

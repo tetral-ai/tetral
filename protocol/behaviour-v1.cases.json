@@ -6,8 +6,8 @@
       "means": "An instance with one active credential that expires in one hour. min_cli_version is Engine's minimum supported CLI version."
     },
     "live_connection": {
-      "with": ["instance", "mount", "tools"],
-      "means": "The instance has a connection with an open stream, whose ready Engine accepted; the ready declared capabilities.drives.mount as mount and, with tools, the tool capability with exec_command and both controls."
+      "with": ["instance", "mount", "tools", "isolation"],
+      "means": "The instance has a connection with an open stream, whose ready Engine accepted; the ready declared capabilities.drives.mount as mount and, with tools, the tool capability with every tool and both controls. With isolation false, the machine cannot provide its platform isolation."
     },
     "prepared_binding": {
       "with": ["session", "binding", "drives"],
@@ -434,6 +434,43 @@
       ]
     },
     {
+      "name": "a_commit_rejects_a_path_below_or_above_a_file_that_differs_in_case",
+      "direction": "engine",
+      "section": "Drive paths",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": [{"drive": "D", "access": "read_write"}]}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "A", "content": "hello"}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "C/d", "content": "hello"}}
+      ],
+      "steps": [
+        {"request": {"method": "POST", "path": "/v1/client/drives/${drive:D}/commits", "body": {"protocol_version": 1, "connection_id": "${connection}", "binding_id": "${binding:B}", "changes": [{"path": "a/b", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "A/b", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "c", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "C", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "x/y", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}]}}, "answer": {"status": 200, "body": {"results": [{"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}]}}},
+        {"request": {"method": "GET", "path": "/v1/client/drives/${drive:D}/files", "query": {"protocol_version": "1", "connection_id": "${connection}", "binding_id": "${binding:B}"}}, "answer": {"status": 200, "body": {"files": [{"path": "A"}, {"path": "C/d"}, {"path": "x/y"}], "has_more": false}}}
+      ]
+    },
+    {
+      "name": "a_commit_folds_case_for_generated_paths_from_seed_20261210",
+      "direction": "engine",
+      "section": "Drive paths",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": [{"drive": "D", "access": "read_write"}]}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "z.txt", "content": "world"}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "AB/B/AB", "content": "hello"}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "é", "content": "hello"}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "c", "content": "hello"}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "a/dD/C", "content": "hello"}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "Dd/DD", "content": "hello"}},
+        {"state": "drive_file", "with": {"drive": "D", "path": "DD/C", "content": "hello"}}
+      ],
+      "steps": [
+        {"request": {"method": "POST", "path": "/v1/client/drives/${drive:D}/commits", "body": {"protocol_version": 1, "connection_id": "${connection}", "binding_id": "${binding:B}", "changes": [{"path": "Dd/C", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "dD/dd", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "a/B", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "ab/b/aB", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "Ab/AB", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "AB/B/AB", "change": "write", "base_sha256": "${sha256:hello}", "content_sha256": "${sha256:world}", "executable": false}, {"path": "dD/Ab", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "aB/Ab", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "dD/É/C", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "Ж", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "Dd/Ab", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "AB", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "ab", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "DD/AB", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "a/B/B", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "Dd/aB/dd", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "DD/C", "change": "write", "base_sha256": "${sha256:hello}", "content_sha256": "${sha256:world}", "executable": false}, {"path": "Ж/c", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "a/é", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "é", "change": "write", "base_sha256": "${sha256:hello}", "content_sha256": "${sha256:world}", "executable": false}, {"path": "É", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "C/b", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "ab/ж", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "C", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "AB/B/ab/b", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "dd", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "B", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "a", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "Ab/ж/DD", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "DD/dD", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "b", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}, {"path": "dD/dd/AB", "change": "write", "base_sha256": null, "content_sha256": "${sha256:hello}", "executable": false}]}}, "answer": {"status": 200, "body": {"results": [{"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}, {"status": "accepted"}, {"status": "accepted"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}, {"status": "accepted"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}, {"status": "accepted"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "accepted"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}, {"status": "rejected", "reason": "path_rule"}]}}},
+        {"request": {"method": "GET", "path": "/v1/client/drives/${drive:D}/files", "query": {"protocol_version": "1", "connection_id": "${connection}", "binding_id": "${binding:B}"}}, "answer": {"status": 200, "body": {"files": [{"path": "AB/B/AB"}, {"path": "Ab/AB"}, {"path": "B"}, {"path": "DD/C"}, {"path": "Dd/DD"}, {"path": "a/B"}, {"path": "a/dD/C"}, {"path": "a/é"}, {"path": "ab/ж"}, {"path": "c"}, {"path": "dD/Ab"}, {"path": "dD/É/C"}, {"path": "z.txt"}, {"path": "é"}, {"path": "Ж"}], "has_more": false}}}
+      ]
+    },
+    {
       "name": "a_commit_rejects_a_change_whose_base_differs",
       "direction": "engine",
       "section": "Commit",
@@ -720,7 +757,7 @@
       ],
       "steps": [
         {"stimulus": "lease_ends"},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}", "previous_connection_id": "${connection}", "resume": "true"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "payload": {"resumed": false}}}}
       ]
@@ -738,7 +775,6 @@
         {"request": {"method": "POST", "path": "/v1/client/heartbeat", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "hb_9", "request_message_id": "msg_hb_9", "heartbeat_seq": 9}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "status_9", "request_message_id": "msg_9", "session_id": "sess_9", "binding_id": "bind_9", "status": "closed"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "POST", "path": "/v1/client/credential", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "cred_9", "credential_id": "ccred_9"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "conn_another", "message_id": "ticket_9", "binding_id": "bind_9"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "POST", "path": "/v1/client/session-status", "headers": {"Content-Type": "application/json"}, "content": "blank_over_64_kib", "invalid": true}, "answer": {"status": 413, "body": {"code": "request_too_large"}}},
         {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}"}, "invalid": true}, "answer": {"status": 400, "body": {"code": "invalid_message"}}}
       ]
@@ -753,7 +789,7 @@
       ],
       "steps": [
         {"request": {"method": "POST", "path": "/v1/client/disconnect", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "disconnect_1"}}, "answer": {"status": 200}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "payload": {"resumed": false}}}}
       ]
@@ -780,7 +816,7 @@
         {"stimulus": "stream_ends"},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K2}", "previous_connection_id": "${connection}", "resume": "true"}, "credential": "K2"}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "connection_id": "${connection}", "payload": {"resumed": true}}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 401, "body": {"code": "credential_revoked"}}}
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 401, "body": {"code": "credential_revoked"}}}
       ]
     },
     {
@@ -940,20 +976,6 @@
       ]
     },
     {
-      "name": "a_git_ticket_is_only_for_a_preparation_with_repositories",
-      "direction": "engine",
-      "section": "Git ticket",
-      "given": [
-        {"state": "instance", "with": {"instance": "I", "credential": "K"}},
-        {"state": "live_connection", "with": {"instance": "I", "mount": true}},
-        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
-      ],
-      "steps": [
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "${binding:B}"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_2", "binding_id": "bind_another"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}}
-      ]
-    },
-    {
       "name": "a_tool_list_report_is_acknowledged_and_checked",
       "direction": "engine",
       "section": "Tool lists",
@@ -994,7 +1016,7 @@
       "steps": [
         {"stimulus": "stream_ends"},
         {"stimulus": "lease_ends"},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "stale_connection"}}},
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}", "previous_connection_id": "${connection}", "resume": "true"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "payload": {"resumed": false}}}}
       ]
@@ -1010,7 +1032,7 @@
       "steps": [
         {"request": {"method": "GET", "path": "/v1/client/events", "query": {"protocol_version": "1", "instance_id": "${instance:I}", "credential_id": "${credential:K}", "previous_connection_id": "${connection}", "resume": "true"}}, "answer": {"status": 200}},
         {"expect": {"event": {"type": "connected", "connection_id": "${connection}", "payload": {"resumed": true}}}},
-        {"request": {"method": "POST", "path": "/v1/client/git-ticket", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "ticket_1", "binding_id": "bind_none"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}}
+        {"request": {"method": "POST", "path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "message_id": "status_1", "request_message_id": "msg_none", "session_id": "sess_none", "binding_id": "bind_none", "status": "prepared", "cwd": "/workspace"}}, "answer": {"status": 409, "body": {"code": "unknown_instruction"}}}
       ]
     },
     {
@@ -1151,6 +1173,207 @@
         {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
         {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
         {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_reports_an_edit_it_made",
+      "direction": "cli",
+      "section": "Reports",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "edit"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 1, "result": {"schema_version": 1, "tool": "edit", "status": "success"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_reports_an_image_it_viewed",
+      "direction": "cli",
+      "section": "Image acceptance",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "view_image"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 1, "result": {"schema_version": 1, "tool": "view_image", "status": "success"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_answers_input_to_a_running_command_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use"}, "task_id": "${task}", "chars": {"$capture": "chars"}, "write_seq": {"$capture": "write_seq"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "running", "result": {"task_id": "${task}", "written_bytes": {"$capture": "written_bytes"}}}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_answers_a_read_of_a_running_commands_output_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use"}, "task_id": "${task}", "chars": "", "write_seq": {"$absent": true}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "running", "result": {"task_id": "${task}", "written_bytes": {"$absent": true}}}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_answers_a_write_its_command_took_in_part_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control_1"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use_1"}, "task_id": "${task}", "chars": {"$capture": "chars_1"}, "write_seq": {"$capture": "write_seq_1"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control_1}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use_1}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "running", "result": {"task_id": "${task}", "written_bytes": {"$capture": "written_bytes_1"}}}, "error": {"$absent": true}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control_2"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use_2"}, "task_id": "${task}", "chars": {"$capture": "chars_2"}, "write_seq": {"$capture": "write_seq_2"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control_2}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use_2}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "running", "result": {"task_id": "${task}", "written_bytes": {"$capture": "written_bytes_2"}}}, "error": {"$absent": true}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control_3"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use_3"}, "task_id": "${task}", "chars": {"$capture": "chars_3"}, "write_seq": {"$capture": "write_seq_3"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control_3}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use_3}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "error", "result": {"task_id": "${task}", "written_bytes": {"$capture": "written_bytes_3"}}}, "error": {"code": "stdin_closed"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_answers_a_cancel_of_a_running_command_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
+        {"expect": {"event": {"type": "tool.cancel", "message_id": {"$capture": "control"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use"}, "task_id": "${task}"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "cancel", "result": {"task_id": "${task}", "cancelled": true, "was_running": true}}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command", "result": {"cancelled": true}}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_answers_a_cancel_of_a_command_that_has_reported_nothing_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"event": {"type": "tool.cancel", "message_id": {"$capture": "control"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use"}, "task_id": "${task}"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "cancel", "result": {"task_id": "${task}", "cancelled": true, "was_running": true}}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "result": {"cancelled": true}}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_rejects_a_command_of_a_binding_it_has_not_prepared",
+      "direction": "cli",
+      "section": "Reports",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "rejected", "report_seq": {"$absent": true}, "result": {"$absent": true}, "error": {"code": "binding_unavailable"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_rejects_a_command_whose_isolation_it_cannot_provide",
+      "direction": "cli",
+      "section": "Reports",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true, "isolation": false}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "rejected", "report_seq": {"$absent": true}, "result": {"$absent": true}, "error": {"code": "sandbox_unavailable"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_reports_a_preparation_that_failed",
+      "direction": "cli",
+      "section": "Preparation report",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "session.prepare", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}}}}},
+        {"expect": {"request": {"path": "/v1/client/session-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "status": "failed", "cwd": {"$absent": true}, "error": {"code": {"$capture": "code"}}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_starts_nothing_for_a_command_delivered_again",
+      "direction": "cli",
+      "section": "Reports",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
+        {"expect": {"event": {"type": "tool.execute", "message_id": "${instruction}", "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_reports_the_drive_changes_of_a_command",
+      "direction": "cli",
+      "section": "Drive sync outcome",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": true, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": [{"drive": "D", "access": "read_write"}]}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "drive_sync": {"committed": 1}}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_reports_a_drive_change_rejected_after_its_commands_result",
+      "direction": "cli",
+      "section": "Drive sync report",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": true, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": [{"drive": "D", "access": "read_write"}]}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "drive_sync": {"not_synced": [{"reason": "uploading"}]}}}}}},
+        {"expect": {"request": {"path": "/v1/client/drive-sync", "body": {"protocol_version": 1, "connection_id": "${connection}", "session_id": "${session}", "binding_id": "${binding}", "drive_sync": {"rejected": [{"change": "write", "reason": "conflict"}]}}}}}
       ]
     }
   ]

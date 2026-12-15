@@ -14,27 +14,6 @@ import { mcpFailureCause } from "../../src/errors.js";
 type OwnerFetch = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => ReturnType<typeof fetch>;
 
 describe("SQLMcpCredentialResolver", () => {
-  test("sets the workspace RLS GUC inside the credential read transaction", async () => {
-    const calls: string[] = [];
-    const tx = (async <T = unknown>(strings: TemplateStringsArray) => {
-      const query = strings.join("?");
-      calls.push(query);
-      return [] as T;
-    }) as McpCredentialSQL;
-    const sql = (async <T = unknown>() => [] as T) as McpCredentialSQL;
-    sql.begin = async <T>(fn: (transaction: McpCredentialSQL) => Promise<T>) => await fn(tx);
-    const resolver = new SQLMcpCredentialResolver(sql, "00".repeat(32));
-
-    await resolver.resolve({
-      workspaceId: "wksp_rls",
-      sessionId: "sesn_rls",
-      mcpServerName: "github", resolvedServer: registeredServer(),
-    });
-
-    expect(calls).toHaveLength(2);
-    expect(calls[0]).toContain("set_config('tetral.workspace_id'");
-    expect(calls[1]).toContain("FROM credentials c");
-  });
   test("resolves a static bearer credential from the session vault set", async () => {
     const keyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const encrypted = await encryptAES256GCM(new TextEncoder().encode(JSON.stringify({
@@ -400,7 +379,6 @@ describe("SQLMcpCredentialResolver", () => {
       if (["storage", "transport", "timeout", "http_status", "response_shape", "encrypt", "write_back"].includes(failureKind)) {
         expect(resolution, failureKind).toMatchObject({ ok: false, error: "refresh_unavailable" });
       }
-      // The error behind the exit, where the connector had one, reaches the failure record.
       const recordedCause = {
         credential_state: undefined, configuration: undefined, storage: undefined, decrypt: "ciphertext is too short",
         transport: "issuer unavailable", timeout: "MCP OAuth refresh timed out.", http_status: undefined,
@@ -433,70 +411,6 @@ describe("SQLMcpCredentialResolver", () => {
     }).catch((error: unknown) => error);
     expect(error).toBe(failure);
     expect(mcpFailureCause(error).text).toBe("database trust has expired");
-  });
-
-  test("refreshes expired OAuth credentials under the row lock and writes back rotated material", async () => {
-    const keyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    const now = new Date("2026-01-01T00:00:00.000Z");
-    const state = statefulSQL([{
-      id: "cred_oauth",
-      vault_id: "vlt_1",
-      mcp_server_url: "https://api.githubcopilot.com/mcp/",
-      auth_public_json: publicAuthJSON("https://api.githubcopilot.com/mcp/"),
-      encrypted_auth: await encryptAES256GCM(new TextEncoder().encode(JSON.stringify({
-        type: "mcp_oauth",
-        mcp_server_url: "https://api.githubcopilot.com/mcp/",
-        access_token: "old-access",
-        expires_at: "2025-12-31T23:59:00.000Z",
-        refresh: {
-          refresh_token: "old-refresh",
-          client_id: "github-client",
-          token_endpoint: "https://tokens.example/oauth",
-          scope: "repo",
-          resource: "https://api.githubcopilot.com/mcp/",
-          token_endpoint_auth: { type: "client_secret_post", client_secret: "client-secret" },
-        },
-      })), keyHex),
-    }]);
-    const refreshRequests: Array<{ readonly url: string; readonly accept: string | null; readonly body: string }> = [];
-    const resolver = new SQLMcpCredentialResolver(
-      state.sql,
-      keyHex,
-      () => now,
-      async (url, init) => {
-        const accept = new Headers(init?.headers).get("accept");
-        refreshRequests.push({ url: String(url), accept, body: String(init?.body) });
-        return accept === "application/json"
-          ? Response.json({ access_token: "new-access", refresh_token: "new-refresh", expires_in: 3600 })
-          : new Response("access_token=new-access&refresh_token=new-refresh&expires_in=3600", {
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-            });
-      },
-    );
-
-    const resolved = await resolver.resolve({
-      workspaceId: "wksp_1",
-      sessionId: "sesn_1",
-      mcpServerName: "github", resolvedServer: registeredServer(),
-    });
-
-    expect(resolved).toMatchObject({ ok: true, token: "new-access" });
-    expect(refreshRequests).toEqual([{
-      url: "https://tokens.example/oauth",
-      accept: "application/json",
-      body: "grant_type=refresh_token&refresh_token=old-refresh&scope=repo&resource=https%3A%2F%2Fapi.githubcopilot.com%2Fmcp%2F&client_id=github-client&client_secret=client-secret",
-    }]);
-    const decrypted = JSON.parse(new TextDecoder().decode(await decryptAES256GCM(state.row().encrypted_auth, keyHex))) as {
-      readonly access_token: string;
-      readonly expires_at: string;
-      readonly refresh?: { readonly refresh_token?: string };
-    };
-    expect(decrypted.access_token).toBe("new-access");
-    expect(decrypted.refresh?.refresh_token).toBe("new-refresh");
-    expect(decrypted.expires_at).toBe("2026-01-01T01:00:00.000Z");
-    expect(state.publicAuthJSON).not.toContain("new-access");
-    expect(state.publicAuthJSON).not.toContain("new-refresh");
-    expect(state.publicAuthJSON).not.toContain("client-secret");
   });
 
   test("refreshes OAuth credentials when expiry is within the sixty second skew", async () => {

@@ -17,7 +17,7 @@ import (
 func queryObservation(t *testing.T, operation string) (context.Context, func(string, int)) {
 	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()
-	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "api", SampleRatio: 1, SyncExporter: exporter})
+	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "entry", SampleRatio: 1, SyncExporter: exporter})
 	t.Cleanup(workload.InstallTelemetry(telemetry))
 	ctx, caller := workload.StartSpan(context.Background(), "query.caller")
 	t.Cleanup(caller.End)

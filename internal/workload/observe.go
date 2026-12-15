@@ -10,14 +10,11 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// CodedError is an error that carries an error.code an operation may declare.
 type CodedError interface {
 	error
 	ErrorCode() string
 }
 
-// Observation is one running operation: its span, its start and the
-// telemetry that records its end.
 type Observation struct {
 	ctx       context.Context
 	telemetry *Telemetry
@@ -28,8 +25,6 @@ type Observation struct {
 	ended     bool
 }
 
-// Observe starts operation, which the service's table must declare. The
-// returned context carries the operation's span.
 func Observe(ctx context.Context, operation string) (context.Context, *Observation) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -45,12 +40,8 @@ func Observe(ctx context.Context, operation string) (context.Context, *Observati
 	return ctx, &Observation{ctx: ctx, telemetry: t, operation: operation, declared: declared, span: span, started: time.Now()}
 }
 
-// End records the operation's duration and outcome. A failure is recorded by
-// the component that handles it; one that returns the error calls End.
 func (o *Observation) End(err error) { o.end(err, false) }
 
-// EndHandled is End for the component that handles err: it also writes the
-// operation's failure record, <operation>.failed, with err as its cause.
 func (o *Observation) EndHandled(err error) { o.end(err, true) }
 
 func (o *Observation) end(err error, handled bool) {
@@ -102,9 +93,6 @@ func errorClass(outcome string) string {
 
 type contextFieldsKey struct{}
 
-// WithFields adds correlation fields, as slog key-value pairs, to ctx. Every
-// record written with ctx, and every span and observation started under it,
-// carries them.
 func WithFields(ctx context.Context, fields ...any) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -125,7 +113,6 @@ func WithFields(ctx context.Context, fields ...any) context.Context {
 	return context.WithValue(ctx, contextFieldsKey{}, merged)
 }
 
-// ContextFields returns the correlation fields ctx carries.
 func ContextFields(ctx context.Context) []slog.Attr {
 	if ctx == nil {
 		return nil

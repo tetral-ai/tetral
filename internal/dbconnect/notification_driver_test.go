@@ -10,6 +10,7 @@ import (
 )
 
 func TestListenRejectsUnsupportedDriverBeforeReadiness(t *testing.T) {
+	t.Parallel()
 	connector := &notificationUnsupportedDriver{}
 	db := sql.OpenDB(connector)
 	defer func() { _ = db.Close() }()
@@ -23,8 +24,6 @@ func TestListenRejectsUnsupportedDriverBeforeReadiness(t *testing.T) {
 	}
 }
 
-// This driver deliberately accepts LISTEN, exposing the previous false-ready
-// ordering. It has no native pgx notification reader.
 type notificationUnsupportedDriver struct{ statements int }
 
 func (d *notificationUnsupportedDriver) Connect(context.Context) (driver.Conn, error) {

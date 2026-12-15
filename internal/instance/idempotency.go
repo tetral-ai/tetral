@@ -17,28 +17,20 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// IdempotencyRetention is how long after its instance's deregistration a
-// record is honoured; while the instance is registered it always is.
 const IdempotencyRetention = 30 * 24 * time.Hour
 
-// IdempotencyConflictError answers a request whose Idempotency-Key names a
-// record with a different fingerprint.
 type IdempotencyConflictError struct{}
 
 func (*IdempotencyConflictError) Error() string {
 	return "this Idempotency-Key was used with a different request"
 }
 
-// IdempotencyScope identifies one record: the principal's credential, the
-// route as method and concrete path, and the trimmed Idempotency-Key, all
-// within the transaction's Workspace.
 type IdempotencyScope struct {
 	PrincipalCredentialID string
 	Route                 string
 	Key                   string
 }
 
-// IdempotencyRecord is the result identity of the request that wrote it.
 type IdempotencyRecord struct {
 	Fingerprint  [sha256.Size]byte
 	InstanceID   string
@@ -46,9 +38,6 @@ type IdempotencyRecord struct {
 	Status       int
 }
 
-// FindIdempotencyRecord returns the honoured record of scope. A record whose
-// instance was deregistered IdempotencyRetention or longer ago is deleted, so
-// a request with its key is a new operation.
 func FindIdempotencyRecord(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, scope IdempotencyScope) (IdempotencyRecord, bool, error) {
 	var record IdempotencyRecord
 	var fingerprint []byte
@@ -75,10 +64,6 @@ func FindIdempotencyRecord(ctx context.Context, tx *dbconnect.Tx, ws workspace.I
 	return record, true, nil
 }
 
-// SaveIdempotencyRecord writes the record of scope in the transaction of its
-// effect. When a concurrent request with the same scope committed first, the
-// insert fails with an error IsIdempotencyRace reports; the caller retries
-// its transaction once and then finds that record.
 func SaveIdempotencyRecord(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, scope IdempotencyScope, record IdempotencyRecord) error {
 	_, err := tx.Exec(ctx, `INSERT INTO instance_idempotency_records
 		(workspace_id,principal_credential_id,route,idempotency_key,fingerprint,instance_id,credential_id,status)
@@ -87,18 +72,11 @@ func SaveIdempotencyRecord(ctx context.Context, tx *dbconnect.Tx, ws workspace.I
 	return err
 }
 
-// IsIdempotencyRace reports the unique violation of a record that a
-// concurrent identical request committed first.
 func IsIdempotencyRace(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "instance_idempotency_records_pkey"
 }
 
-// Fingerprint returns the SHA-256 of body re-encoded canonically: object
-// keys sorted, no whitespace, strings and numbers as given. Whitespace and
-// key order therefore change nothing, while an omitted field and an explicit
-// value differ. ok is false when body is not one JSON value or an object
-// repeats a key.
 func Fingerprint(body []byte) (fingerprint [sha256.Size]byte, ok bool) {
 	if !json.Valid(body) {
 		return fingerprint, false
@@ -114,9 +92,6 @@ func Fingerprint(body []byte) (fingerprint [sha256.Size]byte, ok bool) {
 	return sha256.Sum256(out.Bytes()), true
 }
 
-// canonicalizer orders JSON that json.Valid accepted. Scalar tokens refer to
-// the input; nested values are not repeatedly copied into ancestor buffers.
-// A single final traversal emits the same canonical bytes for hashing.
 type canonicalizer struct {
 	src []byte
 	pos int
@@ -211,7 +186,7 @@ func (c *canonicalizer) object() (canonicalValue, bool) {
 		}
 		keys[key] = true
 		c.skipSpace()
-		c.pos++ // ':'
+		c.pos++
 		child, ok := c.value()
 		if !ok {
 			return canonicalValue{}, false

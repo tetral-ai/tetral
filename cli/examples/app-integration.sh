@@ -1,37 +1,22 @@
 #!/bin/sh
-# An app's side of embedding the Tetral CLI, as cli/docs/app-integration.md
-# describes it: registering the machine, configuring and starting the CLI,
-# reading its local API and stopping it. It stands in for the app's backend
-# in the registration and for the user's answer to enabling drives.
-#
-#   sh app-integration.sh register | start | wait-online | status | stop
-#
-# It reads TETRAL_HOME, TETRAL_APP, TETRAL_BIN, TETRAL_BASE_URL,
-# TETRAL_API_KEY and TETRAL_ENABLE_DRIVES (section 14 of the guide) and
-# needs curl and jq. Each step's JSON object goes to stdout, one per line; a
-# failure also writes "app-integration.sh: <code>" to stderr and exits 1.
 set -u
 
-# No program this script runs inherits the API key.
 api_key=${TETRAL_API_KEY-}
 unset TETRAL_API_KEY
 
 nl='
 '
 
-# Writes the failing step's object, then its code to stderr, and exits 1.
 fail() {
     [ -n "$1" ] && printf '%s\n' "$1"
     echo "app-integration.sh: $2" >&2
     exit 1
 }
 
-# Fails with the script's own error object.
 fail_own() {
     fail "$(jq -nc --arg code "$1" --arg message "$2" '{error: {code: $code, message: $message}}')" "$1"
 }
 
-# Checks curl and jq, then that each named variable is set and valid.
 require() {
     for program in curl jq; do
         if ! command -v "$program" >/dev/null 2>&1; then
@@ -45,9 +30,6 @@ require() {
             /*) ;;
             *) fail_own invalid_arguments "TETRAL_HOME must be an absolute path" ;;
             esac
-            ;;
-        TETRAL_APP)
-            [ -n "${TETRAL_APP-}" ] || fail_own invalid_arguments "TETRAL_APP must be set"
             ;;
         TETRAL_BIN)
             case ${TETRAL_BIN-} in
@@ -78,8 +60,6 @@ macos() {
     [ "$(uname -s)" = Darwin ]
 }
 
-# The App Server's socket for TETRAL_HOME (section 9 of the guide); fails
-# when the root does not exist.
 socket() {
     root=$(CDPATH='' cd -P -- "$TETRAL_HOME" 2>/dev/null && pwd -P) || return 1
     if macos; then
@@ -91,8 +71,6 @@ socket() {
     fi
 }
 
-# One local API request: sets `answer_status` and `answer_body`; fails when
-# it cannot connect.
 local_api() {
     sock=$(socket) || return 1
     answer=$(curl -s --unix-socket "$sock" -X "$1" -w "\\n%{http_code}" "http://localhost$2") || return 1
@@ -100,7 +78,6 @@ local_api() {
     answer_body=${answer%"$nl"*}
 }
 
-# Writes a tetral command's object; on a failure, fails with its code.
 tetral_result() {
     object=$(printf '%s' "$2" | jq -c . 2>/dev/null)
     if [ "$1" -ne 0 ]; then
@@ -110,10 +87,9 @@ tetral_result() {
     printf '%s\n' "$object"
 }
 
-# `tetral drives enable`, passing on a SIGINT or SIGTERM meanwhile.
 drives_enable() {
     output=$(mktemp) || exit 1
-    "$TETRAL_BIN" drives enable --app "$TETRAL_APP" >"$output" &
+    "$TETRAL_BIN" drives enable >"$output" &
     child=$!
     trap 'kill -INT "$child" 2>/dev/null' INT
     trap 'kill -TERM "$child" 2>/dev/null' TERM
@@ -130,7 +106,7 @@ drives_enable() {
 }
 
 register() {
-    require TETRAL_HOME TETRAL_APP TETRAL_BIN TETRAL_BASE_URL TETRAL_API_KEY TETRAL_ENABLE_DRIVES
+    require TETRAL_HOME TETRAL_BIN TETRAL_BASE_URL TETRAL_API_KEY TETRAL_ENABLE_DRIVES
     if [ -e "$TETRAL_HOME/config.toml" ]; then
         fail_own already_configured "$TETRAL_HOME/config.toml exists"
     fi
@@ -156,7 +132,7 @@ register() {
         credential_id: .credential.id,
         connection_key: .credential.connection_key,
         expires_at: .credential.expires_at
-    }' | "$TETRAL_BIN" configure --app "$TETRAL_APP" --from-stdin)
+    }' | "$TETRAL_BIN" configure --from-stdin)
     tetral_result $? "$result"
     if macos && [ "${TETRAL_ENABLE_DRIVES-}" = 1 ]; then
         drives_enable
@@ -164,8 +140,8 @@ register() {
 }
 
 start() {
-    require TETRAL_HOME TETRAL_APP TETRAL_BIN
-    exec "$TETRAL_BIN" server run --app "$TETRAL_APP"
+    require TETRAL_HOME TETRAL_BIN
+    exec "$TETRAL_BIN" run
 }
 
 wait_online() {
@@ -194,7 +170,6 @@ wait_online() {
     fail_own not_online "the connection was not online after 120 seconds"
 }
 
-# Reads one local API endpoint and writes its object.
 read_endpoint() {
     local_api GET "$1" || fail_own server_not_running "no App Server answered on its socket"
     [ "$answer_status" = 200 ] || fail_own request_failed "HTTP $answer_status"

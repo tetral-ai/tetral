@@ -1,14 +1,13 @@
 package auth
 
 import (
+	"context"
 	"slices"
 	"strings"
 
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Principal is an authenticated admission snapshot. Actor attribution and
-// authority provenance are distinct: a derived API key still acts as that key.
 type Principal struct {
 	Workspace  workspace.Workspace
 	APIKeyID   string
@@ -27,8 +26,6 @@ type Credential struct {
 	Kind string `json:"kind"`
 }
 
-// Authority records the revisions checked by Auth and the immutable issuance
-// ceiling. Receivers verify the signature, then apply current operation policy.
 type Authority struct {
 	Kind             string            `json:"kind"`
 	RuleID           string            `json:"rule_id,omitempty"`
@@ -42,9 +39,6 @@ type Authority struct {
 	Scope            ResourceReference `json:"scope"`
 }
 
-// ResourceReference carries trusted resource facts supplied by the business
-// owner. Workspace collections use only WorkspaceID; individual resources also
-// identify their type and ID after a tenant-safe repository lookup.
 type ResourceReference struct {
 	WorkspaceID workspace.ID `json:"workspace_id"`
 	Type        string       `json:"type,omitempty"`
@@ -55,39 +49,75 @@ const (
 	CredentialAPIKey            = "api_key"
 	CredentialAccessToken       = "access_token"
 	CredentialConnectionKey     = "connection_key"
+	CredentialOperatorKey       = "operator_key"
 	IdentityHuman               = "human"
 	IdentityService             = "service"
 	AuthorityIndependentKey     = "independent_key"
 	AuthorityIdentityGrant      = "identity_grant"
 	AuthorityInstanceConnection = "instance_connection"
+	AuthorityOperator           = "operator"
+	OperatorCredentialID        = "operator"
+	scopeOperator               = "operator"
 )
 
-// IndependentKeyPrincipal is the single definition of independent
-// full-workspace authority. AuthorityResolver admission uses it after resolving
-// a durable independent key row; it is an explicit trusted construction step,
-// never a signed-token fallback.
 func IndependentKeyPrincipal(ws workspace.Workspace, keyID string) Principal {
 	return Principal{Workspace: ws, APIKeyID: keyID, Credential: Credential{ID: keyID, Kind: CredentialAPIKey}, Authority: Authority{
 		Kind: AuthorityIndependentKey, PolicyVersion: PolicyVersion, Operations: RegisteredOperations(), Scope: ResourceReference{WorkspaceID: ws.ID, Type: "workspace"},
 	}}
 }
 
-// ConnectionKeyPrincipal is the only principal a connection key yields: the
-// credential of one instance, with the single operation client.connect.
 func ConnectionKeyPrincipal(ws workspace.Workspace, instanceID, credentialID string) Principal {
 	return Principal{Workspace: ws, Credential: Credential{ID: credentialID, Kind: CredentialConnectionKey}, Authority: Authority{
 		Kind: AuthorityInstanceConnection, PolicyVersion: PolicyVersion, Operations: []Operation{OperationClientConnect}, Scope: ResourceReference{WorkspaceID: ws.ID, Type: "instance", ID: instanceID},
 	}}
 }
 
+func OperatorPrincipal() Principal {
+	return Principal{Credential: Credential{ID: OperatorCredentialID, Kind: CredentialOperatorKey}, Authority: Authority{
+		Kind: AuthorityOperator, PolicyVersion: PolicyVersion, Operations: OperatorOperations(), Scope: ResourceReference{Type: scopeOperator},
+	}}
+}
+
+func OperatorWorkspacePrincipal(ws workspace.Workspace) Principal {
+	return Principal{Workspace: ws, Credential: Credential{ID: OperatorCredentialID, Kind: CredentialOperatorKey}, Authority: Authority{
+		Kind: AuthorityOperator, PolicyVersion: PolicyVersion, Operations: RegisteredOperations(), Scope: ResourceReference{WorkspaceID: ws.ID, Type: "workspace"},
+	}}
+}
+
+func (p Principal) validateOperator() error {
+	if p.Credential.ID != OperatorCredentialID || p.APIKeyID != "" || p.Identity != nil || p.Authority.Kind != AuthorityOperator || p.Authority.PolicyVersion != PolicyVersion || p.Authority.Scope.ID != "" ||
+		p.Authority.RuleID != "" || p.Authority.IdentityID != "" || p.Authority.GrantID != "" || p.Authority.RuleRevision != 0 || p.Authority.IdentityRevision != 0 || p.Authority.GrantRevision != 0 {
+		return &AuthenticationError{Message: "invalid internal principal"}
+	}
+	switch {
+	case p.Authority.Scope.Type == scopeOperator && p.Workspace == (workspace.Workspace{}) && p.Authority.Scope.WorkspaceID == "" && exactOperations(p.Authority.Operations, operatorOperations):
+		return nil
+	case p.Authority.Scope.Type == "workspace" && boundedIdentity(string(p.Workspace.ID)) && p.Authority.Scope.WorkspaceID == p.Workspace.ID && exactOperations(p.Authority.Operations, registeredOperations):
+		return nil
+	}
+	return &AuthenticationError{Message: "invalid internal principal"}
+}
+
+func exactOperations(got, want []Operation) bool {
+	seen := make(map[Operation]bool, len(got))
+	for _, op := range got {
+		if seen[op] || !slices.Contains(want, op) {
+			return false
+		}
+		seen[op] = true
+	}
+	return len(got) == len(want)
+}
+
 func boundedIdentity(value string) bool {
 	return value != "" && len(value) <= 128 && !strings.ContainsAny(value, "\x00\r\n")
 }
 
-// Validate rejects incomplete unions rather than interpreting absent fields as
-// independent authority. It also bounds signed data before it reaches handlers.
 func (p Principal) Validate() error {
 	invalid := func() error { return &AuthenticationError{Message: "invalid internal principal"} }
+	if p.Credential.Kind == CredentialOperatorKey {
+		return p.validateOperator()
+	}
 	if !boundedIdentity(string(p.Workspace.ID)) || !boundedIdentity(p.Credential.ID) || p.Authority.Scope.WorkspaceID != p.Workspace.ID || p.Authority.PolicyVersion != PolicyVersion {
 		return invalid()
 	}
@@ -137,15 +167,10 @@ func (p Principal) Validate() error {
 	return nil
 }
 
-// PermissionError is an authenticated denial, distinct from credential failure.
 type PermissionError struct{}
 
 func (*PermissionError) Error() string { return "permission denied" }
 
-// Authorize is the shared public-operation gate. Resource ownership remains the
-// responsibility of the owning repository; a foreign workspace fails closed. A
-// connection key authenticates no public operation, so it fails as a
-// credential, not as a permission.
 func Authorize(p Principal, operation Operation, resource ResourceReference) error {
 	if err := p.Validate(); err != nil {
 		return err
@@ -153,14 +178,18 @@ func Authorize(p Principal, operation Operation, resource ResourceReference) err
 	if p.Credential.Kind == CredentialConnectionKey {
 		return &AuthenticationError{Message: "connection keys authenticate only client connection routes"}
 	}
+	if p.Authority.Scope.Type == scopeOperator {
+		if !IsOperatorOperation(operation) || !slices.Contains(p.Authority.Operations, operation) || resource != p.Authority.Scope {
+			return &PermissionError{}
+		}
+		return nil
+	}
 	if !IsRegisteredOperation(operation) || !slices.Contains(p.Authority.Operations, operation) || resource.WorkspaceID != p.Authority.Scope.WorkspaceID || !validResourceReference(resource) {
 		return &PermissionError{}
 	}
 	return nil
 }
 
-// These resource kinds are owned by the public operation registry. Workspace is
-// a typed collection scope; individual references require an actual resource ID.
 func validResourceReference(resource ResourceReference) bool {
 	if !boundedIdentity(string(resource.WorkspaceID)) {
 		return false
@@ -168,9 +197,20 @@ func validResourceReference(resource ResourceReference) bool {
 	switch resource.Type {
 	case "workspace":
 		return resource.ID == ""
-	case "session", "thread", "session_resource", "agent", "agent_version", "environment", "vault", "credential", "file", "memory_store", "memory", "memory_version", "skill", "skill_version", "model", "api_key", "drive", "drive_version":
+	case "session", "thread", "agent", "agent_version", "vault", "credential", "model", "api_key", "drive", "drive_version":
 		return boundedIdentity(resource.ID)
 	default:
 		return false
 	}
+}
+
+type principalContextKey struct{}
+
+func WithPrincipal(ctx context.Context, principal Principal) context.Context {
+	return context.WithValue(ctx, principalContextKey{}, principal)
+}
+
+func PrincipalFromContext(ctx context.Context) (Principal, bool) {
+	principal, ok := ctx.Value(principalContextKey{}).(Principal)
+	return principal, ok
 }

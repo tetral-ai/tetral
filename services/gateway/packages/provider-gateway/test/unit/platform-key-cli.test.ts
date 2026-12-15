@@ -1,24 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { closeSync, fchmodSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ProviderFinishReason, ProviderContextRole } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { decryptAES256GCM } from "../../src/providers/crypto.js";
-import { ProviderClientRegistry } from "../../src/providers/clients.js";
-import { CachedPlatformCredentialPool, ProviderCredentialResolver, SQLGatewayCredentialStore } from "../../src/providers/credentials.js";
 import { createPlatformKeyPhaseObserver, parsePlatformKeyArgs, runPlatformKeyCLI } from "../../../../scripts/platform-key.js";
-import { validProviderRequest } from "./fixtures.js";
-import type { FetchFunction } from "@ai-sdk/provider-utils";
-import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { PlatformKeyPhase, PlatformKeySQL } from "../../../../scripts/platform-key.js";
 
 const MasterKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const DatabaseUrl = "postgres://ops.example/tetral";
-const OpenAIFixtureUrl = new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url);
-
 describe("Gateway platform-key ops CLI", () => {
   test("actual entrypoint flushes help to stdout before successful exit", async () => {
     const result = await runActualPlatformKeyCLI(["--help"]);
@@ -29,8 +20,6 @@ describe("Gateway platform-key ops CLI", () => {
   });
 
   test("actual entrypoint flushes redacted invalid-command error before failed exit", async () => {
-    // A public fixture key is intentionally also the invalid command so this
-    // checks real error redaction, rather than absence of an unused secret.
     const result = await runActualPlatformKeyCLI([MasterKeyHex]);
     expect(result.code).toBe(1);
     expect(result.stdout).toBe("");
@@ -410,109 +399,11 @@ describe("Gateway platform-key ops CLI", () => {
     expect(() => parsePlatformKeyArgs(["disable", "--key-id", "session_key"], { TETRAL_DATABASE_URL: DatabaseUrl })).toThrow("key-id must start with pfk_");
   });
 
-  test("T-POOL-10 CLI-written platform key decrypts through the gateway and serves a golden turn", async () => {
-    const cliSQL = createFakeSQL();
-    const code = await runPlatformKeyCLI({
-      argv: [
-        "insert",
-        "--provider",
-        "openai",
-        "--key-id",
-        "pfk_openai_cli_golden",
-        "--cache-scope",
-        "openai-org-01",
-        "--weight",
-        "4",
-      ],
-      env: {
-        TETRAL_DATABASE_URL: DatabaseUrl,
-        ENGINE_VAULT_KEY: MasterKeyHex,
-      },
-      stdin: textChunks("fixture-platform-openai-key\n"),
-      sqlFactory: () => cliSQL.sql,
-      randomBytes: () => new Uint8Array(12).fill(4),
-    });
-    expect(code).toBe(0);
-
-    const row = platformRowFromInsert(cliSQL.queries[0]!);
-    const store = new SQLGatewayCredentialStore(selectOnlySQL(row));
-    const platformPool = new CachedPlatformCredentialPool({
-      store,
-      masterKeyHex: MasterKeyHex,
-      poolOptions: { random: () => 0 },
-    });
-    const resolver = new ProviderCredentialResolver({
-      store,
-      platformPool,
-      masterKeyHex: MasterKeyHex,
-    });
-    const request = openAIGoldenRequest();
-    const resolved = await resolver.resolve(request);
-
-    expect(resolved).toMatchObject({
-      ok: true,
-      credential: {
-        source: "platform",
-        providerId: "openai",
-        platformKey: {
-          keyId: "pfk_openai_cli_golden",
-          cacheScope: "openai-org-01",
-          weight: 4,
-        },
-      },
-    });
-    if (!resolved.ok) {
-      throw new Error("expected platform credential");
-    }
-
-    const fixture = await readFile(OpenAIFixtureUrl, "utf8");
-    const mock = createMockProviderServer(fixture);
-    const registry = new ProviderClientRegistry({ fetch: mock.fetch });
-    try {
-      const events = await collectEvents(registry.stream({
-        request,
-        credential: resolved.credential,
-      }));
-
-      expect(mock.requests).toHaveLength(1);
-      expect(mock.requests[0]?.headers.authorization).toBe("Bearer fixture-platform-openai-key");
-      expect(mock.requests[0]?.body).toMatchObject({
-        model: "gpt-5.5",
-        stream: true,
-        store: false,
-      });
-      expect(events.at(-1)?.finish).toMatchObject({
-        reason: ProviderFinishReason.PROVIDER_FINISH_REASON_TOOL_CALLS,
-        usage: {
-          inputCacheReadTokens: 0,
-          inputTotalTokens: 98,
-          outputReasoningTokens: 1034,
-          outputTotalTokens: 1062,
-          totalTokens: 1160,
-        },
-        metadataJson: JSON.stringify({ credential_source: "platform" }),
-      });
-    } finally {
-      await mock.close();
-    }
-  });
 });
 
 interface CapturedSQLQuery {
   readonly text: string;
   readonly values: readonly unknown[];
-}
-
-interface PlatformProviderKeySQLRow {
-  readonly key_id: string;
-  readonly provider_id: "anthropic" | "openai" | "deepseek";
-  readonly encrypted_key: Uint8Array;
-  readonly weight: number;
-  readonly priority: number;
-  readonly cache_scope: string;
-  readonly status: "active";
-  readonly disabled_reason: null;
-  readonly updated_at: string;
 }
 
 function createFakeSQL(rowsForQuery: (query: CapturedSQLQuery) => readonly { readonly key_id: string }[] = defaultRowsForQuery): {
@@ -545,132 +436,6 @@ function defaultRowsForQuery(query: CapturedSQLQuery): readonly { readonly key_i
   return keyId === undefined ? [] : [{ key_id: keyId }];
 }
 
-function platformRowFromInsert(query: CapturedSQLQuery): PlatformProviderKeySQLRow {
-  return {
-    key_id: query.values[0] as string,
-    provider_id: query.values[1] as PlatformProviderKeySQLRow["provider_id"],
-    encrypted_key: query.values[2] as Uint8Array,
-    weight: query.values[3] as number,
-    priority: query.values[4] as number,
-    cache_scope: query.values[5] as string,
-    status: "active",
-    disabled_reason: null,
-    updated_at: "2026-07-06T00:00:00Z",
-  };
-}
-
-function selectOnlySQL(row: PlatformProviderKeySQLRow): PlatformKeySQL {
-  return async <T = unknown>(strings: TemplateStringsArray): Promise<T> => {
-    const query = strings.join("$");
-    if (query.includes("session_provider_auth")) {
-      return [] as T;
-    }
-    if (query.includes("platform_provider_keys")) {
-      return [row] as T;
-    }
-    throw new Error(`unexpected query: ${query}`);
-  };
-}
-
-interface CapturedProviderRequest {
-  readonly method: string;
-  readonly pathname: string;
-  readonly headers: Record<string, string>;
-  readonly body: Record<string, unknown>;
-}
-
-function createMockProviderServer(fixture: string): {
-  readonly requests: CapturedProviderRequest[];
-  readonly fetch: FetchFunction;
-  readonly close: () => Promise<void>;
-} {
-  const requests: CapturedProviderRequest[] = [];
-  let server: ReturnType<typeof Bun.serve>;
-  server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request) {
-      const url = new URL(request.url);
-      requests.push({
-        method: request.method,
-        pathname: url.pathname,
-        headers: Object.fromEntries(Array.from(request.headers.entries()).map(([key, value]) => [key.toLowerCase(), value])),
-        body: await request.json() as Record<string, unknown>,
-      });
-      return new Response(sseFixtureResponseBody(fixture), {
-        headers: {
-          "content-type": "text/event-stream",
-          "cache-control": "no-cache",
-        },
-      });
-    },
-  });
-  return {
-    requests,
-    fetch: Object.assign(async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]) => {
-      const original = new Request(input, init);
-      const originalUrl = new URL(original.url);
-      const body = original.method === "GET" || original.method === "HEAD" ? undefined : await original.text();
-      const requestInit: RequestInit = {
-        method: original.method,
-        headers: original.headers,
-        signal: original.signal,
-      };
-      if (body !== undefined) {
-        requestInit.body = body;
-      }
-      return fetch(new URL(`${originalUrl.pathname}${originalUrl.search}`, server.url), requestInit);
-    }, {
-      preconnect: () => {},
-    }) satisfies FetchFunction,
-    close: async () => {
-      await server.stop(true);
-    },
-  };
-}
-
-function sseFixtureResponseBody(fixture: string): string {
-  return fixture.endsWith("\n\n") ? fixture : `${fixture}\n`;
-}
-
-function openAIGoldenRequest(): ProviderRequest {
-  return validProviderRequest({
-    requestId: "req_pool_openai_1",
-    modelRequestId: "mreq_pool_openai_1",
-    workspaceId: "wksp_pool",
-    sessionId: "sesn_pool_openai",
-    model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
-    context: [
-      {
-        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
-        content: [{
-          text: { text: "Say ok and call Search once." },
-        }],
-      },
-    ],
-    tools: [{
-      name: "Search",
-      description: "Search.",
-      function: { inputSchemaJson: JSON.stringify({
-        type: "object",
-        properties: { query: { type: "string" } },
-        required: ["query"],
-        additionalProperties: false,
-      }), outputSchemaJson: undefined },
-    }],
-    attachments: [],
-    limits: { maxOutputTokens: 1024, timeoutMs: 60_000 },
-  });
-}
-
-async function collectEvents<T>(events: AsyncIterable<T>): Promise<readonly T[]> {
-  const output: T[] = [];
-  for await (const event of events) {
-    output.push(event);
-  }
-  return output;
-}
-
 function createTextSink(): {
   readonly writer: { readonly write: (chunk: Uint8Array) => void };
   readonly text: () => string;
@@ -692,9 +457,6 @@ async function* textChunks(...chunks: readonly string[]): AsyncIterable<Uint8Arr
   }
 }
 
-// The observer accepts descriptors 3 to 1024, and this test process's module
-// loader holds hundreds of descriptors, so the file goes to a child as its
-// descriptor 3, as an operator hands it to the CLI.
 function observeOnDescriptorThree(scenario: "bounds" | "observer" | "phases", path: string, mode: number): Record<string, unknown> {
   const fd = openSync(path, "wx", mode);
   try {
@@ -711,8 +473,6 @@ function observeOnDescriptorThree(scenario: "bounds" | "observer" | "phases", pa
   } finally { closeSync(fd); }
 }
 
-// Exercise import.meta.main and actual buffered FileSinks through OS pipes.
-// No SQL is reached by either help or argument validation, and no sink is mocked.
 async function runActualPlatformKeyCLI(argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const command = Bun.spawn([process.execPath, fileURLToPath(new URL("../../../../scripts/platform-key.ts", import.meta.url)), ...argv], {
     env: { ...process.env, ENGINE_VAULT_KEY: MasterKeyHex, TETRAL_DATABASE_URL: DatabaseUrl, TETRAL_PLATFORM_KEY_DIAGNOSTIC_FD: "" },

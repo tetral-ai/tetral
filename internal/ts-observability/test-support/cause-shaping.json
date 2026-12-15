@@ -59,6 +59,61 @@
       "name": "a text the whole-value rules would replace is kept",
       "cause": "401 from https://auth.example.com/token: Bearer realm rejected",
       "want": "401 from https://auth.example.com/token: Bearer realm rejected"
+    },
+    {
+      "name": "an Authorization header keeps its name only",
+      "cause": "upstream refused the request with headers Authorization: Bearer CANARY7f3a9c2e51d84b60a1c3, X-Api-Key: CANARY7f3a9c2e51d84b60a1c3",
+      "want": "upstream refused the request with headers Authorization: [REDACTED], X-Api-Key: [REDACTED]"
+    },
+    {
+      "name": "a quoted header in JSON keeps its name only",
+      "cause": "request {\"authorization\":\"Basic CANARY7f3a9c2e51d84b60a1c3\",\"api_key\":\"CANARY7f3a9c2e51d84b60a1c3\",\"model\":\"m\"} failed",
+      "want": "request {\"authorization\":\"[REDACTED]\",\"api_key\":\"[REDACTED]\",\"model\":\"m\"} failed"
+    },
+    {
+      "name": "a bearer token that stands alone keeps its scheme only",
+      "cause": "sent bearer CANARY7f3a9c2e51d84b60a1c3== and was refused",
+      "want": "sent bearer [REDACTED] and was refused"
+    },
+    {
+      "name": "a key keeps its prefix only",
+      "cause": "keys tetral_sk_CANARY7f3a9c2e51d84b60a1c3 sk-ant-api03-CANARY7f3a9c2e51d84b60a1c3 sk-CANARY7f3a9c2e51d84b60a1c3 ghp_CANARY7f3a9c2e51d84b60a1c3 xoxb-CANARY7f3a9c2e51d84b60a1c3 AIzaCANARY7f3a9c2e51d84b60a1c3 were refused",
+      "want": "keys tetral_sk_[REDACTED] sk-ant-[REDACTED] sk-[REDACTED] ghp_[REDACTED] xoxb-[REDACTED] AIza[REDACTED] were refused"
+    },
+    {
+      "name": "a signed token is removed whole",
+      "cause": "the assertion eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJDQU5BUlkifQ.c2lnbmF0dXJlQ0FOQVJZ has expired",
+      "want": "the assertion [REDACTED] has expired"
+    },
+    {
+      "name": "a token or a password that is assigned keeps its name only",
+      "cause": "form access_token=CANARY7f3a9c2e51d84b60a1c3&refresh-token=CANARY7f3a9c2e51d84b60a1c3 password: CANARY7f3a9c2e51d84b60a1c3 client_secret = \"CANARY7f3a9c2e51d84b60a1c3\"",
+      "want": "form access_token=[REDACTED]&refresh-token=[REDACTED] password: [REDACTED] client_secret = \"[REDACTED]\""
+    },
+    {
+      "name": "a secret on a second line is still removed",
+      "cause": "refused\n\tAuthorization:\tBearer CANARY7f3a9c2e51d84b60a1c3",
+      "want": "refused  Authorization: [REDACTED]"
+    },
+    {
+      "name": "a secret the cut would split is removed before the cut",
+      "cause": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Bearer CANARY7f3a9c2e51d84b60a1c3CANARY7f3a9c2e51d84b60a1c3",
+      "want": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Bearer [REDACTED]"
+    },
+    {
+      "name": "a header of a printed header map keeps its name only",
+      "cause": "panic: call failed with map[Authorization:[Bearer CANARY7f3a9c2e51d84b60a1c3] X-Api-Key:[CANARY7f3a9c2e51d84b60a1c3] Accept:[application/json]]",
+      "want": "panic: call failed with map[Authorization:[[REDACTED]] X-Api-Key:[[REDACTED]] Accept:[application/json]]"
+    },
+    {
+      "name": "a credential under a scheme of its own keeps its name only",
+      "cause": "Authorization: Token CANARY7f3a9c2e51d84b60a1c3 was refused; basic dXNlcjpwYXNz too",
+      "want": "Authorization: [REDACTED] was refused; basic [REDACTED] too"
+    },
+    {
+      "name": "words that only look like a secret are kept",
+      "cause": "unexpected token: } in the task-12345678 of disk-usage-report; the bearer was refused and no secret is set",
+      "want": "unexpected token: } in the task-12345678 of disk-usage-report; the bearer was refused and no secret is set"
     }
   ]
 }

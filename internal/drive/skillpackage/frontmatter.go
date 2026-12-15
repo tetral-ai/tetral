@@ -11,26 +11,18 @@ import (
 )
 
 const (
-	// MaxFrontmatterBytes bounds the bytes between the `---` lines of SKILL.md.
 	MaxFrontmatterBytes = 32_768
 	MaxNameRunes        = 64
 	MaxDescriptionRunes = 1024
 )
 
-// frontmatterReadBytes is the most of SKILL.md a check reads: the opening
-// line, the largest frontmatter block and the closing line, each line with
-// CRLF.
 const frontmatterReadBytes = MaxFrontmatterBytes + 2*len("---\r\n")
 
-// Frontmatter is the name and description of a valid SKILL.md.
 type Frontmatter struct {
 	Name        string
 	Description string
 }
 
-// ReadFrontmatter checks the frontmatter at the start of a SKILL.md body. A
-// failed rule is a *ValidationError naming the rule, never the file's text;
-// any other error is the reader's.
 func ReadFrontmatter(body io.Reader) (Frontmatter, error) {
 	head, err := io.ReadAll(io.LimitReader(body, int64(frontmatterReadBytes)))
 	if err != nil {
@@ -43,8 +35,6 @@ func ReadFrontmatter(body io.Reader) (Frontmatter, error) {
 	return parseFrontmatter(block)
 }
 
-// frontmatterBlock returns the bytes between the opening and closing `---`
-// lines. truncated reports that head is a prefix of a longer file.
 func frontmatterBlock(head []byte, truncated bool) ([]byte, error) {
 	line, rest, found := bytes.Cut(head, []byte("\n"))
 	if len(head) == 0 {
@@ -71,14 +61,10 @@ func frontmatterBlock(head []byte, truncated bool) ([]byte, error) {
 	}
 }
 
-// isDelimiter matches a line that is exactly `---`, with CRLF tolerated.
 func isDelimiter(line []byte) bool {
 	return string(bytes.TrimSuffix(line, []byte("\r"))) == "---"
 }
 
-// parseFrontmatter decodes one YAML mapping without anchors, aliases, tags or
-// merge keys. name and description must be plain strings; other keys are
-// ignored whatever their values.
 func parseFrontmatter(block []byte) (Frontmatter, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(block))
 	var document yaml.Node
@@ -130,9 +116,6 @@ func parseFrontmatter(block []byte) (Frontmatter, error) {
 	return fm, checkFrontmatterRules(fm)
 }
 
-// rejectYAMLAttributes refuses an alias, an anchor or an explicit tag. The
-// resolved Tag field cannot tell an explicit tag, since yaml.v3 also sets it
-// for implicit scalars; TaggedStyle can.
 func rejectYAMLAttributes(node *yaml.Node, where string) error {
 	switch {
 	case node.Kind == yaml.AliasNode:
@@ -171,7 +154,6 @@ func checkFrontmatterRules(fm Frontmatter) error {
 	return nil
 }
 
-// containsXMLTag reports any `<` followed later by `>`.
 func containsXMLTag(s string) bool {
 	open := strings.IndexByte(s, '<')
 	return open >= 0 && strings.IndexByte(s[open:], '>') >= 0

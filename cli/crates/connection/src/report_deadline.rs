@@ -1,24 +1,13 @@
-//! How long one delivery attempt of a report may take.
-
 use std::time::Duration;
 
 use protocol::ports::ReportEndpoint;
 
-/// The total time of an attempt of a report whose limit is 64 KiB, and of
-/// each 65,536 bytes of a size-scaled report.
 pub const REPORT_TOTAL: Duration = Duration::from_secs(10);
 
-/// The bytes that each [`REPORT_TOTAL`] of a size-scaled report covers.
 pub const SCALE_BYTES: usize = 65_536;
 
-/// The longest an attempt goes without progress: from its start until its
-/// connection is up, which covers connecting and the handshake, between rises
-/// of its acknowledged bytes, and from the body's being sent to the answer.
 pub const STALL_LIMIT: Duration = Duration::from_secs(10);
 
-/// Whether a report's total grows with its size: a tool-status or drive-sync
-/// report once `tool_execution` is negotiated, whose limits then exceed
-/// 64 KiB, and every local MCP tool-list report.
 pub fn scales(endpoint: ReportEndpoint, tool_execution: bool) -> bool {
     match endpoint {
         ReportEndpoint::ToolStatus | ReportEndpoint::DriveSync => tool_execution,
@@ -27,8 +16,6 @@ pub fn scales(endpoint: ReportEndpoint, tool_execution: bool) -> bool {
     }
 }
 
-/// The total time of an attempt of a report of `bytes`: `unit` times
-/// `max(1, ceil(bytes / 65,536))` when it scales, `unit` otherwise.
 pub fn total(
     unit: Duration,
     endpoint: ReportEndpoint,

@@ -1,20 +1,9 @@
-//! The rejection episodes of one pressure point, which the point's owner
-//! keeps and records. An episode per cause starts with a rejection that
-//! comes `QUIET_INTERVAL` or more after the cause's last one, or its first,
-//! recorded as `pressure.rejecting_started`; it ends at the first admission or
-//! rejection at the point `QUIET_INTERVAL` or more after its last rejection,
-//! recorded as `pressure.rejecting_ended` with the number it refused, before
-//! anything else that admission or rejection records.
-
 use std::time::Duration;
 
 use crate::record::RecordEnum;
 
-/// The time without a rejection for a cause after which its episode ends.
 pub const QUIET_INTERVAL: Duration = Duration::from_secs(60);
 
-/// A pressure point's or a cause's name, one of the declared values of
-/// `pressure.point` or `pressure.cause`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Name(pub &'static str);
 
@@ -31,8 +20,6 @@ struct Episode {
     rejected: u64,
 }
 
-/// The open episodes of the pressure point `point`, read on its owner's
-/// monotonic clock.
 #[derive(Debug)]
 pub struct Episodes {
     point: Name,

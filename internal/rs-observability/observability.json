@@ -1,0 +1,258 @@
+{
+  "service": "rs-observability",
+  "events": {
+    "cold_start.completed": {
+      "audience": "benchmarks",
+      "fields": {
+        "cold_start.kind": "string",
+        "cold_start.start_kind": "string",
+        "config_ms": "integer",
+        "dependencies_ms": "integer",
+        "first_request_ms": "integer",
+        "load_ms": "integer",
+        "outcome": "string",
+        "ready_ms": "integer"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
+    "cold_start.phase_completed": {
+      "audience": "benchmarks",
+      "fields": {
+        "cold_start.kind": "string",
+        "cold_start.phase": "string",
+        "config_ms": "integer",
+        "dependencies_ms": "integer",
+        "first_request_ms": "integer",
+        "load_ms": "integer",
+        "ready_ms": "integer"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
+    "cold_start.phase_started": {
+      "audience": "benchmarks",
+      "fields": {
+        "cold_start.kind": "string",
+        "cold_start.phase": "string"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
+    "diagnostic.invalid_event": {
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "event.original": "string",
+        "reason": "string"
+      },
+      "level": "WARN",
+      "log_type": "app"
+    },
+    "diagnostic.suppressed": {
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message_safe": "string",
+        "event.original": "string",
+        "first_seen": "string",
+        "last_seen": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "phase": "string",
+        "reason": "string",
+        "request.id": "string",
+        "session.id": "string",
+        "suppressed.count": "integer",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "WARN",
+      "log_type": "app"
+    },
+    "workload.command_failed": {
+      "audience": "operators",
+      "errors": {
+        "app": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "configuration": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "database": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "dependency": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "grpc": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "http": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "listener": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "mcp_clients": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "panic": {
+          "class": "defect",
+          "message_safe": "internal defect",
+          "no_cause": "panic_message"
+        },
+        "runtime_core": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        },
+        "wait": {
+          "class": "process_error",
+          "message_safe": "workload command failed",
+          "cause": true
+        }
+      },
+      "fields": {
+        "code.file.path": "string",
+        "code.line.number": "integer",
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "phase": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    }
+  },
+  "operations": {},
+  "metrics": {
+    "cold_start_phase_seconds": {
+      "audience": "benchmarks",
+      "buckets": "long",
+      "labels": {
+        "kind": [
+          "service",
+          "thread"
+        ],
+        "phase": [
+          "config",
+          "dependencies",
+          "first_request",
+          "load",
+          "ready"
+        ],
+        "service": "service names"
+      },
+      "type": "histogram"
+    },
+    "cold_start_seconds": {
+      "audience": "benchmarks",
+      "buckets": "long",
+      "labels": {
+        "kind": [
+          "service",
+          "thread"
+        ],
+        "scope": [
+          "engine",
+          "total"
+        ],
+        "service": "service names"
+      },
+      "type": "histogram"
+    },
+    "tetral_diagnostic_dropped_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_diagnostic_emitted_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_diagnostic_filtered_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_diagnostic_limiter_entries": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
+    },
+    "process_rss_bytes": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_diagnostic_queue_records": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_diagnostic_sink_failures_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_diagnostic_spans_dropped_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_diagnostic_suppressed_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_long_operation_duration_seconds": {
+      "type": "histogram",
+      "audience": "operators",
+      "labels": {
+        "operation": "long operations declared in the service's table",
+        "outcome": "ok, error or a declared error code",
+        "service": "service names"
+      },
+      "buckets": "long"
+    },
+    "tetral_operation_duration_seconds": {
+      "type": "histogram",
+      "audience": "operators",
+      "labels": {
+        "operation": "operations declared in the service's table",
+        "outcome": "ok, error or a declared error code",
+        "service": "service names"
+      },
+      "buckets": "request"
+    }
+  },
+  "spans": {
+    "{operation}": {
+      "attributes": []
+    }
+  }
+}

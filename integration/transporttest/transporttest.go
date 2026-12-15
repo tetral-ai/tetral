@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-const CallerURI = "spiffe://transport.test/ns/test/sa/caller"
-const ReceiverURI = "spiffe://transport.test/ns/test/sa/receiver"
-
 func RepositoryRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -56,7 +53,4 @@ func Await(ctx context.Context, condition func() bool) error {
 		case <-ticker.C:
 		}
 	}
-}
-func socket(host string, port int) map[string]any {
-	return map[string]any{"socket_address": map[string]any{"address": host, "port_value": port}}
 }

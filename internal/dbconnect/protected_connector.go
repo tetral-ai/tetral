@@ -9,10 +9,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/transportsecurity"
 )
 
-// A transaction keeps its driver connection until database/sql returns it. The
-// validator rejects a retired generation at that return boundary, before it
-// can become an idle connection or serve another operation. Embedding preserves
-// the selected pgx driver's actual query/exec/ping/value interfaces.
 type protectedConnector struct {
 	driver.Connector
 	owner *transportsecurity.Owner

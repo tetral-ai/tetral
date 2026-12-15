@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,13 +17,8 @@ import (
 )
 
 const (
-	// PostgreSQLSchemaAdvisoryLockID is the cluster-wide session advisory lock
-	// held by the sole migration owner while inspecting and applying schema
-	// history. It is exported so deployment/integration tests can prove the
-	// cross-connection serialization contract.
-	PostgreSQLSchemaAdvisoryLockID int64 = 0x7465_7472_616c_7363 // "tetralsc"
+	PostgreSQLSchemaAdvisoryLockID int64 = 0x7465_7472_616c_7363
 
-	// PostgreSQLSchemaVersionOneChecksum pins the exact current initial schema.
 	PostgreSQLSchemaVersionOneChecksum = schemaidentity.PostgreSQLSchemaVersionOneChecksum
 
 	createPostgreSQLSchemaMigrationsTable = `CREATE TABLE tetral_schema_migrations (
@@ -33,7 +29,6 @@ const (
 	)`
 )
 
-// SchemaErrorKind is a stable, machine-inspectable schema readiness failure.
 type SchemaErrorKind string
 
 const (
@@ -46,16 +41,14 @@ const (
 	SchemaErrorDuplicate       SchemaErrorKind = "schema_history_duplicate"
 	SchemaErrorChecksumDrift   SchemaErrorKind = "schema_checksum_drift"
 	SchemaErrorRLSDrift        SchemaErrorKind = "schema_rls_drift"
+	SchemaErrorConstraintDrift SchemaErrorKind = "schema_constraint_drift"
+	SchemaErrorColumnDrift     SchemaErrorKind = "schema_column_drift"
 	SchemaErrorLock            SchemaErrorKind = "schema_lock_failed"
 	SchemaErrorApply           SchemaErrorKind = "schema_apply_failed"
 	SchemaErrorCanceled        SchemaErrorKind = "schema_operation_canceled"
 	SchemaErrorUnreachable     SchemaErrorKind = "schema_database_unreachable"
 )
 
-// SchemaMigrationError is safe to return through startup and logging
-// boundaries. It deliberately retains the raw driver cause only in an
-// unexported field and does not unwrap it, so DSNs, SQL, and server details do
-// not escape through generic error formatting.
 type SchemaMigrationError struct {
 	Kind    SchemaErrorKind
 	Version int64
@@ -78,6 +71,10 @@ func (e *SchemaMigrationError) Error() string {
 		return "postgresql schema checksum does not match this binary"
 	case SchemaErrorRLSDrift:
 		return "postgresql workspace isolation contract does not match this binary"
+	case SchemaErrorConstraintDrift:
+		return "postgresql schema constraints do not match this binary"
+	case SchemaErrorColumnDrift:
+		return "postgresql schema columns do not match this binary"
 	case SchemaErrorLock:
 		return "postgresql schema migration lock failed"
 	case SchemaErrorApply:
@@ -115,19 +112,35 @@ func postgresqlMigrationRegistry() []postgresqlMigration {
 	return []postgresqlMigration{{version: 1, checksum: schemaidentity.PostgreSQLSchemaVersionOneChecksum, steps: postgresqlBaselineSteps()}}
 }
 
-// MigrateSchema initializes an empty namespace or verifies the exact current
-// identity and its RLS contract. Every other state is rejected, including a
-// history that is a valid prefix of the registry: it never upgrades a
-// predecessor schema. The pinned connection and advisory lock serialize owners
-// before inspection and atomic initialization.
-func MigrateSchema(ctx context.Context, db *sql.DB) (result error) {
+const laterVersionsAccepted = 1
+
+type SchemaMigration struct {
+	Statements []string
+}
+
+func MigrateSchemaWith(ctx context.Context, db *sql.DB, later ...SchemaMigration) error {
+	registry := postgresqlMigrationRegistry()
+	for _, migration := range later {
+		steps := make([]postgresqlSchemaStep, 0, len(migration.Statements))
+		for index, statement := range migration.Statements {
+			steps = append(steps, postgresqlSchemaStep{name: "later_statement_" + strconv.Itoa(index+1), ddl: statement})
+		}
+		registry = append(registry, postgresqlMigration{version: int64(len(registry) + 1), checksum: checksumPostgreSQLSchemaSteps(steps), steps: steps})
+	}
+	return migrateSchema(ctx, db, registry, len(later) > 0)
+}
+
+func MigrateSchema(ctx context.Context, db *sql.DB) error {
+	return migrateSchema(ctx, db, postgresqlMigrationRegistry(), false)
+}
+
+func migrateSchema(ctx context.Context, db *sql.DB, registry []postgresqlMigration, beyondContract bool) (result error) {
 	diagnostics := newMigrationDiagnostics(ctx)
 	defer func() {
 		if result != nil {
 			diagnostics.failed(ctx, result)
 		}
 	}()
-	registry := postgresqlMigrationRegistry()
 	if err := validatePostgreSQLMigrationRegistry(registry); err != nil {
 		return err
 	}
@@ -159,18 +172,26 @@ func MigrateSchema(ctx context.Context, db *sql.DB) (result error) {
 	}
 	if exists {
 		diagnostics.step = "validate_history"
-		if historyErr := classifyPostgreSQLHistory(history, registry); historyErr != nil {
+		if historyErr := validateAppliedPostgreSQLMigrations(history, registry); historyErr != nil {
 			return historyErr
 		}
-		if err := verifyPostgreSQLRLSContract(ctx, conn); err != nil {
+		if len(history) == 0 {
+			return newSchemaMigrationError(SchemaErrorBehind, registry[0].version, nil)
+		}
+		for _, migration := range registry[min(len(history), len(registry)):] {
+			diagnostics.start(ctx, migration.version)
+			if err := applyPostgreSQLMigration(ctx, conn, migration, false, diagnostics); err != nil {
+				return err
+			}
+			diagnostics.completed(ctx)
+		}
+		diagnostics.step = "verify_contract"
+		if err := verifyPostgreSQLContract(ctx, conn, beyondContract || len(history) > len(registry)); err != nil {
 			return err
 		}
 	} else {
 		diagnostics.step = "verify_empty_schema"
 		var occupied bool
-		// Namespace dependencies include standalone types, collations and other
-		// objects that a relation/routine catalog census would miss. Inspect only
-		// the initialization namespace, preserving unrelated schema objects.
 		if err := conn.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM pg_catalog.pg_depend d
 			JOIN pg_catalog.pg_namespace n ON n.oid=d.refobjid
@@ -202,12 +223,7 @@ func MigrateSchema(ctx context.Context, db *sql.DB) (result error) {
 	return nil
 }
 
-// applyPostgreSQLMigration keeps rollback and its observed outcome inside the
-// transaction's lifetime, before the caller emits its failure record.
 func applyPostgreSQLMigration(ctx context.Context, conn *sql.Conn, migration postgresqlMigration, createHistory bool, diagnostics *migrationDiagnostics) error {
-	// Detached from ctx: on cancellation database/sql would roll back and close
-	// conn from its own goroutine while MigrateSchema unlocks on it. COMMIT and
-	// ROLLBACK therefore ignore ctx; the check before COMMIT replaces Commit's.
 	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return newSchemaMigrationError(SchemaErrorApply, migration.version, err)
@@ -219,8 +235,6 @@ func applyPostgreSQLMigration(ctx context.Context, conn *sql.Conn, migration pos
 			return
 		}
 		rollbackErr := tx.Rollback()
-		// ErrTxDone is not proof of rollback. In particular a lost COMMIT
-		// response may mean the database committed even though Commit errored.
 		if !commitAttempted && rollbackErr == nil {
 			diagnostics.outcome = "rolled_back"
 		}
@@ -257,8 +271,6 @@ func applyPostgreSQLMigration(ctx context.Context, conn *sql.Conn, migration pos
 	return nil
 }
 
-// VerifySchema checks the complete local registry through an explicitly
-// read-only transaction and never creates, stamps, or repairs schema state.
 func VerifySchema(ctx context.Context, db *sql.DB) error {
 	registry := postgresqlMigrationRegistry()
 	if err := validatePostgreSQLMigrationRegistry(registry); err != nil {
@@ -276,10 +288,13 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 	if !exists {
 		return newSchemaMigrationError(SchemaErrorMissing, 0, nil)
 	}
-	if err := classifyPostgreSQLHistory(history, registry); err != nil {
+	if err := validateAppliedPostgreSQLMigrations(history, registry); err != nil {
 		return err
 	}
-	if err := verifyPostgreSQLRLSContract(ctx, tx); err != nil {
+	if len(history) < len(registry) {
+		return newSchemaMigrationError(SchemaErrorBehind, registry[len(history)].version, nil)
+	}
+	if err := verifyPostgreSQLContract(ctx, tx, len(history) > len(registry)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -336,19 +351,6 @@ func readPostgreSQLMigrationHistory(ctx context.Context, queryer postgresqlMigra
 	return true, history, nil
 }
 
-// classifyPostgreSQLHistory is shared by MigrateSchema and VerifySchema: only
-// the exact registry identity is current. A valid proper prefix is behind, which
-// both operations reject because neither upgrades an existing schema.
-func classifyPostgreSQLHistory(history []appliedPostgreSQLMigration, registry []postgresqlMigration) *SchemaMigrationError {
-	if err := validateAppliedPostgreSQLMigrations(history, registry); err != nil {
-		return err
-	}
-	if len(history) < len(registry) {
-		return newSchemaMigrationError(SchemaErrorBehind, registry[len(history)].version, nil)
-	}
-	return nil
-}
-
 func validateAppliedPostgreSQLMigrations(history []appliedPostgreSQLMigration, registry []postgresqlMigration) *SchemaMigrationError {
 	seen := make(map[int64]struct{}, len(history))
 	for index, applied := range history {
@@ -360,19 +362,16 @@ func validateAppliedPostgreSQLMigrations(history []appliedPostgreSQLMigration, r
 		if applied.version != expected {
 			return newSchemaMigrationError(SchemaErrorGap, applied.version, nil)
 		}
-		if index >= len(registry) {
+		if index >= len(registry)+laterVersionsAccepted {
 			return newSchemaMigrationError(SchemaErrorAhead, applied.version, nil)
 		}
-		if applied.checksum != registry[index].checksum {
+		if index < len(registry) && applied.checksum != registry[index].checksum {
 			return newSchemaMigrationError(SchemaErrorChecksumDrift, applied.version, nil)
 		}
 	}
 	return nil
 }
 
-// checksumPostgreSQLSchemaSteps serializes the exact DDL bytes with an
-// unambiguous big-endian length prefix per statement. Step labels are excluded:
-// the migration identity is the ordered SQL payload itself.
 func checksumPostgreSQLSchemaSteps(steps []postgresqlSchemaStep) string {
 	hash := sha256.New()
 	var length [8]byte
@@ -384,11 +383,6 @@ func checksumPostgreSQLSchemaSteps(steps []postgresqlSchemaStep) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-// queryFailure is the error of a failed query, transaction start or commit
-// while the schema is read. Only a refusal for the server's syntax or access
-// rules (SQLSTATE class 42: a missing table, a privilege the role lacks) is a
-// fault of kind; any other failure is a database that could not be reached or
-// refused the work.
 func queryFailure(kind SchemaErrorKind, version int64, cause error) *SchemaMigrationError {
 	var refusal *pgconn.PgError
 	if !errors.As(cause, &refusal) || !strings.HasPrefix(refusal.Code, "42") {

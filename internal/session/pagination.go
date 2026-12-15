@@ -16,18 +16,16 @@ import (
 const (
 	pageTokenVersion    = 1
 	pageKindSessions    = "sessions"
-	pageKindResources   = "session_resources"
 	pageKindThreads     = "session_threads"
 	pageTokenTimeFormat = time.RFC3339Nano
 )
 
 type pageTokenPayload struct {
-	Version    int    `json:"version"`
-	Kind       string `json:"kind"`
-	CreatedAt  string `json:"created_at,omitempty"`
-	SessionID  string `json:"session_id,omitempty"`
-	ResourceID string `json:"resource_id,omitempty"`
-	ThreadID   string `json:"thread_id,omitempty"`
+	Version   int    `json:"version"`
+	Kind      string `json:"kind"`
+	CreatedAt string `json:"created_at,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	ThreadID  string `json:"thread_id,omitempty"`
 }
 
 type pageTokenAssociatedData struct {
@@ -38,8 +36,6 @@ type pageTokenAssociatedData struct {
 	IncludeArchived bool   `json:"include_archived,omitempty"`
 	AgentID         string `json:"agent_id,omitempty"`
 	AgentVersion    int    `json:"agent_version,omitempty"`
-	MemoryStoreID   string `json:"memory_store_id,omitempty"`
-	DeploymentID    string `json:"deployment_id,omitempty"`
 	Statuses        string `json:"statuses,omitempty"`
 	CreatedAtGT     string `json:"created_at_gt,omitempty"`
 	CreatedAtGTE    string `json:"created_at_gte,omitempty"`
@@ -123,8 +119,6 @@ func sessionListAssociatedData(ws workspace.ID, options ListOptions) pageTokenAs
 		IncludeArchived: options.IncludeArchived,
 		AgentID:         options.AgentID,
 		AgentVersion:    options.AgentVersion,
-		MemoryStoreID:   options.MemoryStoreID,
-		DeploymentID:    options.DeploymentID,
 		Statuses:        joinedSessionStatuses(options.Statuses),
 		CreatedAtGT:     formatOptionalPageTime(options.CreatedAtGT),
 		CreatedAtGTE:    formatOptionalPageTime(options.CreatedAtGTE),
@@ -142,28 +136,12 @@ func joinedSessionStatuses(statuses []Status) string {
 	return strings.Join(parts, ",")
 }
 
-func resourceListAssociatedData(ws workspace.ID, sessionID string) pageTokenAssociatedData {
-	return pageTokenAssociatedData{
-		Version:     pageTokenVersion,
-		Kind:        pageKindResources,
-		WorkspaceID: string(ws),
-		SessionID:   sessionID,
-	}
-}
-
 func threadListAssociatedData(ws workspace.ID, sessionID string) pageTokenAssociatedData {
 	return pageTokenAssociatedData{
 		Version:     pageTokenVersion,
 		Kind:        pageKindThreads,
 		WorkspaceID: string(ws),
 		SessionID:   sessionID,
-	}
-}
-
-func resourcePageTokenPayload(resource *Resource) pageTokenPayload {
-	return pageTokenPayload{
-		Kind:       pageKindResources,
-		ResourceID: resource.ID,
 	}
 }
 

@@ -10,8 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// TestConfigErrorReportsSafeMessage proves a ConfigError surfaces its static
-// operator-safe message verbatim through Error().
 func TestConfigErrorReportsSafeMessage(t *testing.T) {
 	err := workload.NewConfigError("ENGINE_VAULT_KEY must be 64 hex characters")
 	if err.Error() != "ENGINE_VAULT_KEY must be 64 hex characters" {
@@ -19,11 +17,8 @@ func TestConfigErrorReportsSafeMessage(t *testing.T) {
 	}
 }
 
-// TestAsConfigErrorDetectsDirectAndWrapped proves detection works on a bare
-// ConfigError and through fmt.Errorf("%w") wrapping chains, so producers that
-// add context with %w still classify as config errors.
 func TestAsConfigErrorDetectsDirectAndWrapped(t *testing.T) {
-	direct := workload.NewConfigError("TETRAL_KUBERNETES_NAMESPACE is required")
+	direct := workload.NewConfigError("TETRAL_AGENT_CONTROLLER_GRPC_ADDR is required")
 	if got, ok := workload.AsConfigError(direct); !ok || got.Error() != direct.Error() {
 		t.Fatalf("AsConfigError(direct) = (%v, %v); want the same ConfigError", got, ok)
 	}
@@ -38,8 +33,6 @@ func TestAsConfigErrorDetectsDirectAndWrapped(t *testing.T) {
 	}
 }
 
-// TestAsConfigErrorRejectsNonConfigErrors proves a plain dependency error is not
-// classified as a config error, so a dependency failure is a startup_error.
 func TestAsConfigErrorRejectsNonConfigErrors(t *testing.T) {
 	if _, ok := workload.AsConfigError(errors.New("dial tcp: connection refused")); ok {
 		t.Fatal("AsConfigError classified a plain dependency error as a ConfigError")
@@ -49,10 +42,6 @@ func TestAsConfigErrorRejectsNonConfigErrors(t *testing.T) {
 	}
 }
 
-// A startup failure's record carries config_error or startup_error with the
-// fixed class and safe text of that code, the boundary that failed, the
-// error's own text as its cause, and that the command is neither ready nor
-// listening.
 func TestStartupFailureRecordCarriesItsCodeBoundaryAndCause(t *testing.T) {
 	for _, row := range []struct {
 		name          string

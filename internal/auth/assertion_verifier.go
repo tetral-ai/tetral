@@ -42,21 +42,11 @@ type cachedIssuer struct {
 	lastError    error
 }
 
-// issuerRefresh is one in-flight issuer key load that concurrent callers join.
-// abandoned is written under AssertionVerifier.mu before done closes.
 type issuerRefresh struct {
 	done      chan struct{}
 	abandoned bool
 }
 
-// AssertionVerifier owns only registered issuer proof, never workspace authority.
-// The bounded cache is keyed by immutable rule/trust revision. Close cancels and
-// joins HTTP refreshes; waiting callers retain their own cancellation boundary.
-// A refresh runs under its initiating caller's context and the issuer budget.
-// When that caller's own context ends before the keys load, the refresh is
-// abandoned: it records no issuer failure, cooldown or forced-refresh use, and
-// joined callers start a new bounded refresh under their own contexts. Keys that
-// loaded and validated are published even if the initiating caller has ended.
 type AssertionVerifier struct {
 	mu        sync.Mutex
 	cache     map[issuerRevision]*cachedIssuer
@@ -68,17 +58,13 @@ type AssertionVerifier struct {
 	refreshes int
 	now       func() time.Time
 	keyTTL    time.Duration
-	// loadKeys is loadIssuerKeys; tests wrap it to end a caller's context at an
-	// exact load boundary.
-	loadKeys func(context.Context, FederationRule) (map[string]*rsa.PublicKey, error)
+	loadKeys  func(context.Context, FederationRule) (map[string]*rsa.PublicKey, error)
 }
 
 type AssertionVerifierConfig struct {
 	KeyCacheTTL time.Duration
 }
 
-// NewConfiguredAssertionVerifier bounds issuer key validity independently of
-// HTTP cache headers. Production defaults to ten minutes.
 func NewConfiguredAssertionVerifier(ctx context.Context, config AssertionVerifierConfig) (*AssertionVerifier, error) {
 	if config.KeyCacheTTL < time.Second || config.KeyCacheTTL > issuerKeyTTL {
 		return nil, &ValidationError{Message: "issuer key cache TTL must be between 1 and 600 seconds"}
@@ -206,16 +192,12 @@ func issuerCacheKey(rule FederationRule) issuerRevision {
 }
 func (v *AssertionVerifier) key(ctx context.Context, rule FederationRule, kid string) (*rsa.PublicKey, error) {
 	keyID := issuerCacheKey(rule)
-	// Each pass selects the current cache entry. A caller passes again only after
-	// joining a refresh its initiator abandoned, so it can lead a new one.
 	for {
 		v.mu.Lock()
 		if v.closed {
 			v.mu.Unlock()
 			return nil, Unavailable(errors.New("the assertion verifier is closed"))
 		}
-		// Evict previous revisions immediately. A refresh begun for one revision can
-		// never publish into a subsequent rule/trust revision's cache.
 		if current, exists := v.current[rule.ID]; exists && current > rule.Revision {
 			v.mu.Unlock()
 			return nil, &AuthenticationError{Message: "stale federation rule"}
@@ -329,8 +311,6 @@ func (v *AssertionVerifier) key(ctx context.Context, rule FederationRule, kid st
 		refreshCtx, cancel := context.WithTimeout(ctx, issuerHTTPTimeout)
 		stop := context.AfterFunc(v.ctx, cancel)
 		keys, err := v.loadKeys(refreshCtx, rule)
-		// Only a failed load can be abandoned. The issuer budget expiring or a
-		// shutdown leaves the caller's own context live and is a recorded failure.
 		callerEnded := err != nil && ctx.Err() != nil
 		stop()
 		cancel()

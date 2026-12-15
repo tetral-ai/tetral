@@ -1,20 +1,5 @@
 import { asSQLSource } from "@tetral/ts-dbconnect";
 import type { SQLSource } from "@tetral/ts-dbconnect";
-/**
- * @packageDocumentation
- *
- * Resolves the registered MCP bearer credential visible through a session's vault
- * set. The resolver scopes reads to the workspace, admits only live OAuth or
- * static bearer rows whose public MCP URL matches the curated server, and
- * fails closed unless exactly one row matches before decrypting its payload.
- * The MCP SDK client calls this module for initial connection material and
- * authentication-failure refreshes; the module uses the bound registered adapter,
- * transactional SQL, Web Crypto, and the locked credential update path.
- * Plaintext tokens leave only in successful in-process resolution objects.
- * Selection, decryption, expiry, and locked-refresh failures use bounded error
- * discriminants; uncaught selection-query failures reject for the service
- * boundary to normalize.
- */
 
 import { createHash } from "node:crypto";
 import { normalizeMcpEndpoint } from "./adapters/registry.js";
@@ -28,27 +13,12 @@ import type { McpOAuthRefreshCompletedEvent } from "./credential-update-path.js"
 
 type FetchLike = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => ReturnType<typeof fetch>;
 
-/**
- * Tagged-query and transaction surface required by credential resolution and
- * refresh. Resolution uses a transaction to establish workspace row-level
- * security before reading session and credential rows.
- */
 export interface McpCredentialSQL {
   <T = unknown>(strings: TemplateStringsArray, ...values: unknown[]): PromiseLike<T>;
   begin?<T>(fn: (sql: McpCredentialSQL) => Promise<T>): Promise<T>;
 }
 
-/**
- * Supplies per-session MCP bearer material to the MCP SDK client.
- * Implementations resolve against durable session-visible credentials on each
- * connection attempt and support one forced refresh after authentication
- * rejection. Successful plaintext material remains an in-process value.
- */
 export interface McpCredentialResolver {
-  /**
-   * Selects and resolves exactly one live credential for the workspace,
-   * session, and curated MCP server identity.
-   */
   resolve(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
@@ -56,11 +26,6 @@ export interface McpCredentialResolver {
     readonly resolvedServer: ResolvedMcpServer;
     readonly signal?: AbortSignal | undefined;
   }): Promise<McpCredentialResolution>;
-  /**
-   * Re-resolves the selected row and delegates OAuth write-back when needed.
-   * The previous token hash allows a concurrent refresh loser to reuse newly
-   * rotated material, and `force` bypasses the proactive expiry window.
-   */
   refresh(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
@@ -74,21 +39,10 @@ export interface McpCredentialResolver {
   }): Promise<McpCredentialResolution>;
 }
 
-/**
- * Fail-closed result of resolving registered MCP authentication material. Success
- * carries the bearer token for transport injection, its hash for connection
- * identity, and whether this call performed a durable refresh. A failure
- * carries the connector's own error behind it, when there was one, for the
- * failure record.
- */
 export type McpCredentialResolution =
   | { readonly ok: true; readonly mode: "bearer"; readonly token: string; readonly tokenHash: string; readonly vaultId: string; readonly credentialId: string; readonly refreshTriggered?: boolean | undefined }
   | { readonly ok: false; readonly error: McpCredentialError; readonly cause?: unknown };
 
-/**
- * Bounded categories for selection, decryption, expiry, and locked-refresh
- * failures. Uncaught selection-query failures are outside this union.
- */
 export type McpCredentialError =
   | "credential_required"
   | "ambiguous"
@@ -131,11 +85,6 @@ interface OAuthTokenEndpointAuth {
   readonly client_secret?: string | undefined;
 }
 
-/**
- * PostgreSQL-backed resolver for session-scoped MCP credentials. It
- * separates read-only selection and decryption from the injected update owner,
- * which serializes OAuth refresh and performs the credential-row write.
- */
 export class SQLMcpCredentialResolver implements McpCredentialResolver {
   private readonly sqlSource: SQLSource<McpCredentialSQL>;
   private readonly refreshWriter: McpCredentialRefreshWriter;
@@ -144,7 +93,7 @@ export class SQLMcpCredentialResolver implements McpCredentialResolver {
     sql: McpCredentialSQL | SQLSource<McpCredentialSQL>,
     private readonly masterKeyHex: string,
     private readonly now: () => Date = () => new Date(),
-    fetchFn: FetchLike = fetch,
+    fetchFn?: FetchLike,
     refreshWriter?: McpCredentialRefreshWriter,
     refreshHTTPTimeoutMs?: number,
     onRefreshCompleted?: ((event: McpOAuthRefreshCompletedEvent) => void) | undefined,
@@ -153,10 +102,6 @@ export class SQLMcpCredentialResolver implements McpCredentialResolver {
     this.refreshWriter = refreshWriter ?? new SQLVaultMcpCredentialUpdatePath(sql, masterKeyHex, now, fetchFn, refreshHTTPTimeoutMs, onRefreshCompleted);
   }
 
-  /**
-   * Resolves one matching credential, refreshing a near-expiry OAuth row when
-   * required and returning no material when selection or decryption fails.
-   */
   async resolve(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
@@ -178,11 +123,6 @@ export class SQLMcpCredentialResolver implements McpCredentialResolver {
     return await this.resolveMatchedCredential(input, rows[0], { force: false, signal: input.signal });
   }
 
-  /**
-   * Selects the credential again and asks the update owner to refresh it when
-   * forced or near expiry. Row locking in the update owner serializes refresh
-   * requests and lets waiters reuse detected winner material.
-   */
   async refresh(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
@@ -277,7 +217,6 @@ export class SQLMcpCredentialResolver implements McpCredentialResolver {
     try {
       auth = JSON.parse(new TextDecoder().decode(plaintext)) as CredentialAuth;
     } catch {
-      // The parser's text can quote the credential.
       return fail("undecryptable", new Error("the decrypted credential is not JSON"));
     }
     if (!endpointMatches(auth.mcp_server_url ?? "", adapter.endpoint)) {

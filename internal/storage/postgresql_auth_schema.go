@@ -1,7 +1,5 @@
 package storage
 
-// Auth owns immutable identity roots and workspace grant/token state. This is
-// fresh baseline DDL; existing schemas are never silently rewritten at startup.
 const createPostgreSQLAuthFederationRules = `CREATE TABLE IF NOT EXISTS auth_federation_rules (
  id TEXT PRIMARY KEY,
  organization_id TEXT NOT NULL,
@@ -68,16 +66,12 @@ const createPostgreSQLAuthAccessTokens = `CREATE TABLE IF NOT EXISTS auth_access
  CHECK(expires_at>created_at)
 )`
 
-// All SECURITY DEFINER references are schema qualified, the search path is
-// fixed, PUBLIC execute is revoked, and only Auth receives these signatures.
-// Lookup functions accept an exact credential digest/identity ID, never SQL or
-// an arbitrary predicate. They do not acquire credential locks: admission locks
-// roots first, then rechecks/locks the credential in its resolved workspace.
 const createPostgreSQLAuthLookupKey = `CREATE FUNCTION public.tetral_auth_lookup_key(bytea)
 RETURNS SETOF public.api_keys LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.auth_lookup','true',true);
  RETURN QUERY SELECT k.* FROM public.api_keys k WHERE k.key_digest=$1 AND k.revoked_at IS NULL;
+ PERFORM pg_catalog.set_config('tetral.auth_lookup','',true);
 END $$`
 const createPostgreSQLAuthLookupToken = `CREATE FUNCTION public.tetral_auth_lookup_token(bytea)
 RETURNS SETOF public.auth_access_tokens LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
@@ -85,6 +79,7 @@ AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.auth_lookup','true',true);
  RETURN QUERY SELECT t.* FROM public.auth_access_tokens t WHERE t.token_digest=$1
    AND t.revoked_at IS NULL AND t.expires_at>pg_catalog.clock_timestamp();
+ PERFORM pg_catalog.set_config('tetral.auth_lookup','',true);
 END $$`
 const createPostgreSQLAuthLookupGrants = `CREATE FUNCTION public.tetral_auth_lookup_grants(text,text)
 RETURNS SETOF public.auth_workspace_grants LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
@@ -92,30 +87,26 @@ AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.auth_lookup','true',true);
  RETURN QUERY SELECT g.* FROM public.auth_workspace_grants g WHERE g.identity_id=$1
    AND g.enabled AND g.revoked_at IS NULL AND ($2 IS NULL OR g.workspace_id=$2) ORDER BY g.id LIMIT 2;
+ PERFORM pg_catalog.set_config('tetral.auth_lookup','',true);
 END $$`
 
-// Root locks are taken in rule, identity, grant order before a credential lock.
-// The function owns the UPDATE privilege required by PostgreSQL row locks;
-// serving Auth has only SELECT on policy roots and cannot edit them.
 const createPostgreSQLAuthLockAuthority = `CREATE FUNCTION public.tetral_auth_lock_authority(text,text,text,text)
 RETURNS TABLE(rule_revision bigint,identity_revision bigint,grant_revision bigint,role_version bigint,identity_kind text)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ DECLARE r public.auth_federation_rules%ROWTYPE; i public.auth_identities%ROWTYPE; g public.auth_workspace_grants%ROWTYPE; BEGIN
  PERFORM pg_catalog.set_config('tetral.auth_lookup','true',true);
  SELECT * INTO r FROM public.auth_federation_rules WHERE id=$1 FOR SHARE;
- IF NOT FOUND OR NOT r.enabled OR r.removed THEN RETURN; END IF;
+ IF NOT FOUND OR NOT r.enabled OR r.removed THEN PERFORM pg_catalog.set_config('tetral.auth_lookup','',true); RETURN; END IF;
  SELECT * INTO i FROM public.auth_identities WHERE id=$2 FOR SHARE;
- IF NOT FOUND OR NOT i.enabled OR i.removed OR i.organization_id<>r.organization_id OR i.issuer<>r.issuer THEN RETURN; END IF;
+ IF NOT FOUND OR NOT i.enabled OR i.removed OR i.organization_id<>r.organization_id OR i.issuer<>r.issuer THEN PERFORM pg_catalog.set_config('tetral.auth_lookup','',true); RETURN; END IF;
  SELECT * INTO g FROM public.auth_workspace_grants WHERE id=$3 AND workspace_id=$4 FOR SHARE;
- IF NOT FOUND OR NOT g.enabled OR g.revoked_at IS NOT NULL OR g.identity_id<>i.id THEN RETURN; END IF;
+ IF NOT FOUND OR NOT g.enabled OR g.revoked_at IS NOT NULL OR g.identity_id<>i.id THEN PERFORM pg_catalog.set_config('tetral.auth_lookup','',true); RETURN; END IF;
  rule_revision:=r.revision; identity_revision:=i.revision; grant_revision:=g.revision;
  role_version:=g.role_version; identity_kind:=i.identity_kind;
  RETURN NEXT;
+ PERFORM pg_catalog.set_config('tetral.auth_lookup','',true);
 END $$`
 
-// Pruning's cutoff and maximum are enforced here using the database clock.
-// Parent token IDs on API keys are audit data without a foreign key; expiry
-// cleanup never severs the independently durable identity/grant lineage.
 const createPostgreSQLAuthPruneTokens = `CREATE FUNCTION public.tetral_auth_prune_tokens(integer)
 RETURNS TABLE(deleted_count integer,expired_backlog bigint,oldest_expiry timestamptz)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
@@ -132,10 +123,9 @@ AS $$ DECLARE cutoff timestamptz; BEGIN
  SELECT count(*),min(t.expires_at) INTO expired_backlog,oldest_expiry
    FROM public.auth_access_tokens t WHERE t.expires_at<cutoff;
  RETURN NEXT;
+ PERFORM pg_catalog.set_config('tetral.auth_lookup','',true);
 END $$`
 
-// A revoked grant ID is terminal. Even a serving role with UPDATE capability
-// cannot resurrect an old revision by clearing the tombstone.
 const createPostgreSQLAuthGrantTerminal = `CREATE FUNCTION public.tetral_auth_grant_terminal()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog
 AS $$ BEGIN
@@ -147,7 +137,6 @@ AS $$ BEGIN
  RETURN NEW;
 END $$`
 
-// Issued key lineage, ceiling and scope cannot be edited after insertion.
 const createPostgreSQLAuthKeyLineage = `CREATE FUNCTION public.tetral_auth_key_lineage()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog
 AS $$ BEGIN
@@ -160,12 +149,6 @@ AS $$ BEGIN
  RETURN NEW;
 END $$`
 
-// A key's usage generation advances whenever its digest or revocation state
-// changes and is otherwise retained, so an UPDATE cannot set it. Asynchronous
-// usage samples carry the generation they were admitted under; an earlier
-// sample cannot update the same key ID after rotation away and back, or after
-// revoke and reactivation. The increment raises bigint out of range rather
-// than wrapping.
 const createPostgreSQLAuthKeyUsageGeneration = `CREATE FUNCTION public.tetral_auth_key_usage_generation()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog
 AS $$ BEGIN

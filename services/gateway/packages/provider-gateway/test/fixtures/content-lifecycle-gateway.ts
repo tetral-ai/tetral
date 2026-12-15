@@ -1,16 +1,12 @@
-/** Actual app, gRPC and pinned SDK fixture. Named provider SSE scripts are test-owned. */
 import { createInterface } from "node:readline";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { createHmac, createHash } from "node:crypto";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { publicStreamingScript, type PublicStreamingScenario } from "../../../../../../integration/testdata/public-streaming-provider.js";
 import { createNatsPreviewPublisher } from "../../src/providers/preview-nats.js";
 import type { PreviewNatsConfig } from "../../src/providers/preview-config.js";
 import { createPublicStreamingPublisherControls, type PublicPublisherControl } from "../../../../../../integration/testdata/public-streaming-publisher.js";
-import { BridgeAPIAttachmentResolver } from "../../src/attachments.js";
+import { AgentControllerMediaSource } from "../../src/media.js";
 import { Metadata, Server, status } from "@grpc/grpc-js";
 import { createProviderGatewayApp } from "../../src/app.js";
 import { createProviderClientRegistry } from "../../src/providers/clients.js";
@@ -26,21 +22,20 @@ import type { ProviderGatewayConfig } from "../../src/config.js";
 import type { ProviderRequestStreamer } from "../../src/service.js";
 import { ProviderRequest as ProviderRequestMessage, ProviderStreamEvent as ProviderStreamEventMessage, ProviderRequestKind, ProviderThreadRole, ProviderThreadVisibility, ProviderContextRole, SystemSegmentKind, SystemCacheHint } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
 export const ContentLifecycleBindingKey="content-lifecycle-test-binding-key-32";
-export const ContentLifecyclePodUid="pod_content_lifecycle";
+export const ContentLifecycleRuntimeId="runtime-content-lifecycle";
 const MasterKey="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 export type ContentLifecycleScenario=PublicStreamingScenario|"interleaved"|"text"|"text-large"|"truncated"|"error-after-partial"|"empty-text"|"empty-then-valid"|"metadata-only"|"done"|"error-after-complete-prefix"|"multiple-large"|"empty-storm"|"durable-interleaved"|"empty-blocks-storm"|"durable-write"|"durable-bash"|"durable-write-queued"|"durable-read-three"|"tool-whitespace"|"reasoning-only"|"tool-before-text"|"unicode-text"|"compaction-primer"|"compaction-summary"|"resource-after-tool"|"resource-after-write";
 export interface ContentLifecycleGatewayFixtureOptions {
- /** Full-topology cases use the installed Gateway role and real credential store. */
  readonly databaseUrl?:string;
- /** Resource cycles arm fixed scripts by actual Session identity over fixture IPC. */
  readonly sessionScenarioPlans?:boolean;
  readonly memorySampleIntervalMs?:number;
  readonly scenario?:ContentLifecycleScenario;
  readonly followupScenario?:ContentLifecycleScenario;
- readonly bridgeAddress?:string;
- readonly bridgeToken?:string;
+ readonly agentControllerAddress?:string;
+ readonly agentControllerToken?:string;
  readonly blockCount?:number;
  readonly emptyRecords?:number;
  readonly textCodeUnits?:number;
@@ -48,14 +43,13 @@ export interface ContentLifecycleGatewayFixtureOptions {
  readonly fragmentCodeUnits?:number;
  readonly deltaDelayMs?:number;
  readonly sourceYieldEveryRecords?:number;
- /** Enqueue this many consecutive SSE records per source chunk; each record still reaches the SDK as its own event. */
  readonly sourceRecordsPerChunk?:number;
  readonly sourcePackaging?:"single-chunk";
  readonly assemblyBounds?:ProviderAssemblyBounds;
  readonly bindingKey?:string;
- readonly runtimePodUid?:string;
+ readonly runtimeId?:string;
+ readonly rolePublicKey?:string;
  readonly measureResources?:boolean;
- /** Hold the first application write callback after the native transport completed. */
  readonly holdFirstWriteCallback?:boolean;
  readonly recordContext?:boolean;
  readonly concurrentProviderBarrier?:{readonly count:number;readonly retainedBytesPerRequest:number};
@@ -66,21 +60,19 @@ export interface ContentLifecycleGatewayFixtureOptions {
  readonly holdFinish?:boolean;
  readonly holdAfterFirstComplete?:boolean;
 }
-export function contentLifecycleRequest(overrides:Partial<ProviderRequest>={},identity:{readonly bindingKey?:string;readonly runtimePodUid?:string}={}):ProviderRequest {
- const request=ProviderRequestMessage.fromPartial({requestId:"req_content_lifecycle",modelRequestId:"mreq_content_lifecycle",workspaceId:"wksp_content_lifecycle",sessionId:"sesn_content_lifecycle",sessionThreadId:"thrd_content_lifecycle",bindingId:"bind_content_lifecycle",bindingGeneration:1,runtimeProcessId:"runtime_content_lifecycle",requestKind:ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST,outputContractVersion:2,modelRequestStartEventId:"evt_1000000000000000",threadRole:ProviderThreadRole.PROVIDER_THREAD_ROLE_MAIN,threadVisibility:ProviderThreadVisibility.PROVIDER_THREAD_VISIBILITY_PUBLIC,model:{providerId:"anthropic",modelId:"claude-opus-4-8",variant:""},system:[{kind:SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE,cacheHint:SystemCacheHint.SYSTEM_CACHE_HINT_NONE,text:"Fixture only."}],context:[{role:ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,content:[{text:{text:"fixture"}}]}],tools:[{name:"Read",description:"Fixture read",function:{inputSchemaJson:'{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"]}'}}],limits:{maxOutputTokens:0,timeoutMs:30000},...overrides});
- const payload=Buffer.from(JSON.stringify({v:1,workspace_id:request.workspaceId,session_id:request.sessionId,session_thread_id:request.sessionThreadId,binding_id:request.bindingId,binding_generation:request.bindingGeneration,runtime_pod_uid:identity.runtimePodUid??ContentLifecyclePodUid,runtime_process_id:request.runtimeProcessId,exp:Math.floor(Date.now()/1000)+3600})).toString("base64url");
+export function contentLifecycleRequest(overrides:Partial<ProviderRequest>={},identity:{readonly bindingKey?:string;readonly runtimeId?:string}={}):ProviderRequest {
+ const request=ProviderRequestMessage.fromPartial({requestId:"req_content_lifecycle",modelRequestId:"mreq_content_lifecycle",workspaceId:"wksp_content_lifecycle",sessionId:"sesn_content_lifecycle",sessionThreadId:"thrd_content_lifecycle",bindingId:"bind_content_lifecycle",bindingGeneration:1,runtimeProcessId:"runtime_content_lifecycle",requestKind:ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST,outputContractVersion:2,modelRequestStartEventId:"evt_1000000000000000",threadRole:ProviderThreadRole.PROVIDER_THREAD_ROLE_MAIN,threadVisibility:ProviderThreadVisibility.PROVIDER_THREAD_VISIBILITY_PUBLIC,model:{providerId:"anthropic",modelId:"claude-opus-5-5",variant:""},system:[{kind:SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE,cacheHint:SystemCacheHint.SYSTEM_CACHE_HINT_NONE,text:"Fixture only."}],context:[{role:ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,content:[{text:{text:"fixture"}}]}],tools:[{name:"Read",description:"Fixture read",function:{inputSchemaJson:'{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"]}'}}],limits:{maxOutputTokens:0,timeoutMs:30000},...overrides});
+ const payload=Buffer.from(JSON.stringify({v:1,workspace_id:request.workspaceId,session_id:request.sessionId,session_thread_id:request.sessionThreadId,binding_id:request.bindingId,binding_generation:request.bindingGeneration,runtime_id:identity.runtimeId??ContentLifecycleRuntimeId,runtime_process_id:request.runtimeProcessId,exp:Math.floor(Date.now()/1000)+3600})).toString("base64url");
  return {...request,runtimeBindingToken:`rtbt_v1.${payload}.${createHmac("sha256",identity.bindingKey??ContentLifecycleBindingKey).update(payload).digest("base64url")}`};
 }
-export function contentLifecycleMetadata():Metadata {const metadata=new Metadata();metadata.set("authorization","bearer fixture-runtime-token");return metadata;}
+export function contentLifecycleMetadata(runtimeId:string=ContentLifecycleRuntimeId):Metadata {const metadata=new Metadata();metadata.set("authorization",`bearer ${testRoleKeys.token("runtime")}`);metadata.set("tetral-runtime-id",runtimeId);return metadata;}
 export async function createContentLifecycleGatewayFixture(options:ContentLifecycleGatewayFixtureOptions={}) {
- if((options.bridgeAddress===undefined)!==(options.bridgeToken===undefined)||options.bridgeToken==="")throw new Error("fixture Bridge address/token required together");
+ if((options.agentControllerAddress===undefined)!==(options.agentControllerToken===undefined)||options.agentControllerToken==="")throw new Error("fixture Agent Controller address/token required together");
  if(options.holdFirstWriteCallback&&!options.measureResources)throw new Error("held write observation requires resource observation");
  const scenario=options.scenario??"interleaved", fragmentCodeUnits=options.fragmentCodeUnits??8192, textCodeUnits=options.textCodeUnits??8*1024*1024;
  if(!Number.isSafeInteger(fragmentCodeUnits)||fragmentCodeUnits<1||fragmentCodeUnits>65536||!Number.isSafeInteger(textCodeUnits)||textCodeUnits<0||textCodeUnits>16*1024*1024)throw new Error("invalid fixture controls");
  if(options.textCodeUnitsCycle!==undefined&&(options.textCodeUnitsCycle.length!==2||options.textCodeUnitsCycle.some(value=>!Number.isSafeInteger(value)||value<1||value>16*1024*1024-2)))throw new Error("invalid fixture size cycle");
  if(options.sourceYieldEveryRecords!==undefined&&(!Number.isSafeInteger(options.sourceYieldEveryRecords)||options.sourceYieldEveryRecords<1||options.sourceYieldEveryRecords>8192))throw new Error("invalid fixture source batching");
- // Chunking skips the per-record gates and the resource-gate marker, so it excludes every option or
- // scenario that holds, paces or marks individual records.
  if(options.sourceRecordsPerChunk!==undefined&&(!Number.isSafeInteger(options.sourceRecordsPerChunk)||options.sourceRecordsPerChunk<1||options.sourceRecordsPerChunk>8192||options.holdFinish||options.holdAfterFirstComplete||options.concurrentProviderBarrier!==undefined||options.deltaDelayMs!==undefined||options.sourceYieldEveryRecords!==undefined||options.sourcePackaging!==undefined||options.holdPreviewFragments||options.sessionScenarioPlans||scenario==="resource-after-tool"||scenario==="resource-after-write"))throw new Error("invalid fixture source chunking");
  if(options.sourcePackaging!==undefined&&(options.sourcePackaging!=="single-chunk"||options.holdFinish||options.holdAfterFirstComplete||options.concurrentProviderBarrier!==undefined||options.textCodeUnitsCycle!==undefined))throw new Error("invalid fixture source packaging");
  const preparedSource=options.sourcePackaging==="single-chunk"?(()=>{const records=Array.from(sseScript(scenario,textCodeUnits,fragmentCodeUnits,options.blockCount??3,options.emptyRecords??10000));return {bytes:new TextEncoder().encode(records.join("")),recordCount:records.length};})():undefined;
@@ -173,9 +165,9 @@ export async function createContentLifecycleGatewayFixture(options:ContentLifecy
  const encryptedAuth=await encryptAES256GCM(new TextEncoder().encode(JSON.stringify({type:"provider_api_key",provider_id:"anthropic",access_mode:"user_api_key",token:"fixture-key"})),MasterKey);
  const encryptedPlatformKey=await encryptAES256GCM(new TextEncoder().encode("fixture-platform-key"),MasterKey);
  let sessionCredentialReads=0,platformSelections=0;
- const sqlOwner=options.databaseUrl===undefined?undefined:await openPostgresSQLOwner({url:options.databaseUrl,pool:fixtureConfig().databasePool,verify:verifyPostgreSQLReadiness});
+ const sqlOwner=options.databaseUrl===undefined?undefined:await openPostgresSQLOwner({url:options.databaseUrl,pool:{max:10,idleTimeout:30,maxLifetime:1800,connectionTimeout:30,statementTimeoutMs:30000},verify:verifyPostgreSQLReadiness});
  let credentialStoreClosed=false;
- const backingStore:GatewayCredentialStore=sqlOwner===undefined?{loadActiveSessionProviderAuth:async()=>[{providerId:"anthropic",vaultId:"vlt_fixture",credentialId:"cred_fixture",accessMode:"user_api_key",credentialAuthType:"provider_api_key",credentialProviderId:"anthropic",credentialAccessMode:"user_api_key",encryptedAuth,archived:false,revoked:false}],loadPlatformProviderKeyRows:async()=>[{keyId:"pfk_fixture",providerId:"anthropic",encryptedKey:encryptedPlatformKey,weight:1,priority:0,cacheScope:"fixture",status:"active",updatedAt:"2026-10-03T00:00:00Z"}]}:new SQLGatewayCredentialStore(sqlOwner);
+ const backingStore:GatewayCredentialStore=sqlOwner===undefined?{loadActiveSessionProviderAuth:async input=>input.providerId==="anthropic"?{providerId:"anthropic",vaultId:"vlt_fixture",credentialId:"cred_fixture",accessMode:"user_api_key",credentialAuthType:"provider_api_key",credentialProviderId:"anthropic",credentialAccessMode:"user_api_key",encryptedAuth,archived:false,revoked:false}:undefined,loadPlatformProviderKeyRows:async()=>[{keyId:"pfk_fixture",providerId:"anthropic",encryptedKey:encryptedPlatformKey,weight:1,priority:0,cacheScope:"fixture",status:"active",updatedAt:"2026-10-03T00:00:00Z"}]}:new SQLGatewayCredentialStore(sqlOwner);
  const store:GatewayCredentialStore={loadActiveSessionProviderAuth:async input=>{sessionCredentialReads++;return await backingStore.loadActiveSessionProviderAuth(input);},loadPlatformProviderKeyRows:async()=>await backingStore.loadPlatformProviderKeyRows()};
  const realPool=new CachedPlatformCredentialPool({store,masterKeyHex:MasterKey,poolOptions:{random:()=>0}});
  const credentialResolver=new ProviderCredentialResolver({masterKeyHex:MasterKey,store,platformPool:{select:async(...args)=>{platformSelections++;return realPool.select(...args);},recordFailure:(...args)=>realPool.recordFailure(...args)}});
@@ -198,7 +190,6 @@ export async function createContentLifecycleGatewayFixture(options:ContentLifecy
     finally{await requestScenario.run(scope,async()=>{await iterator.return?.(undefined);});}
    }
   }finally{
-   // Delegated native iterator finally has completed before this join observation.
    input.abortSignal?.removeEventListener("abort",onAbort);nativeIterators.active--;nativeIterators.joined++;
    if(abortedAt!==undefined){nativeIterators.cancelledJoins++;nativeIterators.cancelToJoinMs.push(performance.now()-abortedAt);}
   }
@@ -228,28 +219,26 @@ export async function createContentLifecycleGatewayFixture(options:ContentLifecy
    return originalAddService.call(this,definition,implementation);
   };
  }
- let tokenDirectory:string|undefined,attachmentResolver:BridgeAPIAttachmentResolver|undefined;
- if(options.bridgeAddress!==undefined) {
-  if(options.bridgeToken===undefined||options.bridgeToken.length===0)throw new Error("fixture Bridge token required");
-  tokenDirectory=await mkdtemp(join(tmpdir(),"tetral-content-gateway-"));const tokenPath=join(tokenDirectory,"bridge-token");
-  await writeFile(tokenPath,options.bridgeToken,{mode:0o600});attachmentResolver=new BridgeAPIAttachmentResolver({address:options.bridgeAddress,tokenPath});
+ let mediaSource:AgentControllerMediaSource|undefined;
+ if(options.agentControllerAddress!==undefined) {
+  if(options.agentControllerToken===undefined||options.agentControllerToken.length===0)throw new Error("fixture Agent Controller token required");
+  mediaSource=new AgentControllerMediaSource({address:options.agentControllerAddress,roleToken:options.agentControllerToken});
  }
  if(options.previewPublisherControls!==undefined&&options.previewNats===undefined)throw new Error("publisher controls require actual NATS configuration");
  const publisherControls=options.previewPublisherControls===undefined?undefined:createPublicStreamingPublisherControls(options.previewPublisherControls.holdInitialConnect,options.previewPublisherControls.holdAfterNativeConnect);
  const previewPublisher=options.previewNats===undefined?undefined:await createNatsPreviewPublisher(options.previewNats,{info:capturePreview,error:capturePreview},publisherControls===undefined?{}:{connectionFactory:publisherControls.connectionFactory});
  const injectedPreviewPublisher=previewPublisher===undefined?undefined:{...previewPublisher,close:()=>{publisherControls?.markShutdown();return previewPublisher.close();}};
- const app=createProviderGatewayApp({...(injectedPreviewPublisher===undefined?{}:{previewPublisher:injectedPreviewPublisher}),config:{...fixtureConfig(),runtimeBindingTokenHMACKey:options.bindingKey??ContentLifecycleBindingKey},logger:{info:captureAdmission,error:captureAdmission},tokenReviewClient:{createTokenReview:async()=>({authenticated:true,audiences:["tetral-internal-grpc"],username:"system:serviceaccount:tetral-agent-runtime:agent-runtime",podUid:options.runtimePodUid??ContentLifecyclePodUid})},credentialResolver,providerStreamer,attachmentResolver,assemblyBounds:options.assemblyBounds??DefaultProviderAssemblyBounds,observeAssemblyResources:(resources,requestId)=>{assembly=resources;assemblySnapshots.set(requestId,resources);
+ const app=createProviderGatewayApp({ready:()=>true,...(injectedPreviewPublisher===undefined?{}:{previewPublisher:injectedPreviewPublisher}),config:{...fixtureConfig(),...(options.rolePublicKey===undefined?{}:{rolePublicKey:options.rolePublicKey}),runtimeBindingTokenHMACKey:options.bindingKey??ContentLifecycleBindingKey},logger:{info:captureAdmission,error:captureAdmission},credentialResolver,providerStreamer,mediaSource,assemblyBounds:options.assemblyBounds??DefaultProviderAssemblyBounds,observeAssemblyResources:(resources,requestId)=>{assembly=resources;assemblySnapshots.set(requestId,resources);
   if(barrierOptions!==undefined){providerBarrier.assemblyArrivals=[...assemblySnapshots.values()].filter(value=>value.retainedBytes>=barrierOptions.retainedBytesPerRequest).length;providerBarrier.ready=providerBarrier.sourceArrivals>=barrierOptions.count&&providerBarrier.assemblyArrivals>=barrierOptions.count;}
   for(const key of Object.keys(peakAssembly) as (keyof ProviderAssemblyResources)[]){let total=0;for(const value of assemblySnapshots.values())total+=value[key];peakAssembly[key]=Math.max(peakAssembly[key],total);}if(resources.openBlocks===0)sample();}});
  const closeCredentialStore=async():Promise<void>=>{await sqlOwner?.close({deadline:new Date(Date.now()+5000)});credentialStoreClosed=true;};
  let started:Awaited<ReturnType<typeof app.start>>;
- try{started=await app.start();}catch(error){await closeCredentialStore();await attachmentResolver?.close();if(tokenDirectory!==undefined)await rm(tokenDirectory,{recursive:true,force:true});if(sampler!==undefined)clearInterval(sampler);throw error;}finally{Server.prototype.addService=originalAddService;}
+ try{started=await app.start();}catch(error){await closeCredentialStore();await mediaSource?.close();if(sampler!==undefined)clearInterval(sampler);throw error;}finally{Server.prototype.addService=originalAddService;}
  return {app,settleResources:async()=>{
   const start=performance.now();await new Promise(resolve=>setTimeout(resolve,100));const naturalMemory=process.memoryUsage();
-  // Test-only reachability observation; normal production request cleanup does not force GC.
   Bun.gc(true);await new Promise(resolve=>setTimeout(resolve,0));Bun.gc(true);
   return {naturalMemory,forcedMemory:process.memoryUsage(),settleElapsedMs:performance.now()-start};
- },publisherControl:(operation:PublicPublisherControl)=>{if(publisherControls===undefined)throw new Error("publisher controls disabled");return publisherControls.control(operation);},releasePublisherControls:()=>publisherControls?.release(),releaseFragment,cutProviderRpc,configureScenarios,releaseProviderBarrier,releaseFinish:()=>finishGate.release(),releasePrefix:prefixGate.release,address:`127.0.0.1:${started.grpcPort}`,request:(overrides:Partial<ProviderRequest>={})=>contentLifecycleRequest(overrides,options),metadata:contentLifecycleMetadata,observations:()=>({fragmentWaiting,fragmentReleased,previewMetrics:previewPublisher?.metrics.render(),previewOutcomes,publisherControls:publisherControls?.observation(),pendingScenarioPlans:scenariosBySession.size,memory:latestMemory,memorySampleElapsedMs:lastMemorySampleAt-measurementStartedAt,assemblyTotals:Object.fromEntries(Object.keys(peakAssembly).map(key=>[key,[...assemblySnapshots.values()].reduce((sum,value)=>sum+value[key as keyof ProviderAssemblyResources],0)])),credentialStore:sqlOwner===undefined?"fixture":"sql",credentialStoreClosed,providerCalls,nativeContexts,providerBarrier,nativeIterators,admissionFailures,nativeAttachments,sessionCredentialReads,platformSelections,sourceRecords,activeProviderSources,sourceCancellations,joinedSources,sdk,assembly,peakAssembly,peakActiveProviderSources,writer,writerCalls,cpuMicros:process.cpuUsage(baselineCpu),measurementElapsedMs:performance.now()-measurementStartedAt,eventLoop:{lagMaxMs:loopLagMaxMs,lagSumMs:loopLagSumMs,samples:loopLagSamples},baselineMemory,finalMemory,peakHeap,peakRss,sdkTotals:{sourceRecords:[...sdkSnapshots.values()].reduce((sum,value)=>sum+value.sourceRecords,0),active:[...sdkSnapshots.values()].filter(value=>value.active).length},bounds:{assembly:options.assemblyBounds??DefaultProviderAssemblyBounds}}),shutdown:async()=>{closeFragments();providerBarrierGate.release();finishGate.release();prefixGate.release();try{await app.shutdown();}finally{await closeCredentialStore();await attachmentResolver?.close();if(tokenDirectory!==undefined)await rm(tokenDirectory,{recursive:true,force:true});if(sampler!==undefined)clearInterval(sampler);sample();if(options.measureResources)Bun.gc(true);finalMemory=process.memoryUsage();}}};
+ },publisherControl:(operation:PublicPublisherControl)=>{if(publisherControls===undefined)throw new Error("publisher controls disabled");return publisherControls.control(operation);},releasePublisherControls:()=>publisherControls?.release(),releaseFragment,cutProviderRpc,configureScenarios,releaseProviderBarrier,releaseFinish:()=>finishGate.release(),releasePrefix:prefixGate.release,address:`127.0.0.1:${started.grpcPort}`,request:(overrides:Partial<ProviderRequest>={})=>contentLifecycleRequest(overrides,options),metadata:()=>contentLifecycleMetadata(options.runtimeId),observations:()=>({fragmentWaiting,fragmentReleased,previewMetrics:previewPublisher?.metrics.render(),previewOutcomes,publisherControls:publisherControls?.observation(),pendingScenarioPlans:scenariosBySession.size,memory:latestMemory,memorySampleElapsedMs:lastMemorySampleAt-measurementStartedAt,assemblyTotals:Object.fromEntries(Object.keys(peakAssembly).map(key=>[key,[...assemblySnapshots.values()].reduce((sum,value)=>sum+value[key as keyof ProviderAssemblyResources],0)])),credentialStore:sqlOwner===undefined?"fixture":"sql",credentialStoreClosed,providerCalls,nativeContexts,providerBarrier,nativeIterators,admissionFailures,nativeAttachments,sessionCredentialReads,platformSelections,sourceRecords,activeProviderSources,sourceCancellations,joinedSources,sdk,assembly,peakAssembly,peakActiveProviderSources,writer,writerCalls,cpuMicros:process.cpuUsage(baselineCpu),measurementElapsedMs:performance.now()-measurementStartedAt,eventLoop:{lagMaxMs:loopLagMaxMs,lagSumMs:loopLagSumMs,samples:loopLagSamples},baselineMemory,finalMemory,peakHeap,peakRss,sdkTotals:{sourceRecords:[...sdkSnapshots.values()].reduce((sum,value)=>sum+value.sourceRecords,0),active:[...sdkSnapshots.values()].filter(value=>value.active).length},bounds:{assembly:options.assemblyBounds??DefaultProviderAssemblyBounds}}),shutdown:async()=>{closeFragments();providerBarrierGate.release();finishGate.release();prefixGate.release();try{await app.shutdown();}finally{await closeCredentialStore();await mediaSource?.close();if(sampler!==undefined)clearInterval(sampler);sample();if(options.measureResources)Bun.gc(true);finalMemory=process.memoryUsage();}}};
 }
 function semanticNativePart(part:unknown):unknown {
  if(typeof part!=="object"||part===null)return part;
@@ -263,7 +252,7 @@ function* sseScript(scenario:ContentLifecycleScenario,textCodeUnits:number,fragm
  if(scenario.startsWith("public-")){yield* publicStreamingScript(scenario as PublicStreamingScenario);return;}
  const durable=scenario==="resource-after-tool"||scenario==="resource-after-write"||scenario==="durable-interleaved"||scenario==="durable-write"||scenario==="durable-bash"||scenario==="durable-write-queued"||scenario==="durable-read-three";
  const signedReasoning=durable||scenario==="reasoning-only";
- yield event({type:"message_start",message:{id:"msg_fixture",type:"message",role:"assistant",model:"claude-opus-4-8",content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:scenario==="compaction-primer"?968000:1,output_tokens:1}}});
+ yield event({type:"message_start",message:{id:"msg_fixture",type:"message",role:"assistant",model:"claude-opus-5-5",content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:scenario==="compaction-primer"?968000:1,output_tokens:1}}});
  if(scenario==="tool-whitespace"){
   yield event({type:"content_block_start",index:0,content_block:{type:"tool_use",id:"call-whitespace",name:"Read",input:{}}});
   for(let offset=0;offset<textCodeUnits;offset+=fragmentCodeUnits)yield event({type:"content_block_delta",index:0,delta:{type:"input_json_delta",partial_json:" ".repeat(Math.min(fragmentCodeUnits,textCodeUnits-offset))}});
@@ -329,11 +318,10 @@ function* sseScript(scenario:ContentLifecycleScenario,textCodeUnits:number,fragm
  }
  yield event({type:"message_delta",delta:{stop_reason:scenario==="interleaved"||durable||scenario==="tool-before-text"?"tool_use":"end_turn",stop_sequence:null},usage:{output_tokens:4}});yield event({type:"message_stop"});
 }
-function fixtureConfig():ProviderGatewayConfig {return {deploymentEnvironment:"test",diagnostics:{level:"info",maxRecordBytes:16384,summaryIntervalMs:30000,burst:1,traceSampleRatio:1,dbSlowQueryMs:250},serviceVersion:"test",grpcBindAddress:"127.0.0.1:0",httpBindAddress:"127.0.0.1:0",allowedRuntimePod:{namespace:"tetral-agent-runtime",serviceAccount:"agent-runtime"},runtimeBindingTokenHMACKey:ContentLifecycleBindingKey,databaseUrl:"postgres://fixture.invalid/tetral",databasePool:{max:10,idleTimeout:30,maxLifetime:1800,connectionTimeout:30,statementTimeoutMs:30000},drainTimeoutMs:30000,cancelJoinTimeoutMs:5000,vaultKeyHex:MasterKey,kubernetesApiServerUrl:"https://kubernetes.invalid",kubernetesApiCaCertPath:"/fixture/ca",tokenReviewReviewerTokenPath:"/fixture/token",bridgeApiGrpcAddress:"127.0.0.1:1",bridgeTokenPath:"/fixture/bridge",maxConcurrentTurns:8};}
+function fixtureConfig():ProviderGatewayConfig {return {grpcBindAddress:"127.0.0.1:0",roleToken:testRoleKeys.token("gateway"),rolePublicKey:testRoleKeys.publicKey,runtimeBindingTokenHMACKey:ContentLifecycleBindingKey,drainTimeoutMs:30000,cancelJoinTimeoutMs:5000,vaultKeyHex:MasterKey,agentControllerGrpcAddress:"127.0.0.1:1",maxConcurrentTurns:8,requestMediaTriggerBytes:26_214_400,requestMediaTargetBytes:15_728_640};}
 
 function gate(held:boolean):{readonly wait:Promise<void>;readonly release:()=>void}{let release=()=>{};const wait=held?new Promise<void>(resolve=>{release=resolve;}):Promise.resolve();return {wait,release};}
 
-// Newline JSON controls work identically through Go exec.Cmd and Bun.spawn.
 if(import.meta.main){
  let fixture:Awaited<ReturnType<typeof createContentLifecycleGatewayFixture>>|undefined;
  const send=(value:unknown):void=>{process.stdout.write(JSON.stringify(value)+"\n");};

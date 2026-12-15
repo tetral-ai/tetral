@@ -12,9 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 )
 
-// The production opener reads only TETRAL_DATABASE_URL. A populated test
-// variable must neither be used as a fallback nor appear in the diagnostic.
-func TestOpenProtectedDSNFromEnvDoesNotFallbackToTestVariable(t *testing.T) {
+func TestOpenDSNFromEnvDoesNotFallbackToTestVariable(t *testing.T) {
 	const testDSN = "postgres://tetral:test-variable-must-not-be-used@127.0.0.1:1/tetral"
 	root := transporttest.Must(transporttest.NewAuthority("dbconnect-env"))
 	caPath := filepath.Join(t.TempDir(), "ca.pem")
@@ -26,7 +24,7 @@ func TestOpenProtectedDSNFromEnvDoesNotFallbackToTestVariable(t *testing.T) {
 	t.Setenv("TETRAL_DATABASE_TLS_CA_PATH", caPath)
 	t.Setenv("TETRAL_DATABASE_TLS_SERVER_NAME", "postgres.test")
 
-	result, err := dbconnect.OpenProtectedDSNFromEnv(context.Background())
+	result, err := dbconnect.OpenDSNFromEnv(context.Background())
 	if err == nil {
 		_ = result.Client.Close()
 		t.Fatal("protected opener used a database URL other than TETRAL_DATABASE_URL")
@@ -40,9 +38,8 @@ func TestOpenProtectedDSNFromEnvDoesNotFallbackToTestVariable(t *testing.T) {
 	}
 }
 
-// A DSN that does not parse is refused with a sentence that quotes none of it;
-// the other refusals of the administrative opener keep their own error.
 func TestOpenProtectedConfigKeepsTheErrorOfEachRefusal(t *testing.T) {
+	t.Parallel()
 	root := transporttest.Must(transporttest.NewAuthority("dbconnect-config"))
 	caPath := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(caPath, root.PEM, 0o600); err != nil {

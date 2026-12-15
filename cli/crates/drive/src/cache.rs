@@ -1,21 +1,5 @@
-//! The Content cache owner: the machine's one writer under
-//! `$TETRAL_HOME/cache/`. `cache/blobs/<sha256>` holds committed content
-//! only, each hash once however many Sessions and drives name it; content
-//! enters only when the whole of it hashes to its name. Downloads write into
-//! `cache/tmp/`, which the owner empties when it starts, and reach the disk
-//! before their rename into `cache/blobs/`. Opening a blob for a
-//! read sets its modification time, its last read time; while the state
-//! root's volume has less than [`FREE_SPACE_MIN`] free, the blobs read
-//! longest ago are deleted, except those read within [`KEPT_AFTER_READ`],
-//! from a listing of the blobs made at most once per [`LISTING_SPACING`].
-//!
-//! The owner also holds the App Server's transfer slots, the pressure points
-//! `tetral_downloads` and `tetral_uploads`: [`DOWNLOADS_MAX`] downloads run
-//! at once, the others wait in one queue for the machine, first come, first
-//! served; [`UPLOADS_MAX`] uploads hold a slot at once, and a freed upload
-//! slot goes to the oldest waiting request of the next Session in turn.
-
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -35,35 +19,32 @@ use crate::transfer::{
     Binding, BindingWatch, ContentSink, Download, DriveTransfer, Ended, Request,
 };
 
-/// The downloads and the uploads that run at once on the App Server.
 pub const DOWNLOADS_MAX: usize = 8;
 pub const UPLOADS_MAX: usize = 8;
 
-/// The free space of the state root's volume that eviction keeps: 5 GiB.
 pub const FREE_SPACE_MIN: u64 = 5_368_709_120;
 
-/// How often the free space is read besides after each added blob.
+pub const CAPACITY_MAX: u64 = 10_737_418_240;
+
+pub const EXPIRES_UNREAD: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+pub const EXPIRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
 pub const EVICTION_INTERVAL: Duration = Duration::from_secs(10);
 
-/// The least time between two listings of the blobs while space is short.
-/// Each listing reads every blob's modification time; a mount read file by
-/// file stores a download after another, and a listing after each costs the
-/// number of blobs times the number of files read.
 pub const LISTING_SPACING: Duration = Duration::from_secs(1);
 
-/// How long a read keeps its blob from eviction. A Mac mount's reads hold
-/// no descriptor between them, so a blob deleted while a file is read would
-/// be downloaded again for its next read.
 pub const KEPT_AFTER_READ: Duration = Duration::from_secs(60);
 
-/// Construction-time cache and transfer limits. Production uses the defaults.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub downloads: usize,
     pub uploads: usize,
     pub free_space: u64,
+    pub capacity: u64,
     pub eviction_interval: Duration,
     pub kept_after_read: Duration,
+    pub expires_unread: Duration,
 }
 
 impl Default for Limits {
@@ -72,16 +53,16 @@ impl Default for Limits {
             downloads: DOWNLOADS_MAX,
             uploads: UPLOADS_MAX,
             free_space: FREE_SPACE_MIN,
+            capacity: CAPACITY_MAX,
             eviction_interval: EVICTION_INTERVAL,
             kept_after_read: KEPT_AFTER_READ,
+            expires_unread: EXPIRES_UNREAD,
         }
     }
 }
 
-/// The bytes of the state root's volume that are free.
 pub type FreeSpace = Arc<dyn Fn() -> io::Result<u64> + Send + Sync>;
 
-/// `statvfs` of `root`: `f_bavail` × `f_frsize`.
 pub fn volume_free_space(root: PathBuf) -> FreeSpace {
     Arc::new(move || {
         let stat = rustix::fs::statvfs(&root)?;
@@ -89,17 +70,13 @@ pub fn volume_free_space(root: PathBuf) -> FreeSpace {
     })
 }
 
-/// What the Content cache owner is built with.
 pub struct CacheConfig {
-    /// The state root, under which `cache/` lies.
     pub root: PathBuf,
     pub transfer: Arc<dyn DriveTransfer>,
     pub clock: Clock,
     pub free_space: FreeSpace,
 }
 
-/// A download a drive sync's read needs: the content of `sha256`, `size`
-/// bytes, of `drive_id`, with the binding the drive sync holds.
 #[derive(Clone)]
 pub struct Needed {
     pub session_id: SafeId,
@@ -109,7 +86,6 @@ pub struct Needed {
     pub binding: BindingWatch,
 }
 
-/// A handle on the Content cache owner.
 #[derive(Clone)]
 pub struct ContentCache {
     mailbox: mpsc::UnboundedSender<Message>,
@@ -118,21 +94,15 @@ pub struct ContentCache {
     pub(crate) verifications: Arc<HeldVerifications>,
 }
 
-/// Verifications that a drive test holds at their start, to order them after
-/// another event.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct HeldVerifications {
-    /// Whether verifications are held, and how many are held now.
     state: std::sync::Mutex<(bool, usize)>,
     released: std::sync::Condvar,
 }
 
 #[cfg(test)]
 impl HeldVerifications {
-    /// Holds verifications until the returned guard drops, a failed
-    /// assertion's unwind included, so that no held thread keeps the test's
-    /// runtime from shutting down.
     pub(crate) fn hold(self: &Arc<Self>) -> Hold {
         self.state.lock().unwrap().0 = true;
         Hold(Arc::clone(self))
@@ -168,8 +138,6 @@ impl Drop for Hold {
     }
 }
 
-/// An immutable private copy whose bytes were checked against the accepted
-/// hash and size. Dropping an unused or cancelled result removes its scratch.
 pub(crate) type VerifiedCopies =
     HashMap<String, Result<VerifiedFile, (&'static str, observe::Cause)>>;
 
@@ -221,6 +189,7 @@ enum Message {
         named: HashSet<Sha256>,
         reply: oneshot::Sender<()>,
     },
+    Clean(oneshot::Sender<io::Result<Cleaned>>),
     UploadSlot {
         session_id: SafeId,
         upload_id: u64,
@@ -239,12 +208,10 @@ enum Message {
 }
 
 impl ContentCache {
-    /// Empties `cache/tmp/` and starts the owner.
     pub fn spawn(config: CacheConfig) -> io::Result<ContentCache> {
         Self::spawn_with_limits(config, Limits::default())
     }
 
-    /// Starts the owner with construction overrides for behavioral tests.
     pub fn spawn_with_limits(config: CacheConfig, limits: Limits) -> io::Result<ContentCache> {
         let tmp = config.root.join("cache/tmp");
         let blobs = config.root.join("cache/blobs");
@@ -271,6 +238,9 @@ impl ContentCache {
             upload_series: Series::new("tetral_uploads", limits.uploads),
             last_listing: None,
             listing_due: false,
+            total: 0,
+            oldest: VecDeque::new(),
+            next_expiry: Duration::ZERO,
         };
         tokio::spawn(owner.run(inbox));
         Ok(ContentCache {
@@ -281,23 +251,16 @@ impl ContentCache {
         })
     }
 
-    /// The blob of `needed`, opened for reading, downloaded first when the
-    /// cache lacks it; `EIO` when the download fails or brings other bytes.
-    /// The read takes its place among the downloads when this is called.
     pub fn read(&self, needed: Needed) -> impl Future<Output = io::Result<File>> + use<> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Read { needed, reply });
         async move { answer.await.unwrap_or_else(|_| Err(eio())) }
     }
 
-    /// A held descriptor served another read. Touch only an existing blob;
-    /// eviction of its name does not invalidate the descriptor.
     pub(crate) fn accessed(&self, sha256: Sha256) {
         self.send(Message::Accessed(sha256));
     }
 
-    /// The received bytes of each download that `session_id`'s reads wait
-    /// for, a waiting download's 0 included.
     pub async fn downloading(&self, session_id: &SafeId) -> Vec<(Sha256, u64)> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Progress {
@@ -307,15 +270,10 @@ impl ContentCache {
         answer.await.unwrap_or_default()
     }
 
-    /// Drops queued and suspended downloads and cancels active attempts when
-    /// the Session's local state is removed.
     pub fn forget_session(&self, session: SafeId) {
         self.send(Message::ForgetSession(session));
     }
 
-    /// Copies and verifies a source on the caller's blocking worker. The
-    /// immutable result can cross the mailbox without relying on a mutable
-    /// Session pathname remaining unchanged after verification.
     pub(crate) fn verify_copy(
         &self,
         source: &Path,
@@ -356,23 +314,24 @@ impl ContentCache {
         Ok(verified)
     }
 
-    /// Publishes an already verified, immutable copy or removes a duplicate.
-    /// This owner wait performs no hashing or network work.
     pub(crate) async fn adopt(&self, verified: VerifiedFile) -> io::Result<()> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Adopt { verified, reply });
         answer.await.unwrap_or_else(|_| Err(eio()))
     }
 
-    /// Deletes every blob whose hash is not in `named`, the hashes that the
-    /// remaining Sessions' files name.
     pub async fn remove_unnamed(&self, named: HashSet<Sha256>) {
         let (reply, answer) = oneshot::channel();
         self.send(Message::RemoveUnnamed { named, reply });
         let _ = answer.await;
     }
 
-    /// Asks for an upload slot; the reply is its grant.
+    pub async fn clean(&self) -> io::Result<Cleaned> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Message::Clean(reply));
+        answer.await.unwrap_or_else(|_| Err(eio()))
+    }
+
     pub fn upload_slot(&self, session_id: SafeId, upload_id: u64) -> oneshot::Receiver<()> {
         let (reply, grant) = oneshot::channel();
         self.send(Message::UploadSlot {
@@ -383,8 +342,6 @@ impl ContentCache {
         grant
     }
 
-    /// Gives up a waiting request; a request already granted keeps its slot
-    /// until [`ContentCache::upload_slot_free`].
     pub fn upload_slot_withdraw(&self, session_id: SafeId, upload_id: u64) {
         self.send(Message::UploadSlotWithdraw {
             session_id,
@@ -392,8 +349,6 @@ impl ContentCache {
         });
     }
 
-    /// Withdraws a Session's entire waiting queue before cancelling its
-    /// running workers, whose drops may immediately return granted slots.
     pub fn upload_slots_withdraw(&self, session: SafeId) {
         self.send(Message::UploadSlotsWithdraw(session));
     }
@@ -405,7 +360,6 @@ impl ContentCache {
         });
     }
 
-    /// An upload was answered `429 rate_limited`.
     pub fn upload_rate_limited(&self) {
         self.send(Message::RateLimited);
     }
@@ -419,11 +373,8 @@ fn eio() -> io::Error {
     io::Error::from(rustix::io::Errno::IO)
 }
 
-/// One download in progress for a drive sync and hash, and the reads that
-/// wait for it.
 struct Running {
     waiting: Vec<oneshot::Sender<io::Result<File>>>,
-    /// The download until it takes a slot.
     pending: Option<Needed>,
     since: Duration,
     received: Arc<AtomicU64>,
@@ -495,7 +446,6 @@ impl Series {
     }
 }
 
-/// The upload slots: the granted ones and each Session's waiting requests.
 #[derive(Default)]
 struct Uploads {
     granted: HashSet<(SafeId, u64)>,
@@ -504,8 +454,6 @@ struct Uploads {
 }
 
 impl Uploads {
-    /// The oldest request of the first Session with one that follows the
-    /// Session granted last, or of the first Session when none follows.
     fn next(&mut self) -> Option<(SafeId, u64, Duration, oneshot::Sender<()>)> {
         let session = match &self.last_granted {
             Some(last) => self
@@ -545,7 +493,6 @@ struct Owner {
     free_space: FreeSpace,
     mailbox: mpsc::UnboundedSender<Message>,
     downloads: HashMap<(SafeId, Sha256), Running>,
-    /// The downloads that wait for a slot, in the order they started.
     downloads_waiting: VecDeque<(SafeId, Sha256)>,
     downloads_running: usize,
     next_download: u64,
@@ -553,13 +500,16 @@ struct Owner {
     download_series: Series,
     upload_series: Series,
     last_listing: Option<Duration>,
-    /// Space was short and the listing waits for [`LISTING_SPACING`].
     listing_due: bool,
+    total: u64,
+    oldest: VecDeque<(SystemTime, u64, OsString)>,
+    next_expiry: Duration,
 }
 
 impl Owner {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
         let mut next_eviction = self.clock.now() + self.limits.eviction_interval;
+        self.next_expiry = self.clock.now();
         self.evict();
         loop {
             let wake = match self.next_listing() {
@@ -634,12 +584,20 @@ impl Owner {
                 });
             }
             Message::Adopt { verified, reply } => {
-                let _ = reply.send(self.store(&verified.path, &verified.sha256));
+                let _ = reply.send(self.store(&verified.path, &verified.sha256).map(drop));
                 self.evict();
             }
             Message::RemoveUnnamed { named, reply } => {
                 self.remove_unnamed(&named);
                 let _ = reply.send(());
+            }
+            Message::Clean(reply) => {
+                let cleaned = clean_blobs(&self.blobs);
+                if cleaned.is_ok() {
+                    self.total = 0;
+                    self.oldest.clear();
+                }
+                let _ = reply.send(cleaned);
             }
             Message::UploadSlot {
                 session_id,
@@ -682,7 +640,6 @@ impl Owner {
         self.blobs.join(sha256.as_str())
     }
 
-    /// Opens the blob of `sha256` for a read, which sets its last read time.
     fn open(&self, sha256: &Sha256) -> io::Result<File> {
         let file = File::open(self.blob(sha256))?;
         file.set_modified(SystemTime::now())?;
@@ -764,7 +721,6 @@ impl Owner {
         self.start_downloads();
     }
 
-    /// Gives each free download slot to the download that waited longest.
     fn start_downloads(&mut self) {
         let now = self.clock.now();
         while self.downloads_running < self.limits.downloads
@@ -834,29 +790,36 @@ impl Owner {
                 self.downloads.insert(key, running);
             }
             outcome => {
-                // Publish and open every descriptor before eviction can unlink it.
-                let (stored, mut failure) = match outcome {
-                    DownloadOutcome::Verified(sink) => match self.store(&sink.path, &key.1) {
-                        Ok(()) => (true, None),
-                        Err(error) => (false, Some(("content_write_failed", cause(&error)))),
-                    },
-                    DownloadOutcome::Failed(code) => (false, code),
+                let (verified, mut failure) = match outcome {
+                    DownloadOutcome::Verified(sink) => (Some(sink), None),
+                    DownloadOutcome::Failed(code) => (None, code),
                     DownloadOutcome::Suspended(..) => unreachable!(),
                 };
-                for reply in running.waiting.drain(..) {
-                    let answer = if stored {
-                        self.open(&key.1).inspect_err(|error| {
-                            failure.get_or_insert_with(|| ("content_read_failed", cause(error)));
+                let held = verified.as_ref().and_then(|sink| {
+                    self.store(&sink.path, &key.1)
+                        .inspect_err(|error| {
+                            failure = Some(("content_write_failed", cause(error)));
                         })
-                    } else {
-                        Err(eio())
+                        .ok()
+                });
+                for reply in running.waiting.drain(..) {
+                    let opened = match (held, &verified) {
+                        (Some(true), _) => Some(self.open(&key.1)),
+                        (Some(false), Some(sink)) => Some(File::open(&sink.path)),
+                        _ => None,
+                    };
+                    let answer = match opened {
+                        Some(opened) => opened.inspect_err(|error| {
+                            failure.get_or_insert_with(|| ("content_read_failed", cause(error)));
+                        }),
+                        None => Err(eio()),
                     };
                     let _ = reply.send(answer);
                 }
                 if let Some((code, cause)) = failure {
                     download_failed(&running.span, code, cause);
                 }
-                if stored {
+                if held == Some(true) {
                     self.evict();
                 }
             }
@@ -864,66 +827,117 @@ impl Owner {
         self.start_downloads();
     }
 
-    /// Renames `path` to the blob of `sha256`, or deletes it when that blob
-    /// is already stored.
-    fn store(&self, path: &Path, sha256: &Sha256) -> io::Result<()> {
-        store(path, &self.blob(sha256))
+    fn store(&mut self, path: &Path, sha256: &Sha256) -> io::Result<bool> {
+        let blob = self.blob(sha256);
+        if blob.exists() {
+            return Ok(true);
+        }
+        let size = fs::metadata(path)?.len();
+        if !self.room_for(size) {
+            return Ok(false);
+        }
+        fs::rename(path, blob)?;
+        self.total += size;
+        Ok(true)
     }
 
-    /// The earliest time of the next listing of the blobs.
+    fn fits(&self, size: u64) -> bool {
+        self.total.saturating_add(size) <= self.limits.capacity
+    }
+
+    fn room_for(&mut self, size: u64) -> bool {
+        if self.fits(size) {
+            return true;
+        }
+        if size > self.limits.capacity {
+            return false;
+        }
+        self.delete_oldest(size, None);
+        if !self.fits(size) && self.list(self.clock.now()) {
+            self.delete_oldest(size, None);
+        }
+        self.fits(size)
+    }
+
+    fn list(&mut self, now: Duration) -> bool {
+        if self.next_listing().is_some_and(|listing| now < listing) {
+            return false;
+        }
+        self.last_listing = Some(now);
+        self.oldest.clear();
+        let Ok(entries) = fs::read_dir(&self.blobs) else {
+            return true;
+        };
+        let mut blobs: Vec<(SystemTime, u64, OsString)> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let metadata = entry.metadata().ok()?;
+                Some((metadata.modified().ok()?, metadata.len(), entry.file_name()))
+            })
+            .collect();
+        self.total = blobs.iter().map(|(_, size, _)| size).sum();
+        blobs.sort();
+        self.oldest = blobs.into();
+        true
+    }
+
+    fn delete_oldest(&mut self, room: u64, mut free: Option<u64>) {
+        let wall = SystemTime::now();
+        let read_before = wall.checked_sub(self.limits.kept_after_read);
+        let expired_before = wall.checked_sub(self.limits.expires_unread);
+        while let Some((listed, _, name)) = self.oldest.front() {
+            let path = self.blobs.join(name);
+            let current = fs::metadata(&path)
+                .and_then(|metadata| Ok((metadata.modified()?, metadata.len())))
+                .ok()
+                .filter(|(modified, _)| modified == listed);
+            let Some((modified, size)) = current else {
+                self.oldest.pop_front();
+                continue;
+            };
+            let expired = expired_before.is_some_and(|before| modified < before);
+            let evictable = read_before.is_some_and(|before| modified < before);
+            let needed = self.short(free) || !self.fits(room);
+            if !evictable || !(expired || needed) {
+                return;
+            }
+            self.oldest.pop_front();
+            if fs::remove_file(&path).is_ok() {
+                self.total = self.total.saturating_sub(size);
+            }
+            if free.is_some() {
+                free = (self.free_space)().ok();
+            }
+        }
+    }
+
     fn next_listing(&self) -> Option<Duration> {
         self.last_listing.map(|last| last + LISTING_SPACING)
     }
 
-    /// Deletes blobs last read more than [`KEPT_AFTER_READ`] ago, in
-    /// ascending modification time, while the volume has less than
-    /// [`FREE_SPACE_MIN`] free. Within [`LISTING_SPACING`] of the last
-    /// listing it only marks the listing due.
     fn evict(&mut self) {
-        let Ok(mut free) = (self.free_space)() else {
-            // A due listing would otherwise wake the owner again at once;
-            // the next store or eviction tick reads the space again.
-            self.listing_due = false;
-            return;
-        };
-        if free >= self.limits.free_space {
-            self.listing_due = false;
-            return;
-        }
         let now = self.clock.now();
-        if self.next_listing().is_some_and(|listing| now < listing) {
-            self.listing_due = true;
+        let free = (self.free_space)().ok();
+        let expiring = now >= self.next_expiry;
+        if !self.short(free) && self.fits(0) && !expiring {
+            self.listing_due = false;
             return;
         }
-        self.last_listing = Some(now);
-        self.listing_due = false;
-        let Ok(entries) = fs::read_dir(&self.blobs) else {
+        self.listing_due = !self.list(now);
+        if self.listing_due {
             return;
-        };
-        let Some(read_before) = SystemTime::now().checked_sub(self.limits.kept_after_read) else {
-            return;
-        };
-        let mut blobs: Vec<(SystemTime, PathBuf)> = entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let modified = entry.metadata().ok()?.modified().ok()?;
-                (modified < read_before).then(|| (modified, entry.path()))
-            })
-            .collect();
-        blobs.sort();
-        for (_, path) in blobs {
-            if free >= self.limits.free_space {
-                return;
-            }
-            let _ = fs::remove_file(&path);
-            match (self.free_space)() {
-                Ok(now) => free = now,
-                Err(_) => return,
-            }
         }
+        if expiring {
+            self.next_expiry = now + EXPIRY_INTERVAL;
+        }
+        self.delete_oldest(0, free);
     }
 
-    fn remove_unnamed(&self, named: &HashSet<Sha256>) {
+    fn short(&self, free: Option<u64>) -> bool {
+        free.is_some_and(|free| free < self.limits.free_space)
+    }
+
+    fn remove_unnamed(&mut self, named: &HashSet<Sha256>) {
         let Ok(entries) = fs::read_dir(&self.blobs) else {
             return;
         };
@@ -933,8 +947,9 @@ impl Owner {
                 .to_str()
                 .and_then(|name| Sha256::new(name).ok())
                 .is_some_and(|sha256| named.contains(&sha256));
-            if !kept {
-                let _ = fs::remove_file(entry.path());
+            let size = entry.metadata().map_or(0, |metadata| metadata.len());
+            if !kept && fs::remove_file(entry.path()).is_ok() {
+                self.total = self.total.saturating_sub(size);
             }
         }
     }
@@ -957,7 +972,6 @@ impl Owner {
         {
             self.uploads.last_granted = Some(session_id.clone());
             self.upload_series.granted(now.saturating_sub(since), now);
-            // A request whose asker is gone takes no slot.
             if reply.send(()).is_ok() {
                 self.uploads.granted.insert((session_id, upload_id));
             }
@@ -986,15 +1000,32 @@ impl Owner {
     }
 }
 
-/// Renames `path` to `blob`, or deletes it when `blob` exists.
-fn store(path: &Path, blob: &Path) -> io::Result<()> {
-    if blob.exists() {
-        return fs::remove_file(path);
-    }
-    fs::rename(path, blob)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cleaned {
+    pub blobs: u64,
+    pub bytes: u64,
 }
 
-/// One download's work, apart from the owner.
+pub fn clean(root: &Path) -> io::Result<Cleaned> {
+    clean_blobs(&root.join("cache/blobs"))
+}
+
+fn clean_blobs(blobs: &Path) -> io::Result<Cleaned> {
+    let entries = match fs::read_dir(blobs) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Cleaned::default()),
+        entries => entries?,
+    };
+    let mut cleaned = Cleaned::default();
+    for entry in entries {
+        let entry = entry?;
+        let size = entry.metadata()?.len();
+        fs::remove_file(entry.path())?;
+        cleaned.blobs += 1;
+        cleaned.bytes += size;
+    }
+    Ok(cleaned)
+}
+
 struct DownloadTask {
     transfer: Arc<dyn DriveTransfer>,
     tmp: PathBuf,
@@ -1004,12 +1035,9 @@ struct DownloadTask {
 enum DownloadOutcome {
     Verified(Hashing),
     Suspended(Hashing, Option<Binding>),
-    /// With the code and the cause of a failure that is recorded.
     Failed(Option<(&'static str, observe::Cause)>),
 }
 
-/// Reads have no instruction trace. Their actual transfer still identifies
-/// the Session, Drive and binding whose authority it used.
 fn download_span(needed: &Needed) -> tracing::Span {
     use observe::Identity;
     let binding = needed.binding.borrow();
@@ -1038,8 +1066,6 @@ fn cause(error: &io::Error) -> observe::Cause {
     observe::Cause::system(&error.to_string())
 }
 
-/// A dropped sender with a retained value is used by standalone cache users.
-/// Session removal explicitly cancels its downloads through `forget_session`.
 async fn unbound(mut binding: BindingWatch) {
     loop {
         if binding.borrow_and_update().is_none() {
@@ -1124,14 +1150,11 @@ impl DownloadTask {
     }
 }
 
-/// The file of a download, hashed while it is written.
 struct Hashing {
     file: File,
     path: PathBuf,
     digest: sha2::Sha256,
     received: Arc<AtomicU64>,
-    /// The error of the last write that failed: the transfer carries only
-    /// its kind, and the download's record takes it from here.
     failed: Option<io::Error>,
 }
 

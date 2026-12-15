@@ -1,12 +1,3 @@
-//! The lifecycle task: the owner of whether the App Server is running or
-//! stopping. The first shutdown trigger, `POST /v1/shutdown`, SIGINT or
-//! SIGTERM, moves it to stopping and starts the shutdown sequence
-//! (`shutdown`); later triggers change nothing. The task keeps answering
-//! while the sequence runs, so status stays available until the listener
-//! stops. With an idle exit it also runs its timer and the upload before
-//! the exit (`idle`), whose end is one more trigger. [`run`] serves a
-//! started App Server until the sequence ends.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,17 +19,14 @@ use crate::shutdown::{self, Sequence};
 use crate::startup::{self, Started};
 use crate::tasks::Supervisors;
 
-/// The parts of the running App Server that the shutdown takes down.
 #[derive(Debug)]
 pub struct ShutdownParts {
     pub ownership: startup::SocketOwnership,
     pub connection: Connection,
     pub mcp: McpManager,
-    /// How long after the trigger the shutdown stops waiting.
     pub deadline: Duration,
 }
 
-/// The local API server and the signal that stops its listener.
 #[derive(Debug)]
 pub struct Listener {
     pub stop: oneshot::Sender<()>,
@@ -48,38 +36,29 @@ pub struct Listener {
 enum Message {
     ServerState(oneshot::Sender<ServerState>),
     Serving(Listener),
-    /// A trigger, with the seam clock's time when it arrived.
     Shutdown(Duration),
-    /// The end of the shutdown sequence, with its deadline.
     Finished(Duration),
     Activity(idle::Activity),
 }
 
-/// A handle on the lifecycle task.
 #[derive(Debug, Clone)]
 pub struct Lifecycle {
     mailbox: mpsc::UnboundedSender<Message>,
 }
 
-/// The lifecycle task's messages, which wait until [`start`] takes them.
 pub struct Inbox(mpsc::UnboundedReceiver<Message>);
 
-/// The lifecycle task's handle, before the task starts.
 pub fn channel() -> (Lifecycle, Inbox) {
     let (mailbox, inbox) = mpsc::unbounded_channel();
     (Lifecycle { mailbox }, Inbox(inbox))
 }
 
-/// Starts the lifecycle task without an idle exit; the receiver resolves
-/// once the shutdown sequence has finished, with the sequence's deadline.
 pub fn spawn(parts: ShutdownParts) -> (Lifecycle, oneshot::Receiver<Duration>) {
     let (lifecycle, inbox) = channel();
     let finished = start(lifecycle.clone(), inbox, parts, None);
     (lifecycle, finished)
 }
 
-/// Starts the lifecycle task of `lifecycle`, with `idle` when the App
-/// Server has an idle exit; the receiver resolves as [`spawn`]'s does.
 pub(crate) fn start(
     lifecycle: Lifecycle,
     Inbox(inbox): Inbox,
@@ -106,8 +85,6 @@ async fn own(
     loop {
         let running = server == ServerState::Running;
         let due = idle.as_ref().filter(|_| running).and_then(IdleExit::due);
-        // The inbox goes first: a tool instruction read before the upload's
-        // end reached this task ends the exit, as their arrival order says.
         let message = tokio::select! {
             biased;
             message = inbox.recv() => match message {
@@ -168,7 +145,6 @@ async fn own(
                     idle::Activity::McpEnded(_) => connection.mcp_call_ended(),
                     _ => {}
                 }
-                // Only the idle timer stops processing activity during shutdown.
                 if let Some(idle) = idle.as_mut().filter(|_| server == ServerState::Running) {
                     idle.activity(activity);
                 }
@@ -186,14 +162,10 @@ impl Lifecycle {
             .expect("the lifecycle task answers every message")
     }
 
-    /// Hands over the local API server, which the shutdown stops.
     pub fn serving(&self, listener: Listener) {
         self.send(Message::Serving(listener));
     }
 
-    /// Starts the shutdown, unless it has started. The trigger's time is
-    /// read here, before the caller answers it, so the deadline never starts
-    /// later than the trigger's answer.
     pub fn shutdown(&self) {
         self.send(Message::Shutdown(state::seams::now()));
     }
@@ -213,7 +185,6 @@ impl Lifecycle {
     }
 }
 
-/// The durations the App Server runs by, each a constant but for tests.
 #[derive(Debug, Clone, Copy)]
 pub struct Times {
     pub shutdown_deadline: Duration,
@@ -235,36 +206,26 @@ impl Default for Times {
     }
 }
 
-/// What a stopped App Server leaves to its process's exit.
 #[derive(Debug)]
 pub struct Ended {
-    /// The status as of the end of the shutdown sequence.
     pub status: Status,
-    /// The time left then before the shutdown's deadline.
     pub left: Duration,
 }
 
-/// Starts the Connection owner with the Session binding owners it creates,
-/// serves the local API of a started App Server, keeps its socket fresh and
-/// takes SIGINT and SIGTERM as shutdown triggers, until the shutdown
-/// sequence ends.
-/// With `idle_exit`, the App Server also exits once idle that long
-/// (`idle`).
 pub async fn run(
     started: Started,
     fixed: FixedStatus,
     times: Times,
     idle_exit: Option<Duration>,
 ) -> std::io::Result<Ended> {
-    // Read before the local API serves, so that the socket's age never
-    // exceeds one interval while a client can reach it.
     let start = state::seams::now();
     let first_touch = start + times.socket_touch_interval;
     let Started {
         ownership,
         configuration,
-        socket,
-        listener,
+        local_api,
+        isolation,
+        memory_credentials,
         capabilities,
         tetral,
         root,
@@ -272,34 +233,32 @@ pub async fn run(
         leftovers: (check, leftovers),
         mounting,
     } = started;
-    let socket_directory = socket.parent().unwrap_or(&socket).canonicalize()?;
+    let socket_directory = match &local_api {
+        Some((socket, _)) => socket.parent().unwrap_or(socket).canonicalize()?,
+        None => state::paths::socket_dir(),
+    };
     let state_root =
         state::paths::StateRoot::new(root.as_os_str()).expect("startup took this root's path");
-    // Activity waits in the lifecycle task's mailbox until it starts below.
     let (lifecycle, lifecycle_inbox) = channel();
     let activity: Arc<dyn ActivitySink> = match idle_exit {
         Some(_) => Arc::new(lifecycle.clone()),
         None => Arc::new(NoActivity),
     };
     let mcp = mcp::spawn(mcp::ManagerConfig {
-        root: state_root.clone(),
+        servers: configuration.config.mcp_servers.clone(),
         cli_version: fixed.cli_version.clone(),
         limits: mcp::limits::Limits::default(),
         activity: Arc::new(lifecycle.clone()),
     });
-    // Before any instruction is admitted, and beside the connection, which
-    // it does not delay.
-    mcp.start_recorded(configuration.config.computer_use.clone());
     let tools = ToolContext {
         capability: capabilities.tool_execution.clone(),
         socket_directory,
         tetral: tetral.clone(),
-        cua_driver: mcp.recorded_driver(),
+        mcp_programs: configuration.config.mcp_programs(),
         drive_server_port: mounting.nfs_port(),
+        tracking: isolation.tracking(),
     };
     let cache_root = canonical_root.clone();
-    // The drive syncs' context comes once the Connection owner provides
-    // their transfer client.
     let (drive_context, drives) = tokio::sync::watch::channel(None);
     let sessions = Factory::new(
         Shared {
@@ -321,7 +280,7 @@ pub async fn run(
         },
         Supervisors {
             tetral,
-            isolation: execution::isolation::Isolation::new(),
+            isolation,
             bounds: execution::supervisor::Bounds::default(),
             boot_id: execution::process::boot_id(),
             activity: activity.clone(),
@@ -340,6 +299,7 @@ pub async fn run(
             expires_at: credentials.expires_at,
         },
         state_root: state_root.clone(),
+        memory_credentials,
         ready: ReadyFields {
             cli_version: SemVer::new(fixed.cli_version.as_str())
                 .expect("the package version is a semantic version"),
@@ -351,7 +311,6 @@ pub async fn run(
         mcp: Arc::new(mcp.clone()),
         times: times.connection,
     });
-    // The drive syncs read from it; it holds the App Server's transfer slots.
     let content_cache = ContentCache::spawn(CacheConfig {
         free_space: volume_free_space(cache_root.clone()),
         root: cache_root,
@@ -360,7 +319,7 @@ pub async fn run(
     })?;
     drive_context.send_replace(Some(Arc::new(DriveContext {
         transfer: connection.drive_transfer(),
-        cache: content_cache,
+        cache: content_cache.clone(),
         mounting,
         registry: Arc::new(connection.clone()),
         clock: state::clock::Clock::seams(),
@@ -391,22 +350,23 @@ pub async fn run(
         connection,
         leftovers,
         fixed,
-        mcp,
+        cache: content_cache,
     };
-    let router = local_api::router(sources.clone());
-    // The lifecycle task holds the listener before any request is served, so
-    // a shutdown a handler sends always finds it.
-    let (handed_over, on_handed_over) = oneshot::channel::<()>();
-    let served = tokio::spawn(async move {
-        let _ = on_handed_over.await;
-        let _ = axum::serve(listener, router)
-            .with_graceful_shutdown(async move {
-                let _ = stopped.await;
-            })
-            .await;
+    let socket = local_api.map(|(socket, listener)| {
+        let router = local_api::router(sources.clone());
+        let (handed_over, on_handed_over) = oneshot::channel::<()>();
+        let served = tokio::spawn(async move {
+            let _ = on_handed_over.await;
+            let _ = axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = stopped.await;
+                })
+                .await;
+        });
+        lifecycle.serving(Listener { stop, served });
+        let _ = handed_over.send(());
+        socket
     });
-    lifecycle.serving(Listener { stop, served });
-    let _ = handed_over.send(());
     let triggered = lifecycle.clone();
     tokio::spawn(async move {
         tokio::select! {
@@ -415,13 +375,17 @@ pub async fn run(
         }
         triggered.shutdown();
     });
-    let touching = tokio::spawn(startup::keep_socket_fresh(
-        socket,
-        first_touch,
-        times.socket_touch_interval,
-    ));
+    let touching = socket.map(|socket| {
+        tokio::spawn(startup::keep_socket_fresh(
+            socket,
+            first_touch,
+            times.socket_touch_interval,
+        ))
+    });
     let deadline = finished.await.unwrap_or_else(|_| state::seams::now());
-    touching.abort();
+    if let Some(touching) = touching {
+        touching.abort();
+    }
     let status = local_api::status_snapshot(&sources, ServerState::Stopping);
     Ok(Ended {
         status,
@@ -469,6 +433,7 @@ mod tests {
                 expires_at: bootstrap.expires_at,
             },
             state_root: root.clone(),
+            memory_credentials: false,
             ready: ReadyFields {
                 cli_version: SemVer::new("0.1.0").unwrap(),
                 capabilities: serde_json::from_value(
@@ -486,7 +451,7 @@ mod tests {
             ownership: startup::SocketOwnership::new(lock),
             connection,
             mcp: mcp::spawn(mcp::ManagerConfig {
-                root: root.clone(),
+                servers: Default::default(),
                 cli_version: "0.1.0".into(),
                 limits: Default::default(),
                 activity: Arc::new(NoActivity),

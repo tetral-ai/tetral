@@ -1,5 +1,3 @@
-// Package blobtest owns local S3-compatible fixture setup. Production store
-// consumers do not create buckets or acquire administrative object-store APIs.
 package blobtest
 
 import (
@@ -22,7 +20,6 @@ func CreateBucket(ctx context.Context, client *http.Client, cfg blob.Config) err
 	return nil
 }
 
-// DeleteBucketContents removes an isolated test bucket and its objects.
 func DeleteBucketContents(ctx context.Context, client *http.Client, cfg blob.Config) error {
 	admin := s3.New(s3.Options{Region: cfg.Region, Credentials: credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""), BaseEndpoint: aws.String(cfg.Endpoint), UsePathStyle: true, HTTPClient: client})
 	pages := s3.NewListObjectsV2Paginator(admin, &s3.ListObjectsV2Input{Bucket: aws.String(cfg.Bucket)})

@@ -11,8 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
@@ -30,39 +28,8 @@ func newIsolatedPostgreSQLSchemaDB(t testing.TB) (*sql.DB, string) {
 	return db, schemaName
 }
 
-func TestMigrateSchemaCreatesVersionOneTables(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	if err := storage.MigrateSchema(context.Background(), db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	var schema string
-	if err := db.QueryRowContext(context.Background(), `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatalf("current_schema: %v", err)
-	}
-	expected := expectedVersionOneControlPlaneTables()
-	expected = append(expected, "tetral_schema_migrations")
-	slices.Sort(expected)
-
-	got := readBaseTableNames(t, db, schema)
-	if !equalStringSlices(got, expected) {
-		t.Errorf("tables in isolated schema = %v; want exactly %v", got, expected)
-	}
-	assertPrimaryKeyColumns(t, db, schema, "session_bridge_operations", []string{
-		"workspace_id",
-		"session_id",
-		"session_thread_id",
-		"operation",
-		"source_kind",
-		"idempotency_key",
-	})
-	// The schema seeds no workspace; the default one is a test fixture.
-	var workspaces int
-	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM workspaces`).Scan(&workspaces); err != nil || workspaces != 0 {
-		t.Errorf("workspaces after the migration = %d, %v; want none", workspaces, err)
-	}
-}
-
 func TestWorkspaceIDColumnsHaveNoDefault(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	if defaults := readWorkspaceIDColumnDefaults(t, db, schema); len(defaults) != 0 {
 		t.Fatalf("workspace_id columns with defaults = %v; ownership selectors must not silently default", defaults)
@@ -70,6 +37,7 @@ func TestWorkspaceIDColumnsHaveNoDefault(t *testing.T) {
 }
 
 func TestSessionThreadsSubAgentTaskNameShape(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_subagent_task", "sesn_subagent_task")
 	if _, err := admin.ExecContext(context.Background(),
@@ -91,11 +59,11 @@ func TestSessionThreadsSubAgentTaskNameShape(t *testing.T) {
 		}
 		_, err := admin.ExecContext(context.Background(),
 			`INSERT INTO session_threads (
-				workspace_id, id, session_id, parent_thread_id, role, visibility, status,
+				workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json,
 				task_name, created_at, last_active_at, updated_at
 			) VALUES (
 				'workspace_subagent_task', $1, 'sesn_subagent_task', 'thr_parent',
-				'subagent', 'public', 'idle', $2,
+				'subagent', 'public', 'idle', '{"type":"inline","name":"child","description":null,"system":null}', $2,
 				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			)`,
 			threadID,
@@ -117,48 +85,8 @@ func TestSessionThreadsSubAgentTaskNameShape(t *testing.T) {
 	}
 }
 
-func TestTransientAttachmentThreadMustBelongToSession(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_attachment_fk", "sesn_attachment_a")
-	seedStorageSchemaSession(t, admin, "workspace_attachment_fk", "sesn_attachment_b")
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_threads (
-			workspace_id, id, session_id, role, visibility, status,
-			created_at, last_active_at, updated_at
-		) VALUES (
-			'workspace_attachment_fk', 'thr_attachment_a', 'sesn_attachment_a',
-			'main', 'public', 'idle',
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("seed attachment thread: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_transient_attachments (
-			workspace_id, attachment_ref, session_id, session_thread_id,
-			source_tool_use_event_id, blob_pointer, mime, status,
-			expires_at, created_at, updated_at
-		) VALUES (
-			'workspace_attachment_fk', 'att_valid', 'sesn_attachment_a', 'thr_attachment_a',
-			'sevt_attachment_valid', 'attachments/valid', 'image/png', 'active',
-			'2026-01-01T00:15:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("valid transient attachment insert: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_transient_attachments (
-			workspace_id, attachment_ref, session_id, session_thread_id,
-			source_tool_use_event_id, blob_pointer, mime, status,
-			expires_at, created_at, updated_at
-		) VALUES (
-			'workspace_attachment_fk', 'att_cross_session', 'sesn_attachment_b', 'thr_attachment_a',
-			'sevt_attachment_cross', 'attachments/cross', 'image/png', 'active',
-			'2026-01-01T00:15:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err == nil {
-		t.Fatal("cross-session transient attachment insert succeeded; want FK failure")
-	}
-}
-
-func TestSessionMessagesSourceEventProjectionIsDurablyUnique(t *testing.T) {
+func TestSessionMessagesInputKeyIsDurablyUnique(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_message_source", "sesn_message_source")
 	if _, err := admin.ExecContext(context.Background(),
@@ -175,50 +103,57 @@ func TestSessionMessagesSourceEventProjectionIsDurablyUnique(t *testing.T) {
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_threads (
-			workspace_id, id, session_id, parent_thread_id, role, visibility, status, task_name,
+			workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json, task_name,
 			created_at, last_active_at, updated_at
 		) VALUES (
 			'workspace_message_source', 'thr_message_source_other', 'sesn_message_source',
-			'thr_message_source', 'subagent', 'public', 'idle', 'child',
+			'thr_message_source', 'subagent', 'public', 'idle', '{"type":"inline","name":"child","description":null,"system":null}', 'child',
 			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 		)`,
 	); err != nil {
 		t.Fatalf("seed child thread: %v", err)
 	}
-	insertMessage := func(messageID string, threadID string, sequence int, sourceEventID any) error {
+	insertMessage := func(messageID string, threadID string, sequence int, inputKey any) error {
+		kind, source := "assistant", any(nil)
+		if inputKey != nil {
+			kind, source = "user", "user"
+		}
 		_, err := admin.ExecContext(context.Background(),
 			`INSERT INTO session_messages (
 				workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-				data_json, source_event_id, created_at, updated_at
+				source, input_key, created_at, updated_at
 			) VALUES (
-				'workspace_message_source', 'sesn_message_source', $1, $2, $3, 'assistant',
-				'{}', $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+				'workspace_message_source', 'sesn_message_source', $1, $2, $3, $4,
+				$5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			)`,
 			threadID,
 			messageID,
 			sequence,
-			sourceEventID,
+			kind,
+			source,
+			inputKey,
 		)
 		return err
 	}
-	if err := insertMessage("msg_source_first", "thr_message_source", 1, "evt_source_once"); err != nil {
-		t.Fatalf("insert first source projection: %v", err)
+	if err := insertMessage("msg_source_first", "thr_message_source", 1, "rin_source_once:0"); err != nil {
+		t.Fatalf("insert first input message: %v", err)
 	}
-	if err := insertMessage("msg_source_duplicate", "thr_message_source", 2, "evt_source_once"); err == nil {
-		t.Fatal("duplicate source_event_id projection inserted in same thread; want unique violation")
+	if err := insertMessage("msg_source_duplicate", "thr_message_source", 2, "rin_source_once:0"); err == nil {
+		t.Fatal("duplicate input_key inserted in same thread; want unique violation")
 	}
-	if err := insertMessage("msg_source_other_thread", "thr_message_source_other", 1, "evt_source_once"); err != nil {
-		t.Fatalf("same source_event_id in different thread should be scoped independently: %v", err)
+	if err := insertMessage("msg_source_other_thread", "thr_message_source_other", 1, "rin_source_once:0"); err != nil {
+		t.Fatalf("same input_key in different thread should be scoped independently: %v", err)
 	}
 	if err := insertMessage("msg_source_null_a", "thr_message_source", 3, nil); err != nil {
-		t.Fatalf("insert first null source projection: %v", err)
+		t.Fatalf("insert first keyless message: %v", err)
 	}
 	if err := insertMessage("msg_source_null_b", "thr_message_source", 4, nil); err != nil {
-		t.Fatalf("insert second null source projection: %v", err)
+		t.Fatalf("insert second keyless message: %v", err)
 	}
 }
 
 func TestSessionMessagesModelRequestAssociationIsAssistantOnlyAndScopedUnique(t *testing.T) {
+	t.Parallel()
 	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_message_model", "sesn_message_model")
 	if _, err := admin.ExecContext(context.Background(),
@@ -233,14 +168,23 @@ func TestSessionMessagesModelRequestAssociationIsAssistantOnlyAndScopedUnique(t 
 	); err != nil {
 		t.Fatalf("seed model association thread: %v", err)
 	}
+	if _, err := admin.ExecContext(context.Background(),
+		`INSERT INTO session_model_requests (
+			workspace_id, session_id, session_thread_id, model_request_id, request_kind,
+			start_event_id, start_sequence, state, started_at
+		) VALUES ('workspace_message_model', 'sesn_message_model', 'thr_message_model', 'mreq_unique',
+			'agent_provider_request', 'evt_start_unique', 1, 'open', '2026-01-01T00:00:00Z')`,
+	); err != nil {
+		t.Fatalf("seed model association request: %v", err)
+	}
 	insert := func(messageID string, sequence int, kind string, modelRequestID any) error {
 		_, err := admin.ExecContext(context.Background(),
 			`INSERT INTO session_messages (
 				workspace_id, session_id, session_thread_id, message_id, sequence, kind,
-				content_storage, data_json, next_part_index, model_request_id, created_at, updated_at
+				source, next_part_index, model_request_id, created_at, updated_at
 			) VALUES (
 				'workspace_message_model', 'sesn_message_model', 'thr_message_model', $1, $2, $3,
-				'parts', NULL, 1, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+				CASE WHEN $3 = 'user' THEN 'user' END, 1, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			)`,
 			messageID, sequence, kind, modelRequestID,
 		)
@@ -267,6 +211,7 @@ func TestSessionMessagesModelRequestAssociationIsAssistantOnlyAndScopedUnique(t 
 }
 
 func TestSessionRuntimeInboxKindShapeOnlyAllowsRuntimeInputKinds(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	definition := readCheckConstraintDefinition(t, db, schema, "session_runtime_inbox", "session_runtime_inbox_kind_shape")
 	for _, required := range []string{
@@ -295,6 +240,7 @@ func TestSessionRuntimeInboxKindShapeOnlyAllowsRuntimeInputKinds(t *testing.T) {
 }
 
 func TestSessionRuntimeInboxStatusShapeIncludesParkedDelivery(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	definition := readCheckConstraintDefinition(t, db, schema, "session_runtime_inbox", "session_runtime_inbox_status_shape")
 	for _, required := range []string{
@@ -313,6 +259,7 @@ func TestSessionRuntimeInboxStatusShapeIncludesParkedDelivery(t *testing.T) {
 }
 
 func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_inbox_binding", "sesn_inbox_binding")
 	if _, err := admin.Exec(`INSERT INTO session_threads (
@@ -324,15 +271,15 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 	)`); err != nil {
 		t.Fatalf("seed inbox binding thread: %v", err)
 	}
-	insert := func(id, kind, statusValue string, bindingID any, generation any, podUID any) error {
+	insert := func(id, kind, statusValue string, bindingID any, generation any, runtimeID any) error {
 		_, err := admin.Exec(`INSERT INTO session_runtime_inbox (
 			workspace_id, session_id, session_thread_id, runtime_input_id,
 			input_kind, event_ids_json, status, binding_id, binding_generation,
-			target_pod_uid, created_at, updated_at
+			target_runtime_id, created_at, updated_at
 		) VALUES (
 			'workspace_inbox_binding', 'sesn_inbox_binding', 'thr_inbox_binding', $1,
 			$2, '[]', $3, $4, $5, $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-		)`, id, kind, statusValue, bindingID, generation, podUID)
+		)`, id, kind, statusValue, bindingID, generation, runtimeID)
 		return err
 	}
 	type shape struct {
@@ -341,10 +288,10 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 		status     string
 		bindingID  any
 		generation any
-		podUID     any
+		runtimeID  any
 	}
 	bound := func(name, kind, statusValue string) shape {
-		return shape{name: name, kind: kind, status: statusValue, bindingID: "bind_inbox", generation: int64(1), podUID: "pod_inbox"}
+		return shape{name: name, kind: kind, status: statusValue, bindingID: "bind_inbox", generation: int64(1), runtimeID: "runtime_inbox"}
 	}
 	for _, test := range []shape{
 		{name: "queued unbound", kind: "messages", status: "queued"},
@@ -357,7 +304,7 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 		bound("parked task notification bound", "task_notification", "parked"),
 		{name: "parked task notification unbound", kind: "task_notification", status: "parked"},
 	} {
-		if err := insert("rin_inbox_valid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.podUID); err != nil {
+		if err := insert("rin_inbox_valid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.runtimeID); err != nil {
 			t.Fatalf("insert %s inbox row: %v", test.name, err)
 		}
 	}
@@ -374,49 +321,22 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 	} {
 		prefix := partial.kind + " " + partial.status
 		invalidShapes = append(invalidShapes,
-			shape{name: prefix + " identity without pod", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", generation: int64(1)},
-			shape{name: prefix + " identity without generation", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", podUID: "pod_inbox"},
-			shape{name: prefix + " identity without binding", kind: partial.kind, status: partial.status, generation: int64(1), podUID: "pod_inbox"},
+			shape{name: prefix + " identity without runtime", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", generation: int64(1)},
+			shape{name: prefix + " identity without generation", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", runtimeID: "runtime_inbox"},
+			shape{name: prefix + " identity without binding", kind: partial.kind, status: partial.status, generation: int64(1), runtimeID: "runtime_inbox"},
 		)
 	}
 	for _, test := range invalidShapes {
 		t.Run(test.name, func(t *testing.T) {
-			if err := insert("rin_inbox_invalid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.podUID); err == nil {
+			if err := insert("rin_inbox_invalid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.runtimeID); err == nil {
 				t.Fatal("invalid inbox binding shape was accepted")
 			}
 		})
 	}
 }
 
-func TestSandboxToolTerminalResultRequiresNonemptyDigest(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_tool_digest", "sesn_tool_digest")
-	if _, err := admin.Exec(`INSERT INTO session_threads (
-		workspace_id, id, session_id, role, visibility, status,
-		created_at, last_active_at, updated_at
-	) VALUES (
-		'workspace_tool_digest', 'thr_tool_digest', 'sesn_tool_digest',
-		'main', 'public', 'idle', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-	)`); err != nil {
-		t.Fatalf("seed tool digest thread: %v", err)
-	}
-	_, err := admin.Exec(`INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status, model_tool_call_id,
-		execution_state, execution_attempt_generation, result_json, result_digest,
-		created_at, updated_at
-	) VALUES (
-		'workspace_tool_digest', 'sesn_tool_digest', 'thr_tool_digest', 'sevt_tool_digest', 'sandbox_tool',
-		'input_hash', 'bash', '{}', 'committed', 'call_tool_digest',
-		'terminal_unconsumed', 1, '{"status":"success"}', '',
-		CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-	)`)
-	if err == nil {
-		t.Fatal("terminal sandbox result accepted an empty digest")
-	}
-}
-
 func TestSessionBackgroundTaskStatusShapeIncludesTerminalFacts(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	definition := readCheckConstraintDefinition(t, db, schema, "session_background_tasks", "session_background_tasks_status_shape")
 	for _, required := range []string{
@@ -437,48 +357,17 @@ func TestSessionBackgroundTaskStatusShapeIncludesTerminalFacts(t *testing.T) {
 	}
 }
 
-func TestSessionBackgroundTaskStdinWriteSequenceIsDurableAndNonNegative(t *testing.T) {
+func TestModelRequestKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	definition := readCheckConstraintDefinition(t, db, schema, "session_background_tasks", "session_background_tasks_stdin_write_sequence_shape")
-	if !strings.Contains(definition, "stdin_write_sequence >= 0") {
-		t.Fatalf("session_background_tasks_stdin_write_sequence_shape = %q; want nonnegative sequence", definition)
-	}
-	var columnDefault sql.NullString
-	if err := db.QueryRow(
-		`SELECT column_default
-		   FROM information_schema.columns
-		  WHERE table_schema = $1
-		    AND table_name = 'session_background_tasks'
-		    AND column_name = 'stdin_write_sequence'`,
-		schema,
-	).Scan(&columnDefault); err != nil {
-		t.Fatalf("read stdin_write_sequence default: %v", err)
-	}
-	if !columnDefault.Valid || columnDefault.String != "0" {
-		t.Fatalf("stdin_write_sequence default = %q; want 0", columnDefault.String)
-	}
-}
-
-func TestSessionBackgroundTaskProviderMetadataIsObjectBoundedToFourKiB(t *testing.T) {
-	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	definition := readCheckConstraintDefinition(t, db, schema, "session_background_tasks", "session_background_tasks_provider_metadata_shape")
-	for _, required := range []string{"jsonb_typeof", "object", "octet_length", "4096"} {
-		if !strings.Contains(definition, required) {
-			t.Fatalf("session_background_tasks_provider_metadata_shape = %q; missing %q", definition, required)
-		}
-	}
-}
-
-func TestRequestUsageDetailsKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T) {
-	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	definition := readCheckConstraintDefinition(t, db, schema, "request_usage_details", "request_usage_details_kind_shape")
+	definition := readCheckConstraintDefinition(t, db, schema, "session_model_requests", "session_model_requests_kind_shape")
 	for _, required := range []string{
 		"agent_provider_request",
 		"compaction_summary",
 		"approval_reviewer",
 	} {
 		if !strings.Contains(definition, required) {
-			t.Fatalf("request_usage_details_kind_shape missing request kind %q: %s", required, definition)
+			t.Fatalf("session_model_requests_kind_shape missing request kind %q: %s", required, definition)
 		}
 	}
 	for _, forbidden := range []string{
@@ -486,26 +375,36 @@ func TestRequestUsageDetailsKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T)
 		"request_too_large",
 	} {
 		if strings.Contains(definition, forbidden) {
-			t.Fatalf("request_usage_details_kind_shape still admits old/invalid value %q: %s", forbidden, definition)
+			t.Fatalf("session_model_requests_kind_shape still admits old/invalid value %q: %s", forbidden, definition)
 		}
 	}
 }
 
-func TestSessionsSchemaPinsRuntimeApprovalMode(t *testing.T) {
+func TestSessionsSchemaHasNoApprovalMode(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	columns := readColumnNames(t, db, schema, "sessions")
-	if !slices.Contains(columns, "approval_mode") {
-		t.Fatalf("sessions columns = %v; want approval_mode", columns)
+	if columns := readColumnNames(t, db, schema, "sessions"); slices.Contains(columns, "approval_mode") {
+		t.Fatalf("sessions columns = %v; want no approval_mode", columns)
 	}
-	definition := readCheckConstraintDefinition(t, db, schema, "sessions", "sessions_approval_mode_shape")
-	for _, required := range []string{"full_access", "ask_for_approval", "approve_for_me"} {
-		if !strings.Contains(definition, required) {
-			t.Fatalf("sessions_approval_mode_shape missing %q: %s", required, definition)
-		}
+}
+
+func TestASessionMayBindOneCredentialForEachProvider(t *testing.T) {
+	t.Parallel()
+	db, schema := newIsolatedPostgreSQLSchemaDB(t)
+	var unique int
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT count(*) FROM pg_indexes WHERE schemaname = $1 AND tablename = 'session_provider_auth' AND indexdef ILIKE '%UNIQUE%' AND indexdef NOT ILIKE '%provider_id%'`,
+		schema,
+	).Scan(&unique); err != nil {
+		t.Fatal(err)
+	}
+	if unique != 0 {
+		t.Fatalf("session_provider_auth has %d unique indexes without provider_id; want none", unique)
 	}
 }
 
 func TestSessionsSchemaPinsAgentVersionID(t *testing.T) {
+	t.Parallel()
 	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	columns := readColumnNames(t, admin, schema, "sessions")
 	if !slices.Contains(columns, "agent_version_id") {
@@ -545,6 +444,7 @@ func TestSessionsSchemaPinsAgentVersionID(t *testing.T) {
 }
 
 func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "session_events")
 	wantColumns := []string{
@@ -562,16 +462,12 @@ func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
 		"insert_stream_position",
 		"runtime_write_id",
 		"model_request_id",
-		"projection_json",
 		"model_tool_call_id",
 		"tool_use_event_id",
-		"agent_mail_delivery_id",
-		"agent_mail_source_thread_id",
-		"agent_mail_target_thread_id",
-		"agent_mail_source_tool_use_event_id",
 		"created_at",
 		"updated_at",
 		"processed_at",
+		"delivery_status",
 	}
 	if !equalStringSlices(columns, wantColumns) {
 		t.Fatalf("session_events columns = %v; want %v", columns, wantColumns)
@@ -582,9 +478,11 @@ func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
 			t.Fatalf("session_events has source-shaped check constraint %q", constraint)
 		}
 	}
-	predicate := readIndexPredicate(t, db, schema, "idx_session_events_pending_client")
-	if predicate == "" || !strings.Contains(predicate, "processed_at IS NULL") || strings.Contains(predicate, "source") {
-		t.Fatalf("pending index predicate = %q; want processed_at IS NULL without source filter", predicate)
+	var pendingIndexes int
+	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM pg_class index_class
+		JOIN pg_namespace namespace ON namespace.oid = index_class.relnamespace
+		WHERE namespace.nspname = $1 AND index_class.relname = 'idx_session_events_pending_client'`, schema).Scan(&pendingIndexes); err != nil || pendingIndexes != 0 {
+		t.Fatalf("idx_session_events_pending_client = %d, %v; want no such index", pendingIndexes, err)
 	}
 	if columns := readIndexColumns(t, db, schema, "idx_session_events_insert_stream_position"); !equalStringSlices(columns, []string{"workspace_id", "session_id", "insert_stream_position"}) {
 		t.Fatalf("idx_session_events_insert_stream_position columns = %v; want workspace/session/insert_stream_position", columns)
@@ -599,376 +497,8 @@ func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
 	}
 }
 
-func TestDraftDurableRuntimeTablesExist(t *testing.T) {
-	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	required := map[string][]string{
-		"session_event_stream_changes": {
-			"workspace_id", "session_id", "stream_position", "event_id",
-			"session_thread_id", "revision", "visibility", "session_visible", "changed_at",
-		},
-		"session_messages": {
-			"workspace_id", "session_id", "session_thread_id", "message_id",
-			"sequence", "kind", "content_storage", "data_json", "next_part_index",
-			"reasoning_part_count", "reasoning_bytes", "source_event_id",
-			"repair_key", "model_request_id", "created_at", "updated_at",
-		},
-		"session_message_parts": {
-			"workspace_id", "session_id", "session_thread_id", "message_id",
-			"content_storage", "part_index", "part_kind", "model_tool_call_id", "data_json",
-		},
-		"session_pending_tool_uses": {
-			"workspace_id", "session_id", "session_thread_id", "tool_use_event_id",
-			"model_tool_call_id", "tool_name", "input_json", "decision", "deny_message", "status",
-			"result_event_id", "created_at", "updated_at", "resolved_at",
-		},
-		"session_background_tasks": {
-			"workspace_id", "session_id", "session_thread_id", "task_id",
-			"source_tool_use_event_id", "binding_id", "sandbox_id", "provider", "binding_revision",
-			"provider_session_id", "provider_command_id", "computer_id", "connection_id", "dispatch_message_id", "provider_command_metadata_json", "resource_roots_json",
-			"stdin_write_sequence", "status", "terminal_result_json", "terminal_result_digest", "terminal_event_id",
-			"reconcile_generation", "next_poll_at", "release_operation_id", "created_at", "updated_at", "terminal_at",
-		},
-		"session_runtime_inbox": {
-			"workspace_id", "session_id", "session_thread_id", "runtime_input_id",
-			"input_kind", "rejection_reason_code", "event_ids_json", "sequence_from", "sequence_to", "status",
-			"binding_id", "binding_generation", "target_pod_uid", "created_at",
-			"updated_at", "committed_at",
-			"mcp_discovery_attempts", "mcp_discovery_deadline_at", "mcp_discovery_diagnostic",
-		},
-		"session_runtime_status": {
-			"workspace_id", "session_id", "status", "status_event_id", "idle_since",
-			"running_since", "active_seconds_total",
-			"cleanup_after", "cleanup_enqueued_at", "cleanup_claimed_at",
-			"cleanup_job_id", "binding_id", "binding_generation", "created_at",
-			"updated_at",
-		},
-		"session_turn_retries": {
-			"workspace_id", "session_id", "session_thread_id", "provider_attempts",
-			"compaction_attempts", "updated_at",
-		},
-		"session_bridge_operations": {
-			"workspace_id", "session_id", "session_thread_id", "operation",
-			"idempotency_key", "source_kind", "request_hash", "declaration_digest",
-			"receipt_json", "ack_status", "runtime_input_id", "runtime_write_id",
-			"error_code", "result_json", "stdin_write_seq", "created_at", "updated_at",
-		},
-		"session_thread_context_prefixes": {
-			"workspace_id", "session_id", "child_thread_id", "parent_thread_id",
-			"parent_boundary_event_id", "entries_json", "created_at",
-			"consumed_by_checkpoint_message_id",
-		},
-		"session_runtime_tool_results": {
-			"workspace_id", "session_id", "session_thread_id", "tool_use_event_id",
-			"tool_kind", "normalized_input_hash", "tool_name", "input_json",
-			"ack_status", "result_json", "model_tool_call_id", "execution_state",
-			"execution_attempt_generation", "waiting_activation_operation_id",
-			"waiting_materialization_operation_id", "authorized_binding_revision",
-			"authorized_provider_resource_id", "preparation_deadline", "result_digest",
-			"provider_command_reference_json", "cancel_requested_at", "cancel_state",
-			"cancel_submitted_at", "consumed_by_terminal_event_id", "consumption_reason",
-			"helper_recovery_count", "background_task_started", "task_id",
-			"background_operation_kind", "background_operation_state", "background_request_id",
-			"background_task_id", "background_max_output_tokens", "background_write_sequence",
-			"memory_projection_state", "mcp_claim_status", "mcp_claim_id",
-			"mcp_claim_lease_expires_at", "created_at", "updated_at",
-		},
-		"session_git_tickets": {
-			"workspace_id", "session_id", "ticket_id", "token_hash", "status",
-			"created_at", "rotated_at",
-		},
-		"session_resource_prefix_gc": {
-			"workspace_id", "session_id", "prefix", "status", "attempt_count",
-			"last_attempt_at", "next_attempt_at", "completed_at", "last_error_kind",
-			"created_at", "updated_at",
-		},
-		"session_output_captures": {
-			"workspace_id", "session_id", "source_path", "last_file_id",
-			"last_size_bytes", "last_sha256", "last_captured_at",
-			"created_at", "updated_at",
-		},
-		"sandbox_output_capture_operations": {
-			"workspace_id", "session_id", "session_thread_id", "finish_idle_write_id", "capture_generation",
-			"state", "binding_id", "binding_generation", "logical_sandbox_id", "provider", "provider_resource_id", "sandbox_binding_revision", "manifest_json", "skipped_json",
-			"scan_records_json", "failure_kind", "failure_detail", "outcome_state", "outcome_digest", "retain_until",
-			"cleanup_generation", "created_at", "updated_at", "staged_at", "adopted_at", "cleaned_at",
-		},
-		"sandbox_output_capture_blobs": {
-			"workspace_id", "session_id", "finish_idle_write_id", "capture_generation",
-			"source_path", "blob_pointer", "size_bytes", "sha256", "state", "file_id",
-			"created_at", "updated_at", "uploaded_at", "adopted_at",
-		},
-		"queue_jobs": {
-			"id", "workspace_id", "kind", "partition_key", "queue_partition_sequence",
-			"causal_session_id", "delivery_scope", "delivery_thread_id", "control_class", "dedupe_key",
-			"payload_version", "status", "payload_json", "priority", "negative_priority",
-			"lease_token", "leased_by", "leased_at", "leased_until", "lease_previous_attempt_count",
-			"attempt_count", "defer_count", "max_attempts", "available_at", "ready_at", "created_at",
-			"updated_at", "acknowledged_at", "cancelled_at",
-			"dead_lettered_at", "last_error_kind", "last_error_message", "trace_context",
-		},
-		"queue_partition_counters": {
-			"workspace_id", "partition_key", "last_sequence", "created_at", "updated_at",
-		},
-	}
-	for table, wantColumns := range required {
-		t.Run(table, func(t *testing.T) {
-			columns := readColumnNames(t, db, schema, table)
-			if !equalStringSlices(columns, wantColumns) {
-				t.Fatalf("%s columns = %v; want %v", table, columns, wantColumns)
-			}
-			assertTableRLSForced(t, db, schema, table)
-		})
-	}
-}
-
-func TestQueuePartitionSequenceSchema(t *testing.T) {
-	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	assertQueuePartitionSequenceSchema(t, admin, schema)
-}
-
-func TestSandboxQueueSchemaCarriesClosedKindsMaintenanceAndCleanupIndexes(t *testing.T) {
-	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	ctx := context.Background()
-
-	sandboxKinds := []string{
-		"sandbox_tool_execute",
-		"sandbox_activate",
-		"sandbox_materialize",
-		"sandbox_release",
-		"sandbox_tool_cancel",
-		"sandbox_output_capture",
-		"sandbox_output_capture_cleanup",
-		"sandbox_memory_projection",
-		"sandbox_background_command",
-		"sandbox_background_reconcile",
-	}
-	kindConstraint := readCheckConstraintDefinition(t, admin, schema, "queue_jobs", "queue_jobs_kind_shape")
-	if !strings.Contains(kindConstraint, "'runtime_recovery'") {
-		t.Fatalf("queue_jobs kind constraint = %q; missing runtime_recovery", kindConstraint)
-	}
-	for _, kind := range sandboxKinds {
-		if !strings.Contains(kindConstraint, "'"+kind+"'") {
-			t.Fatalf("queue_jobs kind constraint = %q; missing %s", kindConstraint, kind)
-		}
-	}
-
-	for _, index := range []struct {
-		name      string
-		fragments []string
-	}{
-		{
-			name: "idx_queue_jobs_sandbox_terminal_retention",
-			fragments: []string{
-				"COALESCE(acknowledged_at, cancelled_at, dead_lettered_at)",
-				"status = ANY",
-				"sandbox_tool_execute",
-				"sandbox_background_reconcile",
-			},
-		},
-		{
-			name: "idx_queue_jobs_sandbox_session_cleanup",
-			fragments: []string{
-				"workspace_id",
-				"payload_json",
-				"session_id",
-				"status",
-				"sandbox_tool_execute",
-				"sandbox_background_reconcile",
-			},
-		},
-	} {
-		var definition string
-		if err := admin.QueryRowContext(ctx,
-			`SELECT indexdef
-			   FROM pg_indexes
-			  WHERE schemaname = $1 AND tablename = 'queue_jobs' AND indexname = $2`,
-			schema,
-			index.name,
-		).Scan(&definition); err != nil {
-			t.Fatalf("read %s: %v", index.name, err)
-		}
-		for _, fragment := range index.fragments {
-			if !strings.Contains(definition, fragment) {
-				t.Fatalf("%s definition = %q; missing %q", index.name, definition, fragment)
-			}
-		}
-		predicate := readIndexPredicate(t, admin, schema, index.name)
-		if got := strings.Count(predicate, "sandbox_"); got != len(sandboxKinds) {
-			t.Fatalf("%s Sandbox kind count = %d; want exact set of %d: %q", index.name, got, len(sandboxKinds), predicate)
-		}
-		if index.name == "idx_queue_jobs_sandbox_terminal_retention" {
-			for _, status := range []string{"acknowledged", "cancelled", "dead_lettered"} {
-				if !strings.Contains(definition, status) {
-					t.Fatalf("%s definition = %q; missing terminal status %s", index.name, definition, status)
-				}
-			}
-			for _, status := range []string{"pending", "leased"} {
-				if strings.Contains(definition, "'"+status+"'") {
-					t.Fatalf("%s definition = %q; unexpectedly indexes %s", index.name, definition, status)
-				}
-			}
-		}
-	}
-
-	for _, table := range []string{"queue_jobs", "queue_partition_counters"} {
-		var maintenancePolicyCount int
-		if err := admin.QueryRowContext(ctx,
-			`SELECT COUNT(*)
-			   FROM pg_policies
-			  WHERE schemaname = $1
-			    AND tablename = $2
-			    AND policyname = 'queue_maintenance'
-			    AND qual LIKE '%tetral.queue_maintenance%'
-			    AND with_check LIKE '%tetral.queue_maintenance%'`,
-			schema, table,
-		).Scan(&maintenancePolicyCount); err != nil {
-			t.Fatalf("read %s maintenance policy: %v", table, err)
-		}
-		if maintenancePolicyCount != 1 {
-			t.Fatalf("%s maintenance policy count = %d; want 1", table, maintenancePolicyCount)
-		}
-	}
-}
-
-func assertQueuePartitionSequenceSchema(t *testing.T, db *sql.DB, schema string) {
-	t.Helper()
-	assertTableRLSForced(t, db, schema, "queue_partition_counters")
-	assertTableRLSForced(t, db, schema, "queue_jobs")
-	assertPrimaryKeyColumns(t, db, schema, "queue_partition_counters", []string{"workspace_id", "partition_key"})
-
-	if columns := readIndexColumns(t, db, schema, "idx_queue_jobs_partition_sequence"); !equalStringSlices(columns, []string{"workspace_id", "partition_key", "queue_partition_sequence"}) {
-		t.Fatalf("queue partition sequence index columns = %v; want workspace_id, partition_key, queue_partition_sequence", columns)
-	}
-	if !readIndexIsUnique(t, db, schema, "idx_queue_jobs_partition_sequence") {
-		t.Fatal("queue partition sequence index is not unique")
-	}
-	if columns := readIndexColumns(t, db, schema, "idx_queue_jobs_available"); !equalStringSlices(columns, []string{
-		"workspace_id", "kind", "status", "causal_session_id", "delivery_scope", "delivery_thread_id", "control_class", "priority", "available_at", "queue_partition_sequence",
-	}) {
-		t.Fatalf("queue available index columns = %v; want queue scan order", columns)
-	}
-	if predicate := readIndexPredicate(t, db, schema, "idx_queue_jobs_available"); !strings.Contains(predicate, "status = 'pending'") {
-		t.Fatalf("queue available index predicate = %q; want pending jobs only", predicate)
-	}
-	if columns := readIndexColumns(t, db, schema, "idx_queue_jobs_leased_thread"); !equalStringSlices(columns, []string{"workspace_id", "causal_session_id", "delivery_thread_id"}) {
-		t.Fatalf("queue leased Thread index columns = %v", columns)
-	}
-	if columns := readIndexColumns(t, db, schema, "idx_queue_jobs_leased_session"); !equalStringSlices(columns, []string{"workspace_id", "causal_session_id"}) {
-		t.Fatalf("queue leased Session index columns = %v", columns)
-	}
-
-	for _, constraint := range []struct {
-		table    string
-		name     string
-		fragment string
-	}{
-		{table: "queue_partition_counters", name: "queue_partition_counters_partition_shape", fragment: "partition_key <> ''"},
-		{table: "queue_partition_counters", name: "queue_partition_counters_sequence_shape", fragment: "last_sequence >= 0"},
-		{table: "queue_jobs", name: "queue_jobs_partition_sequence_shape", fragment: "queue_partition_sequence > 0"},
-		{table: "queue_jobs", name: "queue_jobs_defer_count_shape", fragment: "defer_count >= 0"},
-	} {
-		definition := readCheckConstraintDefinition(t, db, schema, constraint.table, constraint.name)
-		if !strings.Contains(definition, constraint.fragment) {
-			t.Fatalf("%s definition = %q; want %q", constraint.name, definition, constraint.fragment)
-		}
-	}
-
-	var nullable string
-	var defaultValue sql.NullString
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT is_nullable, column_default
-		   FROM information_schema.columns
-		  WHERE table_schema = $1
-		    AND table_name = 'queue_jobs'
-		    AND column_name = 'queue_partition_sequence'`,
-		schema,
-	).Scan(&nullable, &defaultValue); err != nil {
-		t.Fatalf("read queue partition sequence column shape: %v", err)
-	}
-	if nullable != "NO" || defaultValue.Valid {
-		t.Fatalf("queue partition sequence column nullable=%q default=%q; want required with no default", nullable, defaultValue.String)
-	}
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT is_nullable, column_default
-		   FROM information_schema.columns
-		  WHERE table_schema = $1
-		    AND table_name = 'queue_jobs'
-		    AND column_name = 'defer_count'`,
-		schema,
-	).Scan(&nullable, &defaultValue); err != nil {
-		t.Fatalf("read queue defer count column shape: %v", err)
-	}
-	if nullable != "NO" || !defaultValue.Valid || defaultValue.String != "0" {
-		t.Fatalf("queue defer count column nullable=%q default=%q; want required default zero", nullable, defaultValue.String)
-	}
-
-	const (
-		workspaceID = "workspace_queue_sequence"
-		partition   = "session:workspace_queue_sequence:sesn_queue_sequence"
-		now         = "2026-07-29T00:00:00Z"
-	)
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO queue_partition_counters (
-			workspace_id, partition_key, last_sequence, created_at, updated_at
-		) VALUES ($1, $2, 1, $3, $3)`,
-		workspaceID,
-		partition,
-		now,
-	); err != nil {
-		t.Fatalf("insert queue partition counter: %v", err)
-	}
-	insertJob := func(id string, sequence int64) error {
-		t.Helper()
-		_, err := db.ExecContext(context.Background(),
-			`INSERT INTO queue_jobs (
-				id, workspace_id, kind, partition_key, queue_partition_sequence,
-				payload_version, status, payload_json, priority, attempt_count,
-				defer_count, max_attempts, available_at, created_at, updated_at
-			) VALUES ($1, $2, 'cleanup_session', $3, $4, 1, 'pending', '{}', 0, 0, 0, 10, $5, $5, $5)`,
-			id,
-			workspaceID,
-			partition,
-			sequence,
-			now,
-		)
-		return err
-	}
-	if err := insertJob("qjob_queue_sequence_one", 1); err != nil {
-		t.Fatalf("insert first queue sequence: %v", err)
-	}
-	if err := insertJob("qjob_queue_sequence_duplicate", 1); err == nil {
-		t.Fatal("duplicate queue partition sequence inserted successfully")
-	}
-	if err := insertJob("qjob_queue_sequence_zero", 0); err == nil {
-		t.Fatal("nonpositive queue partition sequence inserted successfully")
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO queue_jobs (
-			id, workspace_id, kind, partition_key, queue_partition_sequence,
-			payload_version, status, payload_json, priority, attempt_count,
-			defer_count, max_attempts, available_at, created_at, updated_at
-		) VALUES (
-			'qjob_queue_negative_defer', $1, 'cleanup_session', $2, 2,
-			1, 'pending', '{}', 0, 0, -1, 10, $3, $3, $3
-		)`,
-		workspaceID,
-		partition,
-		now,
-	); err == nil {
-		t.Fatal("negative queue defer count inserted successfully")
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO queue_partition_counters (
-			workspace_id, partition_key, last_sequence, created_at, updated_at
-		) VALUES ($1, 'session:invalid', -1, $2, $2)`,
-		workspaceID,
-		now,
-	); err == nil {
-		t.Fatal("negative queue partition counter inserted successfully")
-	}
-}
-
 func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "platform_provider_keys")
 	wantColumns := []string{
@@ -1067,6 +597,7 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 }
 
 func TestCredentialsSchemaSupportsArchivedAndRevokedLifecycle(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "credentials")
 	for _, column := range []string{"archived_at", "revoked_at"} {
@@ -1077,6 +608,7 @@ func TestCredentialsSchemaSupportsArchivedAndRevokedLifecycle(t *testing.T) {
 }
 
 func TestCredentialsSchemaScopesIdentityByVault(t *testing.T) {
+	t.Parallel()
 	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	assertPrimaryKeyColumns(t, admin, schema, "credentials", []string{"workspace_id", "vault_id", "id"})
 	assertForeignKeyColumns(t, admin, schema, "session_provider_auth", "credentials", []string{"workspace_id", "vault_id", "credential_id"})
@@ -1103,52 +635,8 @@ func TestCredentialsSchemaScopesIdentityByVault(t *testing.T) {
 	}
 }
 
-func TestSessionRuntimeToolResultsMemoryProjectionStateShape(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_tool_projection", "sesn_tool_projection")
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_threads (
-			workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at
-		) VALUES ('workspace_tool_projection', 'thr_tool_projection', 'sesn_tool_projection', 'main', 'public', 'idle',
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
-		t.Fatalf("seed session thread: %v", err)
-	}
-	for _, state := range []any{nil, "pending", "refreshed", "skipped_cold", "failed"} {
-		toolUseEventID := fmt.Sprintf("tool_%v", state)
-		if state == nil {
-			toolUseEventID = "tool_null"
-		}
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_runtime_tool_results (
-				workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-				normalized_input_hash, tool_name, input_json, ack_status, result_json,
-				memory_projection_state, created_at, updated_at
-			) VALUES (
-				'workspace_tool_projection', 'sesn_tool_projection', 'thr_tool_projection', $1, 'memory',
-				'hash_' || $1, 'memory', '{}', 'committed', '{"status":"completed"}',
-				$2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-			)`,
-			toolUseEventID,
-			state,
-		); err != nil {
-			t.Fatalf("insert memory projection state %v: %v", state, err)
-		}
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			memory_projection_state, created_at, updated_at
-		) VALUES (
-			'workspace_tool_projection', 'sesn_tool_projection', 'thr_tool_projection', 'tool_invalid', 'memory',
-			'hash_invalid', 'memory', '{}', 'committed', '{"status":"completed"}',
-			'invalid', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err == nil {
-		t.Fatal("invalid memory_projection_state inserted successfully; want check constraint failure")
-	}
-}
-
 func TestSessionRuntimeToolResultsKeepsSandboxExecutionFieldsKindScoped(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_tool_kind_scope", "sesn_tool_kind_scope")
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_threads (
@@ -1168,20 +656,10 @@ func TestSessionRuntimeToolResultsKeepsSandboxExecutionFieldsKindScoped(t *testi
 	)`); err == nil {
 		t.Fatal("MCP row accepted a Sandbox-only nullable result body")
 	}
-	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status, result_json,
-		execution_state, execution_attempt_generation, created_at, updated_at
-	) VALUES (
-		'workspace_tool_kind_scope', 'sesn_tool_kind_scope', 'thr_tool_kind_scope', 'evt_memory_execution', 'memory',
-		'hash_memory_execution', 'memory', '{}', 'committed', '{}', 'pending', 1,
-		'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-	)`); err == nil {
-		t.Fatal("memory row accepted Sandbox execution state")
-	}
 }
 
 func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_mcp_claim", "sesn_mcp_claim")
 	if _, err := admin.ExecContext(context.Background(),
@@ -1190,32 +668,6 @@ func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
 		) VALUES ('workspace_mcp_claim', 'thr_mcp_claim', 'sesn_mcp_claim', 'main', 'public', 'idle',
 			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatalf("seed session thread: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			created_at, updated_at
-		) VALUES (
-			'workspace_mcp_claim', 'sesn_mcp_claim', 'thr_mcp_claim', 'tool_memory_null_claim', 'memory',
-			'hash_memory_null_claim', 'memory', '{}', 'committed', '{}',
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("insert non-MCP row with null claim state: %v", err)
-	}
-	var claimStatus sql.NullString
-	var claimID sql.NullString
-	var claimLease sql.NullString
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at
-		   FROM session_runtime_tool_results
-		  WHERE workspace_id = 'workspace_mcp_claim'
-		    AND session_id = 'sesn_mcp_claim'
-		    AND tool_use_event_id = 'tool_memory_null_claim'`).Scan(&claimStatus, &claimID, &claimLease); err != nil {
-		t.Fatalf("read non-MCP claim state: %v", err)
-	}
-	if claimStatus.Valid || claimID.Valid || claimLease.Valid {
-		t.Fatalf("non-MCP claim state = status=%+v claim=%+v lease=%+v; want all NULL", claimStatus, claimID, claimLease)
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_tool_results (
@@ -1261,20 +713,6 @@ func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
 		`INSERT INTO session_runtime_tool_results (
 			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
 			normalized_input_hash, tool_name, input_json, ack_status, result_json,
-			mcp_claim_status, mcp_claim_id, mcp_claim_lease_expires_at,
-			created_at, updated_at
-		) VALUES (
-			'workspace_mcp_claim', 'sesn_mcp_claim', 'thr_mcp_claim', 'tool_memory_claim', 'memory',
-			'hash_memory_claim', 'memory', '{}', 'committed', '{}',
-			'stored', NULL, NULL,
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err == nil {
-		t.Fatal("non-MCP stored MCP claim state inserted successfully; want check constraint failure")
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_runtime_tool_results (
-			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-			normalized_input_hash, tool_name, input_json, ack_status, result_json,
 			mcp_claim_status, created_at, updated_at
 		) VALUES (
 			'workspace_mcp_claim', 'sesn_mcp_claim', 'thr_mcp_claim', 'tool_mcp_invalid', 'mcp',
@@ -1285,169 +723,8 @@ func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
 	}
 }
 
-func TestSessionGitHubRepositoryResourceCheckoutShape(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_github_checkout", "sesn_github_checkout")
-	insertResource := func(resourceID string) {
-		t.Helper()
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_resources (
-				workspace_id, session_id, resource_id, type, created_at, updated_at
-			) VALUES (
-				'workspace_github_checkout', 'sesn_github_checkout', $1, 'github_repository',
-				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-			)`,
-			resourceID,
-		); err != nil {
-			t.Fatalf("seed github session resource %s: %v", resourceID, err)
-		}
-	}
-	insertGitHub := func(resourceID string, mountPath any, checkoutType any, checkoutRef any) error {
-		t.Helper()
-		_, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_github_repository_resources (
-				workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-				authorization_token_encrypted, computer_id, path
-			) VALUES (
-				'workspace_github_checkout', 'sesn_github_checkout', $1,
-				'https://github.com/tetral-ai/tetral.git', $2, $3, $4, decode('00', 'hex'),
-				'comp_sesn_github_checkout', '/workspace/tetral'
-			)`,
-			resourceID,
-			mountPath,
-			checkoutType,
-			checkoutRef,
-		)
-		return err
-	}
-	for _, row := range []struct {
-		resourceID   string
-		mountPath    any
-		checkoutType any
-		checkoutRef  any
-	}{
-		{resourceID: "res_github_checkout_default", mountPath: "/workspace/tetral", checkoutType: nil, checkoutRef: nil},
-		{resourceID: "res_github_checkout_branch", mountPath: "/workspace/tetral", checkoutType: "branch", checkoutRef: "main"},
-		{resourceID: "res_github_checkout_commit", mountPath: "/workspace/tetral", checkoutType: "commit", checkoutRef: "0123456789abcdef0123456789abcdef01234567"},
-	} {
-		insertResource(row.resourceID)
-		if err := insertGitHub(row.resourceID, row.mountPath, row.checkoutType, row.checkoutRef); err != nil {
-			t.Fatalf("insert valid github checkout %s: %v", row.resourceID, err)
-		}
-	}
-	insertResource("res_github_checkout_null_mount")
-	if err := insertGitHub("res_github_checkout_null_mount", nil, nil, nil); err != nil {
-		t.Fatalf("insert github checkout with null mount_path: %v", err)
-	}
-	for _, row := range []struct {
-		resourceID   string
-		checkoutType any
-		checkoutRef  any
-	}{
-		{resourceID: "res_github_checkout_tag", checkoutType: "tag", checkoutRef: "v1.0.0"},
-		{resourceID: "res_github_checkout_missing_ref", checkoutType: "branch", checkoutRef: nil},
-		{resourceID: "res_github_checkout_ref_without_type", checkoutType: nil, checkoutRef: "main"},
-		{resourceID: "res_github_checkout_empty_ref", checkoutType: "commit", checkoutRef: ""},
-	} {
-		insertResource(row.resourceID)
-		if err := insertGitHub(row.resourceID, "/workspace/tetral", row.checkoutType, row.checkoutRef); err == nil {
-			t.Fatalf("insert invalid github checkout %s succeeded; want checkout shape constraint failure", row.resourceID)
-		}
-	}
-}
-
-func TestSessionGitHubRepositoryResourceGitIdentityShape(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_github_identity", "sesn_github_identity")
-	insertResource := func(resourceID string) {
-		t.Helper()
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_resources (
-				workspace_id, session_id, resource_id, type, created_at, updated_at
-			) VALUES (
-				'workspace_github_identity', 'sesn_github_identity', $1, 'github_repository',
-				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-			)`,
-			resourceID,
-		); err != nil {
-			t.Fatalf("seed github session resource %s: %v", resourceID, err)
-		}
-	}
-	insertGitHub := func(resourceID string, identityName any, identityEmail any) error {
-		t.Helper()
-		_, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_github_repository_resources (
-				workspace_id, session_id, resource_id, url, mount_path,
-				git_identity_name, git_identity_email, authorization_token_encrypted, computer_id, path
-			) VALUES (
-				'workspace_github_identity', 'sesn_github_identity', $1,
-				'https://github.com/tetral-ai/tetral.git', '/workspace/tetral', $2, $3, decode('00', 'hex'),
-				'comp_sesn_github_identity', '/workspace/tetral'
-			)`,
-			resourceID,
-			identityName,
-			identityEmail,
-		)
-		return err
-	}
-
-	insertResource("res_github_identity_absent")
-	if err := insertGitHub("res_github_identity_absent", nil, nil); err != nil {
-		t.Fatalf("insert github resource without identity: %v", err)
-	}
-	insertResource("res_github_identity_declared")
-	if err := insertGitHub("res_github_identity_declared", "Example Automation", "example-automation@users.noreply.github.com"); err != nil {
-		t.Fatalf("insert github resource with declared identity: %v", err)
-	}
-
-	for _, row := range []struct {
-		resourceID string
-		name       any
-		email      any
-	}{
-		{resourceID: "res_github_identity_name_only", name: "Example Automation", email: nil},
-		{resourceID: "res_github_identity_email_only", name: nil, email: "example-automation@users.noreply.github.com"},
-		{resourceID: "res_github_identity_empty_name", name: "", email: "example-automation@users.noreply.github.com"},
-		{resourceID: "res_github_identity_empty_email", name: "Example Automation", email: ""},
-	} {
-		insertResource(row.resourceID)
-		err := insertGitHub(row.resourceID, row.name, row.email)
-		var constraintError *pgconn.PgError
-		if !errors.As(err, &constraintError) || constraintError.Code != "23514" ||
-			constraintError.ConstraintName != "session_github_repository_git_identity_shape" {
-			t.Fatalf("insert invalid git identity %s: %v; want git identity shape CHECK violation (23514)", row.resourceID, err)
-		}
-	}
-}
-
-func TestSessionResourcePrimaryKeysMatchDraftLedger(t *testing.T) {
-	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	assertPrimaryKeyColumns(t, db, schema, "session_resources", []string{"workspace_id", "session_id", "resource_id"})
-	assertPrimaryKeyColumns(t, db, schema, "session_file_resources", []string{"workspace_id", "session_id", "resource_id"})
-	assertPrimaryKeyColumns(t, db, schema, "session_memory_store_resources", []string{"workspace_id", "session_id", "resource_id"})
-	assertPrimaryKeyColumns(t, db, schema, "session_github_repository_resources", []string{"workspace_id", "session_id", "resource_id"})
-}
-
-func TestSessionResourceIdentityIsSessionScoped(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_resource_identity", "sesn_resource_identity_a")
-	seedStorageSchemaSession(t, admin, "workspace_resource_identity", "sesn_resource_identity_b")
-	for _, sessionID := range []string{"sesn_resource_identity_a", "sesn_resource_identity_b"} {
-		if _, err := admin.ExecContext(context.Background(),
-			`INSERT INTO session_resources (
-				workspace_id, session_id, resource_id, type, created_at, updated_at
-			) VALUES (
-				'workspace_resource_identity', $1, 'sesrsc_same_id', 'file',
-				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-			)`,
-			sessionID,
-		); err != nil {
-			t.Fatalf("insert session-scoped resource for %s: %v", sessionID, err)
-		}
-	}
-}
-
 func TestSessionEventsWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	runtimeDB, adminDB, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, adminDB, "workspace_events_a", "sesn_events_a")
 	seedStorageSchemaSession(t, adminDB, "workspace_events_b", "sesn_events_b")
@@ -1477,279 +754,8 @@ func TestSessionEventsWorkspaceIsolation(t *testing.T) {
 	}
 }
 
-func TestSessionRuntimeBindingsSchemaShapeAndRLS(t *testing.T) {
-	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	columns := readColumnNames(t, db, schema, "session_runtime_bindings")
-	wantColumns := []string{
-		"workspace_id",
-		"session_id",
-		"binding_id",
-		"binding_generation",
-		"agent_runtime_namespace",
-		"agent_runtime_pod_name",
-		"agent_runtime_pod_uid",
-		"agent_runtime_pod_ip",
-		"runtime_process_id",
-		"bound_at",
-		"updated_at",
-	}
-	if !equalStringSlices(columns, wantColumns) {
-		t.Fatalf("session_runtime_bindings columns = %v; want %v", columns, wantColumns)
-	}
-	assertTableRLSForced(t, db, schema, "session_runtime_bindings")
-	assertPrimaryKeyColumns(t, db, schema, "session_runtime_bindings", []string{"workspace_id", "session_id"})
-	assertForeignKeyCascade(t, db, schema, "session_runtime_bindings", "sessions")
-	for _, forbidden := range []string{"worker", "fallback", "snapshot", "status", "idle", "expires"} {
-		for _, column := range columns {
-			if strings.Contains(column, forbidden) {
-				t.Fatalf("session_runtime_bindings column %q contains forbidden binding concept %q", column, forbidden)
-			}
-		}
-	}
-}
-
-func TestSandboxBindingAndLifecycleOperationSchemaShape(t *testing.T) {
-	_, db, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	for _, table := range []string{"session_sandbox_bindings", "sandbox_lifecycle_operations"} {
-		assertTableRLSForced(t, db, schema, table)
-	}
-	assertPrimaryKeyColumns(t, db, schema, "session_sandbox_bindings", []string{"workspace_id", "session_id"})
-	assertUniqueConstraintColumns(t, db, schema, "session_sandbox_bindings", []string{"workspace_id", "logical_sandbox_id"})
-	if columns := readIndexColumns(t, db, schema, "idx_session_sandbox_bindings_provider_resource_unique"); !equalStringSlices(columns, []string{"provider", "provider_resource_id"}) {
-		t.Fatalf("provider-resource index columns = %v", columns)
-	}
-	if !readIndexIsUnique(t, db, schema, "idx_session_sandbox_bindings_provider_resource_unique") {
-		t.Fatal("provider-resource index is not unique")
-	}
-	if predicate := readIndexPredicate(t, db, schema, "idx_session_sandbox_bindings_provider_resource_unique"); !strings.Contains(predicate, "provider_resource_id IS NOT NULL") {
-		t.Fatalf("provider-resource index predicate = %q", predicate)
-	}
-	assertPrimaryKeyColumns(t, db, schema, "sandbox_lifecycle_operations", []string{"workspace_id", "operation_id"})
-	if !slices.Contains(readColumnNames(t, db, schema, "sandbox_lifecycle_operations"), "materialization_resources_json") {
-		t.Fatal("sandbox lifecycle operations is missing immutable materialization resources")
-	}
-	if !slices.Contains(readColumnNames(t, db, schema, "sessions"), "sandbox_resource_revision") {
-		t.Fatal("sessions is missing sandbox_resource_revision")
-	}
-
-	seedStorageSchemaSession(t, db, "workspace_sandbox_binding", "sesn_sandbox_binding")
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id,
-		environment_generation, provider, binding_revision,
-		materialized_resource_revision, resource_roots_json,
-		provider_metadata_json, created_at, updated_at
-	) VALUES (
-		'workspace_sandbox_binding', 'sesn_sandbox_binding', 'sbox_binding',
-		'env_sesn_sandbox_binding', 1, 'daytona', 1, 0, '[]', '{}',
-		'2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("insert daytona binding: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE session_sandbox_bindings SET provider = 'tetral' WHERE workspace_id = 'workspace_sandbox_binding' AND session_id = 'sesn_sandbox_binding'`); err == nil {
-		t.Fatal("retired tetral provider label was accepted")
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE session_sandbox_bindings SET provider_resource_id = 'sandbox_shared_provider_id' WHERE workspace_id = 'workspace_sandbox_binding' AND session_id = 'sesn_sandbox_binding'`); err != nil {
-		t.Fatalf("set first provider resource id: %v", err)
-	}
-	seedStorageSchemaSession(t, db, "workspace_sandbox_binding_other", "sesn_sandbox_binding_other")
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO session_sandbox_bindings (
-		workspace_id, session_id, logical_sandbox_id, environment_id,
-		environment_generation, provider, provider_resource_id, binding_revision,
-		materialized_resource_revision, resource_roots_json,
-		provider_metadata_json, created_at, updated_at
-	) VALUES (
-		'workspace_sandbox_binding_other', 'sesn_sandbox_binding_other', 'sbox_binding_other',
-		'env_sesn_sandbox_binding_other', 1, 'daytona', 'sandbox_shared_provider_id', 1,
-		0, '[]', '{}', '2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z'
-	)`); err == nil {
-		t.Fatal("one provider resource was accepted by two workspaces")
-	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO sandbox_lifecycle_operations (
-		workspace_id, operation_id, session_id, logical_sandbox_id, kind, state,
-		observed_binding_revision, target_environment_generation,
-		provider_create_name, provider_request_labels_json,
-		queue_job_id, queue_kind, queue_partition_key, queue_dedupe_key,
-		created_at, updated_at
-	) VALUES (
-		'workspace_sandbox_binding', 'sop_create', 'sesn_sandbox_binding', 'sbox_binding',
-		'create', 'pending', 1, 1, 'tetral-sbox-binding', '{"workspace_id":"workspace_sandbox_binding"}',
-		'qjob_create', 'sandbox_activate', 'sandbox-lifecycle:workspace_sandbox_binding:sbox_binding',
-		'sandbox_activate:workspace_sandbox_binding:sbox_binding:sop_create',
-		'2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("insert lifecycle operation: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE sandbox_lifecycle_operations SET state = 'mystery' WHERE workspace_id = 'workspace_sandbox_binding' AND operation_id = 'sop_create'`); err == nil {
-		t.Fatal("unknown lifecycle state was accepted")
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE sandbox_lifecycle_operations SET state = 'waiting_activation' WHERE workspace_id = 'workspace_sandbox_binding' AND operation_id = 'sop_create'`); err == nil {
-		t.Fatal("materialization-only state was accepted for an activation operation")
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE sandbox_lifecycle_operations
-		SET state = 'completed', completed_at = '2026-07-31T00:01:00Z'
-		WHERE workspace_id = 'workspace_sandbox_binding' AND operation_id = 'sop_create'`); err != nil {
-		t.Fatalf("complete first lifecycle operation: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO sandbox_lifecycle_operations (
-		workspace_id, operation_id, session_id, logical_sandbox_id, kind, state,
-		observed_binding_revision, target_environment_generation,
-		provider_create_name, provider_request_labels_json,
-		created_at, updated_at
-	) VALUES (
-		'workspace_sandbox_binding', 'sop_waiting_artifact', 'sesn_sandbox_binding', 'sbox_binding',
-		'create', 'waiting_artifact', 1, 1, 'sbox_binding', '{"workspace_id":"workspace_sandbox_binding"}',
-		'2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("insert lifecycle operation before queue notification: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE sandbox_lifecycle_operations
-		SET queue_job_id = 'qjob_partial'
-		WHERE workspace_id = 'workspace_sandbox_binding' AND operation_id = 'sop_waiting_artifact'`); err == nil {
-		t.Fatal("partial lifecycle queue identity was accepted")
-	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO sandbox_lifecycle_operations (
-		workspace_id, operation_id, session_id, logical_sandbox_id, kind, state,
-		target_provider_resource_id, release_reason,
-		queue_job_id, queue_kind, queue_partition_key, queue_dedupe_key,
-		created_at, updated_at
-	) VALUES (
-		'workspace_sandbox_binding', 'sop_release', 'sesn_sandbox_binding', 'sbox_binding',
-		'release', 'pending', 'provider_old', 'replaced_handle',
-		'qjob_release', 'sandbox_release', 'sandbox-lifecycle:workspace_sandbox_binding:sbox_binding',
-		'sandbox_release:workspace_sandbox_binding:sbox_binding:sop_release',
-		'2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("insert replaced-handle release: %v", err)
-	}
-}
-
-func TestSandboxExecutionHandoffSchemaShape(t *testing.T) {
-	_, db, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, db, "workspace_sandbox_execution", "sesn_sandbox_execution")
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO session_threads (
-		workspace_id, session_id, id, role, status, visibility, created_at, last_active_at, updated_at
-	) VALUES (
-		'workspace_sandbox_execution', 'sesn_sandbox_execution', 'thr_sandbox_execution',
-		'main', 'idle', 'internal', '2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("insert execution thread: %v", err)
-	}
-	columns := readColumnNames(t, db, schema, "session_runtime_tool_results")
-	for _, column := range []string{
-		"model_tool_call_id", "execution_state", "execution_attempt_generation",
-		"waiting_activation_operation_id", "waiting_materialization_operation_id",
-		"authorized_binding_revision", "authorized_provider_resource_id",
-		"preparation_deadline", "result_digest", "provider_command_reference_json",
-		"cancel_requested_at", "cancel_state", "cancel_submitted_at",
-		"consumed_by_terminal_event_id", "consumption_reason", "helper_recovery_count",
-	} {
-		if !slices.Contains(columns, column) {
-			t.Fatalf("session_runtime_tool_results is missing %s", column)
-		}
-	}
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results (
-		workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
-		normalized_input_hash, tool_name, input_json, ack_status, result_json,
-		model_tool_call_id, execution_state, execution_attempt_generation,
-		created_at, updated_at
-	) VALUES (
-		'workspace_sandbox_execution', 'sesn_sandbox_execution', 'thr_sandbox_execution',
-		'evt_sandbox_execution', 'sandbox_tool', 'input_hash', 'bash', '{}', 'committed', NULL,
-		'call_sandbox_execution', 'pending', 1,
-		'2026-07-31T00:00:00Z', '2026-07-31T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("insert pending Sandbox execution handoff: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), `UPDATE session_runtime_tool_results
-		SET cancel_state = 'submitted'
-		WHERE workspace_id = 'workspace_sandbox_execution'
-		  AND session_id = 'sesn_sandbox_execution'
-		  AND session_thread_id = 'thr_sandbox_execution'
-		  AND tool_use_event_id = 'evt_sandbox_execution'`); err == nil {
-		t.Fatal("submitted cancellation without request/submission timestamps was accepted")
-	}
-	assertSandboxExecutionShapeRejected(t, db, `UPDATE session_runtime_tool_results
-		SET execution_state = 'consumed'
-		WHERE workspace_id = 'workspace_sandbox_execution'
-		  AND session_id = 'sesn_sandbox_execution'
-		  AND session_thread_id = 'thr_sandbox_execution'
-		  AND tool_use_event_id = 'evt_sandbox_execution'`, "consumed execution without terminal event and reason")
-	assertSandboxExecutionShapeRejected(t, db, `UPDATE session_runtime_tool_results
-		SET consumed_by_terminal_event_id = 'evt_missing', consumption_reason = 'runtime_terminated'
-		WHERE workspace_id = 'workspace_sandbox_execution'
-		  AND session_id = 'sesn_sandbox_execution'
-		  AND session_thread_id = 'thr_sandbox_execution'
-		  AND tool_use_event_id = 'evt_sandbox_execution'`, "non-consumed execution with consumption fields")
-	mustInsertSessionEventLedgerRow(t, db, "workspace_sandbox_execution", "sesn_sandbox_execution", "evt_sandbox_consumed", 1)
-	assertSandboxExecutionShapeRejected(t, db, `UPDATE session_runtime_tool_results
-		SET execution_state = 'consumed', result_digest = '',
-		    consumed_by_terminal_event_id = 'evt_sandbox_consumed', consumption_reason = 'runtime_terminated'
-		WHERE workspace_id = 'workspace_sandbox_execution'
-		  AND session_id = 'sesn_sandbox_execution'
-		  AND session_thread_id = 'thr_sandbox_execution'
-		  AND tool_use_event_id = 'evt_sandbox_execution'`, "consumed execution with empty digest")
-}
-
-func assertSandboxExecutionShapeRejected(t *testing.T, db *sql.DB, statement string, description string) {
-	t.Helper()
-	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin %s transaction: %v", description, err)
-	}
-	_, executionErr := tx.ExecContext(context.Background(), statement)
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback %s transaction: %v", description, err)
-	}
-	if executionErr == nil {
-		t.Fatalf("schema accepted %s", description)
-	}
-}
-
-func assertSessionMCPManifestsSchemaShapeAndRLS(t *testing.T, db *sql.DB, schema string) {
-	t.Helper()
-	columns := readColumnNames(t, db, schema, "session_mcp_manifests")
-	wantColumns := []string{
-		"workspace_id",
-		"session_id",
-		"mcp_server_name",
-		"tools_json",
-		"manifest_etag",
-		"manifest_generation",
-		"readiness",
-		"diagnostic",
-		"created_at",
-		"updated_at",
-	}
-	if !equalStringSlices(columns, wantColumns) {
-		t.Fatalf("session_mcp_manifests columns = %v; want %v", columns, wantColumns)
-	}
-	assertTableRLSForced(t, db, schema, "session_mcp_manifests")
-	assertPrimaryKeyColumns(t, db, schema, "session_mcp_manifests", []string{"workspace_id", "session_id", "mcp_server_name"})
-	assertForeignKeyCascade(t, db, schema, "session_mcp_manifests", "sessions")
-	if definition := readCheckConstraintDefinition(t, db, schema, "session_mcp_manifests", "session_mcp_manifests_tools_json_shape"); !strings.Contains(definition, "octet_length(tools_json) <= 262144") || !strings.Contains(definition, "jsonb_typeof((tools_json)::jsonb) = 'array'") {
-		t.Fatalf("session_mcp_manifests_tools_json_shape = %q; want JSON array and 256 KiB byte bound", definition)
-	}
-	if definition := readCheckConstraintDefinition(t, db, schema, "session_mcp_manifests", "session_mcp_manifests_generation_shape"); !strings.Contains(definition, "manifest_generation > 0") {
-		t.Fatalf("session_mcp_manifests_generation_shape = %q; want positive generation", definition)
-	}
-	if definition := readCheckConstraintDefinition(t, db, schema, "session_mcp_manifests", "session_mcp_manifests_readiness_shape"); !strings.Contains(definition, "readiness = 'ready'") || !strings.Contains(definition, "readiness = 'unready'") || !strings.Contains(definition, "diagnostic IS NULL") || !strings.Contains(definition, "diagnostic IS NOT NULL") {
-		t.Fatalf("session_mcp_manifests_readiness_shape = %q; want ready/unready diagnostic invariant", definition)
-	}
-	for _, column := range []string{"tools_json", "manifest_etag", "diagnostic"} {
-		var nullable string
-		if err := db.QueryRow(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'session_mcp_manifests' AND column_name = $2`, schema, column).Scan(&nullable); err != nil {
-			t.Fatalf("read session_mcp_manifests.%s nullability: %v", column, err)
-		}
-		if nullable != "YES" {
-			t.Fatalf("session_mcp_manifests.%s nullable = %q, want YES", column, nullable)
-		}
-	}
-	if columns := readIndexColumns(t, db, schema, "idx_session_mcp_manifests_session_generation"); !equalStringSlices(columns, []string{"workspace_id", "session_id", "manifest_generation"}) {
-		t.Fatalf("idx_session_mcp_manifests_session_generation columns = %v; want workspace/session/generation", columns)
-	}
-}
-
 func TestSessionEventIdempotencySchemaShapeAndRLS(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "session_event_idempotency_keys")
 	wantColumns := []string{
@@ -1776,10 +782,8 @@ func TestSessionEventIdempotencySchemaShapeAndRLS(t *testing.T) {
 	assertForeignKeyCascade(t, db, schema, "session_event_idempotency_keys", "sessions")
 }
 
-// A feed watermark row names either the Session feed ('session', no Thread) or
-// exactly one existing Thread of its Session ('thread:<id>'), and only a
-// positive position.
 func TestSessionEventFeedRetentionShape(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_feed", "sesn_feed")
 	if _, err := admin.Exec(`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
@@ -1819,324 +823,8 @@ func TestSessionEventFeedRetentionShape(t *testing.T) {
 	}
 }
 
-func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_binding", "sesn_binding_active")
-	mustInsertSessionRuntimeBinding(t, admin, bindingRow{
-		workspaceID:       "workspace_binding",
-		sessionID:         "sesn_binding_active",
-		bindingID:         "bind_active",
-		bindingGeneration: 1,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-0",
-		podUID:            "uid-active",
-		podIP:             "10.0.0.4",
-		boundAt:           "2026-06-09T10:00:00Z",
-		updatedAt:         "2026-06-09T10:00:01Z",
-	})
-
-	seedStorageSchemaSession(t, admin, "workspace_binding", "sesn_binding_max_generation")
-	mustInsertSessionRuntimeBinding(t, admin, bindingRow{
-		workspaceID:       "workspace_binding",
-		sessionID:         "sesn_binding_max_generation",
-		bindingID:         "bind_max_generation",
-		bindingGeneration: 4294967295,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-max",
-		podUID:            "uid-max",
-		podIP:             "10.0.0.9",
-		boundAt:           "2026-06-09T10:00:00Z",
-		updatedAt:         "2026-06-09T10:00:01Z",
-	})
-	assertBindingGenerationRoundTripsThroughCAS(t, admin, "workspace_binding", "sesn_binding_max_generation", "bind_max_generation", 4294967295)
-
-	invalidRows := map[string]bindingRow{
-		"missing binding id": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_missing_binding_id",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty binding id": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_binding_id",
-			bindingIDPresent:  true,
-			bindingID:         "",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"zero binding generation": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_zero_generation",
-			bindingID:         "bind_zero_generation",
-			bindingGeneration: 0,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"out of range binding generation": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_high_generation",
-			bindingID:         "bind_high_generation",
-			bindingGeneration: 4294967296,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"partial active identity": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_partial_identity",
-			bindingID:         "bind_partial_identity",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty active identity component": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_identity",
-			bindingID:         "bind_empty_identity",
-			bindingGeneration: 1,
-			namespacePresent:  true,
-			namespace:         "",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty pod name": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_pod_name",
-			bindingID:         "bind_empty_pod_name",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podNamePresent:    true,
-			podName:           "",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty pod uid": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_pod_uid",
-			bindingID:         "bind_empty_pod_uid",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUIDPresent:     true,
-			podUID:            "",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"active missing bound_at": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_missing_bound",
-			bindingID:         "bind_missing_bound",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty optional pod ip": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_ip",
-			bindingID:         "bind_empty_ip",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIPPresent:      true,
-			podIP:             "",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-	}
-	for name, row := range invalidRows {
-		t.Run(name, func(t *testing.T) {
-			seedStorageSchemaSession(t, admin, row.workspaceID, row.sessionID)
-			if err := insertSessionRuntimeBinding(t, admin, row); err == nil {
-				t.Fatalf("insertSessionRuntimeBinding(%s) succeeded; want invariant violation", name)
-			}
-		})
-	}
-}
-
-func TestSessionRuntimeBindingsWorkspaceIsolation(t *testing.T) {
-	runtimeDB, adminDB, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, adminDB, "workspace_binding_a", "sesn_binding_a")
-	seedStorageSchemaSession(t, adminDB, "workspace_binding_b", "sesn_binding_b")
-	mustInsertSessionRuntimeBinding(t, adminDB, bindingRow{
-		workspaceID:       "workspace_binding_a",
-		sessionID:         "sesn_binding_a",
-		bindingID:         "bind_a",
-		bindingGeneration: 1,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-a",
-		podUID:            "uid-a",
-		podIP:             "10.0.0.4",
-		boundAt:           "2026-06-09T10:00:00Z",
-		updatedAt:         "2026-06-09T10:00:00Z",
-	})
-	mustInsertSessionRuntimeBinding(t, adminDB, bindingRow{
-		workspaceID:       "workspace_binding_b",
-		sessionID:         "sesn_binding_b",
-		bindingID:         "bind_b",
-		bindingGeneration: 2,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-b",
-		podUID:            "uid-b",
-		podIP:             "10.0.0.5",
-		boundAt:           "2026-06-09T10:00:00Z",
-		updatedAt:         "2026-06-09T10:00:00Z",
-	})
-
-	errCrossWorkspaceRejected := errors.New("cross-workspace binding write rejected")
-	err := storage.WithWorkspaceTx(context.Background(), runtimeDB, "workspace_binding_a", func(tx *sql.Tx) error {
-		var count int
-		if err := tx.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings`).Scan(&count); err != nil {
-			return err
-		}
-		if count != 1 {
-			return fmt.Errorf("workspace_binding_a sees %d bindings; want 1", count)
-		}
-		result, err := tx.ExecContext(context.Background(),
-			`INSERT INTO session_runtime_bindings (
-				workspace_id, session_id, binding_id, binding_generation,
-				agent_runtime_namespace, agent_runtime_pod_name, agent_runtime_pod_uid, agent_runtime_pod_ip, runtime_process_id,
-				bound_at, updated_at
-			 )
-			 VALUES ('workspace_binding_b', 'sesn_binding_b', 'bind_b_cross', 3,
-				'runtime-ns', 'agent-runtime-b', 'uid-b', '10.0.0.6','process_uid-b',
-				'2026-06-09T10:01:00Z', '2026-06-09T10:01:00Z')
-			 ON CONFLICT (workspace_id, session_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`)
-		if err == nil {
-			affected, _ := result.RowsAffected()
-			return fmt.Errorf("cross-workspace binding write succeeded rows=%d; want RLS failure", affected)
-		}
-		return errCrossWorkspaceRejected
-	})
-	if !errors.Is(err, errCrossWorkspaceRejected) {
-		t.Fatalf("workspace isolation: %v", err)
-	}
-}
-
-func TestSessionRuntimeBindingGenerationAllocatorIsMonotonic(t *testing.T) {
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_generation", "sesn_generation")
-
-	first := nextSessionRuntimeBindingGeneration(t, admin)
-	if first <= 0 {
-		t.Fatalf("first generation = %d; want positive", first)
-	}
-	mustInsertSessionRuntimeBinding(t, admin, bindingRow{
-		workspaceID:       "workspace_generation",
-		sessionID:         "sesn_generation",
-		bindingID:         "bind_first",
-		bindingGeneration: first,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-0",
-		podUID:            "uid-first",
-		podIP:             "10.0.0.4",
-		boundAt:           "2026-06-09T10:00:00Z",
-		updatedAt:         "2026-06-09T10:00:00Z",
-	})
-
-	second := nextSessionRuntimeBindingGeneration(t, admin)
-	if second <= first {
-		t.Fatalf("replacement generation = %d; want greater than %d", second, first)
-	}
-	mustReplaceSessionRuntimeBinding(t, admin, bindingRow{
-		workspaceID:       "workspace_generation",
-		sessionID:         "sesn_generation",
-		bindingID:         "bind_second",
-		bindingGeneration: second,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-1",
-		podUID:            "uid-second",
-		podIP:             "10.0.0.5",
-		boundAt:           "2026-06-09T10:01:00Z",
-		updatedAt:         "2026-06-09T10:01:00Z",
-	})
-
-	if _, err := admin.ExecContext(context.Background(),
-		`DELETE FROM session_runtime_bindings
-		  WHERE workspace_id = 'workspace_generation'
-		    AND session_id = 'sesn_generation'
-		    AND binding_id = 'bind_second'
-		    AND binding_generation = $1`, second); err != nil {
-		t.Fatalf("delete attempted binding: %v", err)
-	}
-	third := nextSessionRuntimeBindingGeneration(t, admin)
-	if third <= second {
-		t.Fatalf("retry generation = %d; want greater than %d after delete", third, second)
-	}
-	mustInsertSessionRuntimeBinding(t, admin, bindingRow{
-		workspaceID:       "workspace_generation",
-		sessionID:         "sesn_generation",
-		bindingID:         "bind_third",
-		bindingGeneration: third,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-2",
-		podUID:            "uid-third",
-		podIP:             "10.0.0.6",
-		boundAt:           "2026-06-09T10:02:00Z",
-		updatedAt:         "2026-06-09T10:02:00Z",
-	})
-
-	result, err := admin.ExecContext(context.Background(),
-		`DELETE FROM session_runtime_bindings
-		  WHERE workspace_id = 'workspace_generation'
-		    AND session_id = 'sesn_generation'
-		    AND binding_id = 'bind_second'
-		    AND binding_generation = $1`, second)
-	if err != nil {
-		t.Fatalf("stale unbind delete: %v", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		t.Fatalf("stale unbind rows affected: %v", err)
-	}
-	if affected != 0 {
-		t.Fatalf("stale unbind affected %d rows; want 0", affected)
-	}
-
-	if _, err := admin.ExecContext(context.Background(),
-		`DELETE FROM session_runtime_bindings
-		  WHERE workspace_id = 'workspace_generation'
-		    AND session_id = 'sesn_generation'
-		    AND binding_id = 'bind_third'
-		    AND binding_generation = $1`, third); err != nil {
-		t.Fatalf("matching unbind delete: %v", err)
-	}
-	fourth := nextSessionRuntimeBindingGeneration(t, admin)
-	if fourth <= third {
-		t.Fatalf("post-unbind generation = %d; want greater than %d", fourth, third)
-	}
-}
-
 func TestSessionEventIdempotencyWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	runtimeDB, adminDB, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, adminDB, "workspace_idem_a", "sesn_idem_a")
 	seedStorageSchemaSession(t, adminDB, "workspace_idem_b", "sesn_idem_b")
@@ -2183,159 +871,6 @@ func newIsolatedPostgreSQLSchemaDBWithAdmin(t testing.TB) (*sql.DB, *sql.DB, str
 	return runtimeDB, adminDB, schemaName
 }
 
-type bindingRow struct {
-	workspaceID       string
-	sessionID         string
-	bindingID         string
-	bindingIDPresent  bool
-	bindingGeneration int64
-	namespace         string
-	namespacePresent  bool
-	podName           string
-	podNamePresent    bool
-	podUID            string
-	podUIDPresent     bool
-	podIP             string
-	podIPPresent      bool
-	boundAt           string
-	boundAtPresent    bool
-	updatedAt         string
-}
-
-func mustInsertSessionRuntimeBinding(t *testing.T, db *sql.DB, row bindingRow) {
-	t.Helper()
-	if err := insertSessionRuntimeBinding(t, db, row); err != nil {
-		t.Fatalf("insert session runtime binding: %v", err)
-	}
-}
-
-func insertSessionRuntimeBinding(t *testing.T, db *sql.DB, row bindingRow) error {
-	t.Helper()
-	seedSchemaBindingProcess(t, db, row)
-	_, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_runtime_bindings (
-			workspace_id,
-			session_id,
-			binding_id,
-			binding_generation,
-			agent_runtime_namespace,
-			agent_runtime_pod_name,
-			agent_runtime_pod_uid,
-			agent_runtime_pod_ip,
- runtime_process_id,
-			bound_at,
-			updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $11, $9, $10)`,
-		row.workspaceID,
-		row.sessionID,
-		nullableString(row.bindingID, row.bindingIDPresent),
-		row.bindingGeneration,
-		nullableString(row.namespace, row.namespacePresent),
-		nullableString(row.podName, row.podNamePresent),
-		nullableString(row.podUID, row.podUIDPresent),
-		nullableString(row.podIP, row.podIPPresent),
-		nullableString(row.boundAt, row.boundAtPresent),
-		row.updatedAt,
-		"process_"+row.podUID,
-	)
-	return err
-}
-
-func mustReplaceSessionRuntimeBinding(t *testing.T, db *sql.DB, row bindingRow) {
-	t.Helper()
-	seedSchemaBindingProcess(t, db, row)
-	result, err := db.ExecContext(context.Background(),
-		`INSERT INTO session_runtime_bindings (
-			workspace_id,
-			session_id,
-			binding_id,
-			binding_generation,
-			agent_runtime_namespace,
-			agent_runtime_pod_name,
-			agent_runtime_pod_uid,
-			agent_runtime_pod_ip,
- runtime_process_id,
-			bound_at,
-			updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $11, $9, $10)
-		ON CONFLICT (workspace_id, session_id) DO UPDATE SET
-			binding_id = EXCLUDED.binding_id,
-			binding_generation = EXCLUDED.binding_generation,
-			agent_runtime_namespace = EXCLUDED.agent_runtime_namespace,
-			agent_runtime_pod_name = EXCLUDED.agent_runtime_pod_name,
-			agent_runtime_pod_uid = EXCLUDED.agent_runtime_pod_uid,
-			agent_runtime_pod_ip = EXCLUDED.agent_runtime_pod_ip,
- runtime_process_id = EXCLUDED.runtime_process_id,
-			bound_at = EXCLUDED.bound_at,
-			updated_at = EXCLUDED.updated_at`,
-		row.workspaceID,
-		row.sessionID,
-		row.bindingID,
-		row.bindingGeneration,
-		row.namespace,
-		row.podName,
-		row.podUID,
-		row.podIP,
-		row.boundAt,
-		row.updatedAt,
-		"process_"+row.podUID,
-	)
-	if err != nil {
-		t.Fatalf("replace session runtime binding: %v", err)
-	}
-	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
-		t.Fatalf("replace session runtime binding rows=%d err=%v; want 1 nil", affected, err)
-	}
-}
-
-func nextSessionRuntimeBindingGeneration(t *testing.T, db *sql.DB) int64 {
-	t.Helper()
-	var generation int64
-	if err := db.QueryRowContext(context.Background(), `SELECT nextval('session_runtime_binding_generation_seq')`).Scan(&generation); err != nil {
-		t.Fatalf("next binding generation: %v", err)
-	}
-	return generation
-}
-
-func assertBindingGenerationRoundTripsThroughCAS(t *testing.T, db *sql.DB, workspaceID string, sessionID string, bindingID string, want int64) {
-	t.Helper()
-	var got int64
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT binding_generation
-		   FROM session_runtime_bindings
-		  WHERE workspace_id = $1 AND session_id = $2 AND binding_id = $3`,
-		workspaceID,
-		sessionID,
-		bindingID,
-	).Scan(&got); err != nil {
-		t.Fatalf("read binding generation: %v", err)
-	}
-	if got != want {
-		t.Fatalf("binding generation readback = %d; want %d", got, want)
-	}
-	result, err := db.ExecContext(context.Background(),
-		`DELETE FROM session_runtime_bindings
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND binding_id = $3
-		    AND binding_generation = $4`,
-		workspaceID,
-		sessionID,
-		bindingID,
-		want,
-	)
-	if err != nil {
-		t.Fatalf("max binding generation CAS delete: %v", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		t.Fatalf("max binding generation CAS rows affected: %v", err)
-	}
-	if affected != 1 {
-		t.Fatalf("max binding generation CAS affected %d rows; want 1", affected)
-	}
-}
-
 func mustInsertSessionEventLedgerRow(t *testing.T, db *sql.DB, workspaceID string, sessionID string, eventID string, sequence int64) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
@@ -2366,108 +901,10 @@ func mustInsertSessionEventIdempotencyRow(t *testing.T, db *sql.DB, workspaceID 
 	}
 }
 
-func nullableString(value string, present bool) sql.NullString {
-	return sql.NullString{String: value, Valid: present || value != ""}
-}
-
-func expectedVersionOneControlPlaneTables() []string {
-	return []string{
-		"agent_versions",
-		"agents",
-		"api_keys",
-		"auth_access_tokens",
-		"auth_federation_rules",
-		"auth_identities",
-		"auth_workspace_grants",
-		"cleanup_schedule_cursor",
-		"computer_bindings",
-		"computer_git_tickets",
-		"computer_idempotency_records",
-		"computer_lost_changes",
-		"computer_requests",
-		"computers",
-		"connection_instructions",
-		"connection_protocol_errors",
-		"connection_upstream_messages",
-		"credentials",
-		"drive_binding_sets",
-		"drive_blob_cleanup",
-		"drive_changes",
-		"drive_contents",
-		"drive_files",
-		"drive_upload_budgets",
-		"drive_versions",
-		"drive_workspace_usage",
-		"drives",
-		"environment_artifacts",
-		"environments",
-		"file_objects",
-		"files",
-		"instance_connections",
-		"instance_credentials",
-		"instance_idempotency_records",
-		"instance_mcp_tool_lists",
-		"instances",
-		"memories",
-		"memory_stores",
-		"memory_versions",
-		"platform_provider_keys",
-		"queue_jobs",
-		"queue_partition_counters",
-		"request_usage_details",
-		"runtime_process_liveness", "runtime_process_pods", "runtime_processes",
-		"sandbox_lifecycle_operations",
-		"sandbox_output_capture_blobs",
-		"sandbox_output_capture_operations",
-		"session_attachment_uploads",
-		"session_attachments",
-		"session_background_tasks",
-		"session_bridge_operations",
-		"session_drive_bindings",
-		"session_drive_sync_reports",
-		"session_event_feed_retention",
-		"session_event_idempotency_keys",
-		"session_event_stream_changes",
-		"session_events",
-		"session_file_attachment_consumptions",
-		"session_file_resources",
-		"session_git_tickets",
-		"session_github_repository_resources",
-		"session_machine_messages",
-		"session_mcp_manifests",
-		"session_memory_store_resources",
-		"session_message_parts",
-		"session_messages",
-		"session_output_captures",
-		"session_pending_tool_uses",
-		"session_provider_auth",
-		"session_resource_prefix_gc",
-		"session_resources",
-		"session_runtime_bindings",
-		"session_runtime_handoffs", "session_runtime_handoff_threads",
-		"session_runtime_inbox",
-		"session_runtime_status",
-		"session_runtime_tool_results",
-		"session_sandbox_bindings",
-		"session_thread_context_prefixes",
-		"session_threads",
-		"session_tool_dispatches",
-		"session_tool_reports",
-		"session_transient_attachments",
-		"session_turn_retries",
-		"sessions",
-		"skill_versions",
-		"skills",
-		"vaults",
-		"workspaces",
-	}
-}
-
 func seedStorageSchemaSession(t *testing.T, db *sql.DB, workspaceID string, sessionID string) {
 	t.Helper()
 	agentID := "agent_" + sessionID
 	agentVersionID := "agv_" + sessionID
-	environmentID := "env_" + sessionID
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO workspaces (id, type, name, created_at)
 		 VALUES ($1, 'workspace', $2, '2026-01-01T00:00:00Z')
@@ -2488,21 +925,15 @@ func seedStorageSchemaSession(t *testing.T, db *sql.DB, workspaceID string, sess
 		t.Fatalf("seed agent version: %v", err)
 	}
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
-		 VALUES ($1, $2, $3, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, environmentID, "environment-"+sessionID); err != nil {
-		t.Fatalf("seed environment: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO sessions (workspace_id, id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at)
-		 VALUES ($1, $2, 'session', 'idle', 'active', $3, 1, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, agentID, environmentID); err != nil {
+		`INSERT INTO sessions (workspace_id, id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at)
+		 VALUES ($1, $2, 'session', 'idle', 'active', $3, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		workspaceID, sessionID, agentID); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO computers (workspace_id, session_id, id, kind, environment_id, working_directory, networking, drive_exclude, association_state, execution_state)
-		 VALUES ($1, $2, $3, 'cloud', $4, '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`,
-		workspaceID, sessionID, "comp_"+sessionID, environmentID); err != nil {
+		`INSERT INTO computers (workspace_id, session_id, id, kind, isolation, working_directory, networking, drive_exclude, association_state, execution_state)
+		 VALUES ($1, $2, $3, 'ephemeral', 'permissive', '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`,
+		workspaceID, sessionID, "comp_"+sessionID); err != nil {
 		t.Fatalf("seed computer: %v", err)
 	}
 }
@@ -2844,49 +1275,6 @@ func readIndexColumns(t *testing.T, db *sql.DB, schema string, indexName string)
 	return columns
 }
 
-func readIndexIsUnique(t *testing.T, db *sql.DB, schema string, indexName string) bool {
-	t.Helper()
-	var unique bool
-	if err := db.QueryRowContext(context.Background(),
-		`SELECT indexes.indisunique
-		   FROM pg_index indexes
-		   JOIN pg_class index_class ON index_class.oid = indexes.indexrelid
-		   JOIN pg_namespace namespace ON namespace.oid = index_class.relnamespace
-		  WHERE namespace.nspname = $1
-		    AND index_class.relname = $2`,
-		schema,
-		indexName,
-	).Scan(&unique); err != nil {
-		t.Fatalf("query index uniqueness: %v", err)
-	}
-	return unique
-}
-
-func readBaseTableNames(t *testing.T, db *sql.DB, schema string) []string {
-	t.Helper()
-	rows, err := db.QueryContext(context.Background(),
-		`SELECT table_name FROM information_schema.tables
-		 WHERE table_schema = $1 AND table_type = 'BASE TABLE'
-		 ORDER BY table_name`, schema)
-	if err != nil {
-		t.Fatalf("query tables: %v", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	var got []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
-		got = append(got, name)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("rows.Err: %v", err)
-	}
-	return got
-}
-
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -2897,19 +1285,4 @@ func equalStringSlices(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-func seedSchemaBindingProcess(t *testing.T, db *sql.DB, row bindingRow) {
-	t.Helper()
-	if row.namespace == "" || row.podUID == "" {
-		return
-	}
-	identity := runtimecontrol.ProcessIdentity{Namespace: row.namespace, PodUID: row.podUID, ID: "process_" + row.podUID}
-	registered, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(db), identity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(db), identity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
-		t.Fatal(err)
-	}
 }

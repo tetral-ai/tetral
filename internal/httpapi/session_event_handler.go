@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -16,17 +17,20 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-const sessionEventBodyByteCap = 1 << 20
+const SessionEventBodyByteCap = 32_000_000
 const sessionEventIdempotencyKeyByteCap = 255
 
 type sessionEventService interface {
 	AppendClientEvents(context.Context, workspace.ID, string, string, sessionevent.AppendRequest) (*sessionevent.AppendResult, error)
 }
 
+type SessionEventPayloadRenderer func(ctx context.Context, ws workspace.ID, sessionID, eventType string, payload json.RawMessage) (json.RawMessage, error)
+
 type SessionEventHandler struct {
 	service     sessionEventService
 	bodyByteCap int64
 	limits      sessionevent.Limits
+	render      SessionEventPayloadRenderer
 }
 
 type SessionEventHandlerOption func(*SessionEventHandler)
@@ -39,6 +43,12 @@ func WithSessionEventBodyByteCap(byteCap int64) SessionEventHandlerOption {
 	}
 }
 
+func WithSessionEventPayloadRenderer(render SessionEventPayloadRenderer) SessionEventHandlerOption {
+	return func(h *SessionEventHandler) {
+		h.render = render
+	}
+}
+
 func WithSessionEventLimits(limits sessionevent.Limits) SessionEventHandlerOption {
 	return func(h *SessionEventHandler) {
 		h.limits = limits
@@ -48,7 +58,7 @@ func WithSessionEventLimits(limits sessionevent.Limits) SessionEventHandlerOptio
 func NewSessionEventHandler(service sessionEventService, options ...SessionEventHandlerOption) *SessionEventHandler {
 	handler := &SessionEventHandler{
 		service:     service,
-		bodyByteCap: sessionEventBodyByteCap,
+		bodyByteCap: SessionEventBodyByteCap,
 		limits:      sessionevent.DefaultLimits(),
 	}
 	for _, option := range options {
@@ -71,14 +81,10 @@ type publicSessionEventHTTPEvent struct {
 }
 
 func (event publicSessionEventHTTPEvent) MarshalJSON() ([]byte, error) {
-	return eventwire.MarshalPublicEvent(event.ID, event.Type, event.Payload, event.ProcessedAt)
+	return eventwire.MarshalPublicEvent(event.ID, event.Type, event.Payload, event.ProcessedAt, "")
 }
 
 func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	idempotencyKey, err := sessionEventIdempotencyKey(r.Header.Values("Idempotency-Key"))
 	if err != nil {
 		writeError(w, r, err)
@@ -87,6 +93,10 @@ func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.
 	request, err := h.decodeStrictSessionEventBody(w, r)
 	if err != nil {
 		writeError(w, r, err)
+		return
+	}
+	if growthStopped(r.Context()) && !onlyInterrupts(request) {
+		RefuseGrowth(w, r)
 		return
 	}
 	workspaceID, err := requestWorkspace(r.Context())
@@ -99,12 +109,47 @@ func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.
 		writeError(w, r, err)
 		return
 	}
-	var appendedEvents []*sessionevent.Event
-	if result != nil {
-		appendedEvents = result.Data
+	if result == nil {
+		result = &sessionevent.AppendResult{}
 	}
-	responseEvents := publicSessionEventHTTPEvents(appendedEvents)
+	responseEvents := publicSessionEventHTTPEvents(result.Data)
+	for index := range responseEvents {
+		event := &responseEvents[index]
+		var rendered json.RawMessage
+		switch {
+		case !result.Replayed:
+			rendered, err = eventwire.RenderAttachments(event.Type, event.Payload, admittedAttachments(result.Admitted))
+		case h.render != nil:
+			rendered, err = h.render(r.Context(), workspaceID, event.SessionID, event.Type, event.Payload)
+		default:
+			rendered = event.Payload
+		}
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		event.Payload = rendered
+	}
 	WriteJSON(w, r, http.StatusOK, publicSessionEventHTTPResponse{Data: responseEvents})
+}
+
+func onlyInterrupts(request sessionevent.AppendRequest) bool {
+	for _, event := range request.Events {
+		if event.Type != sessionevent.EventTypeUserInterrupt {
+			return false
+		}
+	}
+	return len(request.Events) > 0
+}
+
+func admittedAttachments(admitted map[string]eventwire.ResolvedAttachment) eventwire.AttachmentResolver {
+	return func(attachmentID string) (eventwire.ResolvedAttachment, bool, error) {
+		attachment, ok := admitted[attachmentID]
+		if !ok {
+			return eventwire.ResolvedAttachment{}, false, fmt.Errorf("attachment %s is not among the admitted content", attachmentID)
+		}
+		return attachment, true, nil
+	}
 }
 
 func (h *SessionEventHandler) decodeStrictSessionEventBody(w http.ResponseWriter, r *http.Request) (sessionevent.AppendRequest, error) {
@@ -119,9 +164,6 @@ func (h *SessionEventHandler) decodeStrictSessionEventBody(w http.ResponseWriter
 	return sessionevent.DecodeAppendRequestWithLimits(body, h.limits)
 }
 
-// sessionEventIdempotencyKey validates the optional Idempotency-Key header.
-// An absent header is passed on as sessionevent.NoIdempotencyKey: admission
-// then reads and writes no idempotency receipt.
 func sessionEventIdempotencyKey(rawValues []string) (string, error) {
 	if len(rawValues) == 0 {
 		return sessionevent.NoIdempotencyKey, nil
@@ -145,7 +187,7 @@ func (h *SessionEventHandler) readStrictSessionEventBody(w http.ResponseWriter, 
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return nil, &SessionEventRequestTooLargeError{Message: "request body too large"}
+			return nil, &RequestTooLargeError{Message: fmt.Sprintf("request body exceeds the limit of %d bytes", h.bodyByteCap)}
 		}
 		return nil, err
 	}

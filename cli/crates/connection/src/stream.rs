@@ -1,13 +1,3 @@
-//! The reading of one event stream: its bytes split into lines that are
-//! bounded before they are kept, the lines parsed into SSE events by
-//! `eventsource-stream`, and each event's `data` handed on as one envelope.
-//! The SSE `event` and `id` fields and comments carry nothing.
-//!
-//! The lines are split and bounded here, on bytes, because
-//! `eventsource-stream` keeps every byte after an invalid UTF-8 sequence
-//! without bound; it gets only whole lines, each decoded as the SSE standard
-//! decodes a stream, with every invalid sequence replaced by U+FFFD.
-
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -18,17 +8,10 @@ use eventsource_stream::{EventStream, EventStreamError};
 use futures_core::Stream;
 use http_body::Body as _;
 
-/// The largest `data` of one event until a larger limit is given.
 pub const EVENT_MAX_BYTES: usize = protocol::connection::MESSAGE_MAX_BYTES;
 
-/// The largest `data` of one event from the moment the CLI starts submitting
-/// a ready that advertises `tool_execution`: a complete `tool.execute`.
 pub const TOOL_EVENT_MAX_BYTES: usize = protocol::tool::limits::EXECUTE_SSE_JSON_BYTES;
 
-/// The largest `data` of one event that a stream reads, shared between the
-/// stream's reader and the Connection owner, which raises it while the
-/// stream runs; each line and each event is checked against its value at
-/// that moment.
 #[derive(Debug, Clone)]
 pub struct EventLimit(Arc<AtomicUsize>);
 
@@ -46,10 +29,8 @@ impl EventLimit {
     }
 }
 
-/// The length of `data: `, which precedes the data on its line.
 const DATA_PREFIX_BYTES: usize = 6;
 
-/// Why a stream was closed before the next event was processed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Overflow {
     #[error("a line is longer than the event limit allows")]
@@ -58,31 +39,20 @@ pub enum Overflow {
     DataTooLarge,
 }
 
-/// How a stream ended.
 #[derive(Debug)]
 pub enum End {
-    /// Engine or the network ended it.
     Closed,
-    /// The CLI closed it, without processing the event, at a limit.
     Overflow(Overflow),
 }
 
-/// Splits a byte stream into lines, each given on with a line feed, and
-/// fails it at the first line or event over its limit, before keeping the
-/// line. An event's data bytes are the values of its `data` lines joined by
-/// line feeds.
 struct BoundedLines<S> {
     chunks: S,
-    /// A line may hold the limit's data bytes and `data: `.
     limit: EventLimit,
     line: Vec<u8>,
     after_cr: bool,
     first_line: bool,
-    /// The data bytes of the event so far; `None` before its first `data`
-    /// line.
     data_bytes: Option<usize>,
     lines: std::collections::VecDeque<String>,
-    /// The limit a chunk broke, given on after the lines before it.
     failed: Option<Overflow>,
     ended: bool,
 }
@@ -102,8 +72,6 @@ impl<S> BoundedLines<S> {
         }
     }
 
-    /// Takes one chunk; a line may end with LF, CR or CR LF, and a CR LF may
-    /// span two chunks.
     fn push(&mut self, mut chunk: &[u8]) -> Result<(), Overflow> {
         while !chunk.is_empty() {
             if std::mem::take(&mut self.after_cr) && chunk[0] == b'\n' {
@@ -160,10 +128,8 @@ impl<S> BoundedLines<S> {
     }
 }
 
-/// The byte order mark that may open a stream.
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 
-/// The value of a `data` field line, as SSE reads it.
 fn data_value(line: &[u8]) -> Option<&[u8]> {
     let rest = line.strip_prefix(b"data")?;
     if rest.is_empty() {
@@ -207,8 +173,6 @@ where
     }
 }
 
-/// The data of each event of a byte stream, in order, until the stream ends
-/// or a limit closes it.
 pub struct Events<S>(EventStream<BoundedLines<S>>);
 
 impl<S, E> Events<S>
@@ -219,7 +183,6 @@ where
         Events(EventStream::new(BoundedLines::new(chunks, limit)))
     }
 
-    /// The next event's data, or how the stream ended.
     pub async fn next(&mut self) -> Result<String, End> {
         match poll_fn(|context| Pin::new(&mut self.0).poll_next(context)).await {
             Some(Ok(event)) => Ok(event.data),
@@ -229,7 +192,6 @@ where
     }
 }
 
-/// The body of an event-stream response as chunks of bytes.
 pub struct Chunks(reqwest::Body);
 
 impl Chunks {
@@ -263,7 +225,6 @@ mod tests {
 
     use super::*;
 
-    /// A byte stream of the given chunks.
     struct Given(std::vec::IntoIter<Vec<u8>>);
 
     impl Stream for Given {
@@ -274,7 +235,6 @@ mod tests {
         }
     }
 
-    /// The data of every event of `chunks`, then how the stream ended.
     fn read(chunks: Vec<Vec<u8>>, limit: usize) -> (Vec<String>, End) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -302,7 +262,6 @@ mod tests {
         assert_eq!(data, [at_limit.as_str(), "next"]);
         assert!(matches!(end, End::Closed));
 
-        // The line of 65,537 data bytes is longer than the limit plus `data: `.
         let over = "x".repeat(EVENT_MAX_BYTES + 1);
         let mut one_chunk = event("before");
         one_chunk.extend(event(&over));
@@ -317,7 +276,6 @@ mod tests {
 
     #[test]
     fn data_lines_count_joined_by_line_feeds_and_are_bounded_across_chunks() {
-        // Two data lines of 32,767 and 32,768 bytes join to exactly the limit.
         let joined = format!(
             "data: {}\r\ndata:{}\r\n\r\n",
             "a".repeat(32_767),
@@ -338,8 +296,6 @@ mod tests {
             "{end:?}"
         );
 
-        // A line split over chunks counts as one line, a CR LF split over two
-        // chunks ends one line, and a comment line is bounded too.
         let mut chunks: Vec<Vec<u8>> = format!("data: {}", "c".repeat(EVENT_MAX_BYTES))
             .into_bytes()
             .chunks(1_000)
@@ -370,7 +326,6 @@ mod tests {
         let (data, _) = read(vec![event(&raised)], EVENT_MAX_BYTES * 2);
         assert_eq!(data, [raised.as_str()]);
 
-        // An invalid UTF-8 sequence is replaced, and the stream goes on.
         let (data, _) = read(
             vec![b"data: a\xffb\n\n".to_vec(), event("next")],
             EVENT_MAX_BYTES,

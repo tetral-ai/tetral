@@ -3,10 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.3.14",
+  "packageManager": "bun@1.4.5",
   "scripts": {
-    "test": "bun test test/unit/ test/golden/",
-    "build": "bun build src/command.ts src/index.ts --outdir dist --target bun"
+    "test": "bun test test/unit/ test/golden/"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "3.0.82",

@@ -1,5 +1,3 @@
-//! Real Connection and DriveSync owners with SQLite, controlled transfer replies
-//! and a private monotonic clock for App Server composition tests.
 use connection::Connection;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -175,6 +173,7 @@ impl Fixture {
                 expires_at: bootstrap.expires_at,
             },
             state_root: state::paths::StateRoot::new(root.path().as_os_str()).unwrap(),
+            memory_credentials: false,
             ready: ReadyFields {
                 cli_version: serde_json::from_value(json!("0.1.0")).unwrap(),
                 capabilities: serde_json::from_value(
@@ -271,7 +270,6 @@ impl Fixture {
                 .await
                 .unwrap();
             assert_eq!(bytes, CONTENT);
-            // Independent SQLite reader and physical content remain after timeout.
             let persisted = SyncState::open(
                 &self
                     .root

@@ -2,10 +2,8 @@ import type { Counter, MetricRegistry } from "./metric-registry.js";
 import type { Telemetry } from "./telemetry.js";
 import { currentTelemetry } from "./telemetry.js";
 
-/** The quiet time after which a point's rejections for one cause count as a new episode. */
 const rejectionEpisodeGapMs = 60_000;
 
-/** The error a pressure point hands its caller when it refuses work; an observation ending with it counts `rejected`, never `error`. */
 export class Rejection extends Error {
   constructor(readonly point: string, readonly pressureCause: string) {
     super(`${point} refused work: ${pressureCause}`);
@@ -13,13 +11,6 @@ export class Rejection extends Error {
   }
 }
 
-/**
- * A place that refuses work. It counts every refusal in
- * `<point>_rejected_total{cause}` and records the refusals of one cause as an
- * episode: `pressure.rejecting_started` at the first refusal after 60 quiet
- * seconds, `pressure.rejecting_ended` with the episode's count at the first
- * admission or refusal 60 seconds or more after its last refusal.
- */
 export class PressurePoint {
   readonly #name: string;
   readonly #causes: ReadonlySet<string>;
@@ -28,7 +19,6 @@ export class PressurePoint {
   readonly #clock: (() => number) | undefined;
   readonly #episodes = new Map<string, { last: number; count: number }>();
 
-  /** causes is the point's fixed set; telemetry defaults to the installed one at each record. */
   constructor(registry: MetricRegistry, point: string, causes: readonly string[], options: { readonly telemetry?: Telemetry; readonly clock?: () => number } = {}) {
     this.#name = point;
     this.#causes = new Set(causes);
@@ -37,7 +27,6 @@ export class PressurePoint {
     this.#clock = options.clock;
   }
 
-  /** Counts one refusal and returns the Rejection to hand the caller. */
   reject(cause: string): Rejection {
     if (!this.#causes.has(cause)) throw new Error(`pressure point ${this.#name} has no cause ${cause}`);
     const now = this.#now();
@@ -54,7 +43,6 @@ export class PressurePoint {
     return new Rejection(this.#name, cause);
   }
 
-  /** Marks one admission, which ends the episodes that have been quiet for 60 seconds or more. */
   admit(): void {
     if (this.#episodes.size > 0) this.#endQuietEpisodes(this.#now());
   }

@@ -1,9 +1,9 @@
 # CLI–Engine protocol, version 1
 
 This folder defines the protocol between `tetral`, the Rust CLI that runs on a
-user's own computer or on a cloud machine, and Engine, the Tetral server. In
+machine that connects by itself or on a sandbox a Computer Controller starts, and Engine, the Tetral server. In
 Engine, the service `computer-hub` serves every route the CLI calls; its
-replicas are hub pods, and any hub pod may serve a request or hold a stream.
+replicas are hub replicas, and any hub replica may serve a request or hold a stream.
 
 The CLI opens every connection. It opens an HTTPS server-sent-events (SSE)
 stream to Engine, on which Engine sends instructions, and it sends HTTPS
@@ -93,11 +93,11 @@ Messages: the definitions of `connection-v1.schema.json` named below. Fixtures:
 | Term | Meaning |
 |---|---|
 | App Server | The CLI's long-running process on a machine. It holds the connection to Engine, runs tools, serves drives and proxies the local MCP server |
-| Launcher | The program that installs the CLI's configuration and starts and stops the CLI: the developer's app on a user computer, the Controller on a cloud computer |
-| Controller | A system outside Engine (a sandbox vendor, a developer or a product backend) that provisions cloud machines and asks Engine for their credentials. It takes no part in this protocol |
+| Launcher | The program that installs the CLI's configuration and starts and stops the CLI: the developer's app or service manager on a persistent computer, the Computer Controller on an ephemeral computer |
+| Computer Controller | A system outside Engine (a sandbox vendor, a developer or a product backend) that starts the sandboxes of ephemeral computers and asks Engine for their credentials. It takes no part in this protocol |
 | State root | The CLI's private directory, `$TETRAL_HOME`, one per app account |
-| Session | One agent Session. It has at least one cloud computer and optional user computers |
-| Computer | One machine of one Session: a cloud computer, built from an Environment (a machine template), or a user computer, which names a registered instance. Engine records each computer's current instance |
+| Session | One agent Session. It has any number of ephemeral computers and persistent computers |
+| Computer | One machine of one Session: an ephemeral computer, whose sandbox a Computer Controller starts for that Session, or a persistent computer, which names a registered instance that connects by itself and that several Sessions may use at once. A registered instance is `sandboxed`, a whole machine whose CLI confines each command, or `permissive`, a container whose CLI confines none. Engine records each computer's current instance |
 | Instance | One registered real machine in one workspace |
 | Connection | One authenticated connection of an instance, with a server lease. It owns bindings and tasks and outlives any one stream. An instance has at most one live connection |
 | Stream | One SSE response of `GET /v1/client/events`. A stream can end while its connection lives on, and the CLI resumes the connection on a new stream |
@@ -132,12 +132,12 @@ Messages: the definitions of `connection-v1.schema.json` named below. Fixtures:
 ```text
 Engine:      instance registration ────────────────────────── deregistration
 Connection:     connection A ────────────── ends      connection B ──
-Streams:        pod 1 ──┤ pod 2 ─────┤ pod 1 ┤         pod 3 ──
+Streams:        hub 1 ──┤ hub 2 ─────┤ hub 1 ┤         hub 3 ──
 Session S1:        binding A1 ───────────── ends         binding B1 ──
 Session S2:        binding A2 ───────────── ends         binding B2 ──
 ```
 
-A stream moves between hub pods without affecting its connection. Every new
+A stream moves between hub replicas without affecting its connection. Every new
 connection needs new bindings. Task controls stay with the original task,
 instance, connection and binding. A lost result never authorizes retrying a
 possibly completed effect.
@@ -164,7 +164,6 @@ The CLI sends every request; Engine answers.
 | `POST /v1/client/drive-sync` | Drive rejections that no tool result reports ([drive sync report](#drive-sync-report)) | `tool-execution-v1.schema.json#/$defs/DriveSyncReport` | ACK |
 | `POST /v1/client/mcp-tools` | A local MCP server's tool list ([tool lists](#tool-lists)) | `connection-v1.schema.json#/$defs/McpTools` | ACK |
 | `POST /v1/client/credential` | After `credential.renew` ([credentials](#credentials)) | `connection-v1.schema.json#/$defs/CredentialRequest`: `credential_id` is the pending credential | `200` `connection-v1.schema.json#/$defs/CredentialResponse` with `Cache-Control: no-store` |
-| `POST /v1/client/git-ticket` | At a cloud computer's preparation with repositories ([git ticket](#git-ticket)) | `connection-v1.schema.json#/$defs/GitTicketRequest`: `binding_id` is the binding being prepared | `200` `connection-v1.schema.json#/$defs/GitTicketResponse` with `Cache-Control: no-store` |
 | `POST /v1/client/protocol-error` | A downstream message it cannot accept ([protocol errors](#protocol-errors)) | `tool-execution-v1.schema.json#/$defs/ProtocolErrorReport` | ACK |
 | `POST /v1/client/disconnect` | When its App Server shuts down ([connection end](#connection-end)) | `connection-v1.schema.json#/$defs/DisconnectRequest` | ACK; Engine has ended the connection |
 
@@ -182,8 +181,7 @@ The drive transfer endpoints are in [drive transfer](#drive-transfer).
   another identity acknowledges nothing.
 - **A `2xx` answer that fails its schema counts as no answer.** An ACK then
   acknowledges nothing and the CLI sends the same message again; a credential
-  response is handled like `404 not_found`; a git-ticket response like a failed
-  fetch.
+  response is handled like `404 not_found`.
 
 ### Downstream messages
 
@@ -243,7 +241,7 @@ Ready is `connection-v1.schema.json#/$defs/Ready`, with
 | `capabilities.session_preparation` | `true` |
 | `capabilities.drives.mount` | Whether this machine can mount drives now: `false` on a Mac whose drives are not enabled, on Linux without FUSE and in a container without `/dev/fuse` |
 | `capabilities.tool_execution` | The tool capability ([ready capability declaration](#ready-capability-declaration)). Absent when the CLI executes no tools and proxies no local MCP server; a `tool_execution` that lists no tools requires `local_mcp` |
-| `capabilities.local_mcp` | `{schema_version: 1}`. Absent when the CLI proxies no local MCP server; present only together with a `tool_execution` whose `controls` include `cancel` |
+| `capabilities.local_mcp` | `{schema_version: 1, servers}`, `servers` the name of every local MCP server configured on the machine, each once, `[]` for none ([tool lists](#tool-lists)). Present only together with a `tool_execution` whose `controls` include `cancel`; a CLI that has one always sends it. An older v1 CLI may omit `servers` |
 | `startup` | In every ready an App Server process sends until one of them is accepted, and in none after: `{config_ms, connect_ms, ready_ms}`, integers from 0 to 2,147,483,647 (a longer phase is sent as 2,147,483,647), measured with the monotonic clock: from the process start to its configuration loaded, from then to the first `connected` event, and from that event to sending this ready |
 | `lost_changes` | Only when entries from an unacknowledged Session report remain ([final upload](#final-upload)) |
 
@@ -385,7 +383,7 @@ atomically:
 | The instance's active connection | Result |
 |---|---|
 | None, or its lease has expired | Engine retires the old identity and allocates a new `connection_id`; `connected` carries `resumed: false` |
-| Matches `previous_connection_id`, still valid, `resume=true` | Engine moves the lease to this stream's hub pod without renewing it. The stream's first `heartbeat` follows `connected` at once, so the CLI's answer renews the lease. A pending credential of the same instance completes a [renewal](#credentials) here. `connected` carries the same `connection_id` and `resumed: true`. Engine resends every Session and tool instruction issued on this connection that has no persisted report. The previous hub pod closes its stream |
+| Matches `previous_connection_id`, still valid, `resume=true` | Engine moves the lease to this stream's hub replica without renewing it. The stream's first `heartbeat` follows `connected` at once, so the CLI's answer renews the lease. A pending credential of the same instance completes a [renewal](#credentials) here. `connected` carries the same `connection_id` and `resumed: true`. Engine resends every Session and tool instruction issued on this connection that has no persisted report. The previous hub replica closes its stream |
 | Matches `previous_connection_id`, still valid, `resume=false` | `409 previous_connection_active` with `retry_after_ms` equal to its remaining lease (0 to 45,000); nothing is renewed or replaced |
 | Does not match the supplied predecessor, or no predecessor is supplied | `409 connection_conflict`; the active connection is not replaced |
 
@@ -394,9 +392,9 @@ atomically:
 - A new connection repeats ready and needs fresh preparations; old bindings stay
   invalid.
 - Engine may end any stream at any time with a stream-only `disconnect`, to
-  rebalance streams, roll out or scale in, and a hub pod can fail. In both cases
+  rebalance streams, roll out or scale in, and a hub replica can fail. In both cases
   the CLI resumes the same connection within the lease, usually on another hub
-  pod; bindings and running tasks are unaffected, and the new pod resends the
+  replica; bindings and running tasks are unaffected, and the new replica resends the
   instructions that have no persisted report.
 - Engine writes each instruction at most once on one stream. It writes an
   instruction again only on a later stream of the same connection, and never
@@ -477,7 +475,12 @@ is acknowledged ([registration failure](#registration-failure)).
   3. The CLI writes the new credential to its credential file atomically, then
      resumes its stream with it: `resume=true`, the same
      `previous_connection_id` and the new `credential_id`. After `connected`
-     with `resumed: true`, every request uses the new credential.
+     with `resumed: true`, every request uses the new credential. A CLI that
+     holds its credential only in memory (Linux container mode with
+     memory-only credentials, see [Ready capability
+     declaration](#ready-capability-declaration)) writes nothing: it replaces
+     the credential in memory and resumes the same way, and a restart of that
+     CLI needs a new bootstrap from its Computer Controller.
   4. Engine commits at the first authenticated use of the pending credential:
      that resume or, after a CLI restart, a new connection. In the transaction
      that moves the lease it makes the new credential the connection's
@@ -485,7 +488,7 @@ is acknowledged ([registration failure](#registration-failure)).
      A later use of the old credential gets `401 credential_revoked` and is
      recorded as a reuse. A request already in flight during legitimate renewal
      can produce this observation. The record alone does not establish that a
-     credential was copied or compromised; a Controller interprets it with
+     credential was copied or compromised; a Computer Controller interprets it with
      surrounding connection and operational evidence.
 - If the CLI cannot persist the new credential, it keeps the current one and the
   pending credential expires unused. Bindings and tasks stay on the connection
@@ -503,8 +506,7 @@ is acknowledged ([registration failure](#registration-failure)).
 ### Replay and authorization
 
 - Within one connection, a retry of the same `message_id` with the same content
-  returns the original result, except on `POST /v1/client/git-ticket` and `POST
-  /v1/client/credential`. The same `message_id` with different content gets `409
+  returns the original result, except on `POST /v1/client/credential`. The same `message_id` with different content gets `409
   message_conflict` and repeats nothing.
 - Engine accepts a Session report only for an instruction and binding issued on
   that connection. A late preparation report never reactivates a closed or
@@ -563,11 +565,8 @@ connection attempt goes on until its deadline.
 ### Session preparation
 
 `session.prepare` (`connection-v1.schema.json#/$defs/SessionPreparePayload`,
-with `connection-v1.schema.json#/$defs/DriveBinding`,
-`connection-v1.schema.json#/$defs/DriveExclude`,
-`connection-v1.schema.json#/$defs/Repository`,
-`connection-v1.schema.json#/$defs/Checkout` and
-`connection-v1.schema.json#/$defs/GitIdentity`) asks the CLI to prepare one
+with `connection-v1.schema.json#/$defs/DriveBinding` and
+`connection-v1.schema.json#/$defs/DriveExclude`) asks the CLI to prepare one
 binding. Engine keeps it within the 64 KiB event limit: it refuses a Session
 creation, a computer addition or a drive binding change after which a computer's
 `session.prepare` would exceed 64 KiB.
@@ -575,46 +574,9 @@ creation, a computer addition or a drive binding change after which a computer's
 | Field | Rule |
 |---|---|
 | `cwd` | Required, nonempty and absolute: the computer's `working_directory` at its first preparation, and the canonical `cwd` the CLI confirmed at a preparation on an earlier connection |
-| `create_cwd` | `true` for a cloud computer; absent or `false` for a user computer |
+| `create_cwd` | `true` for an ephemeral computer; absent or `false` for a persistent computer |
 | `drives` | Drive bindings `{drive_id, access}`, `access` `read_only` or `read_write`: the drive set of the computer's latest binding on this instance whose `prepared` report Engine stored, when one exists, and otherwise the Session's drive bindings; empty when the set holds none. A `drive_id` appears once. When they differ from the Session's drive bindings, Engine sends `session.drives` once it stores the `prepared` report ([drive binding changes](#drive-binding-changes)) |
 | `drive_exclude` | All of this computer's excluded drive paths ([excluded paths](#excluded-paths)), entries for drives not in `drives` included; an entry takes effect while its drive is bound |
-| `repositories` | A cloud computer's repositories; always empty for a user computer. `path` is the resolved absolute clone path, unique per computer; `checkout` is `null`, `{type: "branch", name}` or `{type: "commit", sha}` with `sha` 40 lowercase hexadecimal characters; `git_identity` is the commit identity, the platform identity when the developer gave none. It never carries the repository's authorization token |
-
-`session.prepare` never carries a ticket or a token.
-
-#### Git ticket
-
-A cloud computer reaches its repositories through Engine's git-proxy, which
-holds the repository token; the machine holds only a ticket.
-
-- At each preparation of a cloud computer whose `repositories` is not empty, the
-  CLI fetches a git ticket with `POST /v1/client/git-ticket` on its live
-  connection, with the `binding_id` of that `session.prepare`, before it clones
-  (`connection-v1.schema.json#/$defs/GitTicketRequest`, answered by
-  `connection-v1.schema.json#/$defs/GitTicketResponse`).
-- Engine creates the ticket at that fetch, already accepted by git-proxy, stores
-  only its hash and returns `{git_proxy_url, ticket}` with `Cache-Control:
-  no-store`.
-- A ticket belongs to one cloud computer, not to the Session. Each fetch issues
-  a new ticket and revokes that computer's previous one. A retry with the same
-  `message_id` is a new fetch: the replay rule's original result does not apply
-  to this route.
-- A `binding_id` that names no `session.prepare` issued on this connection for a
-  cloud computer with repositories gets `409 unknown_instruction`.
-- A fetch that fails after the connection's retry rules ([error
-  responses](#error-responses)) fails every repository of that computer: the
-  preparation goes on without them and lists each in `repository_failures` with
-  cause `clone` and the fetch error as `message`.
-- `git_proxy_url` is an `https` origin (scheme, host and optional port) with no
-  path and no trailing `/`. The CLI reaches the repository
-  `https://github.com/<owner>/<repo>` at
-  `<git_proxy_url>/github.com/<owner>/<repo>` and sends the ticket in every
-  request as the header `X-Tetral-Git-Ticket: <ticket>`, never in the URL.
-  git-proxy accepts a ticket only in that header.
-- The CLI writes the ticket into the Git configuration of each repository it
-  clones or reuses, never into the global Git configuration.
-- On a user computer, Git uses the user's own stored credentials and identity:
-  the CLI fetches no ticket, uses no git-proxy and changes no Git configuration.
 
 #### Preparation steps
 
@@ -628,30 +590,16 @@ The CLI prepares in this order:
    `..`, and any other schema failure of the payload.
 2. It rejects a `cwd` that lies lexically inside the state root
    (`cwd_forbidden`), without filesystem access to the target.
-3. A supervised validation probe resolves cwd and repository targets through
-   their existing ancestors, rejects paths inside the state root, and checks
-   repository target ownership. It does not create or enter cwd. An existing
-   repository target not listed for this Session fails with
-   `repository_path_exists`; a forbidden target fails with
-   `repository_path_forbidden`.
-4. It mounts the configured drives, then fetches the [git ticket](#git-ticket)
-   and prepares repositories in order. A completed owned clone is reused;
-   otherwise Git clones into a reserved sibling staging directory and performs
-   the requested checkout there. A checkout covering cwd must succeed before
-   publication. The final path is recorded before the staging rename; an absent
-   target after an interruption is cloned again after exact staging cleanup.
-   A dependent checkout failure is never reused as a default-branch clone.
-   An independent checkout failure in a current preparation preserves its
-   existing reuse behavior and is listed in `repository_failures`. If cwd is
-   at or below a failed repository, preparation fails with
-   `repository_preparation_failed`, including ticket, clone and checkout failures.
-   After resources arrive, a final supervised probe checks cwd's existence,
+3. When `drives` is not empty, a supervised validation probe resolves cwd
+   through its existing ancestors and rejects a path inside the state root. It
+   does not create or enter cwd.
+4. It mounts the configured drives. Then a final supervised probe checks cwd's existence,
    directory type and access, rejects a resolved path inside the state root,
    and enters it. With `create_cwd: true`, it creates missing directories;
    otherwise a missing directory fails. It never falls back to another cwd.
    Both probes have the same five-second limit and slot accounting; a late
-   result is discarded. Preparations with no resources combine the adjacent
-   validation and final-cwd checks in one probe.
+   result is discarded. A preparation with no drives combines the validation
+   and final-cwd checks in one probe.
 5. It commits the result only if the connection, the binding and the preparation
    operation are all still current, keeps the canonical `cwd` as the binding's
    default directory, and reports.
@@ -667,7 +615,7 @@ closing, closed or `unavailable` (its connection ended).
 | The same preparation again (same binding and payload) | Joins the running preparation or returns its saved result, the canonical `cwd` included; a changed symbolic link is not resolved again |
 | The same binding with a different payload | `binding_conflict` |
 | Another binding for a Session whose binding on this connection is not `failed` | `binding_conflict`; an explicit close comes first |
-| A new binding for a Session whose binding on this connection is `failed` | Replaces the failed binding; the Session's local data and clones stay |
+| A new binding for a Session whose binding on this connection is `failed` | Replaces the failed binding; the Session's local data stays |
 | Two Sessions with one working directory | Both prepare, with distinct bindings; ordinary files are shared |
 | A Session whose earlier execution on this instance is still being cleaned up | `cleanup_pending` |
 | 128 Session records already retained | `resource_exhausted`; closes and retries of existing operations still work |
@@ -692,9 +640,6 @@ Callers branch on the code, never on the message.
 | `binding_conflict` | The same binding with a different payload, or another binding for a Session whose binding on this connection is not `failed` |
 | `cleanup_pending` | An earlier execution of this Session on this instance is still being cleaned up |
 | `resource_exhausted` | 128 Session records are retained, a probe slot did not free within 5 seconds, or the replay ledger cannot record the operation |
-| `repository_path_exists` | An entry this Session did not clone exists at a repository `path` |
-| `repository_path_forbidden` | A repository `path` lies inside the state root |
-| `repository_preparation_failed` | A repository covering cwd failed during ticket fetch, clone or checkout |
 
 - `prepared` records a completed handshake, not continuous directory health. The
   CLI never watches the directory and never closes the binding, invalidates it
@@ -706,9 +651,8 @@ Callers branch on the code, never on the message.
 
 `POST /v1/client/session-status`
 (`connection-v1.schema.json#/$defs/SessionStatus`, with
-`connection-v1.schema.json#/$defs/PreparationError`,
-`connection-v1.schema.json#/$defs/DriveMountFailures` and
-`connection-v1.schema.json#/$defs/RepositoryFailures`):
+`connection-v1.schema.json#/$defs/PreparationError` and
+`connection-v1.schema.json#/$defs/DriveMountFailures`):
 
 | Field | Rule |
 |---|---|
@@ -718,20 +662,6 @@ Callers branch on the code, never on the message.
 | `cwd` | With `prepared`: the canonical absolute working directory |
 | `error` | With `failed`: `{code, message}` with a preparation error code |
 | `drive_mount_failures` | With `prepared`, when not empty: each bound drive whose mount failed as a new failure, with the operating system's error ([mount failures](#mount-failures)); a `drive_id` appears once |
-| `repository_failures` | With `prepared` on a cloud computer, when not empty: each repository that did not clone or check out; a `path` appears once. `message` is Git's message, or the error of a failed git-ticket fetch |
-
-| Repository failure `cause` | Meaning | Engine records |
-|---|---|---|
-| `clone` | The clone failed, a failed git-ticket fetch included | `repository_clone_error` |
-| `not_found` | The repository does not exist | `repository_not_found_error` |
-| `authentication` | Authentication failed | `repository_authentication_error` |
-| `forbidden` | Access was refused | `repository_forbidden_error` |
-| `checkout` | The checkout failed | `repository_checkout_error` |
-
-A repository that does not clone or check out is listed in a successful
-preparation only when cwd does not depend on it. When cwd is at or below the
-failed repository, preparation fails with `repository_preparation_failed`;
-the message names its cause and a sanitized, UTF-8-bounded repository path.
 
 What Engine does with the report:
 
@@ -740,9 +670,8 @@ What Engine does with the report:
   later preparations. A `failed` report marks the computer `failed` with the
   error.
 - In the transaction that stores the report, it records for the developer one
-  `computer_preparation_error` for a `failed` report, one `drive_mount_error`
-  per entry of `drive_mount_failures`, and one repository error per entry of
-  `repository_failures`.
+  `computer_preparation_error` for a `failed` report and one
+  `drive_mount_error` per entry of `drive_mount_failures`.
 - After a failed preparation, the computer's next machine-bound call makes
   Engine invalidate the failed binding and send a new `session.prepare` with a
   new `binding_id`, which replaces it, without a `session.close`. The call waits
@@ -762,7 +691,7 @@ for that Session, or another Session on this instance.
   cancels pending starts and the preparation, and ends the binding's tasks,
   background ones included. Once those tasks have exited, it runs the [final
   upload](#final-upload) of every drive of the Session, then unmounts the drives
-  and deletes the Session's directory and its repository clones.
+  and deletes the Session's directory.
 - **Late close.** A `session.close` whose `binding_id` names no
   `session.prepare` the CLI received on this connection is a late close, for a
   computer whose closure Engine could not confirm ([connection
@@ -778,7 +707,7 @@ for that Session, or another Session on this instance.
   `lost_changes`. If owned file removal fails, `cleanup_failures` contains
   `{path, message}` entries: one first error per failed cleanup root, with a
   sanitized message of at most 1,024 UTF-8 bytes. Roots include the Session
-  directory, recorded repositories and external task temporary directories.
+  directory and external task temporary directories.
   This is a bounded sample, not an exhaustive inventory. The CLI logs each
   root's error, reserves space for the first root, fits `lost_changes` against
   that complete envelope, then appends further roots in path order while the
@@ -787,8 +716,8 @@ for that Session, or another Session on this instance.
   cleanup and are not advertised erased or safe for reuse.
   It reports only once the binding admits nothing, binding
   access is removed and every managed descendant has exited: tool processes (on
-  macOS those of each task's process group) and directory probes included; a
-  sent signal is not enough. Meanwhile heartbeats and other bindings stay
+  macOS and in Linux container mode those of each task's process group) and
+  directory probes included; a sent signal is not enough. Meanwhile heartbeats and other bindings stay
   responsive.
 - A repeated close joins the pending cleanup or returns the saved `closed`
   result, `lost_changes` and `cleanup_failures` included; it never reports
@@ -906,14 +835,20 @@ old access.
   entry order while they fit, then adds each entry's paths in UTF-8 byte order,
   entry after entry in entry order, until the next path would not fit.
   `paths_total` always counts every abandoned change of its drive.
-- **Carrying entries over.** Until Engine acknowledges that report, the CLI
-  keeps its `lost_changes` entries in the state root outside every Session's
-  directory, where they survive an App Server restart and the deletion of the
-  Session's data. When the connection ends before that acknowledgement, the CLI
-  lists the kept entries in `lost_changes` of the ready of its next connection,
-  in the order it kept them, fitted into the 64 KiB limit by the same rule; an
-  entry that does not fit is dropped. It drops the kept entries once Engine
-  acknowledges that ready. No other report lists them again.
+- **Carrying entries over.** Before it drops an abandoned change, the CLI
+  records the abandonment with its entry in the Session's sync state, and then
+  keeps the entry in the state root outside every Session's directory until
+  Engine acknowledges that report. A kept entry survives an App Server restart
+  and the deletion of the Session's data only when the CLI could write it to
+  its state root. An entry whose write failed survives a restart in the
+  Session's sync state, and once that data is deleted it lasts only as long as
+  the CLI process. When the connection ends before that acknowledgement, or
+  the App Server starts again, the CLI lists the kept entries in
+  `lost_changes` of the ready of its next connection, an entry that both
+  places hold once, in the order it kept them, fitted into the 64 KiB limit by
+  the same rule; an entry that does not fit is dropped. It drops the kept
+  entries once Engine acknowledges that ready. No other report lists them
+  again.
 - **Engine.** `computer-hub` records at most one `drive_changes_lost_error` per
   (`request_message_id`, `drive_id`), in the transaction that stores the close
   or `session.drives` report or the ready that carries the entry, with the
@@ -1003,7 +938,7 @@ hashes), and `429 rate_limited` comes with the `Retry-After` header.
 | `409 stale_binding` | A drive transfer request whose `binding_id` is not a prepared or closing binding of the connection | Retries the request with the binding of the next preparation |
 | `409 content_missing` | A commit names content the drive does not hold; nothing is applied | Uploads that content again and, when any change remains, sends the commit again without the writes that name those hashes ([commit](#commit)) |
 | `409 message_conflict` | `message_id` was used on this connection with different content | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
-| `409 unknown_instruction` | A report answers an instruction, binding or task that was not issued on this connection; a git-ticket fetch for a `binding_id` that names no such preparation; a drive sync report's `task_id` follows [drive sync report](#drive-sync-report) | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
+| `409 unknown_instruction` | A report answers an instruction, binding or task that was not issued on this connection; a drive sync report's `task_id` follows [drive sync report](#drive-sync-report) | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
 | `410 drive_cursor_expired` | A change listing whose cursor is below the drive's newest removed change record | Lists the drive again as at a first mount, keeping its pending changes and content cache ([catch-up rules](#catch-up-rules)) |
 | `413 request_too_large` | The body exceeds its limit or its complete limit of [message sizes](#message-sizes-and-encoding), or a commit exceeds its limits; a member over its own limit inside a body within its limit is `400 invalid_message`. Engine sends no ACK | Does not resend the rejected request. Durable drive-sync notices remain queued and are rebuilt into a new report after one second while the computer remains in use ([drive sync report](#drive-sync-report)) |
 | `413 file_too_large` | A content upload whose `Content-Length` exceeds 500,000,000 | Turns it into a `limit` rejection of that file, with the message as `rule` |
@@ -1371,7 +1306,13 @@ Intentionally shared project directories are not Session-private;
   a new task. The CLI has no elevation request, no permission request message
   and no local approval state, and never merges partial grants.
 - Every call, however broad its grant, runs through the same restricted path. No
-  grant disables isolation.
+  grant disables isolation. The one exception is a CLI whose ready says
+  `isolation: "container_permissive"`: it runs tools without a sandbox of its
+  own, inside a container that its Computer Controller isolates, and refuses
+  with `unsupported_policy` every `sandbox_policy` that restricts anything:
+  any rule other than `read_write`, no `read_write` rule for `/`, or a
+  network mode other than `direct`. It never ignores a restriction it cannot
+  enforce.
 - The CLI rejects an execution, before any side effect, when `sandbox_policy` is
   missing or invalid, its `schema_version` is unsupported, or the machine cannot
   enforce it. When the platform isolation itself is unavailable, the rejection's
@@ -1690,6 +1631,15 @@ A task belongs to the connection and binding that admitted it.
   under the restrictions it inherited, and no report names it. The cleanup of a
   task's descendants and a close's wait for every managed descendant cover the
   group only.
+- Linux container mode (`isolation: "container_permissive"`) is a deliberate
+  exception of the same kind: with no sandbox of the CLI's own, a task's
+  managed descendants are the processes of its process group, and the CLI
+  manages and guarantees the cleanup of that group and its same-group
+  descendants at cancel, timeout, connection end, shutdown and, after a crash,
+  at the next start. On a persistent container `closed` certifies that the
+  group has ended. A command that calls `setsid()` leaves the group: in an
+  on-demand sandbox the Computer Controller destroying the container collects
+  it; on a persistent container it is the host container's responsibility.
 - A cancellation or termination signal does not confirm exit. While an old
   execution may still run, the CLI admits no replacement execution for that
   Session on that instance (`cleanup_pending` at preparation); other Sessions
@@ -1721,12 +1671,16 @@ A task belongs to the connection and binding that admitted it.
 | `controls` | Available controls among `stdin`, `cancel` |
 | `sandbox_policy_versions` | Enforceable `sandbox_policy` versions: `[1]` |
 | `network_modes` | Enforceable modes among `disabled`, `direct`, `managed` |
+| `isolation` | Optional: `sandboxed`, the meaning when absent, or `container_permissive`, which a Linux CLI in container mode says, with `network_modes` exactly `["direct"]` |
 | `managed_network` | Present exactly when `managed` is advertised: `{transports, listen}`, the enforceable subset of `tcp` and `udp`, and whether listening rules can be enforced. A proxy program's UDP support alone does not establish support through the isolated channel |
 | `limits` | The exact byte limits of [message sizes](#message-sizes-and-encoding), with the fixed field names and values of `tool-execution-v1.schema.json#/$defs/TransportLimits` |
 
 - The CLI advertises only what its startup checks establish. Advertising any
   tool requires `cancel`; advertising `exec_command` requires both `stdin` and
   `cancel`.
+- A `container_permissive` CLI enforces no `sandbox_policy`: Engine sends it
+  only the open policy, `/` `read_write` with the `direct` network, and any
+  other is refused with `unsupported_policy` ([permissions](#permissions-sandbox_policy)).
 - Engine dispatches only what the capability intersection supports, and sends no
   tool instruction to a CLI without `tool_execution`. A missing tool, policy
   version or network capability is never discovered only after execution. A
@@ -1867,9 +1821,9 @@ Messages: `tool-execution-v1.schema.json#/$defs/McpCallPayload` (in
 `tool-execution-v1.fixtures.json` for the call, its reports and the capability;
 `connection-v1.fixtures.json` for the tool-list report.
 
-A machine exposes its local MCP server, Computer Use (`cua`), to Engine through
+A machine exposes the local MCP servers configured on it to Engine through
 the CLI. The App Server embeds an MCP client that talks to each local server
-over stdio. Engine learns a server's tools from the tool lists the CLI reports
+over stdio or over Streamable HTTP on the loopback interface. Engine learns a server's tools from the tool lists the CLI reports
 and calls them with `mcp.call` instructions, which the CLI answers with tool
 reports. The proxy needs no inbound port on the machine, and neither JSON-RPC
 nor raw stdio bytes cross the connection to Engine. Engine sends no `initialize`
@@ -1885,37 +1839,27 @@ servers.
 | A remote MCP server that Engine connects to directly | None |
 
 - Local MCP tools, like every MCP tool, are reachable only from the model's Code
-  Mode scripts. Computer Use's tool definitions come from the tool lists the CLI
-  reports. The model never manages MCP connections and never supplies an
+  Mode scripts. Their definitions come from the tool lists the CLI reports. The model never manages MCP connections and never supplies an
   internal server ID.
 - Engine checks the Session's association with, and authorization for, the
   target computer, then routes the call to that computer's current instance,
   connection and binding. Engine removes `computer_id` before the call reaches
   the server, so a server's native input schema is never modified. The CLI keeps
   each tool's provenance and its MCP connection mappings internally.
-- The CLI manages separate MCP connections and driver session mappings for each
-  binding; another binding never borrows them. The underlying server process may
-  be shared. Closing one binding releases its connections, tasks and driver
-  session while other bindings on the shared server continue.
+- The CLI keeps one MCP connection to each local server, which the calls of
+  every binding share. Closing one binding ends its calls; the connection and
+  the other bindings' calls continue.
 - Each instance reports the tools it actually supports. Nothing assumes one
   machine's inventory for every platform.
-- A local MCP call carries no `sandbox_policy`. The CLI starts local servers
-  without a sandbox, and on macOS the system starts `CuaDriver.app`. A server
-  keeps the permissions the user gave it; the control is Engine's per-call
-  decision.
-- Computer Use's tools include `get_desktop_state`, `get_window_state`, `click`
-  and `type_text`. The input of `get_desktop_state` has the optional fields
-  `session`, `screenshot_out_file` and `max_image_dimension`, rejects unknown
-  fields, and contains neither `computer_id` nor a server ID. Its `session` is a
-  driver lifecycle label, not a Tetral Session and not an authorization.
-- When requesting a screenshot file, the caller supplies an absolute path on
-  the selected computer, including for `screenshot_out_file`. To place it in
-  the Session project, the caller constructs that path from the selected
-  binding's canonical working directory and its chosen output name. The CLI
-  preserves the server's native schema and forwards arguments unchanged; it
-  does not resolve relative path arguments. On macOS the official driver may
-  execute the write in its shared daemon, whose cwd is not established by the
-  binding proxy's cwd.
+- A local MCP call carries no `sandbox_policy`. The CLI starts local stdio
+  servers without a sandbox. A server keeps the permissions the machine gave
+  it; the control is Engine's per-call decision.
+- When a tool takes a path, the caller supplies an absolute path on the
+  selected computer. To place a file in the Session project, the caller
+  constructs that path from the selected binding's canonical working
+  directory. The CLI preserves the server's native schema and forwards
+  arguments unchanged; it does not resolve relative path arguments, and a
+  stdio server runs in `/`.
 - Invocation, result acknowledgement and unknown outcomes after a disconnection
   follow [tool execution](#disconnection-and-task-lifecycle). A lost result is
   never replayed automatically, desktop operations are never replayed across
@@ -1923,30 +1867,39 @@ servers.
   already sent. MCP errors stay identifiable as MCP errors in the result.
 
 ```text
-Script: await tools.cua.get_desktop_state({ computer_id: 'computer_2', max_image_dimension: 1280 })
+Script: await tools.files.read_file({ computer_id: 'computer_2', path: '/home/user/notes.txt' })
   -> Engine checks computer_2 and selects the binding on its current instance
-  -> that instance's CLI selects its connection to the cua server
-  -> local MCP: get_desktop_state(max_image_dimension=1280)
+  -> that instance's CLI selects its connection to the files server
+  -> local MCP: read_file(path='/home/user/notes.txt')
 ```
 
-### The local server
+### Local servers
 
-The only local server is `cua`, which the App Server starts as `<driver> mcp`,
-where `<driver>` is the configured Computer Use driver program; no other local
-server can be configured on a machine. The App Server reaches it over the
-server's stdin and stdout. Its MCP client is rmcp `=3.5.1`.
+The local servers are those the machine's configuration names, each a
+stdio program with its arguments or a Streamable HTTP endpoint on
+`localhost`, `127.0.0.1` or `[::1]`. The App Server reaches a stdio server
+over its stdin and stdout, and an HTTP server with one `POST` per message,
+the `Mcp-Session-Id` of its `initialize` answer and one `GET` for the
+server's own event stream. Its MCP client is rmcp `=3.13.0`.
+
+- A stdio server runs in `/` in a process group of its own, with the App
+  Server's environment less every variable whose name starts with
+  `TETRAL_`, and with no open descriptor but its stdin, stdout and stderr.
+  The strict sandbox keeps every stdio server's program read-only to the
+  commands it runs.
+- One server's failed start, failed listing, exit or timeout changes no
+  other server.
 
 - **Start.** On each MCP connection to a server, the client sends `initialize`
   with `protocolVersion: "2025-06-18"`, `clientInfo: {name: "tetral-cli",
   version: <CLI version>}` and `capabilities: {}`, then
   `notifications/initialized`. The server's start fails with `mcp_start_failed`
   when its process does not spawn, when no `initialize` result arrives within 30
-  seconds of the spawn, when initialize returns an error, or when rmcp cannot
+  seconds of the start, when initialize returns an error, or when rmcp cannot
   decode its result. The result's `protocolVersion` is not checked; a different
   answered version is not itself a start failure.
 - **Listing.** After the start, and after each
-  `notifications/tools/list_changed` that the server sends on any of its MCP
-  connections, the App Server calls `tools/list` and follows `nextCursor` to the
+  `notifications/tools/list_changed` that the server sends, the App Server calls `tools/list` and follows `nextCursor` to the
   end, within 30 seconds in total. Notifications that arrive while a listing
   runs make exactly one more listing run after it. A listing fails with
   `mcp_list_failed` on a JSON-RPC error, at the 30-second deadline, on a cursor
@@ -1958,10 +1911,10 @@ server's stdin and stdout. Its MCP client is rmcp `=3.5.1`.
   notifications are ignored. `ping` gets an empty result. `roots/list`,
   `sampling/createMessage` and `elicitation/create` get the JSON-RPC error
   `-32601`.
-- **Exit.** A server whose process ends without the App Server stopping it has
+- **Exit.** A server whose process ends, or whose HTTP request fails or is
+  answered other than `200` or `202`, without the App Server stopping it has
   exited (`mcp_server_exited`). The App Server never restarts a server: it
-  starts one only when the App Server starts and, for `cua`, when Computer Use
-  is enabled.
+  starts each configured server once, when the App Server starts.
 - A failed start, a failed listing and an exit reach Engine only in the server's
   tool list, and fail only the calls that need that server. None of them is a
   developer-visible Session error (`session.error`).
@@ -1974,25 +1927,23 @@ Engine stores local MCP tool lists; it never stores remote ones.
   /v1/client/mcp-tools` (`connection-v1.schema.json#/$defs/McpTools`):
   - after each completed listing;
   - with `tools: []` and an `error` when the server's start or a listing fails,
-    or the server exits;
-  - with `tools: []` and `error: null` when Computer Use is disabled.
+    or the server exits.
 - On each new connection to Engine, the App Server reports every local server
   again with its latest list or error; a resumed stream reports nothing again.
 - The body holds the common fields, `server`, `seq`, `server_info`, `tools` and
   `error`:
-  - `server` is the server's fixed name, the same on every platform and release;
-    Computer Use is `cua`.
+  - `server` is the server's name in the machine's configuration.
   - `seq` is `1` in the first report of that server that the App Server sends on
     the connection, and 1 higher in each later one it sends there.
   - `server_info` is `{name, title, version}` from the `serverInfo` of the
     server's `initialize` result, with `title: null` when the server gives none.
-    It is `null` in a report sent for a failure, an exit or a disable.
+    It is `null` in a report sent for a failure or an exit.
   - `tools` is the server's complete list, at most 2,048 tools. Each entry holds
     those of `name`, `title`, `description`, `inputSchema`, `outputSchema` and
     `annotations` that the server returned, with their values unchanged; the CLI
     drops every other field. Each `name` appears once; Engine answers a report
     that names one tool twice with `400 invalid_message` and changes nothing. It
-    is empty in a report sent for a failure, an exit or a disable.
+    is empty in a report sent for a failure or an exit.
   - `error` is `null`, or `{code, message}` with a code below and the App
     Server's description of the failure as `message`.
 - The App Server keeps at most one report per server in flight and, behind it,
@@ -2004,14 +1955,21 @@ Engine stores local MCP tool lists; it never stores remote ones.
   listing fails instead, and its failure goes with the `seq` the list would
   have had. Engine answers a larger body with `413 request_too_large`, and more
   values with `400 invalid_message`, and changes nothing.
-- Engine accepts a report on any hub pod, only from the instance's current
+- Engine accepts a report on any hub replica, only from the instance's current
   connection: a report from another connection gets `409 stale_connection`.
   Engine keeps one row per instance and server, with the report's connection,
   `seq` and body. A report replaces the row when the row is absent or came from
   another connection, or when the report's `seq` is higher than the row's;
   otherwise it is acknowledged and changes nothing.
-- The row stays while the instance is offline or asleep, and is deleted in the
-  transaction that deregisters the instance.
+- On each accepted ready of a new connection, Engine deletes the instance's
+  rows of the servers that ready does not name: with `local_mcp.servers`,
+  every row of a server not in it, so `[]` deletes them all; with a
+  `local_mcp` that has no `servers`, from an older v1 CLI, none; with no
+  `local_mcp`, all of them. A server that is configured but failed stays in
+  `servers` and keeps its row with `tools: []`. A resumed stream sends no
+  ready and deletes nothing.
+- Otherwise the row stays while the instance is offline or asleep, and is
+  deleted in the transaction that deregisters the instance.
 - A row with `tools: []` offers no tool of that server on that computer: search
   finds none of them, and a call to one is not dispatched.
 - No discovery runs before input delivery, and no input waits for a tool list.
@@ -2021,9 +1979,9 @@ Engine stores local MCP tool lists; it never stores remote ones.
 
 | Tool-list `error.code` (`connection-v1.schema.json#/$defs/McpListError`) | Meaning | Engine |
 |---|---|---|
-| `mcp_start_failed` | The server's process did not spawn, no `initialize` result arrived within 30 seconds of the spawn, initialize returned an error, or rmcp could not decode its result; the answered protocol version is not checked | Stores the empty list: the server's tools are not offered on that computer |
+| `mcp_start_failed` | The server's process did not spawn, no `initialize` result arrived within 30 seconds of the start, initialize returned an error, or rmcp could not decode its result; the answered protocol version is not checked | Stores the empty list: the server's tools are not offered on that computer |
 | `mcp_list_failed` | A listing failed as stated under listing | As above |
-| `mcp_server_exited` | The server's process ended without the App Server stopping it | As above |
+| `mcp_server_exited` | The server's process ended, or its HTTP connection failed, without the App Server stopping it | As above |
 
 ### Call instruction
 
@@ -2041,9 +1999,9 @@ Engine stores local MCP tool lists; it never stores remote ones.
     "binding_id": "bind_example",
     "tool_use_event_id": "call_example",
     "task_id": "task_example",
-    "server": "cua",
-    "tool": "get_desktop_state",
-    "arguments": {"max_image_dimension": 1280}
+    "server": "files",
+    "tool": "read_file",
+    "arguments": {"path": "/home/user/notes.txt"}
   }
 }
 ```
@@ -2056,8 +2014,8 @@ Engine stores local MCP tool lists; it never stores remote ones.
   content. Engine checks `arguments` before dispatch.
 - The payload carries no `limits` and no `sandbox_policy`.
 - The CLI declares local MCP in ready as `capabilities.local_mcp:
-  {schema_version: 1}`, only together with a `tool_execution` capability whose
-  `controls` include `cancel`. Engine sends `mcp.call` only on a connection
+  {schema_version: 1, servers}`, only together with a `tool_execution`
+  capability whose `controls` include `cancel`. Engine sends `mcp.call` only on a connection
   whose ready declared it.
 - A local MCP call is a task of [tool execution](#tool-execution): staging,
   deduplication, acknowledgement, `tool.cancel`, cancellation at turn end and
@@ -2072,13 +2030,14 @@ The App Server checks each `mcp.call` in this order, before any side effect:
 2. It deduplicates the call as for `tool.execute`.
 3. `arguments` must be an object of at most 65,536 bytes; otherwise the call is
    `rejected` with `invalid_input`.
-4. The server must be running, and the binding's MCP connection to it must open
-   within 30 seconds; otherwise the call is `rejected` with
+4. The server must be configured and neither failed nor exited; a call to a
+   server still starting waits for its start, at most 30 seconds. Otherwise,
+   or when that start fails, the call is `rejected` with
    `mcp_server_unavailable`.
 5. A full replay ledger makes the call `rejected` with `resource_exhausted`.
 
 It then writes exactly one `tools/call {name, arguments}`, with no `_meta`, on
-the binding's MCP connection.
+the server's MCP connection.
 
 ### MCP result
 
@@ -2103,7 +2062,7 @@ and `sync_ms` `0`.
 | `mcp_error` | The server answered with a JSON-RPC error | `{code, message, data?}`, copied from that error |
 | `mcp_timeout` | No answer 300 seconds after `tools/call` was written | None |
 | `mcp_server_exited` | The MCP connection ended while the call was in flight | None |
-| `cancelled` | A cancellation ended the call | `{sent}`: `true` when `tools/call` was written |
+| `cancelled` | A cancellation ended the call | `{sent}`: `true` when `tools/call` was handed to the writer of the server connection |
 | `mcp_result_too_large` | The result exceeds a [media](#mcp-media) bound | `{media_bytes, envelope_bytes, report_bytes}`, the three measured sizes |
 | `mcp_invalid_result` | The answer is not a valid `CallToolResult`, or one of its media strings is not valid Base64 | None |
 | `resource_exhausted` | The call ran, but its result cannot fit the App Server's report budget ([resource limits](#resource-limits)) | None |
@@ -2112,14 +2071,20 @@ and `sync_ms` `0`.
 
 | Trigger | App Server action | Reports |
 |---|---|---|
-| `tool.cancel` before `tools/call` is written | Writes nothing to the server | `cancel` reply with `cancelled: true`, `was_running: false`; terminal `cancelled` with `sent: false` |
+| `tool.cancel` before `tools/call` is handed to the writer of the server connection | Writes nothing to the server | `cancel` reply with `cancelled: true`, `was_running: false`; terminal `cancelled` with `sent: false` |
 | `tool.cancel` while the answer is awaited | Sends `notifications/cancelled {requestId, reason: "cancelled by Engine"}` and discards any later answer | `cancel` reply with `cancelled: true`, `was_running: true`; terminal `cancelled` with `sent: true` |
 | `tool.cancel` after the answer arrived | Nothing | `cancel` reply with `cancelled: false`, `was_running: false`; the terminal report of the answer stands |
 | 300 seconds after `tools/call` was written, with no answer | Sends `notifications/cancelled {requestId, reason: "request timeout"}` and discards any later answer | Terminal `mcp_timeout` |
 | The MCP connection ends while the call is in flight | Nothing | Terminal `mcp_server_exited` |
-| The binding closes, Computer Use is disabled, or the App Server shuts down | Cancels each in-flight call of that binding, of `cua`, or of every server, as `tool.cancel` does, and closes the MCP connections those calls used | Terminal `cancelled`; after a disable, a later `cua` call is `rejected` with `mcp_server_unavailable` |
+| The binding closes | Cancels each in-flight call of that binding as `tool.cancel` does; the server's connection stays open | Terminal `cancelled` |
+| The App Server shuts down | Cancels every in-flight call as `tool.cancel` does, then stops every server | Terminal `cancelled` |
 | The stream is lost and resumed | Nothing; the call continues | As usual |
 | The connection ends | Cancels each in-flight call as `tool.cancel` does | None on another connection; Engine settles the call as an unknown outcome and dispatches nothing again |
+
+A call counts as sent from the moment the CLI hands `tools/call` to the writer
+of the server connection: a `tool.cancel` that arrives after that hand-over is
+answered as a call that may have run, also when no byte has left the socket
+yet.
 
 - The `cancel` reply is a control report
   (`tool-execution-v1.schema.json#/$defs/ControlReport`) whose result envelope
@@ -2146,7 +2111,7 @@ result.
 | `success` | Returns `{content, structuredContent, isError}` | `is_error` is `isError`, `false` when absent |
 | Not dispatched because `arguments` exceeds 65,536 bytes | Throws an invalid-input error | `is_error: true` |
 | Not dispatched because the connection's ready did not declare `local_mcp` or the computer's row lists no such tool; `rejected` with `mcp_server_unavailable` | Throws `tool not available on <computer_id>` | `is_error: true` |
-| `rejected` with any other code; `cancelled` with `sent: false` | Throws the not-executed error `tool_dispatch_failed` | `is_error: true` |
+| `rejected` with any other code; `cancelled` with `sent: false` | Throws `The tool call was not executed` with its reason | `is_error: true` |
 | `mcp_error` | Throws with the JSON-RPC `code` and `message` | `is_error: true` |
 | `mcp_timeout`; `mcp_server_exited`; `cancelled` with `sent: true` | Throws `may have run; check effects before retrying` | `is_error: true` |
 | `mcp_result_too_large`; `mcp_invalid_result`; `resource_exhausted` | Throws `ran; result could not be returned: <message>`, with the error's `message` | `is_error: true` |
@@ -2161,8 +2126,7 @@ result.
   its place, `<N>` being its decoded size. An image here is an `image` block or
   a `resource` blob whose `mimeType` is `image/png`, `image/jpeg`, `image/gif`
   or `image/webp` and whose header shows that format with its width and height.
-  Every other block of the result is kept. Computer Use screenshots follow the
-  same rule.
+  Every other block of the result is kept.
 - **Bounds.** Then the App Server checks the `CallToolResult` against the media
   bounds of [message sizes](#message-sizes-and-encoding):
   - every `data` of an `image` or `audio` block and every `blob` of a `resource`
@@ -2206,13 +2170,13 @@ writes and commits is in [Session drives on a
 machine](#session-drives-on-a-machine).
 
 ```text
-CLI (one drive sync per Session and machine)          computer-hub (any hub pod)
+CLI (one drive sync per Session and machine)          computer-hub (any hub replica)
  first mount   ─ GET files (pages) ──────────────────►  current files + start_seq
                ─ GET changes after start_seq ────────►  change records (seq, index)
  command runs  ─ PUT content/{sha256} (new only) ────►  hash while streaming, keep if equal
  sync point    ─ POST commits {changes} ─────────────►  one transaction: decide each file, one seq, usage, notify
  mount read    ─ GET content/{sha256} [+Range] ──────►  stream the content
- stream        ◄─ drive.changed {drive_id, seq} ─────  hub pod holding the stream, after every commit
+ stream        ◄─ drive.changed {drive_id, seq} ─────  hub replica holding the stream, after every commit
 ```
 
 ### Common rules
@@ -2327,8 +2291,9 @@ A `429` comes with
 - Applying a record sets its path to that record's state.
 - Seq numbers per drive start at 1, and `after_seq=0` means from the beginning.
 - A change record is listed for 30 days after it is written; a record whose
-  version was removed is still listed, and its content returns `404
-  content_not_found`. A cursor below the drive's newest removed record, that is,
+  version was removed is still listed, and a download of its content returns
+  `404 content_not_found` once no kept, unredacted version of the drive names
+  that hash. A cursor below the drive's newest removed record, that is,
   one from which a removed record would be listed, returns `410
   drive_cursor_expired`; only a reader whose cursor is more than 30 days old
   gets it.
@@ -2343,19 +2308,21 @@ A `429` comes with
 `drive-transfer-v1.schema.json#/$defs/DriveChanged`), where `seq` is the
 commit's seq.
 
-- After every commit, from the developer API or from `computer-hub`, the hub pod
+- After every commit, from the developer API or from `computer-hub`, the hub replica
   that holds the stream sends it to every connection that meets both conditions:
   - its ready declared drive mounting (`capabilities.drives.mount: true`);
   - it has a prepared or closing binding whose drive set includes `drive_id`.
-- The pod may merge several pending notices for one drive and stream into one
+- The replica may merge several pending notices for one drive and stream into one
   notice with the highest seq.
 - There is no ACK, and a notice missed while no stream was open is never
   resent; instead, at every stream start and resume, before any instruction,
-  the pod sends one notice with the current seq of each drive that meets the
+  the replica sends one notice with the current seq of each drive that meets the
   conditions above, has a commit and is not deleted.
-- The pod subscribes a stream to drive notices before it sends `connected`.
-- On one stream, the pod writes `drive.changed` notices and instructions in the
-  commit order of the transactions that caused them.
+- The replica subscribes a stream to drive notices before it sends `connected`.
+- On one stream, the replica writes `drive.changed` notices and instructions in the
+  commit order of the transactions that caused them. A notice is a high-water
+  mark: it may carry a later seq than the commit of the instruction it is
+  ordered with.
 - The notice fits the 64 KiB (65,536 bytes) SSE default.
 
 ### Upload content
@@ -2436,7 +2403,7 @@ commit's seq.
     5. Otherwise: accepted, with a new version.
   - c. **Visibility.** All new versions share one new seq and become visible
     together. Usage is updated in the same transaction, which also notifies the
-    hub pods.
+    hub replicas.
 - **Response.** `200` with `drive-transfer-v1.schema.json#/$defs/CommitResponse`:
   `seq` and `results` (`drive-transfer-v1.schema.json#/$defs/CommitResult`), in
   request order, one per change:
@@ -2536,8 +2503,8 @@ Messages: the drive fields of
 endpoints. Fixtures: `connection-v1.fixtures.json`,
 `tool-execution-v1.fixtures.json` and `drive-transfer-v1.fixtures.json`.
 
-The files a Session shares across its machines, except Git repositories, live in
-cloud drives that its machines mount. The agent reads and writes them as
+The files a Session shares across its machines live in cloud drives that its
+machines mount. The agent reads and writes them as
 ordinary files on whichever machine it uses; the CLI serves each drive on the
 machine and keeps it consistent with Engine; Engine decides every conflict and
 the CLI follows its answers. A drive's Memory and Skills are ordinary files in
@@ -2597,7 +2564,9 @@ Every write, through the developer API or from a machine, checks its path:
 3. No two paths in one drive that are equal under Unicode full case folding,
    such as `report.md` and `Report.md`, or `Straße.md` and `STRASSE.md`.
 4. No file above or below another file: while `a/b` is a file, `a/b/c` cannot be
-   created, and while `a/b/c` exists, `a/b` cannot be created as a file.
+   created, and while `a/b/c` exists, `a/b` cannot be created as a file. The
+   paths are compared as rule 3 compares them: while `A` is a file, `a/b`
+   cannot be created, and while `A/b` exists, `a` cannot be created as a file.
 
 On a machine, creating or renaming a file or folder fails with `EINVAL` when its
 name is not valid UTF-8 or its path breaks rule 1 or 2, NFC aside (the
@@ -2631,9 +2600,12 @@ pattern can check.
   to the Session whose mount received it. Content is stored once per machine.
 - Drives are never downloaded in full: a listing appears at once and content
   downloads on first read.
-- While free space on the state root's volume is below 5 GiB, the CLI evicts the
-  least recently read drive content that is already committed; an evicted file
-  downloads again on its next read. Changes not yet committed are never evicted.
+- While free space on the state root's volume is below 5 GiB, or the committed
+  drive content it holds is over 10 GiB, the CLI evicts the least recently read
+  of that content, and it evicts content unread for 7 days; content read within
+  the last minute is kept, so that the bound can be exceeded for that minute.
+  An evicted file downloads again on its next read. Changes not yet committed
+  are never evicted. `tetral cache clean` evicts all committed content at once.
 - **`TETRAL_DRIVES`.** The CLI sets `TETRAL_DRIVES` in the environment of every
   command of the Session to `$TETRAL_HOME/sessions/<session_id>/drives` whenever
   the Session binds drives and the machine can mount, even when one drive failed
@@ -2897,7 +2869,8 @@ rules](#permissions-sandbox_policy)):
 
 `behaviour-v1.cases.json` holds the behaviour of this README that one message
 cannot show: what Engine answers in a given state, and which reports the CLI
-sends for an instruction, in order. Each product is run against the cases, and
+sends, in order, for the instructions it is sent and for what happens on the
+machine. Each product is run against the cases, and
 so is the stand-in each product's tests use for the other: an Engine-direction
 case runs against Engine and against the CLI's reference control server; a
 CLI-direction case runs against the CLI, and is the sequence Engine's test
@@ -2951,9 +2924,22 @@ The file is `{version, states, stimuli, contents, cases}`.
   `{"$absent": true}` as a member's value requires that the member is absent;
   `{"$between": [low, high]}` matches a number, or a header's decimal value,
   from `low` to `high`. A case states only what the contract fixes.
-- A CLI-direction case is a trigger and its reaction: an `expect` with
-  `event`, the instruction Engine sent, followed by each `expect` with
-  `request` that the CLI sends for it, in order.
+- A CLI-direction case is the list of what passes between Engine and the
+  CLI from its given states on, in the order it passes: each `expect` with
+  `event` is the next event Engine sends, and each `expect` with `request` is
+  the CLI's next message, which is a request that carries a `message_id`,
+  where an answer to a `heartbeat` is passed over unless the case expects
+  one. So a case may hold several events, with the CLI's reports between
+  them: a command that reports `running`, is sent a `tool.stdin` or a
+  `tool.cancel`, answers it and then ends. A request need not answer an
+  event: a report that no instruction asked for, such as a
+  [drive sync report](#drive-sync-report), stands where the CLI sends it. An
+  event whose
+  `message_id` is a reference already bound is the same instruction delivered
+  again, on the next stream of its connection. A case states every message
+  the CLI sends from its first step to its last, and it ends with every call
+  it started ended: its runner fails on a message the case does not state,
+  on one out of the case's order, and on a call the case leaves open.
 - A runner fails on a case, state, stimulus, step or matcher it does not
   implement, and lists the cases it ran; the list equals the file's cases of
   its direction.

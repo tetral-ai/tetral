@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 )
 
-// kind is the JSON type of one parsed value.
 type kind uint8
 
 const (
@@ -26,21 +25,18 @@ func (k kind) String() string {
 	return [...]string{"null", "boolean", "number", "string", "array", "object"}[k]
 }
 
-// value is one JSON value as the token pass read it: object members keep
-// their order and numbers keep their exact text, so that no integer passes
-// through float64 and an opaque object is carried unchanged.
 type value struct {
 	kind    kind
 	boolean bool
-	text    string // a string's unescaped text, or a number's exact text
-	size    int    // a parsed string's length as written, quotes and escapes included
+	text    string
+	size    int
 	items   []*value
 	members []member
 }
 
 type member struct {
 	key     string
-	keySize int // the key's length as written
+	keySize int
 	value   *value
 }
 
@@ -53,35 +49,18 @@ func (v *value) get(key string) (*value, bool) {
 	return nil, false
 }
 
-// maxNesting is the contract's bound on nested arrays and objects in a
-// complete message, the outer container being level one.
 const maxNesting = 127
 
-// MaxReportJSONValues bounds the JSON values of a complete tool-status or
-// local MCP tool-list report: the root, each object and array, and each
-// string, number, boolean and null, unknown members included; a member name
-// is not a value. The token pass refuses the value past it before building
-// it, so a report within its byte limit cannot make the reader build a tree
-// of millions of values.
 const MaxReportJSONValues = 524288
 
-// parse is the token pass: it reads one UTF-8 JSON text and rejects invalid
-// UTF-8, an escaped lone surrogate, a duplicate object key at any depth (equal
-// after unescaping), a nonstandard token such as NaN, a fraction or exponent
-// beyond the float64 range, an integer outside the signed 64-bit range,
-// nesting past maxNesting, and trailing data.
 func parse(data []byte) (*value, error) {
 	return parseWithin(data, math.MaxInt)
 }
 
-// parseWithin is parse that also refuses a text of more than maxValues JSON
-// values, at the first value past it.
 func parseWithin(data []byte, maxValues int) (*value, error) {
 	return parseIn(data, maxValues, 0)
 }
 
-// parseIn is parseWithin for a text that the message it is sent in holds
-// outer levels deep, so the message's nesting bound counts those levels.
 func parseIn(data []byte, maxValues, outer int) (*value, error) {
 	p := parser{data: data, maxValues: maxValues}
 	p.space()
@@ -97,12 +76,9 @@ func parseIn(data []byte, maxValues, outer int) (*value, error) {
 }
 
 type parser struct {
-	data []byte
-	pos  int
-	// path holds unescaped reference tokens. Only a failure renders the
-	// full pointer; retaining every ancestor's full path costs quadratic space.
-	path []string
-	// values counts the values the pass has reached, up to maxValues.
+	data              []byte
+	pos               int
+	path              []string
 	values, maxValues int
 }
 
@@ -250,7 +226,6 @@ func (p *parser) array(depth int) (*value, error) {
 	}
 }
 
-// string reads a JSON string at p.pos and returns its unescaped text.
 func (p *parser) string() (string, error) {
 	p.pos++
 	var out []byte
@@ -287,8 +262,6 @@ func (p *parser) string() (string, error) {
 	}
 }
 
-// escape reads one escape sequence; a \u escape of a surrogate must be the
-// high half of a pair whose low half follows at once.
 func (p *parser) escape() (rune, error) {
 	if p.pos+1 >= len(p.data) {
 		return 0, p.invalid("unterminated string")
@@ -370,9 +343,6 @@ func (p *parser) number() (*value, error) {
 		}
 	}
 	text := string(p.data[start:p.pos])
-	// A fraction or an exponent reads as a float64; one beyond its range
-	// would be infinite, and the protocol has no nonfinite number. An
-	// integer is signed 64-bit in every member, forwarded ones included.
 	if strings.ContainsAny(text, ".eE") {
 		if f, _ := strconv.ParseFloat(text, 64); math.IsInf(f, 0) {
 			return nil, p.invalid("number beyond the float64 range")
@@ -391,7 +361,6 @@ func (p *parser) digits() int {
 	return p.pos - start
 }
 
-// invalid renders the current JSON pointer once, at the failure boundary.
 func (p *parser) invalid(reason string) *DecodeError {
 	var ptr strings.Builder
 	for _, token := range p.path {
@@ -402,17 +371,11 @@ func (p *parser) invalid(reason string) *DecodeError {
 	return invalid(ptr.String(), reason)
 }
 
-// pointer appends one reference token to a JSON pointer (RFC 6901).
 func pointer(ptr, token string) string {
 	token = strings.ReplaceAll(token, "~", "~0")
 	return ptr + "/" + strings.ReplaceAll(token, "/", "~1")
 }
 
-// compactSize is the length of v's compact UTF-8 encoding, the measure of
-// every byte limit of the three schema files: no whitespace, members as read,
-// and every string and number token as written, escapes included. A string
-// made in code, which has no written form, counts with the escaping of
-// stringSize.
 func compactSize(v *value) int {
 	switch v.kind {
 	case kindNull:
@@ -463,16 +426,9 @@ func stringSize(s string) int {
 	return n
 }
 
-// decoder runs the schema rules over a parsed value. It keeps the first
-// failure, after which every step is a no-op.
 type decoder struct {
-	err error
-	// unreadable holds the parameters and headers given more than once or
-	// with a value that is not UTF-8: reading one fails, and one that the
-	// definition does not model is never read.
-	unreadable map[*value]string
-	// unreadableErr is the first such read, recorded even after another
-	// failure: that rule comes first, so its failure is the one returned.
+	err           error
+	unreadable    map[*value]string
 	unreadableErr error
 }
 
@@ -484,12 +440,8 @@ func (d *decoder) fail(ptr, format string, args ...any) {
 	}
 }
 
-// decodeFunc reads one value at ptr. It returns the zero value once the
-// decoder has failed.
 type decodeFunc[T any] func(d *decoder, ptr string, v *value) T
 
-// object is the view of one JSON object being decoded: each member a decoder
-// reads is marked, and open or closed then accepts or rejects the rest.
 type object struct {
 	d    *decoder
 	ptr  string
@@ -511,8 +463,6 @@ func (d *decoder) object(ptr string, v *value) *object {
 	return o
 }
 
-// member returns the named member and its pointer, or nil when it is absent
-// or the decoder has failed.
 func (o *object) member(name string) (*value, string) {
 	if o.v == nil {
 		return nil, ""
@@ -545,7 +495,6 @@ func (o *object) has(name string) bool {
 	return ok
 }
 
-// absent rejects the members a definition marks as never carried.
 func (o *object) absent(names ...string) {
 	for _, name := range names {
 		if _, ptr := o.member(name); ptr != "" {
@@ -554,11 +503,8 @@ func (o *object) absent(names ...string) {
 	}
 }
 
-// open ends an object whose definition allows unknown members: every member
-// no decoder read is skipped.
 func (o *object) open() {}
 
-// closed rejects the first member no decoder read.
 func (o *object) closed() {
 	if o.d.failed() {
 		return
@@ -592,7 +538,6 @@ func optional[T any](o *object, name string, f decodeFunc[T]) Optional[T] {
 	return Optional[T]{Value: f(o.d, ptr, v), Set: true}
 }
 
-// nullable reads a member that may be absent, null or a value.
 func nullable[T any](o *object, name string, f decodeFunc[T]) Nullable[T] {
 	v, ptr := o.member(name)
 	switch {
@@ -605,7 +550,6 @@ func nullable[T any](o *object, name string, f decodeFunc[T]) Nullable[T] {
 	}
 }
 
-// requiredNullable reads a member that must be present as null or a value.
 func requiredNullable[T any](o *object, name string, f decodeFunc[T]) Nullable[T] {
 	if !o.d.failed() && !o.has(name) {
 		o.d.fail(o.ptr, "missing required member %q", name)
@@ -624,7 +568,6 @@ func anyString(d *decoder, ptr string, v *value) string {
 	return v.text
 }
 
-// stringCheck returns why a string breaks a schema constraint, or "".
 type stringCheck func(string) string
 
 func stringWith(checks ...stringCheck) decodeFunc[string] {
@@ -642,7 +585,6 @@ func stringWith(checks ...stringCheck) decodeFunc[string] {
 	}
 }
 
-// minLength and maxLength count code points, as JSON Schema does.
 func minLength(n int) stringCheck {
 	return func(s string) string {
 		if utf8.RuneCountInString(s) < n {
@@ -661,7 +603,6 @@ func maxLength(n int) stringCheck {
 	}
 }
 
-// noNUL is the pattern ^[^\u0000]+$ less its nonempty part.
 func noNUL(s string) string {
 	if strings.ContainsRune(s, 0) {
 		return "contains U+0000"
@@ -669,10 +610,8 @@ func noNUL(s string) string {
 	return ""
 }
 
-// identity is the Id definition: nonempty and without U+0000.
 var identity = stringWith(minLength(1), noNUL)
 
-// absolutePath is the pattern ^/[^\u0000]*$.
 func absolutePath(s string) string {
 	if !strings.HasPrefix(s, "/") {
 		return "not an absolute path"
@@ -691,8 +630,6 @@ func lowerHex(n int) stringCheck {
 
 var sha256Hex = stringWith(lowerHex(64))
 
-// isECMASpace is \s of the ECMAScript regular expressions that JSON Schema
-// patterns use.
 func isECMASpace(r rune) bool {
 	switch r {
 	case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
@@ -712,7 +649,6 @@ func enum(values ...string) decodeFunc[string] {
 	}
 }
 
-// checkEnum applies an enum to a string already read as a wider type.
 func checkEnum(d *decoder, ptr, s string, values ...string) {
 	if !d.failed() && !slices.Contains(values, s) {
 		d.fail(ptr, "%q is not one of %q", s, values)
@@ -742,8 +678,6 @@ func constBool(want bool) decodeFunc[bool] {
 	}
 }
 
-// integerText parses an integer token from its exact decimal text; a
-// fraction, an exponent or a value outside the signed 64-bit range fails.
 func integerText(d *decoder, ptr string, v *value) int64 {
 	if d.failed() {
 		return 0
@@ -782,8 +716,6 @@ var (
 
 func constInteger(want int64) decodeFunc[int64] { return integer(want, want) }
 
-// arrayOf reads an array whose items f decodes, with JSON Schema's minItems
-// and maxItems; maxItems < 0 is unbounded.
 func arrayOf[T any](f decodeFunc[T], minItems, maxItems int) decodeFunc[[]T] {
 	return func(d *decoder, ptr string, v *value) []T {
 		if d.failed() {
@@ -809,7 +741,6 @@ func arrayOf[T any](f decodeFunc[T], minItems, maxItems int) decodeFunc[[]T] {
 	}
 }
 
-// uniqueStrings is uniqueItems for an array of strings.
 func uniqueStrings(f decodeFunc[[]string]) decodeFunc[[]string] {
 	return func(d *decoder, ptr string, v *value) []string {
 		items := f(d, ptr, v)
@@ -848,20 +779,14 @@ func stringMap(d *decoder, ptr string, v *value) map[string]string {
 	return m
 }
 
-// decodeJSON runs the token pass and then f over the whole value, returning
-// the decoded value and the parsed tree for the relations that follow.
 func decodeJSON[T any](data []byte, f decodeFunc[T]) (T, *value, error) {
 	return decodeJSONWithin(data, math.MaxInt, f)
 }
 
-// decodeJSONWithin is decodeJSON with a token pass of at most maxValues
-// values.
 func decodeJSONWithin[T any](data []byte, maxValues int, f decodeFunc[T]) (T, *value, error) {
 	return decodeJSONIn(data, maxValues, 0, f)
 }
 
-// decodeJSONIn is decodeJSONWithin for a text the message holds outer levels
-// deep.
 func decodeJSONIn[T any](data []byte, maxValues, outer int, f decodeFunc[T]) (T, *value, error) {
 	var zero T
 	v, err := parseIn(data, maxValues, outer)
@@ -876,7 +801,6 @@ func decodeJSONIn[T any](data []byte, maxValues, outer int, f decodeFunc[T]) (T,
 	return out, v, nil
 }
 
-// checkBodySize answers a request body over its complete limit.
 func checkBodySize(v *value, limit int, reason string) error {
 	if compactSize(v) > limit {
 		return tooLarge("", reason)
@@ -884,14 +808,10 @@ func checkBodySize(v *value, limit int, reason string) error {
 	return nil
 }
 
-// decodeChecked decodes data with f and then applies check, the relations
-// beyond the schema.
 func decodeChecked[T any](data []byte, f decodeFunc[T], check func(T, *value) error) (T, error) {
 	return decodeCheckedWithin(data, math.MaxInt, f, check)
 }
 
-// decodeReport is decodeChecked for a tool-status or local MCP tool-list
-// report, of at most MaxReportJSONValues values.
 func decodeReport[T any](data []byte, f decodeFunc[T], check func(T, *value) error) (T, error) {
 	return decodeCheckedWithin(data, MaxReportJSONValues, f, check)
 }
@@ -908,13 +828,10 @@ func decodeCheckedWithin[T any](data []byte, maxValues int, f decodeFunc[T], che
 	return out, nil
 }
 
-// bodySizeCheck is checkBodySize for a body with no other relation.
 func bodySizeCheck[T any](limit int, reason string) func(T, *value) error {
 	return func(_ T, v *value) error { return checkBodySize(v, limit, reason) }
 }
 
-// messageSizeCheck rejects a message that Engine sends or answers over its
-// limit; no request of Engine's answers it.
 func messageSizeCheck[T any](limit int, reason string) func(T, *value) error {
 	return func(_ T, v *value) error {
 		if compactSize(v) > limit {
@@ -924,9 +841,6 @@ func messageSizeCheck[T any](limit int, reason string) func(T, *value) error {
 	}
 }
 
-// integerTokens runs check after requiring each named member of the top-level
-// object, when present, to be an integer token, also where the definition
-// does not model the member.
 func integerTokens[T any](check func(T, *value) error, names ...string) func(T, *value) error {
 	return func(out T, v *value) error {
 		for _, name := range names {
@@ -941,8 +855,6 @@ func integerTokens[T any](check func(T, *value) error, names ...string) func(T, 
 	}
 }
 
-// decodeParameters decodes query parameters, path parameters or headers as
-// the object of strings the schema's definition models.
 func decodeParameters[T any](params map[string][]string, f decodeFunc[T]) (T, error) {
 	var zero T
 	names := make([]string, 0, len(params))
@@ -975,7 +887,6 @@ func decodeParameters[T any](params map[string][]string, f decodeFunc[T]) (T, er
 	return out, nil
 }
 
-// singleValues gives each parameter of params its one value.
 func singleValues(params map[string]string) map[string][]string {
 	values := make(map[string][]string, len(params))
 	for name, v := range params {
@@ -984,7 +895,6 @@ func singleValues(params map[string]string) map[string][]string {
 	return values
 }
 
-// decodeCheckedParameters decodes parameters and then applies check.
 func decodeCheckedParameters[T any](params map[string][]string, f decodeFunc[T], check func(T, *value) error) (T, error) {
 	p, err := decodeParameters(params, f)
 	if err == nil && check != nil {

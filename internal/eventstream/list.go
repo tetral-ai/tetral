@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,16 +24,18 @@ const (
 )
 
 type Event struct {
-	ID          string          `json:"id"`
-	Type        string          `json:"type"`
-	SessionID   string          `json:"session_id"`
-	ThreadID    string          `json:"thread_id,omitempty"`
-	Payload     json.RawMessage `json:"payload"`
-	ProcessedAt *string         `json:"processed_at"`
+	ID                          string          `json:"id"`
+	Type                        string          `json:"type"`
+	SessionID                   string          `json:"session_id"`
+	ThreadID                    string          `json:"thread_id,omitempty"`
+	SubAgentThreadOnSessionFeed string          `json:"-"`
+	Payload                     json.RawMessage `json:"payload"`
+	ProcessedAt                 *string         `json:"processed_at"`
+	DeliveryStatus              string          `json:"delivery_status,omitempty"`
 }
 
 func (event Event) MarshalJSON() ([]byte, error) {
-	return eventwire.MarshalPublicEvent(event.ID, event.Type, event.Payload, event.ProcessedAt)
+	return eventwire.MarshalSessionStreamEvent(event.ID, event.Type, event.Payload, event.ProcessedAt, event.DeliveryStatus, event.SubAgentThreadOnSessionFeed)
 }
 
 type ListOptions struct {
@@ -53,58 +54,34 @@ type ListResult struct {
 	NextPage *string `json:"next_page"`
 }
 
-// StreamChange is one change-feed row. The model-request fields are internal
-// correlation for End-group publication and preview closure; they never reach
-// the public event projection.
 type StreamChange struct {
-	StreamPosition int64
-	Event          Event
-	// Sequence is the event's thread-local sequence.
-	Sequence int64
-	// ModelRequestID is the producing model request, empty for other events.
-	ModelRequestID string
-	// RequestStartStreamPosition and RequestStartEventID identify that
-	// request's span.model_request_start by insert position and event ID.
+	StreamPosition             int64
+	Event                      Event
+	Sequence                   int64
+	ModelRequestID             string
 	RequestStartStreamPosition int64
 	RequestStartEventID        string
-	// RequestKind is the request kind recorded on that Start.
-	RequestKind string
-	// ThreadRole is the event thread's role, empty for session-level events.
-	ThreadRole string
-	// DeferredMessage marks a generated agent.message selected without its
-	// payload; its body is published only within its request's End group.
-	DeferredMessage bool
+	RequestKind                string
+	ThreadRole                 string
+	DeferredMessage            bool
 }
 
-// ReadScope selects either the session-visible feed or one public thread.
 type ReadScope struct {
 	WorkspaceID workspace.ID
 	SessionID   string
 	ThreadID    string
 }
 
-// PreviewRequest is the database admission descriptor for a private
-// request_open frame, read from the exact scoped Start and its thread row.
 type PreviewRequest struct {
-	// StartStreamPosition is the Start's insert position, compared with a
-	// connection's opening mark.
 	StartStreamPosition int64
-	// RequestKind is the request kind recorded on the Start.
-	RequestKind string
-	// ThreadRole and ThreadVisibility come from the Start's thread row.
-	// ThreadVisibility is always public here because the thread readability
-	// gate admits only public threads, and IsPrimaryThread restates
-	// ThreadRole == "main"; both remain explicit admission facts.
-	ThreadRole       string
-	ThreadVisibility string
-	IsPrimaryThread  bool
-	// Ended reports whether the request's durable End exists.
-	Ended bool
+	RequestKind         string
+	ThreadRole          string
+	ThreadVisibility    string
+	IsPrimaryThread     bool
+	Ended               bool
 }
 
-// RequestFinalMessage is one complete committed agent.message of an End group.
 type RequestFinalMessage struct {
-	// Sequence is the message's thread-local sequence, used as the page cursor.
 	Sequence int64
 	Event    Event
 }
@@ -181,24 +158,6 @@ func decodeListOptions(request *http.Request, allowFilters bool) (ListOptions, e
 	if err != nil {
 		return ListOptions{}, &httpapi.ValidationError{Message: "invalid query string"}
 	}
-	for key := range values {
-		if allowFilters && isTypesQueryKey(key) {
-			continue
-		}
-		switch key {
-		case "limit", "page", "order", "beta":
-		default:
-			if allowFilters && isCreatedAtQueryKey(key) {
-				continue
-			}
-			return ListOptions{}, &httpapi.ValidationError{Message: "unknown query parameter"}
-		}
-	}
-	if raw, ok, err := singleQueryValue(values, "beta"); err != nil {
-		return ListOptions{}, err
-	} else if !ok || raw != "true" {
-		return ListOptions{}, &httpapi.ValidationError{Message: "beta must be true"}
-	}
 	limit := defaultListLimit
 	if raw, ok, err := singleQueryValue(values, "limit"); err != nil {
 		return ListOptions{}, err
@@ -212,7 +171,6 @@ func decodeListOptions(request *http.Request, allowFilters bool) (ListOptions, e
 		}
 		limit = parsed
 	}
-	// An empty page is how the SDK sends a null cursor; it asks for the first page.
 	page := ""
 	if raw, ok := values["page"]; ok {
 		if len(raw) != 1 {
@@ -263,68 +221,18 @@ func decodeListOptions(request *http.Request, allowFilters bool) (ListOptions, e
 	}, nil
 }
 
-func isCreatedAtQueryKey(key string) bool {
-	switch key {
-	case "created_at[gt]", "created_at[gte]", "created_at[lt]", "created_at[lte]":
-		return true
-	default:
-		return false
-	}
-}
-
-func isTypesQueryKey(key string) bool {
-	if key == "types" || key == "types[]" {
-		return true
-	}
-	if !strings.HasPrefix(key, "types[") || !strings.HasSuffix(key, "]") {
-		return false
-	}
-	index := strings.TrimSuffix(strings.TrimPrefix(key, "types["), "]")
-	if index == "" {
-		return true
-	}
-	_, err := strconv.Atoi(index)
-	return err == nil
-}
-
 func listTypesQueryValues(values map[string][]string) ([]string, error) {
-	keys := make([]string, 0)
-	for key := range values {
-		if isTypesQueryKey(key) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Slice(keys, func(left int, right int) bool {
-		return typesQueryKeyOrder(keys[left]) < typesQueryKeyOrder(keys[right])
-	})
 	types := make([]string, 0)
-	for _, key := range keys {
-		for _, raw := range values[key] {
-			for _, value := range strings.Split(raw, ",") {
-				value = strings.TrimSpace(value)
-				if value == "" {
-					return nil, &httpapi.ValidationError{Message: "invalid query parameter"}
-				}
-				types = append(types, value)
+	for _, raw := range values["types[]"] {
+		for _, value := range strings.Split(raw, ",") {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return nil, &httpapi.ValidationError{Message: "invalid query parameter"}
 			}
+			types = append(types, value)
 		}
 	}
 	return types, nil
-}
-
-func typesQueryKeyOrder(key string) int {
-	if key == "types" {
-		return -2
-	}
-	if key == "types[]" {
-		return -1
-	}
-	index := strings.TrimSuffix(strings.TrimPrefix(key, "types["), "]")
-	parsed, err := strconv.Atoi(index)
-	if err != nil {
-		return 0
-	}
-	return parsed
 }
 
 func createdAtQueryValue(values map[string][]string, key string) (string, error) {
@@ -341,9 +249,6 @@ func createdAtQueryValue(values map[string][]string, key string) (string, error)
 
 const sessionEventCreatedAtFormat = "2006-01-02T15:04:05.000000000Z"
 
-// normalizeCreatedAtFilter returns the UTC text PostgreSQL parses. PostgreSQL
-// rejects year 0 and the format has four-digit years, so the UTC year must be
-// 1-9999.
 func normalizeCreatedAtFilter(raw string) (string, error) {
 	parsed, err := time.Parse(time.RFC3339Nano, raw)
 	utc := parsed.UTC()

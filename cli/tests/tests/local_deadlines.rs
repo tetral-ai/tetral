@@ -1,6 +1,3 @@
-//! Local command deadlines against an ordinary Unix HTTP peer. No sandbox
-//! or signal delivery is involved; the controlled clock advances each call.
-
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -25,7 +22,7 @@ fn response(command: &str) -> Value {
             "instance_id": "instance", "connection_id": null,
             "credential_id": "credential", "expires_at": "2099-01-01T00:00:00Z",
             "cli_version": env!("CARGO_PKG_VERSION"), "protocol_version": 1,
-            "last_error": null, "cua_driver": null
+            "last_error": null
         })
     }
 }
@@ -48,7 +45,7 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     "expires_at": "2099-01-01T00:00:00Z"
                 }))
                 .unwrap();
-                let configured = Tetral::new(["configure", "--app", "app", "--from-stdin"])
+                let configured = Tetral::new(["configure", "--from-stdin"])
                     .home(&root)
                     .stdin(bootstrap)
                     .run();
@@ -87,9 +84,6 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     received.send(()).unwrap();
                     if completes {
                         completion.recv_timeout(WAIT_LIMIT).unwrap();
-                        // A shortened deadline may already have closed the connection.
-                        // The command result below, not a peer-side write panic, owns
-                        // that failure's diagnosis.
                         if !partial_body {
                             let _ = stream.write_all(headers.as_bytes());
                         }
@@ -102,18 +96,11 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     );
                 });
                 let seams = Seams::serve(directory.path(), Duration::from_secs(1_000));
-                let mut call = Tetral::new(["server", command, "--app", "app"])
-                    .home(&root)
-                    .seams(&seams)
-                    .spawn();
+                let mut call = Tetral::new([command]).home(&root).seams(&seams).spawn();
                 ready.recv_timeout(WAIT_LIMIT).unwrap();
                 if completes {
                     seams.advance(Duration::from_millis(4_900));
                     let observed = seams.count(DEADLINE_CHECKED);
-                    // One count can have been in flight before the clock moved;
-                    // another is sent before the timeout branch returns. Three
-                    // further checks prove a post-advance timer iteration continued.
-                    // Also observe exit so an early timeout fails promptly.
                     wait_until("the client to process the advanced clock or exit", || {
                         seams.count(DEADLINE_CHECKED) >= observed + 3
                             || call.try_wait().unwrap().is_some()
@@ -138,10 +125,7 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     case.observe("an incomplete response at the original five-second deadline fails and closes its connection");
                 }
                 fs::remove_file(socket).unwrap();
-                case.command(
-                    &format!("tetral server {command} --app app"),
-                    &result.exit(),
-                );
+                case.command(&format!("tetral {command}"), &result.exit());
                 case.pass();
             }
         }
@@ -206,7 +190,7 @@ fn diagnostic_status_and_metrics_share_the_original_five_second_deadline() {
         });
         let seams = Seams::serve(directory.path(), Duration::from_secs(1_000));
         let output = directory.path().join("diagnostic.tar.gz");
-        let mut child = Tetral::new(["diag", "--app", "app", "--output", output.to_str().unwrap()])
+        let mut child = Tetral::new(["diag", "--output", output.to_str().unwrap()])
             .home(&root)
             .seams(&seams)
             .spawn();
@@ -216,7 +200,6 @@ fn diagnostic_status_and_metrics_share_the_original_five_second_deadline() {
             complete.send(()).unwrap();
             assert_eq!(ready.recv_timeout(WAIT_LIMIT).unwrap(), "/v1/metrics");
         }
-        // The second HTTP request gets only the remaining original budget.
         seams.advance(Duration::from_millis(if silent_status {
             4_900
         } else {

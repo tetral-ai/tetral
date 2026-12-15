@@ -1,210 +1,116 @@
 # agent-runtime
 
-The runtime's hot half: the TypeScript/Effect process that runs ThreadLoop.
+The runtime's hot half: the process that runs ThreadLoop.
 Everything it holds lives in memory and is disposable by construction —
-durable truth stays in the database behind Bridge, and the pod mutates hot
-state only after the matching Bridge ACK (one named exception: the interrupt
+durable truth stays in the database behind Agent Controller, and the Runtime mutates hot
+state only after the matching Agent Controller ACK (one named exception: the interrupt
 closeout is hot-first by design and commits its snapshot last). Its wires are
-Bridge RPCs for persistence, the Provider Gateway service's provider rail (the streaming
-provider request) and its tool rails (`RunMcpTool` on the MCP Connector
-service, `RunWeb` on the Web Connector service), its own gRPC command server
-for Job Runner commands, and the Kubernetes TokenReview call that
-authenticates them. It holds no SQL connection, no sandbox provider key, and no
-provider API key; its only mounted credentials are the Kubernetes
-service-account tokens used for internal gRPC authentication. Because nothing
-here is the source of truth, anything lost with the pod is either rebuilt from
-durable state on the next cold load or settled by Job Runner repair.
+Agent Controller RPCs for persistence, the Provider Gateway service's provider rail (the streaming
+provider request) and its tool rail (`RunMcpTool` on the MCP Connector
+service), the script host's `codex.code_mode.v1.CodeModeHost` service for
+scripts, and its own gRPC command server for Agent Controller commands. It holds no
+SQL connection and no provider API key; its only credential is its role token,
+which `tetral-server start` signs and passes in its environment. Because
+nothing here is the source of truth, anything lost with the process is either
+rebuilt from durable state on the next cold load or settled when Agent Controller
+retires the lost incarnation.
 
-The package is three Bun/TypeScript workspaces:
+The binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
+`crates/`) is one Runtime: it reads its settings, serves its gRPC and HTTP
+servers, registers its incarnation with Agent Controller and reports it; each command
+method answers `FAILED_PRECONDITION` while the Runtime is not ready.
+`ApplyRuntimeConfig`, `CleanupSession`, `AcceptInput`,
+`AcceptNonStartingInput`, `Interrupt`, `RecoverThread`,
+`ResolveToolConfirmation`, `AcceptTaskNotification` and `AcceptAgentMail`
+are served. The files other services read stand beside the workspace: the
+observability table `observability.json`, the Agent Controller method policy
+`agent-controller-method-policy.json`, the shared test vectors under `testdata/` and the
+built-in tools' definitions (`assets/tool-definitions.json`), the JSON of
+each sandbox policy (`assets/sandbox-policies.json`) and the reviewer's
+prompt assets under `assets/`.
 
-| Workspace | Path | Owns |
+What a crate of the Rust workspace may reach is what it depends on, so the
+compiler holds the layers:
+
+| Crate | Holds | Depends on |
 | --- | --- | --- |
-| core | `packages/core` | ThreadLoop, hot-state model, tool system, provider/runtime contracts — no process, no transport |
-| protocol | `packages/protocol` | generated pod and Bridge gRPC types plus shared bound constants |
-| runtime-pod | `packages/runtime-pod` | process entrypoint, gRPC/HTTP servers, Bridge/Gateway clients, TokenReview auth, tool runner |
-
-The process entrypoint is `packages/runtime-pod/src/command.ts`
-(`runRuntimePodCommand`), built to `dist/command.js` and shipped as
-`ghcr.io/tetral-ai/agent-runtime`. Kubernetes manifests live under `k8s/`.
+| `crates/protocol` | the message types generated from the Runtime's, Agent Controller's and the Gateway's proto files | none of the others |
+| `crates/grpc` | the gRPC clients and servers generated from the same files | `protocol` |
+| `crates/kernel` | Scopes, the stop signal, the durable write, shared work, retries, the clock, the bounded queue and the process runner | `rs-observability` |
+| `crates/core` | the loop, the Session, thread and turn levels, the tools and the port traits; no gRPC, HTTP, network or wire format crate | `kernel`, `rs-observability` |
+| `crates/ports` | the port traits' implementations over gRPC and HTTP, and every conversion between a protocol's messages and the types of `core` | `kernel`, `protocol`, `grpc`, `core`, `rs-observability` |
+| `crates/server` | the binary `tetral-agent-runtime`, its config, its servers and the construction of the levels; the server builds the approval reviewer over the same Agent Controller and Gateway ports as the threads, with the review settings and the policy file of its config | all of the above |
+| `crates/testkit` | fakes of the ports, in-process servers, test runtimes, and the transport probe that Go tests drive through its standard input and output; a dev-dependency only | all of the above |
+| `internal/rs-observability` | the Rust observability library | none of the others |
 
 ## States & lifecycle
 
-### Hot-state objects
+### Session residencies and thread tasks
 
-All hot state lives inside one pod and is recoverable from durable state. The
-named classes below are the current in-pod shape; the binding rules are the
-invariants stated with them.
-
-| Object | Anchor | Holds | Disposability |
-| --- | --- | --- | --- |
-| `SessionEntry` | `session-manager.ts` | `threads: Map<session_thread_id, ThreadEntry>` — a residency map, not a durable parent-child index | rebuilt from Bridge reads over `session_threads` |
-| `ThreadEntry` | `session-manager.ts` | one resident thread with role, status, `ThreadRuntime`, command channel, and `run_slot` | released whole on cleanup — no orphan fibers, timers, or maps survive |
-| `ThreadRunSlot` | `session-manager.ts` | the single-owner run guard (below) | hot memory only; durable truth is `session_events` / `session_messages` / `session_pending_tool_uses` / `session_threads` |
-| `ThreadRuntime` | `thread-loop/thread-runtime.ts` | one thread's binding identity, `ThreadState`, configuration and shared coordinators | recreated when the thread becomes resident; owns no durable truth |
-| `ThreadState` | `thread-loop/thread-state.ts` | canonical `ThreadTurnCheckpoint`, read-only route/input/media views, pending tool work and other reconstructible hot data | rebuilt from durable state on cold start; dispatch is never stored here |
-| `ContextManager` | `context-manager.ts` | one committed message store and an immutable child prefix; ThreadState supplies current-request association and historical eligibility | rebuilt from durable projection; mutates only after the owning operation's durable ACK |
-| `ThreadTurnCheckpoint` | `thread-loop/turn/checkpoint.ts` | canonical durable lifecycle projection for one thread | reconstructed from durable facts; contains no provider write identity or hot dispatch |
-| Turn views | `thread-loop/turn/types.ts`, `thread-loop/turn/checkpoint.ts`, and `ThreadState` | read-only accepted-input, attachment and Tool-route projections consulted with the checkpoint | derived from current hot/durable custody; not an independent lifecycle |
-| Reducer / transition | `thread-loop/turn/reducer.ts` | pure rules producing checkpoint, state, stable next step and an optional one-time dispatch | immutable result of one fact/view cut; owns no I/O or mutable data |
-| `ThreadLoop` | `thread-loop/thread-loop.ts` | sole fact-application and dispatch-execution authority for one thread | captures dispatch on the stack, performs external work, then applies the next durable fact |
-| `RequestContentProcessor` | `accumulator.ts` | completed provider-event validation, reasoning prefix and ordered member submission | created per provider request; committed content belongs to ContextManager and execution registrations belong to ThreadState.activeTools |
-| `ToolJob` / `ToolScheduler` | `tool-scheduler.ts` | per-provider-request coordination over `toolJobs[]` | belongs to the active provider request; reads no database, owns no Bridge |
-| `AutoApprovalReviewerManager` | `approval-reviewer-manager.ts` | reviewer trunk + ephemeral sidecars, transcript feed cursor, last-committed snapshot, target-specific decision memo | disposable hot state on the parent thread; failure fallback requires an ACKed outcome, failed requests reach durable idle before trunk reuse, and uncertain outcomes evict only the addressed execution |
-
-Invariants a replacement must preserve:
-
-1. Request-turn accumulation is scoped to exactly one provider turn and never
-   leaks across turns.
-2. Thread-scoped hot state is fully released with thread cleanup.
-3. A thread serves no inbound command until its cold load — durable context,
-   pending tool waits, background task handles — has completed; no fiber ever
-   observes a half-hydrated entry.
-4. Hot state is not the source of truth.
-
-### Session infrastructure and Thread execution
-
-`SessionEntry` owns shared binding-local infrastructure and the `controlGate`.
-Each `ThreadEntry` independently owns one `ThreadRuntime`, command queue and
-`ThreadRunSlot`:
+The registry task (`SessionRegistry`, `crates/core`) owns every Session this
+process holds in memory. One load of a Session is one residency: a number of
+its own, the binding it was loaded under, its Session Scope and its Session
+task. Each thread of a resident Session is a task of that Scope with a queue
+of its own:
 
 ```text
-SessionEntry
-  -> shared configuration / binding / cleanup control
-  -> ThreadEntry A -> ThreadRuntime A -> runSlot A -> ThreadLoop A
-  -> ThreadEntry B -> ThreadRuntime B -> runSlot B -> ThreadLoop B
+registry task
+  -> residency (binding, Session Scope) -> Session task: installed config, machine table
+       -> thread task A -> queue A
+       -> thread task B -> queue B
 ```
 
-Sibling run slots may execute concurrently. An interrupt or close addresses one
-ThreadEntry and cannot make another Thread's custody stale. Session-wide config
-installation and cleanup still use `SessionEntry.controlGate`; config returns
-`control_busy` while any resident Thread is installing or running, then applies
-once every run slot is idle. Durable delivery exclusion is owned by Queue and
-Bridge, while `threadRunCanStart`, `startThreadRunUnderControl`, and
-`applyRuntimeConfigPatch` own the corresponding hot-state rules.
+A residency takes one of the process's places (`TETRAL_RUNTIME_CAPACITY`)
+from the start of its load until its Scope has drained: one that has left the
+registry and still drains keeps its place, so no other Session loads beside
+work that has not stopped. The one exception is a later binding of the same
+Session, which takes the place over at once. A residency ends
+by a `CleanupSession` for its binding, by a delivery under a later binding of
+its Session, by an `absent` answer of the binding check, or by a failed load
+or a defect of its task. `ApplyRuntimeConfig` is taken by the Session task in
+the order of its messages and replaces the installed configuration whole. The
+order of deliveries is Agent Controller's (`delivery`).
 
-The turn data and execution flow for each thread is:
+A thread task runs one turn at a time (`crates/core/README.md`, Thread
+level): it starts the run, stores the prompt once, tells the model what
+changed since the prompt was stored, commits the inputs that started the run,
+asks the model through the Gateway and stores the reply as it arrives, ends the request
+and goes idle. Each of those steps is a durable write that
+Agent Controller answers before the task changes what it holds, and each
+write's identity is derived from stored facts, so the same turn run again
+names the same writes. A thread that cannot tell whether a write landed leaves
+memory and is loaded again; nothing it held is the truth but the inputs it
+had answered as accepted, which the loaded thread runs with no further
+delivery. A load that fails for a cause that may pass is asked again by the
+Runtime itself, so the turn goes on with no further input.
 
 ```text
-durable Events / Messages / Tool facts
-  -> turn/load.ts
-  -> ThreadTurnCheckpoint + read-only views
-  -> ThreadState
-  -> pure Reducer
-  -> ThreadTurnTransition
-       checkpoint + state + stable nextStep
-       optional one-time dispatch
-  -> ThreadLoop captures dispatch on its stack
-  -> Provider / Tool / Bridge operation
-  -> durable ACK
-  -> next committed ThreadTurnFact
+delivered input
+  -> run start -> prompt (once per thread) -> notices -> input commits
+  -> model request start -> binding token -> Gateway stream
+       -> thinking / text blocks, written as they arrive
+  -> request end: completed | retry (wait, ask again) | failed
+  -> idle (end_turn | retries_exhausted), or one termination of the thread
 ```
 
-Cold preload installs a checkpoint and views and derives a stable snapshot; it
-never replays a hot dispatch. Ordinary input such as a message or task
-notification updates the accepted-input view and signals the run slot. It does
-not mutate the current Request/Tool lifecycle or replace a dispatch already
-captured by ThreadLoop. Explicit interrupt and shutdown use their control paths
-and may cancel current execution.
-
-`ContextManager` is adjacent to, not inside, the turn state machine. It supplies
-provider-visible context after durable ACKs. A model Request ID identifies the
-provider attempt, an Event ID identifies a durable lifecycle fact, and a Runtime
-write ID identifies one in-flight idempotent write. A write ID may live in the
-stack-local operation and Bridge receipt, but never in `ContextManager`, the
-checkpoint, provider history, Tool payloads or a later turn.
-
-### `run_slot` — single-owner run guard
-
-At most one owner run exists per thread. Many callers may join that owner.
-Accepted inputs remain in `ThreadState` until their durable custody transition;
-the Reducer decides at a legal boundary whether they can advance the thread.
-
-| Field | Meaning |
-| --- | --- |
-| `run_id` / `owner_fiber` / `scope` / `done_deferred` | the active run, its scope, and the deferred that joined waiters await |
-| `stopping` | interrupt installed; the owner is unwinding |
-| `ThreadState` accepted-input view | ordered accepted custody retained until a durable commit, parked custody, or terminal rejection/stale result |
-
-| Event | Idle thread | Active, `stopping = false` | Active, `stopping = true` |
-| --- | --- | --- | --- |
-| `resume` | mark the resident Thread idle and receivable; later input starts work | reject as busy | reject as busy |
-| accepted input | install the input and start one run only when its derived next step is active | install the input; the current run observes it at a legal transition boundary | install the input behind the interrupt fence |
-| `interrupt` | mark accepted, start no provider request | `stopping = true`, interrupt owner, close scopes | already stopping |
-| owner exits clean | — | clear the old slot, derive the latest transition, and start at most one successor for an active next step | clear the old slot after finalizers, then apply the same reducer rule |
-
-A successful `FinishIdle(end_turn)` ends the run even when input is queued; the
-follow-up run for queued work is the next run. Intra-turn retries — reschedule,
-overflow, compaction — stay inside the run. Cancelling a joined waiter never
-cancels the owner. Different threads run concurrently while each thread stays
-single-owner.
-
-`FinishIdle(end_turn)` closes the Request/Run that authored the durable
-closeout. Its validity comes from that exact owner and its committed Request
-End, not from the action currently derived after later input arrives. Applying
-the closeout removes only the old execution owner; queued input remains owned
-by the successor run.
-
-### The ThreadRun loop
-
-One fixed algorithm per run freezes and commits a finite input cut, then drives
-the durable Thread-turn transition. Hot context changes only after the matching
-ACK. Compaction, approval, reviewer, retry, interrupt and failure are typed
-next steps around the six states rather than extra top-level states.
-
-Approval waits are selected from the current committed Tool routes, not the
-stream's earlier approval observations. A confirmation committed before Request
-End dispatches its named allow or deny settlement in the same run. A confirmation
-committed while `FinishIdle(requires_action)` awaits its ACK remains actionable
-after that frozen closeout commits; the existing route coordinator resumes it
-under the newly opened execution owner. Still-undecided members remain passive
-and do not start a successor provider request.
-
-| Loop state | Owner | Durable boundary |
-| --- | --- | --- |
-| `idle` | ThreadRun owner fiber | `CommitInputs` installs pending context; the Reducer decides when that context authorizes Request Start |
-| `ready_to_request` | ThreadRun owner fiber | pure hot decision point |
-| `request_open` | provider-request scope | Tool Use ACKs and then `WriteRequestEnd` ACK |
-| `request_sealed` | ThreadRun owner fiber | the committed Request End directly selects retry, Tool settlement, compaction, reviewer completion or closeout |
-| `waiting_for_tool_results` | provider-request tool-fiber set or durable pending routes | every named terminal Tool Result ACK |
-| `ready_to_finish` | ThreadRun owner fiber | `FinishIdle` ACK gates local idle |
-
-The Thread-turn state is an internal typed contract, never a public status enum.
-Cold reconstruction consumes the same durable facts that ACK application uses:
-Message sequence defines pending user-side input, Request and Tool Events define
-the active request, and internal repairs carry one direct repair identity. It
-never compares Message and Event sequence coordinate systems or reconstructs a
-Message mutation history. The Reducer selects the stable next step from the
-checkpoint and separately owned read-only views. Only the exact fact transition
-that first hands external work to ThreadLoop can also emit a dispatch; duplicate
-fact replay and later ordinary input cannot reacquire it.
-A normal run exit settles its scope exactly once through its owning durable
-operation. Cooperative process replacement instead returns `checkpoint_yield`:
-the current provider step seals its Request End and accepted work remains under
-its original durable IDs. Yield does not fabricate idle, interrupt, completion,
-or a successor wake. Bridge atomically releases the exact binding and creates
-one recoverable handoff descriptor per resident Thread; the Queue and Runner
-then install the continuation under a new process and binding.
-
-A Session checkpoint covers every resident Thread, run, admitted tool,
-reviewer dependency, and control command. An admitted reviewer may complete
-only its captured parent step. Expiry cancels and joins both parent and reviewer,
-then commits failed closeout before release. Accepted Sandbox execution and
-approval waits can discard their local waiter while their durable owner remains
-live. Provider, MCP, and Web calls with unknown external outcomes cannot be
-transferred by retrying the tool. A rejected checkpoint retains custody for
-binding-loss recovery; it never reports successful handoff.
+The context a model is sent is built from what durable ACKs confirmed, outside
+the turn state machine. A model Request ID identifies the provider attempt, an
+Event ID identifies a durable lifecycle fact, and a Runtime write ID
+(`WriteId`) identifies one in-flight idempotent write. A write ID may live in
+the stack-local operation and Agent Controller receipt, but never in that
+context, provider history, Tool payloads or a later turn.
 
 ### Durable-ACK gates
 
-Durable ACKs gate every hot-state mutation; Bridge calls that gate durable
-state are awaited Effects, never detached background work.
+Durable ACKs gate every hot-state mutation; Agent Controller calls that gate durable
+state are awaited, never detached background work.
 
 | RPC | Hot mutation it gates |
 | --- | --- |
-| `CommitInputs` | apply the caller-held accepted-input context drafts at the Bridge-assigned sequences after the committed result (including idempotent replay) |
+| `CommitInputs` | apply the caller-held accepted-input context drafts at the Agent Controller-assigned sequences after the committed result (including idempotent replay) |
 | `WriteEvent` | apply the closed event result and its optional Assistant context append; open or resolve pending waits |
-| `WriteRequestEnd` | validate current custody, append any trailing reasoning, and acknowledge the durable request outcome; committed Assistant content stays addressable for pending tools. An interrupt during an open provider request also applies the identity-matched input commit returned by the same transaction before acknowledging the interrupt; only then update `lastRequestUsage` and close the request turn |
-| `FinishIdle` | enter local idle (after output capture / status) |
+| `WriteRequestEnd` | validate current custody, append any trailing reasoning, and acknowledge the durable request outcome; committed Assistant content stays addressable for pending tools. An interrupt during an open provider request also applies the identity-matched input commit returned by the same transaction before acknowledging the interrupt; only then close the request turn |
+| `FinishIdle` | enter local idle (after status) |
 | `CommitRuntimeTermination` | under the current durable-turn identity, persist loop-authored current-thread cancellations and any abnormal child completion envelope; apply the closed termination result before removing pending tools or releasing the turn |
 
 An active interrupt also closes any still-open recovered Request before its
@@ -214,57 +120,72 @@ paths; a stale result stops further writes, and a committed result that cannot
 be applied evicts the invalid resident projection for cold reconstruction.
 Already-closed requests do not receive a second End.
 
-Message and Thinking writes carry frozen preallocated event IDs and framed stable
-write keys. Committed and duplicate receipts must return that exact ID. A receipt
-that cannot be coherently applied invalidates residency and fences subsequent
-members. Reasoning prefixes are committed once with the next text/tool/invalid
-repair or the successful End transaction; empty text creates no Assistant member.
-Cold loads carry `messages` and an explicit nullable `currentRequestMessage`
-reference. Runtime validates it against the selected durable request, stages
-content and pending controls, and checks the full reducer/route projection before
-publishing residency. It never restores the retired split draft envelope.
-
-An interrupt delivery attempt reports a retryable Request-End failure through
-the current `ThreadRunSlot`; retryable attempt state is never promoted into the
-terminal replay memo. A joined duplicate is different: the durable operation
-already committed, so it completes only the matching resident interrupt fence
-and asks ordinary Reducer readiness whether one successor run must wake. Joined
-without a matching fence is a successful no-op; stale custody keeps its discard
-semantics. If a completed `ThreadRunSlot` is still retained as a custody fence,
-the matching settlement releases that exact slot before starting the successor;
-an active or replaced slot is never displaced by the wake.
-
-`Effect` is the shape of every operation with I/O, failure, or cancellation.
-`Fiber` exists only for owned lifetimes — the ThreadRun owner, the provider
-stream fiber, and the per-turn tool-fiber set — each inside a `Scope` whose
-finalizers close streams, tools, and hot waiters on interrupt or release.
-`Deferred` is hot coordination only: durable waits (approvals, background tasks,
-child state) live in database rows; hot waiters are disposable accelerators.
+A cold load is `LoadContext`: the thread's stored entries, its open requests,
+the latest ended and completed ones, its waiting and machine calls and its
+inputs. How a loaded thread runs, takes an interrupt and answers a stale one is
+the [core crate's thread level](crates/core/README.md#thread-level).
 
 ### Compaction
 
-The proactive trigger runs at the request boundary, before assembly: compact
-when `usage_total + estimate(delta) >= usable`, where the held usage and
-route-effective limits come from the last successful finish (the pod holds no
-model catalog and no tokenizer). A model change invalidates the held numbers,
-so cold starts, wakes, and switches run unarmed and are covered by the reactive
-backstop — a provider context-overflow is intercepted once per episode (a
-one-shot flag), compaction runs, and the rebuilt request is re-issued.
+A thread's window is fixed when its Session starts: the Agent's
+`context_window_tokens`, or the model's default (258,000 for `openai/*`,
+400,000 for any other model whose catalog window reaches 1,000,000, the
+catalog window otherwise), as Gateway's `DescribeModelLimits` and the Session's
+configuration give it. The ceiling is the window less the larger of a tenth of
+it and 16,000 tokens. Before each model request the thread estimates its
+request: the input tokens that the last completed request reported, and a
+quarter of the bytes of every entry after it (1,500 for an image, 2,000 for a
+document).
 
-The cycle serializes the committed conversation to tagged text lines, oldest
-first; scans back a keep budget so the tail becomes `recent` (kept verbatim)
-and everything older is summarize material; runs a fit-check against the context
-window and refuses rather than trims; sends the prompt as one user message on
-the compacting thread's own model and credentials, tools disabled, no system
-prompt; then mints the checkpoint and applies it only after the Bridge ACK. The
-loop never proceeds past a failed compaction.
+- **Background.** At 85% of the ceiling, below the ceiling itself, the thread
+  starts a summary request beside its model request: the same segments, tools
+  and history, with the summary prompt appended. It does not when
+  `TETRAL_RUNTIME_COMPACTION_BACKGROUND` is false, for a reviewer, while a tool
+  call is open, or after two counted background failures. `StoreSummary`
+  stores the reply; the thread swaps it in right before its next model
+  request. A reply without the template is asked again once with a
+  reminder; when the answer to the first reply's record is lost, no
+  reminder is sent and the record is sent again before the next request as
+  a counted failure. A summary whose kept part, rendered as the one text the
+  checkpoint holds, blank lines between entries included, counts more than
+  60,000 tokens, or more than a quarter of the ceiling, is voided with nothing
+  counted; `entry_changed` and a failed rebuild count one failure each.
+- **Synchronous.** At the ceiling, or when the provider rejected the request
+  as too long, the turn waits for a summary. The kept part is the newest
+  entries whose rendered text stays within 20,000 tokens, or a quarter of the
+  ceiling when that is less; the newest entry is always kept. The request
+  holds the whole history when it fits, the history without the kept part
+  when that fits, and otherwise a transcript with no tools in which the
+  oldest rounds go first from whole to results clipped to 2,000 characters,
+  to results left out, to the user's text alone clipped to 2,000 characters,
+  and out. A rejection as too long shortens it to 85%, 70%, 50% and
+  35% of its limit. A reply without the template is asked again once with a
+  reminder. A retried summary counts against the compaction budget. The
+  summary request counts the inputs the Runtime held when the turn checked
+  the ceiling, those of its run and those delivered but not yet claimed;
+  once the summary is swapped in, its run commits the unclaimed ones after
+  the checkpoint, in their order, so its next request holds them. A
+  Runtime that loads the thread after the swap commits those the
+  Controller has delivered to it again until a request of the run
+  completes; the others, and an input that arrives after the check, wait
+  for the next run, and an interrupt before the commit acts on these
+  inputs as on any uncommitted one. A turn that a summary request ends,
+  also by a second `entry_changed` swap, ends with exactly the inputs that
+  request counted. The run that swapped a
+  synchronous summary in, until a request of it completes, does not check
+  the ceiling again and ends a request rejected as too long: the
+  conversation cannot be shortened. Any other run, also the one after a
+  run interrupted between its swap and its first request, checks the
+  ceiling and compacts again.
+- **Checkpoint.** `CommitCompaction` writes one `compaction` entry: the
+  summary, then the kept entries rendered whole inside `<recent-context>`. A
+  forked child's first compaction may cover its copied parent turns and
+  consumes the copied prefix.
 
-| Platform policy constant | Value |
-| --- | --- |
-| reserve | `min(20,000, output cap)`, or the deployment override used as-is |
-| keep budget | 8,000 tokens (chars/4) |
-| summary output ceiling | 4,096 tokens |
-| checkpoint mint cap | 60 KiB (Bridge validates the durable row at 64 KiB) |
+Every compaction write is keyed by its model request, so a write sent again is
+answered `duplicate`, and a thread that is loaded acts on what is stored: a
+stored summary is swapped in, an open summary request is ended by the loss
+repair, and a counted failure is read from the thread row.
 
 ## Seams
 
@@ -274,30 +195,26 @@ Runtime never speaks a provider dialect. It assembles a provider-neutral
 `ProviderRequest` and consumes a normalized `ProviderStreamEvent` stream;
 Gateway owns all provider lowering and credential injection.
 
-- Interface: `GatewayClient.streamProviderRequest` in `core/src/llm/llm-service.ts`,
-  implemented by `RuntimePodGatewayClient` (`runtime-pod/src/gateway-client.ts`)
-  over `ProviderGatewayService`. The request is built by
-  `core/src/thread-loop/provider-request.ts`; the provider error codes are in
-  `core/src/contracts/provider.ts`; stream validation and normalization
-  (`validateProviderStreamEvent`, consumed in `llm-service.ts`) reject any
+- Interface: the Runtime's Gateway client streams one provider request over
+  `ProviderGatewayService`; stream validation and normalization reject any
   malformed or misidentified `ProviderStreamEvent`.
 - Gateway resource failures preserve `provider_stream_limit_exceeded`, status
   and message through normalization. They are fatal and nonretryable; existing
   Tool custody and settlement still follow the committed Request End.
-- System-segment composition (assembly order): the platform base prompt (the
-  `gpt` family also carries the `apply_patch` format instructions), the agent's
-  create-time `system` text, one memory segment per attached store carrying that
-  store's name, access mode, and create-time instructions, then the skill
-  guidance segment. Reviewer requests carry base + reviewer policy only;
-  compaction requests carry no system segments. Memory store content is never
-  projected as files into the prompt — only this metadata is rendered.
-- Skill guidance is a listing, not an embedding: the segment names each skill
-  with its description, immutable version, and projected `/skills/<directory>/SKILL.md`
-  path, and the model reads those projected files with ordinary tools; skill
-  bodies are never inlined. Cold context derives the resolved skill index from
-  the Session's immutable Agent version and durable skill-version rows; Sandbox
-  materialization uses the same resolver, so prompt paths and mounted packages
-  describe the same pinned versions.
+- System-segment composition (assembly order): the platform base prompt, the
+  agent's create-time `system` text when it has one, the Session's drives when
+  it binds any (each with its access, its memory and Skills folders and its
+  memory instructions, read from Agent Controller), and the Session's
+  computers (each an ephemeral sandbox, a persistent machine or a persistent
+  container with its working directory, its networking unless it is a
+  container, and whether its commands run in a sandbox, and for each bound
+  drive the paths that are not on that computer). The segments are stored once per
+  thread and sent unchanged in every later request until a compaction of the
+  thread builds them again from the Session's current drives and computers;
+  a change in between is told as a notice in the history. Reviewer
+  requests carry base + reviewer policy only (the Session's
+  `reviewer_instructions` in place of the policy when it has them); a summary request carries the
+  segments of the request it summarizes.
 - Lifecycle: a provider request begins at the `span.model_request_start` ACK; before
   that ACK no request end is owed. After it, every terminal success, provider
   error, cancellation, or repairable failure closes with `WriteRequestEnd`.
@@ -305,14 +222,14 @@ Gateway owns all provider lowering and credential injection.
 Invariants a replacement must preserve:
 
 - `ProviderRequest.tools[]` carries definitions only — no route kind, RPC names,
-  formatter identity, permission policy, sandbox binding, or credentials.
+  formatter identity, permission policy, or credentials.
 - Runtime removes an unresolved Tool Call from inherited child-prefix context
   before provider projection while retaining safe text and reasoning siblings.
   A local in-progress request may retain its pending Tool Call; a terminal Tool
   Result remains paired only by `modelToolCallId`.
-- Runtime applies a terminal cancellation to hot conversation context as exactly
-  `{type:"cancelled"}`. Provider-facing context never carries its internal
-  cancellation error or diagnostic.
+- Runtime places a tool result in hot conversation context from the stored
+  result the Agent Controller answers, for a settlement and for an interrupt's
+  closed calls alike, so the hot context and a later load hold the same result.
 - Gateway output contract v2 carries RPC-scoped identity and consecutive frame
   sequences. Runtime accepts ThinkingStarted, TextComplete, ReasoningComplete,
   ToolCallComplete, and the existing terminal/attachment events. Retired fragment
@@ -336,255 +253,615 @@ Invariants a replacement must preserve:
   from history while any retained tool is pending. Successful End makes the same
   message eligible without relocating content. Tool settlement appends to its
   exact registered message and applies the terminal fact before releasing work.
-- The pod is the only retry driver. The accepted Request End reschedule receipt
-  carries the attempt and Bridge-effective deadline through hot or cold recovery;
+- The Runtime is the only retry driver. The accepted Request End reschedule receipt
+  carries the attempt and Agent Controller-effective deadline through hot or cold recovery;
   Runtime waits only the remaining deadline and re-issues exactly one request
   rebuilt from eligible committed context. The durable attempt seeds the next
-  proposal, so pod loss cannot reset the budget.
+  proposal, so a lost Runtime cannot reset the budget.
 - The reviewer model and provider credentials are platform-owned; Gateway injects
   credentials but never chooses or replaces the model.
-- Media attachments obey `MaxProviderRequestAttachments` = 32
-  (`core/src/thread-loop/thread-state.ts`). Runtime admits at most that many
-  attachments into a pending request ride; it does not synthesize model-only
-  advisory messages for attachments outside the ride.
-- File-backed attachment consumption is declared by exact source Event/file
-  pairs and becomes durable in the Request Start transaction before Provider
-  dispatch. It is therefore at-most-once across error, reschedule, and pod loss.
-  Transient tool-result media remains hot-owned and is consumed only by a
-  successful Request End. Attachments admitted during an active ride wait for
-  the next request.
+- An image or document of a user message goes into every request as a
+  reference at its place in that message (`ProviderMediaRef`: the attachment
+  reference and its type). The Runtime holds and sends no media bytes and
+  applies no media limit; the Gateway reads the bytes and applies the model's
+  limits.
 
-Conformance tests: `core/test/unit/llm-service.test.ts`,
-`core/test/unit/thread-loop/provider-request.test.ts`,
-`runtime-pod/test/unit/gateway-client.test.ts`.
+### Built-in tools
 
-### Tool route table
-
-Which builtin tools exist is decided by the session's pinned toolset family —
-exactly one family (`claude` or `gpt`), delivered cold with the runtime config,
-materialized family-exact, failing closed rather than falling back to any full
-catalog. The required platform tool `memory` stays installed regardless of
-config. Materialization, gating, scheduling, and dispatch are separate stages
-with separate anchors.
-
-| Stage | Anchor |
-| --- | --- |
-| materialization (`ToolEntry`: definition / route / formatter) | `core/src/tools/tool-catalog.ts` |
-| availability vs approval (`evaluateToolGate` → `ToolGateDecision`) | `core/src/tools/tool-gate.ts` |
-| per-turn scheduling (`ToolScheduler`, `runPolicy`) | `core/src/tools/tool-scheduler.ts` |
-| route dispatch (`RuntimePodToolRunner`) | `runtime-pod/src/tool-runner.ts` |
-
-`ToolRoute` (execution-only, never provider-visible):
-
-| Route kind | Operation | Target |
-| --- | --- | --- |
-| `sandbox` | `AcceptSandboxExecution` / `AwaitSandboxExecution`; `CommandIO` | Bridge durable acceptance/result read; Sandbox Service executes provider work |
-| `gateway` | `RunWeb` | independent Web Connector Service (`web-connector`) |
-| `gateway` | `RunMcpTool` | independent MCP Connector Service (`mcp-connector`) |
-| `bridge` | `RunMemory` | Bridge |
-| `subagent` | `spawn_agent` … `list_agents` | in-process child thread |
-
-Sandbox dispatch accepts one exact durable Tool Use before waiting for its
-result. A cold Runtime rejoins that accepted execution after refreshing its
-binding token; a transient refresh failure does not invent a Tool Result or
-consume durable custody. Bridge reads and verifies the terminal Sandbox result
-digest from its own durable execution row when Runtime settles the Tool target;
-the digest never crosses the Runtime boundary.
-Sandbox activation exhaustion is normalized at this shared rejoin boundary for
-command, file, media, and command-I/O routes: the private lifecycle settlement
-becomes one non-retryable Runtime error whose public Tool Result contains only
-`The requested operation could not be completed.`, with no Sandbox concept,
-route status, partial result, attempt metadata, or provider diagnosis.
-
-`RunWeb` reaches the web-connector through `TETRAL_WEB_CONNECTOR_GRPC_ADDR`,
-which boot config requires and gives no default: a Runtime Pod whose Deployment
-spec lacks it fails to start rather than losing web tools alone. Roll the spec
-and the image together.
-
-`evaluateToolGate` separates availability from approval: `full_access` skips approval
-for enabled tools; `ask_for_approval` defaults to asking (a per-tool
-`always_allow` policy short-circuits it); `approve_for_me` routes
-review-required decisions to an internal reviewer thread — the same loop under
-an internal thread id, a find-or-create trunk plus ephemeral sidecars when the
-trunk is busy, each decision keyed to the exact target tool call and committed
-durably before the gate returns. Any reviewer failure falls back to a public ask,
-never a silent allow. The reviewer toolset is fixed (`Read`, `Grep`, `Glob`,
-each `always_allow`) and its model is platform runtime configuration.
+The Runtime offers the model four tools that act on a computer,
+`exec_command`, `write_stdin`, `edit` and `view_image`, each when the config
+of the thread's agent enables it. It runs none of them itself: a call is admitted to Agent Controller, which sends it
+to the computer the call names, and the Runtime waits for the call's end and
+settles its result. How a call is judged, which sandbox policy it carries,
+in which order calls start and how a command left running is reached and
+ended is written in [the core's README](crates/core/README.md#tool-calls);
+the calls to Agent Controller are in
+[the ports' README](crates/ports/README.md#agent-controller).
 
 Invariants a replacement must preserve:
 
-- Route kind is execution-only and never provider-visible.
-- Family materialization fails closed; there is no full-catalog fallback and no
-  hot family transition; `memory` is always installed.
-- The per-family builtin tool-NAME set is a closed set, pinned by the
-  `ClaudeFamilyToolNames` / `GPTFamilyToolNames` `as const` tuples in
-  `core/src/tools/tool-catalog.ts` (unioned into `FamilyToolNames`). A new
-  capability that is not family-specific must be platform-owned and
-  family-independent (as `memory`, `web`, and the subagent tools are), not
-  appended to a family list. Extending a family tuple is a code change to a
-  compatibility surface.
-- `runPolicy`: `exclusive` jobs with the same `conflictKey` serialize (same-path
-  `Write`/`Edit`/`apply_patch`; `write_stdin` by `task_id`; `memory`
-  session-wide); `parallel_safe` runs bounded by `maxConcurrentTools`
-  (default 8). Results reach the next request in model order regardless of
-  completion order.
-- No route executes until the required `agent.tool_use` event has ACKed; a fiber
-  updates hot state only after the matching `WriteEvent` ACK.
-- A call to a disabled or unknown tool produces no public events: it settles
-  through the event-less internal repair, committed via Bridge before the next
-  request may start.
-- Runtime holds no cross-invocation lock for file operations: the sandbox helper
-  takes no file locks and assumes upstream exclusivity is already granted through
-  `conflictKey` (the one named exception is the detached-task reservation lock
-  `.task-limit.lock`, a kernel `flock` guarding the task-cap critical section, a
-  detached-task-cap concern owned by sandbox, not file-operation defense);
-  whole-file temp+rename bounds the symlink-aliasing gap, and cancellation reaches the
-  sandbox through command teardown (foreground) or Bridge `CancelCommand`
-  (background task), never a bare fiber interrupt.
+- A call is judged once, at its declaration, and the stored judgement holds
+  through every config change and every load.
+- Every declared call ends with exactly one result, and the model is asked
+  again only when no declared call lacks one.
+- A call is admitted under its tool-use event, so an admission sent twice
+  runs once, and a call found admitted at a load is only awaited.
+- An `edit` runs alone on its thread, whenever it was allowed. The calls of
+  a thread start in the order the Runtime learned that each may run: at its
+  declaration, or at the commit of the answer that allows it. The calls a
+  load finds free to run start in the order the model named them.
+- A run asks the model only for what the model has not seen: an input, a
+  retry it owes, a tool result or a notice. A developer's answer to a call
+  that already has its result starts no model request.
+- A call on an ephemeral sandbox or a persistent container carries the open
+  policy, whatever it asks, and a call leaves a persistent machine's baseline
+  only with a developer's allow or an automatic review's allow.
+- A reply is read to its end whatever holds back its storing, and its blocks
+  are stored in the order the model said them. The stream's time limit ends
+  no write, no settlement and no review.
+- A thread awaits one review at a time, asked after every earlier call of
+  the thread has its result. A review that a started call, an interrupt, a
+  failure that ends the thread or the thread's leaving ended decides
+  nothing, whenever its answer comes.
+- A fault of the engine gives its call the result `The tool call was not
+  executed.`; the fault's cause is only in the `tool.dispatch_fault` record.
 
-Conformance tests: `core/test/unit/tool-system.test.ts`,
-`runtime-pod/test/unit/tool-runner.test.ts`.
+`crates/testkit/tests/tool_call_mixes.rs` runs seeded mixes of calls,
+answers, ends, faults, interrupts, config changes and restarts against these
+invariants on a paused clock. It keeps the calls the model makes apart from
+what the Runtime stores: each call of a reply the model finished holds one
+declaration and one result before the model is asked again and when the
+thread rests, unless an interrupt or a cold load came first, and a call to a
+computer the session lacked when the call was judged, by an enabled tool, is
+refused as `Unknown computer_id <id>: it is not one of this session's
+computers.` and reaches no machine. `TETRAL_CHAOS_SEED` sets the seed,
+`TETRAL_TOOL_MIX_GROUPS` the number of mixes and `TETRAL_TOOL_MIX_GROUP`
+replays one; a failure prints all three. Without `TETRAL_CHAOS_SEED` it runs
+its two own seeds, the second of which once found a call whose computer a
+configuration change removed while its review waited, and the cells to reach
+are counted over both, that call's cell among them. Each run writes the
+states it reached to `target/tmp/tool-call-mix-cells.json`.
+
+Three more seeded tests on a paused clock take the same seed and, on their
+own seed, fail when a state they must reach was reached by no mix:
+
+| Test | What it mixes | Its variables | Its report |
+| --- | --- | --- | --- |
+| `crates/testkit/tests/reply_stream_mixes.rs` | the shapes and ends of a reply, bursts of calls, replies of as many blocks as a request may hold and of one block more, held stores and settlements, reviews, approvals, interrupts, failures and a thread read again | `TETRAL_REPLY_MIX_GROUPS`, `TETRAL_REPLY_MIX_GROUP` | `target/tmp/reply-stream-mix-cells.json` |
+| `crates/testkit/tests/sub_agent_mixes.rs` | the seven sub-agent tools, closes and reopenings, mail, lost answers, approvals that wait on several threads (given in memory and read with the thread), drive reports for the parent and for children, a message and two interrupts in a row for a parent at work, and commands that end after the close of their child | `TETRAL_SUB_AGENT_MIX_GROUPS`, `TETRAL_SUB_AGENT_MIX_GROUP` | `target/tmp/sub-agent-mix-cells.json` |
+| `crates/testkit/tests/review_mixes.rs` | the reviews of a main thread and of a sub-agent thread at once: each answer of a reviewer (an allow, an allow in a code fence, a denial, what is no JSON, fields that are no decision, nothing, a failed request), a deadline, up to two read-only commands with each admission and end, one of them on a computer that is offline, a place beside the trunk, a record whose receipt is withheld, also past the deadline of its write, which is then awaited again, lost, or late past the write's deadline, a cleanup whose answer is withheld while time and the idle time pass, each such cleanup watched by itself for an attempt that is still live, an approval or a denial of an earlier call, messages of three sizes listed within 1,000 bytes, a read of the listed messages whose answer is withheld while up to five messages are stored before or after what it is given and delivered before or after its answer and while the main thread asks to run and reads the list in turn, mail between the threads, a withdrawn message, a change of the policy file, the limit of denials, a reply that ends its thread in or outside a review, the idle time and a restart; a message or a mail counts once a later request reads it | `TETRAL_REVIEW_MIX_GROUPS`, `TETRAL_REVIEW_MIX_GROUP` | `target/tmp/review-mix-cells.json` |
+
+The four seeded tests run their groups on one worker for each core
+(`crates/testkit/src/mix_groups.rs`). A group's dice come from the seed and
+the group's number alone, each worker has its own telemetry and its own
+folder, and the counts of the workers are added: a run reaches the same
+states and names the same first failing group on any number of cores.
+
+The review mix judges each group by what is stored and by what the reviewers
+are asked, and by nothing the Runtime holds in memory: every declared denial
+of an automatic review counts once in its run and a run that holds as many
+as a run may is asked no further review; a review that failed, passed its deadline or was ended leaves
+what the trunk kept as it was; a review that was ended or whose record alone
+was written counts nothing; no call of a thread is at a computer while its
+review is asked; a review is given the messages that a read of what is stored
+would list at that moment; at rest nothing is open, and rest is judged only after the
+Runtime has heard the answer of each cleanup of a trunk's command (an answer given to
+an attempt the Runtime had already dropped is not heard, and the mix waits for the
+Runtime to ask again); a thread that left memory starts
+its next review with nothing kept. Its report lists each state and event it
+reached, each one it can never reach with the reason, and the seed.
+
+`crates/testkit/tests/summary_states.rs` takes a thread's summary through
+400,000 seeded events and fails when one leaves the table
+`crates/testkit/testdata/compaction.states.json` or, on its own seed, a
+transition of the table is reached by none. It writes the seed and how often each transition was
+reached to `target/tmp/summary-state-transitions.json`.
+
+Each of these five tests runs its own seeds, the same in every run, when
+`TETRAL_CHAOS_SEED` is not set, and only the seed it holds when it is. Every
+run holds each group to every rule. Only a run of all the groups on the
+test's own seeds judges what was reached: whether one seed reaches a state is
+a matter of its dice, and the own seeds, which each pull request runs, prove
+every state. Each report says whether it was judged (`coverage_judged`). The
+reply mix gives its first six groups the replies of as many blocks as a
+request may hold, of those that then end the thread and of one block more,
+each behind a held store and behind an awaited review, so every run of six
+groups or more makes all six.
 
 ### Sub-agent host
 
-Sub-agent tools use the same ThreadLoop under child thread ids. There is no
-specialized sub-agent loop and no reviewer-only model-call path. The parent
-thread sees tool use/result; child work stays child-thread-local.
+A sub-agent is a thread of the same Session with the role `subagent`: it
+runs the same thread task and the same turn as the main thread, under its
+own thread ID. Its rows, its mailbox and its status are Agent Controller's;
+the Runtime keeps nothing about a child beyond the call that is in progress.
 
-- Interface: the `subagent` route operations dispatch in `tool-runner.ts`; child
-  threads are created through Bridge `CreateSubagentThread`; Runtime declares
-  the normalized child metadata and bounded initial prompt once, interprets
-  public `fork_turns`, and sends the exact ordered durable parent Message
-  references. Bridge validates and snapshots only those references while
-  committing initial custody atomically; turn partitioning is
-  `core/src/runtime/conversation-turns.ts`.
-- Lifecycle: `spawn_agent` commits the durable child row, immutable context
-  prefix, initial sent/received Events, target Inbox/Queue custody, and one
-  replay receipt directly from its live durable Tool Use, before the parent
-  Provider Request End. Later `send_message` calls resolve the child by
-  `task_name` and deliver through their own stored envelope and durable Runtime input rail;
-  `wait_agent`, `interrupt_agent`, `close_agent`, `resume_agent`, and
-  `list_agents` operate over durable `session_threads`. Runtime resolves
-  `task_name` before child control and declares the exact child ID plus fixed
-  interrupt/close action; Bridge never reinterprets those Tool arguments.
+The main thread of a Session whose config lists an agent or allows inline
+agents is offered seven more tools: `spawn_agent`, `send_message`,
+`wait_agent`, `interrupt_agent`, `close_agent`, `resume_agent` and
+`list_agents`. A child is offered none of them, and a call of one by a child
+gets the result `Agent depth limit reached. Solve the task yourself.`. How
+each call is checked and what its result says is written in
+[the core's README](crates/core/README.md#sub-agent-calls); the calls to
+Agent Controller are in
+[the ports' README](crates/ports/README.md#agent-controller).
 
 Invariants a replacement must preserve:
 
-- Child thread, prefix, initial mail Events, Inbox/Queue custody, and receipt exist
-  together or not at all. A crash after `CreateSubagentThread` commits reuses
-  that complete Bridge-owned lineage without a second mail birth; the
-  replay receipt carries only the child identity needed by Runtime.
-- Inter-agent delivery is exactly-once by `delivery_id`, ordered
-  sent envelope → received source/inbox → Runtime command → committed input
-  result → hot admission → accepted Inbox stamp → exact Queue ACK. Initial and
-  later mail use this same path. Request Start remains a one-time ThreadLoop
-  dispatch, never delivery or ACK authority. If the Runtime binding is proven lost,
-  generic accepted-input handoff restores the same input and Queue identity for
-  the replacement owner without replaying a second durable Message.
-- `task_name` is unique under the parent by durable constraint, never by
-  serializing spawns in the scheduler.
-- Completion return rides the same durable wake rail: the child
-  settlement writes one sent envelope and wake, admission creates or reuses the
-  received source and inbox, and the parent's `CommitInputs` projects it once.
-  `wait_agent` returns the exact stored envelope immediately while ensuring the
-  same delivery remains recoverable for the parent's next legal run.
-- `interrupt_agent` and `close_agent` first ask Bridge to freeze the durable
-  target census. Each target acknowledges the internal control input before
-  the parent can complete; Bridge owns terminal Tool projection and the
-  no-new-work fence. While any target is still pending, Bridge answers
-  `AwaitChildInterrupt` with `DEADLINE_EXCEEDED`; Runtime polls once
-  immediately, then waits 300, 600 and then 1000 ms between polls of that
-  operation, and each newly invoked operation starts again at 300 ms. Abort
-  stops polling without closing the child control operation or cancelling its
-  durable interrupt. `close_agent` then closes the complete descendant subtree,
-  preserves `failed` and `terminated` outcomes, and only afterward releases
-  resident hot state. `resume_agent` validates a quiescent closed checkpoint
-  before reactivation; terminal rows are never installed into hot state.
+- The six tools that change or wait for a child run alone on the calling
+  thread, in the order the model named them; `list_agents` runs beside other
+  calls.
+- A call names its child by `task_name`, and the Runtime reads the parent's
+  children from Agent Controller for every call. A name that is taken, or a
+  name that no child has, is refused in words before any change is asked.
+- `spawn_agent` sends the child's agent, its opening prompt and the
+  sequences of the parent's entries that `fork_turns` selects, all of them
+  before the reply that holds the call. Agent Controller creates the child,
+  its copy of those entries, its opening mail and the call's result in one
+  transaction; `send_message` stores its mail and its result the same way.
+  A prompt or a message of white space only is refused when the call is
+  judged, so Agent Controller is not asked; every other text is sent as the
+  model wrote it, with the white space and the newlines at its ends.
+- A write that stores a call's result is sent by the thread's task, in turn
+  with its other writes, so the parts of a reply stand in memory in the order
+  in which they were stored.
+- `wait_agent` first takes its place among those woken when a child's turn
+  ends in this Runtime and only then reads the child, so a turn that ends
+  between the two is not missed. `timeout_ms` is counted on the Runtime's
+  clock. The result for a child whose run failed is one fixed sentence, and
+  the mail of a terminated child is not copied into a result.
+- `interrupt_agent` and `close_agent` are admitted once under the call's
+  event and then waited for without a time limit; the result states what the
+  child did. `resume_agent` reopens a closed child within the limit of open
+  children.
+- A thread that is read again asks Agent Controller to settle each open
+  call of `spawn_agent`, `send_message`, `interrupt_agent`, `close_agent` and
+  `resume_agent`, and runs each open `wait_agent` and `list_agents` again.
+- Each thread runs the config of its agent: the main thread the Session's, a
+  child of a listed agent that agent's model, system prompt and tools, and
+  an inline child or a copy of the main agent the Session's with the child's
+  own system prompt where it has one. No child's config offers sub-agents.
+- A child tells its parent the end of each run: the write that makes it
+  idle carries one mail with its last answer, or with the fixed sentence of a
+  failed run. An idle that waits for a developer's answer carries none.
 
-Conformance tests: `core/test/unit/session-manager.test.ts`,
-`core/test/unit/conversation-turns.test.ts`,
-`core/test/unit/tool-system.test.ts`.
+### Scripts
+
+A thread is offered two more tools, `execute` and `wait`, when the config of
+its agent enables a tool of a computer, offers sub-agents, lists a custom tool
+or has an MCP source (`Toolbox::offers_scripts`). `execute` runs JavaScript in
+the script host, and the script calls the thread's other tools; `wait` waits
+on a script that still runs. A call of either is allowed whenever its input
+fits its schema, refused `Invalid input for <tool>: <reason>` when it does
+not, and refused `tool not available` when the config offers no scripts. How
+a script's calls are named, judged, reviewed and run is written in
+[the core's README](crates/core/README.md#tools-of-a-script); the calls to
+the script host, Agent Controller and the MCP Connector are in
+[the ports' README](crates/ports/README.md#scripts).
+
+| Tool | Input | Default and bound |
+| --- | --- | --- |
+| `execute` | `code`, required: the JavaScript source | none |
+| `execute` | `yield_time_ms`: how long the script runs before the call is answered | `TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS` (10,000); at least 0, and a longer time is cut to `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS` (300,000) |
+| `execute` | `max_output_tokens`: the budget of the result's text | `TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS` (10,000); at least 1 |
+| `wait` | `cell_id`, required: the cell a result named | none |
+| `wait` | `yield_time_ms` | as for `execute` |
+| `wait` | `max_tokens` | as `max_output_tokens` |
+| `wait` | `terminate`: `true` ends the script | false |
+
+The defaults are written into the two descriptions
+(`assets/tool-definitions.json`), with `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT`
+(8) as the default `limit` of `search()`; a default yield time longer than
+the longest is a configuration error. The description of `execute` also names
+the globals the script host gives a script (`text`, `image`, `search`,
+`store`, `load`, `setTimeout`, `clearTimeout`, `yield_control` and `exit`);
+the host runs all of them but `search`, which the Runtime answers
+([the script host](../script-host/README.md#what-the-patch-changes-in-the-host)).
+A tool `search` returns comes with its signature, the types read from the
+tool's schemas (`tools/script_catalog.rs`): a `$ref` into the same schema is
+followed, anything below twelve levels is `unknown`, and the names and types
+of one schema are rendered within 16,384 bytes. A schema that needs more, as
+one whose properties each refer back to it, and a signature longer than 16,384
+bytes are shown as `(input: unknown): Promise<unknown>`.
+
+The life of a script (`crates/core/src/thread/scripts.rs`):
+
+- **Start.** The Runtime gives each allowed `execute` a fresh execution ID in
+  its declaration, and Agent Controller stores the script as `running` with
+  that declaration. The first `execute` of a thread opens the thread's session
+  on the script host; every later script of the thread runs in that session
+  for as long as the session lasts, so a value saved with `store()` is there
+  for the next script.
+- **First part.** The script runs until it ends or until its yield time
+  passes, and the call's result is then written. Its first text is
+  `<status>\nWall time <seconds, one decimal> seconds\nOutput:\n`, the time
+  counted from the start of the call; the texts and images the script gave
+  follow in their order, empty texts left out, and a failed script's last
+  text is `Script error:\n<message>`. The texts after the first are cut to 4
+  bytes a token of the budget: the first and last halves of what is allowed stay,
+  the first kept text starts with `Warning: truncated output (original token
+  count: <n>)\n` and the cut is marked `…<n> tokens truncated…`; an image
+  counts nothing (`tools/script_result.rs`). The budget is the Runtime's only
+  bound. Agent Controller, which stores the result, stores no more than
+  524,288 bytes of text: it measures the result as it will be stored, with
+  the status line, the drive sync block and the call list, and when that is
+  over the bound it cuts the script's output around one
+  `…<n> tokens truncated…` and keeps the status line, every image and every
+  text it wrote itself, a `[image not found]` in its place among them, so a
+  result that fits is stored whole and no result is refused for its size. The
+  Runtime states its own cut with the result (`ScriptResult.cut`, sent as
+  `script_output_cut`: the text that holds the mark, the mark's offset, the
+  bytes it stands for and, as `warning_bytes`, the length of the warning line
+  it wrote before the output), and an output the budget already cut and that
+  is still over the bound is cut around that mark and keeps one mark, which
+  counts what both cuts left out of the script's output; the warning is kept
+  whole and is counted in neither. The texts
+  are the script's own data: Agent Controller
+  does not hold them to the diagnostic-text check it applies to the error
+  text of another tool's result.
+- **Running.** A result that leaves the script running names its cell. The
+  number is the Runtime's own: it counts the scripts of a thread from 1, in
+  the order it starts them, for as long as it holds the thread in memory, and
+  goes on counting when a script host that was lost is replaced by a new one.
+  A script begun on the new host is so never told under the number of a
+  script the model has not yet been told has stopped. A thread read again
+  counts from 1: none of the scripts it had runs on, and the model is told
+  of each that it had left running before it is asked again. The number the
+  host gave the cell stays between the Runtime and the host. While
+  a call of the thread waits for its client, such a result is held, and it is
+  written once nothing waits for the client. A turn waits for every first
+  part and every `wait` in flight before it rests, except when a call of its
+  scripts waits for its client, no call of its scripts runs or waits for its
+  review, and the turn runs no call but those first parts and `wait`s: it
+  then rests `requires_action` with them still in flight. A turn that rests
+  `requires_action` keeps its scripts running: their calls go on and their
+  news is taken while the thread rests.
+- **Wait.** A `wait` names a cell whose script the last result left running.
+  It waits up to its yield time and is answered as `execute` is, with what
+  the script gave since the last answer; with `terminate: true` it asks the
+  host to end the script instead. A `wait` for a cell that no script of the
+  thread holds in memory, or whose script is in another `execute` or `wait`
+  at that moment, is answered `Script failed` with `Script error:\nNo script
+  with cell ID <n> is running.`, an error result.
+
+| A result begins | When |
+| --- | --- |
+| `Script completed` | the script ended |
+| `Script failed` | the script threw, an error result; also the result of a call that could not run its script: `The script could not be started and did not run. You may retry with a fresh execute call.` when the thread's session cannot be opened, `The script is larger than a script can be.` when the `execute` request passes 64 MiB |
+| `Script running with cell ID <n>` | its yield time passed while it runs; `<n>` is the `cell_id` for `wait` |
+| `Script terminated` | a `wait` with `terminate: true` ended it |
+
+Agent Controller adds to a result that ends a script and begins `Script
+failed` or `Script terminated` the list of the script's calls, when it made
+any, and to any script result the drive sync that the Runtime merged from the
+script's calls
+([runtimecontrol](../../internal/runtimecontrol/README.md#scripts-scriptgo)).
+
+What ends a script, and what the model then reads:
+
+| End | What the Runtime does | What the model reads |
+| --- | --- | --- |
+| its own end: completed, failed, or ended by a `wait` with `terminate` | writes the call's result with the script's state `ended`; Agent Controller closes the script with the cause `ended` | that result; no notice |
+| the end of its turn (`end_turn`, `retries_exhausted`) while it runs | asks the host to terminate its cell, forgets it and calls `SettleLostScript` with the turn's end; the settlement returns the stored results of the script's `execute` and `wait`s, and on any the thread leaves memory and is read again before its turn closes | the notice, in the thread's next model request |
+| an interrupt of the thread | closes the thread's host session, which ends all of the thread's scripts and drops what `store()` saved; Agent Controller's commit of the interrupt closes each running script with the cause `interrupt`, and its receipt carries the thread's notices | the notices, in the thread's next model request |
+| the loss of the host session | records `script.session_ended`, forgets every script of the thread and calls `SettleLostScript` with the cause `lost` for each; a thread that takes no turn then leaves memory to be read again; the next `execute` opens a new session | the notice, before the thread's next model request |
+| a hand-over of the thread | closes the host session and calls `SettleLostScript` with the cause `lost` for each script that runs, each one declared and not yet started and each one a load named as left to an interrupt | the notice, in the thread's next model request; with the thread's interrupt held and not committed, the result that interrupt's commit writes |
+| a close made without the Runtime, as the archive of the thread | at its idle sweep a thread that holds a script and has an open call reads `ReadRunningScripts`; when a script it holds is no longer stored `running` it closes its host session and leaves memory to be read again; Agent Controller opens no run on an archived thread, whichever of the sweep and the loss of the host session comes first | what the close stored |
+| the thread leaves memory, or the Runtime process is lost | keeps nothing: a script lives in the Runtime's memory and in the host only | the load of the thread closes each script still `running` with the cause `lost` and returns the thread's notices, which the thread tells before its next model request; the loss repair of a lost Runtime closes them the same way; neither closes a script of a thread whose interrupt is held and not committed |
+
+The host session is lost when its streams end, when a call to the host fails
+or passes its bound (an `execute` or a `wait` its yield time and 10 seconds,
+any other call 10 seconds), when the host answers a `wait`, with or without
+`terminate`, with no such cell, and when the host answered `NOT_FOUND` to a
+call's result and an event of the host 10 seconds or more after that answer
+finds the call neither cancelled nor its cell closed. A `SettleLostScript`
+with the cause `lost` for a thread whose interrupt Agent Controller holds and has not committed is
+answered as left to that interrupt, at a hand-over too: the Runtime writes
+nothing and reads the thread again, the load names the script and its open
+calls, which the thread holds as open, and the interrupt's commit closes the
+script with its one result.
+
+Agent Controller's closeout of a script voids each answer of a client or a
+developer to one of its calls that no commit took, without naming it to the
+Runtime. The Runtime therefore drops, each time a turn looks for work and
+after an interrupt, every answer it holds outside a run that names a call
+neither the thread nor one of its scripts still holds: it commits none of
+them, since the commit of a voided input is answered as a lost scope.
+
+A script closed before its `execute` was answered gets that call's result
+from Agent Controller, `Script terminated` for a turn end or an interrupt and
+`Script failed` for a loss, and no notice. A script whose `execute` was
+answered running gets a notice: each open `wait` of its cell is answered
+`Script failed` with `No script with cell ID <n> is running.`, and the model
+reads one text that begins `Script with cell ID <n> is no longer running.`
+followed by why it stopped and the list of its calls. The Runtime appends the
+notice ahead of any other notice the thread owes, as a `runtime_notification`
+entry under the key `script:<execution ID>`, and Agent Controller writes the
+stored text into it and takes it once. The texts and the closeout of the
+script's open calls are Agent Controller's
+([runtimecontrol](../../internal/runtimecontrol/README.md#scripts-scriptgo)).
+
+The calls of the thread's scripts have their own bounds: at most 64 of them
+unanswered together, beyond which a call throws `Too many unanswered tool
+calls in this script.` and the Runtime records `script.calls_over_limit`; at
+most 64 run at once; a call of a script that has ended throws `cell is
+closed`; a result whose answer to the host would pass 64 MiB reaches the
+script as the thrown `The tool result is larger than a script can receive.`;
+and a call whose input, as compact JSON, passes 4 MiB (4,194,304 bytes), the
+most input Agent Controller stores for a call, throws `The tool input is
+larger than a call of a script can carry.` before it is declared, so it writes
+no event and stands in no call list.
+
+The seam to the script host (`crates/ports/src/script_host.rs`): the Runtime
+reaches it at `TETRAL_RUNTIME_SCRIPT_HOST_ADDR`, which it requires, over
+`codex.code_mode.v1.CodeModeHost`. Every call carries the Runtime's role
+token, `tetral-session-id` (the Engine Session) and `traceparent`, and frames
+up to 64 MiB pass both ways. A thread holds at most one host session: it
+opens it with the limits `max_yield_time_ms`
+(`TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS`) and `max_heap_size_bytes`
+(`TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES`, 268,435,456) and subscribes to the
+session's tool calls, both within 10 seconds. While the session is open the
+Runtime sends `grpc.health.v1.Health/Check` with the Engine Session every
+`TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS` (30,000), each within 10 seconds and
+with its answer unread, so that the host's peer clock does not run out while
+a script waits
+([the script host](../script-host/README.md#one-process-per-engine-session)).
+A `wait` that fails is followed by a `CancelWait`. A host that cannot be
+reached fails the opening, so the `execute` is answered as a script that
+could not be started; a Runtime built with no host (`ScriptHost::absent`)
+answers every `execute` the same way.
+
+Invariants a replacement must preserve:
+
+- Every `execute` and `wait` ends with exactly one result: the Runtime's when
+  the script ends, yields or cannot run, or the one Agent Controller writes
+  when it closes the script first.
+- A script is closed once. The first of its own ending result, the commit of
+  an interrupt, a `SettleLostScript`, a load, a loss repair, a release and a
+  termination closes it; every later closeout finds it no longer running and
+  changes nothing, and a result the Runtime writes later for a call the
+  closeout answered is answered `duplicate` with the stored result.
+- A script that anything but its own result ended after its `execute` was
+  answered running is told to the model once, by its notice, before the
+  thread's next model request.
+- The Runtime settles no lost script of a thread whose interrupt is held and
+  not committed; the interrupt's commit closes it.
+- No result that leaves a script running is written while a call of the
+  thread waits for its client.
+- A loss of the host session ends every script of the thread together, and
+  the thread's next script runs in a new session.
 
 ### Command boundary
 
-The deployed control caller is `tetral-system/job-runner`; Bridge and the tool
-connectors have no control authority. Every inbound method-specific request must select this exact Pod UID and boot-scoped Runtime process ID, carry a
-non-empty current binding id and a non-zero binding generation, and authenticate
-through TokenReview to the closed RPC set; a mismatch is a retryable rejection,
-never a processed command. The Runtime Pod does not accept or echo Pod
-namespace, name, or IP as command payload. Anchors:
-`runtime-pod/src/command.ts` (dispatch), `runtime-pod/src/runtime-service.ts`
-(scope binding), `runtime-pod/src/auth.ts` (TokenReview). The pod queries no
-database, calls no sandbox provider, terminates no public HTTP, and holds no
+The control caller is Agent Controller; the gateway and the tool connectors
+have no control authority. Every call carries a role token, and only the `agent-controller`
+role reaches a command method. Every method-specific request must select this
+Runtime (`target_runtime_id` equal to its `TETRAL_RUNTIME_ID`) and its current
+incarnation (`runtime_process_id`), carry a non-empty current binding id and a
+non-zero binding generation; a mismatch is a retryable rejection, never a
+processed command. Each Session in memory is one residency of the
+Session. A residency holds the binding of the request that started its load
+from the moment the load starts, and every request that meets it, loading or
+resident, is checked against that binding in the same step that finds it: a
+request of another binding is rejected as a binding mismatch, retryable,
+neither waits on the load nor changes anything, and requests of the same
+binding share the load. An answer a request earns from a residency may stand
+for that residency, but it changes nothing of a residency that replaced it; a
+request that finds its residency gone asks again and is checked against the
+residency it then finds. Once a config update is answered no residency, the
+residency's Session takes no further command and a later request meets the
+Session as one that is not in memory. The Runtime queries no
+database, terminates no public HTTP, and holds no
 secret material.
+
+AcceptNonStartingInput carries an input that never starts a run; Agent Controller
+delivers it only to the Runtime that already holds the Session. For
+input_kind machine_message its payload_json is
+`{"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}`.
+
+AcceptInput hands a thread its input. A thread that is not in memory is cold
+loaded first, once for every delivery that waits for it: `LoadContext`, then
+`ReadInputContent` until no continuation remains, with every entry part and
+row range joined before the thread takes anything. The thread takes from the
+load each row a Runtime accepted, and each other row whose widest command fits one
+delivery, up to the first that does not. A sub-agent also queues each
+`replaced` machine message the load gives it whose key its history does not
+hold, whatever the row's state, a dead-lettered or cancelled row included; it
+neither hands such a row back nor waits for a delivery of it. The main thread
+leaves a row in an end state out, as every thread does for every other
+input. The answer is `accepted` once the
+thread holds the input, `duplicate` for an input it holds or has committed,
+and `IDENTITY_CONFLICT` for other content under the key. A failed load answers
+`CONTEXT_LOAD_FAILED`: not retryable when the Runtime finds the answers cannot be
+a load or the config does not parse, retryable for every failure a call of
+the load returns. A Session the Runtime cannot hold is refused with
+`RESOURCE_EXHAUSTED` (`local runtime capacity exceeded`) before any load; a
+thread whose 64 places for deliveries stay taken until the request's
+`grpc-timeout` answers `DEADLINE_EXCEEDED` (`thread command queue is full`),
+and the delivery has no later effect. A delivery that a thread closed for a
+cleanup keeps waiting still holds its place, so a closed thread holds at most
+64 of them; the cleanup's own commands to the thread take no place; a
+delivery that finds its Session gone asks readiness again, unless the Session
+left for its deletion: a delivery that waited for one of its threads, to load
+or to take the input, or whose command a thread held, then answers
+`CONTEXT_LOAD_FAILED`, retryable, and calls Agent Controller no more. Only a thread that
+fails with no deletion answers `INTERNAL`. A delivery that arrives after the
+deletion is a new request.
+
+Each thread runs its agent's config, taken from the config its Session has
+installed, not from the config its own load carries. A finished load first
+asks the Session to publish the thread: the Session makes it resident and gives
+it the config installed at that moment, and only then does the load hand the
+thread to the deliveries that wait for it. Whenever `ApplyRuntimeConfig`
+installs a newer generation, every resident thread replaces the config it
+holds before the command is answered. Each thread holds the config of the
+agent it runs as, derived from the Session's installed one
+([Sub-agent host](#sub-agent-host)).
+
+The port's commit of a control input that Agent Controller answers with a
+`receipt_continuation` reads the receipt with `ReadInputContent` until no
+continuation remains, and applies it only whole: every range must start where
+the joined bytes end and state the same size and digest, the joined bytes must
+have that size and that SHA-256 digest, and they must decode as the
+application its request asks for. Anything else applies nothing; a `stale`
+read answers the commit stale.
+
+AcceptNonStartingInput loads nothing. A machine message changes the machine
+table of a Session in memory and queues one notice in each main and sub-agent
+thread in memory; a drive sync report reaches its thread when it is in memory.
+A notice accepted while its thread is being read is held by the Session and
+is in that thread when it starts, whether or not the read saw its row; when
+the read fails the row stays `accepted` for the next read.
+A queued notice starts no run. The next turn of its thread appends it to the
+history, ahead of the input that started the run: a machine message in the
+Runtime's words when it changes what the thread was told (and with no text
+when it does not, which only commits its row), a drive sync report with the
+text that Agent Controller renders from the stored report.
+An input that meets the Session's own load waits for that load and is then
+taken by the resident Session, so a load that answers with an older machine
+table cannot undo it; a load that fails or is ended leaves the input
+`accepted` for the next load to read. A Session with nothing in memory answers
+`accepted` at once. A resident Session takes the input before the request's
+`grpc-timeout` or not at all: one it has not taken by then answers
+`DEADLINE_EXCEEDED` (`thread command queue is full`) and changes nothing, and
+one whose load is still running then answers `DEADLINE_EXCEEDED` (`session
+load outlasted the request deadline`), with the same effect.
+
+`CleanupSession` is addressed by its binding and asks Agent Controller for
+nothing. One that names the binding the Runtime holds for the Session ends
+that residency whatever its threads hold: the entry leaves the registry, and
+when the residency's Scope has drained its place is free for another Session
+and the answer is `completed`. A first load still in flight is ended the
+same way: each delivery that waits for it answers `CONTEXT_LOAD_FAILED`,
+retryable, and the load's result can no longer bring the Session into memory.
+One that names any other binding, or a Session with nothing in memory, ends
+nothing and answers `completed`, after the Scopes of that same binding that
+are still draining. The reason tells a resident Session's work why it stops:
+`OPERATOR_REQUESTED` (a deleted Session) as deleted, `EXPIRED` as released.
+The Runtime hands nothing back: Agent Controller returned what the binding
+held to `queued` in the transaction that removed the binding. A cleanup is
+never answered `SESSION_BUSY` or `BINDING_MISMATCH`.
+
+A delivery under a later binding takes the Session over. `AcceptInput` whose
+binding has a higher generation than the residency in memory first checks the
+request's deadline, and one that has passed changes nothing. Otherwise it
+ends the earlier residency as a release does and loads the Session under the
+new binding without waiting for the earlier Scope to drain: the place passes
+to the new residency and is counted once. `AcceptNonStartingInput` and `ApplyRuntimeConfig` under a later
+binding load nothing and leave the earlier residency as it is: they answer
+`accepted` and `no_residency`. A request under any other binding than the
+held one or a later one answers `BINDING_MISMATCH`.
+
+The binding check repairs a release the Runtime was never told of. At each
+sweep (`TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`) after its registration, a
+Runtime that holds at least one residency, a loading one included, asks about
+every binding it holds, 1,000 to a `CheckRuntimeBindings` call, one call after
+the other; no round starts while one is out. A full call and its answer are
+about 85 KB of the 4 MiB a message may be. An answer counts only whole: it
+names each binding of its call, in the call's order, as `present` or
+`absent`. A call that fails, times out or is answered otherwise ends the
+round, and what the calls before it answered stands. After a round that ended
+so, the next round's calls name half as many bindings, down to one, so that a
+call too large to be answered in time does not keep the residencies behind it
+from being asked about; a round that reaches the last residency sets the
+number back to 1,000. A residency ends, as by
+a cleanup, only when a whole answer says `absent` for its binding and the
+residency is still the one the question was about.
 
 ### Process registration and shutdown
 
-Each boot generates one stable process ID and registers it after its owned
-clients, Runtime Core, listeners, and routing proxy are ready. An authenticated
-Bridge registration returns a receipt and server-assigned order; an ACCEPTING
-report must commit before `/ready` becomes ready. Reports repeat every two
-seconds with a one-second timeout. Ten seconds without a committed report
-withdraws admission and readiness. A later validated current ACCEPTING ACK from
-this boot restores both after a temporary Bridge outage. An explicit stale-process
-rejection permanently fences this boot and notifies the command to shut down and
-exit nonzero, without registering another identity. Startup rejection has the same
-disposition. Reusable lifecycle code reports the failure to its owner; the
-executable supplies the bounded exit policy. A late ACK cannot reopen shutdown admission.
-A newer boot in the same Pod supersedes the old boot; old-process commands, tokens,
-writes, and promotion are stale.
+Each boot generates one incarnation ID and registers it with its gRPC address
+(`TETRAL_RUNTIME_GRPC_ADDR`, where Agent Controller dials it) and its capacity
+(`TETRAL_RUNTIME_CAPACITY`, the number of Sessions it may hold) after its owned
+clients, Runtime Core and listeners are ready. A Agent Controller registration returns a
+receipt and server-assigned order; an ACCEPTING report must commit before
+`/ready` becomes ready. That first report supersedes an older boot and hands
+back the Sessions it held, so an attempt that times out or finds Agent
+Controller unavailable is sent again 100 ms after it ended, each attempt with
+its own one second, until the registration's five seconds have passed. Reports
+then repeat every report interval (two seconds) with a one-second timeout.
+Agent Controller refuses a report from an incarnation whose last report is
+older than the freshness limit (ten seconds) and retires it in that
+transaction; that refusal, or any explicit stale-process rejection,
+permanently fences this boot and makes the command shut down and exit nonzero,
+without registering another identity. Startup rejection has the same
+disposition. A late ACK cannot reopen shutdown admission. A newer boot with the
+same `TETRAL_RUNTIME_ID` supersedes the old boot at its first accepting report;
+old-incarnation commands, writes and reports are stale.
 
-`TETRAL_TRANSPORT_PROFILE=standard-routed` binds `0.0.0.0:19090`.
-`hardened` binds the application to `127.0.0.1:9090`, with the routing proxy's
-external TLS listener on 19443. `TETRAL_RUNTIME_POD_GRPC_PORT` must equal the
-selected profile's application port (19090 or 9090), and
-`TETRAL_ROUTING_PROXY_REQUIRED` accepts only `true`. Startup waits at most 30
-seconds for the fixed local proxy readiness endpoint
-(`127.0.0.1:15021/healthz/ready`). Hardened startup also requires successful
-initial updates for both named direct-listener SDS resources through the fixed
-local Envoy admin endpoint (`127.0.0.1:15000`); a listening socket alone is not
-sufficient. Runtime does not read the proxy's private key. A failed cross-field
-check reports the keys involved, never their values.
+The gRPC server listens on `TETRAL_RUNTIME_GRPC_ADDR` and the HTTP server
+(`/ready`, `/metrics`) on `TETRAL_RUNTIME_HTTP_ADDR`, both without encryption.
+Agent Controller is at `TETRAL_AGENT_CONTROLLER_GRPC_ADDR` and Provider Gateway at
+`TETRAL_PROVIDER_GATEWAY_GRPC_ADDR`. A failed cross-field check reports the keys
+involved, never their values.
 
-Shutdown withdraws admission immediately and joins command ingress while each
-Session independently reaches its next current-step checkpoint. A committed
-DRAINING report gates binding release. A rejected release leaves only that
-Session's binding in place for Job Runner's fenced loss repair and is recorded as
-an incomplete handoff; it never stops another Session's release. Owned clients
-close only after every Session has released, failed, or reached the settlement
-deadline. Defaults allocate 60 seconds for current
-steps, 15 seconds for settlement and release, five seconds for local joins, and
-five seconds for proxy joins, within the 90-second Pod grace period. An idle
-Session releases immediately; one slow Session does not delay another Session's
-handoff. No successor provider request starts in the draining process. Owned
-unary calls cancel real handles and join callbacks before channels close.
-Reusable lifecycle owners retain unjoined producers and their dependencies. The
-executable command arms one absolute application deadline from the configured
-current-step, settlement, and local-join phases (80 seconds by default). If a
-producer or cleanup still cannot join, the executable reports incomplete shutdown
-and exits nonzero at that deadline, without claiming a handoff or closing required
-dependencies early. Diagnostic sink failures cannot defer this exit. The proxy
-allocation remains a separate deployment and listener cleanup bound.
+A termination signal (`SIGTERM` or `SIGINT`) starts the drain. The Runtime
+stops being ready at once, so every later command is refused
+(`FAILED_PRECONDITION`) and Agent Controller delivers it again under the next
+binding. It then sends one `DRAINING` report. Agent Controller releases a
+binding only for a process whose report of that phase has committed, so no
+release is sent before the report commits; a report that does not commit ends
+the command nonzero with every Session still bound, and Agent Controller's
+loss repair takes them. While it drains, the Runtime keeps reporting
+`DRAINING` at the report interval.
+
+After the report each Session is handed over on its own. Its threads are
+asked to yield: a thread that waits for input, or for the time before a
+retry, rests at once; a thread inside a step ends that step first, which
+means the model reply it is receiving is stored to its end with its run's
+`idle`, a failed request is stored with its end, and a write that is out is
+waited for, and the cleanup of a review of the thread is waited for until
+the commands of its reviewer thread hold their results. A yielded thread
+starts no run, no model request and no retry,
+and takes no input that was queued behind the step. A thread still loading
+is dropped and no thread is loaded. Once its threads rest, the Session's
+binding is released (`ReleaseRuntimeBinding`, one operation ID per binding
+generation, so a repeated release is the same operation) and the Session
+leaves memory; Agent Controller answers with the handoff and, where the
+thread owes work, owes a recovery under that handoff to the next binding
+(`RecoverThread`). A release that Agent Controller refuses or that fails
+leaves only that Session in memory, is recorded as
+`runtime_binding_handoff_incomplete`, and never stops another Session's
+release; a released one is recorded as `runtime_binding_handoff_committed`.
+A Session that was still loading is released without waiting for its load.
+
+The command ends zero when every Session was released, and nonzero when a
+release was refused or failed and its Session was kept. The
+drain has one deadline, `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` (default 45,000)
+from the signal: a Session whose step has not ended by then is not
+released, `shutdown_drain_timeout` is recorded, and the command ends
+nonzero without claiming a handoff. Agent Controller then finds the process
+lost and repairs its Sessions. A process that is killed takes the same
+path.
 
 Lifecycle controls are `TETRAL_RUNTIME_REPORT_INTERVAL_MS`,
-`TETRAL_RUNTIME_PROCESS_FRESHNESS_MS`, `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`,
-`TETRAL_RUNTIME_SETTLEMENT_TIMEOUT_MS`,
-`TETRAL_RUNTIME_SETTLEMENT_ATTEMPT_TIMEOUT_MS`, `TETRAL_RUNTIME_LOCAL_JOIN_TIMEOUT_MS`,
-and `TETRAL_RUNTIME_PROXY_JOIN_TIMEOUT_MS`. The register/report RPC controls are
+`TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` and `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`.
+The register/report RPC controls are
 `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS` and `TETRAL_RUNTIME_REPORT_TIMEOUT_MS`;
 report timeout must be shorter than interval, which must be shorter than
-freshness. Session capacity defaults to 256 and concurrent tools to eight.
+freshness. Session capacity defaults to 256.
+`TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` (default 60,000) is how often the
+Runtime sweeps its threads from memory and checks its bindings with Agent
+Controller, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
+(default 1,800,000) how long a thread with nothing pending stays after its
+last activity; a swept thread is loaded again by its next input. A thread
+that is idle that long with an open call of a script stays, and checks with
+Agent Controller that its scripts still run (`ReadRunningScripts`), so the
+cell of a script closed without it is ended within that time. A row that a
+load brought and no delivery has yet handed to the thread is not pending in
+it; what a review left on its reviewer thread is pending in the reviewed
+thread until it is settled.
 
-The exhaustive method policy in `runtime-pod/src/bridge-policy.ts` owns actual
-unary deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes
-three seconds, registration/release five seconds, and reports one second.
+The exhaustive method policy in `agent-controller-method-policy.json` owns actual unary
+deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes and
+the binding check three seconds, registration/release five seconds, and
+reports one second.
 `WriteEvent` alone scales with its encoded request: three seconds plus two
 seconds per MiB, at most 30 seconds, or the configured base if that is larger.
 Small events keep about three seconds; the largest legal `agent.message` (about
 32 MiB encoded) gets the 30-second cap. A timed-out attempt rolls back on the
-Bridge, so a retry cannot finish a write that its deadline was too short for.
+Agent Controller, so a retry cannot finish a write that its deadline was too short for.
 Each fixed method and `WriteEvent` accept their
-`TETRAL_BRIDGE_<METHOD>_TIMEOUT_MS` override; for `WriteEvent` it replaces the
+`TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS` override; for `WriteEvent` it replaces the
 three-second base.
 Attachment reads consume the provider request's remaining absolute deadline.
 Parent cancellation and shutdown deadlines can shorten every budget. Named
@@ -595,19 +872,18 @@ policy projection must remain exhaustive when methods change.
 The typed shutdown policy owns a separate final-settlement attempt maximum,
 five seconds by default. At quiesce, clients receive both the current-step and
 settlement boundaries. Current-step calls retain their method deadlines. After
-the current-step boundary, each Bridge attempt clips to the configured final
+the current-step boundary, each Agent Controller attempt clips to the configured final
 maximum and remaining settlement time. An already retained current-step call
 has at most that maximum remaining at the transition; its actual handle cancels
 and callback joins before retry or client close. A two-second total settlement
 window with the default five-second attempt maximum is valid: the shorter
 shared window wins. Attempts cannot reset either phase or extend process grace.
-`RunWeb` and `RunMcpTool` are outside this Bridge method policy: their execution
-budgets belong to the Web Connector and to the MCP Connector's shared execution
-budget, so during quiesce they end with the Tool route abort at the current-step
+`RunMcpTool` is outside this Agent Controller method policy: its execution budget
+belongs to the MCP Connector's shared execution budget, so during quiesce they end with the Tool route abort at the current-step
 deadline, and client close cancels and joins any remaining call.
 
 Core ordinary writer and accepted-input consumers await the adapter's actual
-transport result before retrying. The generated Bridge owner supplies parsed
+transport result before retrying. The generated Agent Controller owner supplies parsed
 method deadlines, cancels real RPC handles and joins callbacks; an expired shared
 phase cannot dispatch another RPC. The existing retry owners retain three
 attempts and 100/300 ms backoffs where allowed. Core does not race a second fixed
@@ -615,16 +891,12 @@ three-second timer against configured transport deadlines. Metadata preparation
 precedes the generated RPC attempt; an earlier Core observation cannot discard a
 healthy result or abandon the raw operation.
 
-FinishIdle owns a durable capture/closeout operation rather than an ordinary
-short write. A joined retryable wait expiry rejoins the identical declaration,
-serially, with 100/300 ms backoffs capped at 300 ms. It does not exhaust the
-ordinary three-failure budget. Other retryable failures retain their separate
-three attempts and 100/300 ms backoffs; stale and deterministic rejection stop
-immediately. The settlement phase deadline, set when shutdown begins, is the
-only outer bound: it cancels and joins the actual unary call and stops rejoin.
-Outside drain no caller deadline applies, and wait expiries rejoin the same
-capture until success, stale or deterministic rejection, or three ordinary
-failures. The independent three-second failed-run memo observer never supplies
+FinishIdle owns a durable closeout operation rather than an ordinary
+short write. Retryable failures retain three attempts and 100/300 ms backoffs;
+stale and deterministic rejection stop immediately. The settlement phase
+deadline, set when shutdown begins, is the only outer bound: it cancels and
+joins the actual unary call and stops retry. Outside drain no caller deadline
+applies. The independent three-second failed-run memo observer never supplies
 these operation controls; it may expire while the same raw FinishIdle remains
 owned, and later observation rejoins that memo. Ordinary Core interruption also
 retains non-abandonable closeout ownership until the actual callback joins.
@@ -642,96 +914,98 @@ The real Runtime handoff composition exercises independent held provider request
 fresh placement after admission closes, exact original turn/tool/result context,
 all-thread checkpoints, reviewer Read continuation and expiry, and authenticated
 old-owner fences. Fault controls distinguish precommit rejection, committed lost
-responses, selected process death, same-Pod container restart, and simultaneous
-legal input/recovery binding owners. The same-Pod restart kills and joins the old
-container after its original Read has reached the independent Sandbox owner. A
-fresh boot under the unchanged ready Pod causes production loss repair, Queue
-recovery and rebinding; the new Core rejoins that same external execution and
+responses, selected process death, a restart under the same Runtime ID, and
+simultaneous legal input/recovery binding owners. The restart kills and joins
+the old process after its original Read has reached its external executor. A
+fresh boot under the same Runtime ID retires the old incarnation, hands its
+Sessions back, and the threads' recoveries rebind them; the new Core rejoins that same external execution and
 consumes its exact result before dispatching the successor provider request.
-The final census retains one original user input, one external dispatch and one
-adopted output capture keyed to the original turn, with no further user trigger.
+The final census retains one original user input and one external dispatch
+keyed to the original turn, with no further user trigger.
 A child must have actual spawn lineage before
-its normal completion; its original mail can remain accepted after Runner admission
-and is handed back through the same durable input identity. Queue ordering retains
-that input ahead of a handoff wake. The fixture drives those existing owners without
+its normal completion; its original mail can remain accepted after its delivery
+and is handed back through the same durable input identity. A thread's recovery
+goes before that input. The fixture drives those existing owners without
 manual acknowledgement or extra input to trigger the original continuation.
-
-## Testing guide
-
-Run from the package root:
-
-```sh
-bun run typecheck
-bun test               # core + protocol + runtime-pod unit suites, with coverage
-bun run test:integration   # runtime-pod/test/integration against fakes and gRPC harnesses
-```
-
-| Suite | Proves |
-| --- | --- |
-| `core/test/unit/session-manager.test.ts` | `run_slot` single-owner, `wake` coalescing, idle-only resume, interrupt/stop fences, concurrent distinct threads, sub-agent delivery and lifecycle, cold load of durable context, pending waits, and background handles |
-| `core/test/unit/thread-loop/thread-loop.test.ts` | ThreadLoop coordination and recoverable ThreadState behavior |
-| `core/test/unit/thread-loop/thread-turn-load.test.ts`, `thread-turn-transition.test.ts` | durable turn reconstruction and the closed transition table |
-| `core/test/unit/thread-loop/tool-execution.test.ts`, `closeout.test.ts` | post-ACK tool execution, continuation, interruption, and settlement |
-| `core/test/unit/thread-loop/compaction.test.ts` | proactive and reactive compaction lifecycle |
-| `integration/content_compaction_cycles_test.go` (repository root) | three actual SDK compaction/eviction cycles plus cold provider-context recovery; fixed external usage triggers the normal model threshold after bootstrap history exceeds the retained recent window, and fixed summaries verify exact committed checkpoints |
-| `core/test/unit/thread-loop/provider-request.test.ts` | system-segment composition, tool-definition-only requests, attachment inclusion |
-| `core/test/unit/llm-service.test.ts` | provider-stream ordering/identity validation and normalization |
-| `core/test/unit/request-content-processor.test.ts` | completed member ordering, exact ACK application, reasoning prefixes, pressure and ownership release |
-| `core/test/unit/session-event-writer.test.ts`, `runtime-context-projection.test.ts` | `WriteEvent` projection whitelist and hot-state updates after ACK |
-| `core/test/unit/turn-retry-budget.test.ts` | provider and compaction reschedule budgets |
-| `core/test/unit/tool-system.test.ts` | `evaluateToolGate` decisions, `runPolicy` serialization/parallelism, invalid-tool repair, approval routing |
-| `core/test/unit/approval-reviewer-manager.test.ts` | reviewer trunk/sidecar selection, cursor and snapshot succession, decision memo |
-| `core/test/unit/conversation-turns.test.ts` | `fork_turns` turn partitioning |
-| `runtime-pod/test/unit/static-boundaries.test.ts` | import and dependency boundaries and the source conventions of the workspace, read through the TypeScript parser |
-| `runtime-pod/test/unit/command.test.ts`, `runtime-service.test.ts` | method-specific ingress validation and scope binding |
-| `runtime-pod/test/unit/auth.test.ts` | TokenReview identity and the closed command set |
-| `runtime-pod/test/unit/gateway-client.test.ts` | the Gateway provider-stream client |
-| `runtime-pod/test/unit/tool-runner.test.ts` | route dispatch across sandbox / gateway / bridge / subagent |
-| `runtime-pod/test/unit/bridge-client.test.ts`, `bridge-policy.test.ts`, `core-writer-policy.test.ts` | Bridge clients/input committers, the exhaustive method policy and the encoded size behind each `WriteEvent` deadline, parsed method policy through actual Core assembly, bounded attempts and independent failed-run observation |
-| `integration/content_transport_limits_test.go` (repository root) | the largest legal `agent.message` commits through the actual Runtime writer, 64 MiB gRPC channel and PostgreSQL Bridge store under the production `WriteEvent` deadline |
-| `integration/mcp_runtime_manifest_delivery_test.go` (repository root) | actual SDK notification → Bridge manifest generation → Queue lease → Job Runner → Runtime catalog application, busy rejection and same-job retry, duplicate/stale commands, next Core provider request, and replacement Bridge cold load after both Connector owners close |
-| `integration/replica_runtime_handoff_test.go` (repository root) | real-process checkpoint, reviewer and fault continuation, exact durable custody/context, binding races and joined exit |
-| `runtime-pod/test/integration/app.test.ts` | full process wiring |
-| `runtime-pod/test/integration/provider-request-capacity.test.ts` | maximum-context provider requests fit the protocol request bound with 20% headroom; the Gateway client sends a request at the bound and refuses one past it |
-| `runtime-pod/test/integration/complete-event-transport.test.ts` | the Gateway client and LLM service over a stand-in Gateway: complete-content validation, the stream-event bound, and the Gateway's pinned stream-event vectors |
-| `protocol/test/unit/bounds.test.ts` | shared bound constants |
-
-Production dependency factories never return fake, mock, or fallback clients;
-tests inject fakes at the smallest useful boundary (network, time, ids,
-storage).
-
-If a PR changes the `run_slot` law, the loop algorithm, the request-turn
-lifecycle, the compaction trigger or cycle, the tool family/gate/route rules,
-the sub-agent delivery contract, or the command-validation surface in this
-folder, it updates the matching section here.
 
 ## Process diagnostics
 
-The Runtime command uses the shared
-[TypeScript diagnostic contract](../../internal/ts-observability/README.md).
+The Runtime command records by the shared
+[Rust diagnostic library](../../internal/rs-observability/README.md).
 Diagnostic level, record byte ceiling, summary interval, burst, trace sample
 ratio, slow-statement threshold and OTLP endpoint controls are read once at
-startup. The default level is Info. The Runtime pod declares the events,
-operations and metric families it records in
-`packages/runtime-pod/observability.json`; its logger refuses any other event.
+startup. The default level is Info. The Runtime declares the events,
+operations and metric families it records in `observability.json`; its logger
+refuses any other event.
 
-The process records one `service_pod` cold start: `dependencies` ends once the
-Runtime, Runtime Core, gRPC listener and TokenReview client are ready, and
-`ready` at the first accepting registration with Bridge; a failed bootstrap
-ends it as `startup_error`. The command server continues the caller's trace
-from `traceparent` metadata, and every client to Bridge, Provider Gateway,
-MCP Connector and the Web service writes it; calls to model providers carry no
-trace context. `@tetral/ts-observability/effect` provides `ObservabilityLive`,
-the Effect layer that turns Effect logs and spans into the same records and
-spans; no Runtime program provides it yet, so Runtime Core's Effect logs are
-not among the records. Existing safe admission,
+The process records one `service` cold start: `config` ends once the
+settings parse, `dependencies` once the gRPC and HTTP listeners are bound, and `ready` at the first committed
+`ACCEPTING` report to Agent Controller; a config error ends it as `config_error` and any
+other failed start as `startup_error`. The command server continues the caller's trace
+from `traceparent` metadata, and every client to Agent Controller, Provider Gateway,
+and MCP Connector writes it; calls to model providers carry no
+trace context. Existing safe admission,
 provider transport, reviewer, closeout and committed-settlement builders retain
 bounded operator classifications and identities. Stream backpressure and
 asynchronous stderr failures appear through the existing HTTP metrics endpoint.
 Startup and shutdown cleanup release logger timers/listeners without waiting
 for stderr, after the business resource owner completes its cleanup.
 
-Completed content records expose bridge acknowledgement and local application
+### Runs and thread loads
+
+A run is the unit of the Runtime's trace, summary record and duration metric;
+nothing is recorded per turn. When a thread starts a run, or continues one
+that it found open, it starts a new trace whose root span `run` carries
+`session.id`, `thread.id` and `workspace.id` and links to the span of the call
+whose delivery started it, sampled at the trace ratio. Each model request of
+the thread, of its summaries and of a review of its calls is a span
+`chat <model>` under the run's span, with `model_request.id`, `provider.id`,
+`model.id`, `outcome` (`completed`, `failed` or `stopped`) and the request's
+four token counts, and no content. A call the run dispatches carries the run's
+trace, so an instruction to a computer carries it too.
+
+When the run ends the thread records one `INFO` `run.completed`, in the run's
+trace, and observes `runtimepod_run_duration_seconds{scope}` with the
+long-operation buckets: `total`, and `engine`, the time no other field counts.
+Its `model_ms` is the time a model request of the thread ran, a synchronous
+summary's request and a wait for a pending background summary included;
+`tool_ms` the time at least one call was outstanding, from its gate letting it
+run to its result, and no model request ran; `wait_ms` the time at least one
+call was under review and neither of those applied. It carries
+`model_requests` (a synchronous summary's included, a review's and a
+background summary's not), `tool_calls`, the sums of the thread's own
+requests' `tokens.input_uncached`, `tokens.input_cache_read`,
+`tokens.input_cache_write` and `tokens.output`, and `outcome`: `idle`
+(`requires_action` included), `yielded`, `interrupted`, `custody_lost` or
+`failed`, which carries `error.class` `run_failed` and `error.code`
+`run_model_request_failed` or `run_terminated`. A run that ends waiting for
+the client's answers carries the event ids of every call it waits on, the
+ones its `requires_action` names, in `run.waiting.tool.use.event.ids`,
+separated by commas; past a field's 1,024 bytes, about 48 calls, the field
+reads `[TRUNCATED]`. The run that an answer starts carries the answered
+call's event id, the first answer's when it takes several, in
+`run.answered.tool.use.event.id`: one of the ids the run before it waited on,
+in whatever order the client answers them. So a run that answers one call and
+ends waiting on others carries both, and the client's time between them is
+in neither run. A run that the thread's load found open carries
+`run.taken_over: true` and counts from the start of the load. A run that its
+process leaves by a kill, a stop or a reload records nothing.
+
+Each load of a thread into memory is a cold start of the kind `thread`. Its
+`cold_start.start_kind` is `taken_over` for a load that a `RecoverThread`
+asks for, `new` for a load that finds no stored prompt, and `reloaded`
+otherwise. Its phase `load` runs from the start of the thread's durable reads,
+or of its Session's when the Session is loaded with it, to the thread's start,
+and `first_request` from there to the thread's first model request. It ends
+at that request, at the end of the first run when the run sends none, or when
+the loaded thread waits with no turn to take, the last two with `load_ms`
+alone. It records each phase's start and end and one `cold_start.completed`
+with `outcome` `ok`, and observes `cold_start_phase_seconds` and both scopes of
+`cold_start_seconds`, `engine` equal to `total`. A load that fails records
+`cold_start.completed` with the failure's code as `outcome` and observes
+nothing.
+
+Completed content records expose Agent Controller acknowledgement and local application
 as separate stages. Their `output.size_bytes` is the UTF-8 size of the owning
 frozen canonical JSON (Assistant append, Thinking event, repair, settlement or
 End envelope), not protobuf or socket bytes. Size cohorts can be derived from
@@ -786,30 +1060,31 @@ operation; use the existing class-specific summaries and scoped raw observations
 when defining a homogeneous cohort.
 
 Cold approvals with no local start timestamp increment
-`runtimepod_approval_wait_unavailable_total` and enter neither zero nor successful
-latency buckets. `runtimepod_approval_wait_started_total` and
-`runtimepod_approval_wait_outstanding` retain incomplete hot observations.
-`runtimepod_active_sessions`, `runtimepod_session_capacity`, active Thread/fiber/
+`runtime_approval_wait_unavailable_total` and enter neither zero nor successful
+latency buckets. `runtime_approval_wait_started_total` and
+`runtime_approval_wait_outstanding` retain incomplete hot observations.
+`runtime_active_sessions`, `runtime_session_capacity`, active Thread/fiber/
 tool gauges and command-in-flight gauges retain their existing ownership.
+`runtime_active_threads` counts the threads that the sessions of this
+process hold in memory, loading or loaded; a thread that leaves memory after
+its idle time lowers it, and the next input for that thread loads it again.
 
-Tool calls that wait for one of their Session's permits are the pressure point
-`runtimepod_tools`: `runtimepod_tools_in_progress` counts the calls holding a
-permit and `runtimepod_tools_queued` those waiting for one,
-`runtimepod_tools_oldest_queued_seconds` is the longest current wait (0 when
-none waits) and `runtimepod_tools_queue_wait_seconds`, with the long-operation
-buckets, observes each call's wait from queued to holding a permit. The limit
-is per Session, so the point has no limit gauge, and it refuses nothing, so it
-has no rejection counter. Waits are timed on the metrics registry's own
-monotonic clock; each call's queue time, or that it runs, lives in one Effect
-`Ref` that only these series read and that controls no tool call.
-
-The metrics port also serves `GET /metrics/placement`, in the same text format,
-with only the six series Job Runner reads to place a Session:
-`runtimepod_active_sessions`, `runtimepod_session_capacity`,
-`runtimepod_container_memory_usage_bytes`, `runtimepod_container_memory_limit_bytes`,
-`runtimepod_ready` and `runtimepod_accepting_commands`. An unknown capacity or
-container memory leaves its series out, so the pod is not placed. The page stays
-small however large `/metrics` grows.
+Tool calls that wait for a place at their thread's gate are the
+pressure point `runtime_tools`: `runtime_tools_in_progress` counts the calls
+holding a place and `runtime_tools_queued` those waiting for one,
+`runtime_tools_oldest_queued_seconds` is the age, at the moment the metrics
+are read, of the call that has waited longest in any thread of the process
+(0 when none waits), so it grows while a queue stands still, and
+`runtime_tools_queue_wait_seconds`, with the long-operation buckets,
+observes each call's wait from joining a queue to holding a place.
+A gate has no limit, so the point has no limit gauge, and it refuses nothing,
+so it has no rejection counter. `runtime_tool_calls_total{tool,outcome}`
+counts the calls whose result entered their thread's history, `success` or
+`error`, and `runtime_tool_call_duration_seconds{tool}` observes each from
+the thread holding the call to its result. A call's wait is timed on the
+Runtime's monotonic clock; the metrics registry keeps the open waits and
+computes the longest when it is read, and no value of these series controls
+a tool call.
 
 Shutdown operations are actual `shutdown_quiesce`, `shutdown_report`,
 `shutdown_release`, `shutdown_local_join`, `shutdown_clients` and

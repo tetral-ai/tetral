@@ -11,19 +11,17 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/stagedfile"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Service is the one reader and writer of drive state. Each method runs its own
-// Workspace-scoped transaction.
 type Service struct {
 	db       *dbconnect.Client
 	blobs    blob.BlobStore
 	stageDir string
+	staged   *stagedfile.Folder
 }
 
-// NewService stages uploads of unknown size and Skill archives under
-// dataDir; with dataDir "" it stages none and refuses them.
 func NewService(db *dbconnect.Client, blobs blob.BlobStore, dataDir string) (*Service, error) {
 	if db == nil || blobs == nil {
 		return nil, errors.New("drive: database and blob store are required")
@@ -32,10 +30,9 @@ func NewService(db *dbconnect.Client, blobs blob.BlobStore, dataDir string) (*Se
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, blobs: blobs, stageDir: stageDir}, nil
+	return &Service{db: db, blobs: blobs, stageDir: stageDir, staged: &stagedfile.Folder{Root: stageDir, Prefixes: []string{uploadPrefix, skillPrefix}}}, nil
 }
 
-// Drive is a drive row with its usage.
 type Drive struct {
 	ID                 string
 	SkillsPath         string
@@ -51,7 +48,6 @@ type Drive struct {
 	CreatedAt          time.Time
 }
 
-// Settings are a new drive's settings; empty folder paths take the defaults.
 type Settings struct {
 	SkillsPath         string
 	MemoryPath         string
@@ -61,9 +57,6 @@ type Settings struct {
 	Metadata           map[string]string
 }
 
-// SettingsUpdate replaces each setting it sets. Memory replaces the path and
-// the instructions together, and Limits both caps together; a Metadata key
-// mapped to nil is deleted and every other key is set.
 type SettingsUpdate struct {
 	SkillsPath *string
 	Memory     *MemorySettings
@@ -81,7 +74,6 @@ type LimitSettings struct {
 	MaxFiles *int64
 }
 
-// WriterKind names who wrote a version, change or redaction.
 type WriterKind string
 
 const (
@@ -91,8 +83,6 @@ const (
 	WriterSession        WriterKind = "session_actor"
 )
 
-// Writer is an API key, a direct human or service token, or one of a Session's
-// computers. ID is the key, user, service account or Session ID.
 type Writer struct {
 	Kind       WriterKind
 	ID         string
@@ -115,8 +105,6 @@ func (w Writer) validate() error {
 	return nil
 }
 
-// MarshalJSON writes the writer object of the API: its type and the ID
-// fields that type names.
 func (w Writer) MarshalJSON() ([]byte, error) {
 	switch w.Kind {
 	case WriterAPIKey:
@@ -145,7 +133,6 @@ func (w Writer) MarshalJSON() ([]byte, error) {
 	}
 }
 
-// Create inserts a drive with zero usage.
 func (s *Service) Create(ctx context.Context, ws workspace.ID, settings Settings) (Drive, error) {
 	if settings.SkillsPath == "" {
 		settings.SkillsPath = "skills/"
@@ -169,7 +156,6 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, settings Settings
 	return created, err
 }
 
-// Get reads an active drive.
 func (s *Service) Get(ctx context.Context, ws workspace.ID, driveID string) (Drive, error) {
 	var found Drive
 	err := s.db.WithWorkspaceReadOnlyTx(ctx, string(ws), "drive.read", func(tx *dbconnect.Tx) error {
@@ -180,14 +166,11 @@ func (s *Service) Get(ctx context.Context, ws workspace.ID, driveID string) (Dri
 	return found, err
 }
 
-// DriveCursor is the place of the last drive of a page in creation order.
 type DriveCursor struct {
 	CreatedAt time.Time
 	ID        string
 }
 
-// List returns at most limit active drives after the cursor, oldest first, and
-// whether more exist.
 func (s *Service) List(ctx context.Context, ws workspace.ID, after *DriveCursor, limit int) ([]Drive, bool, error) {
 	var drives []Drive
 	err := s.db.WithWorkspaceReadOnlyTx(ctx, string(ws), "drive.list", func(tx *dbconnect.Tx) error {
@@ -217,8 +200,6 @@ func (s *Service) List(ctx context.Context, ws workspace.ID, after *DriveCursor,
 	return drives, more, err
 }
 
-// WorkspaceUsage is the bytes and files of the current files over the
-// Workspace's drives; zero before its first file.
 func (s *Service) WorkspaceUsage(ctx context.Context, ws workspace.ID) (bytes, files int64, err error) {
 	err = s.db.WithWorkspaceReadOnlyTx(ctx, string(ws), "drive.usage_totals_read", func(tx *dbconnect.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT bytes,files FROM drive_workspace_usage WHERE workspace_id=$1`, string(ws)).Scan(&bytes, &files)
@@ -230,7 +211,6 @@ func (s *Service) WorkspaceUsage(ctx context.Context, ws workspace.ID) (bytes, f
 	return bytes, files, err
 }
 
-// Update replaces the settings the update names, under the drive lock.
 func (s *Service) Update(ctx context.Context, ws workspace.ID, driveID string, update SettingsUpdate) (Drive, error) {
 	set, deleted := map[string]string{}, []string{}
 	for key, value := range update.Metadata {
@@ -277,11 +257,6 @@ func (s *Service) Update(ctx context.Context, ws workspace.ID, driveID string, u
 	return updated, err
 }
 
-// Delete marks the drive deleted, drops its files, versions and change records
-// and takes its usage off the Workspace total. The daily cleanup removes its
-// content and row. A drive that a Session not deleted binds answers
-// ErrDriveBound; the drive row lock is taken first, so a binding added
-// meanwhile, which locks the drive FOR SHARE, is seen.
 func (s *Service) Delete(ctx context.Context, ws workspace.ID, driveID string) error {
 	return s.db.WithWorkspaceTx(ctx, string(ws), "drive.delete", func(tx *dbconnect.Tx) error {
 		locked, err := lockDrive(ctx, tx, ws, driveID)
@@ -297,7 +272,7 @@ func (s *Service) Delete(ctx context.Context, ws workspace.ID, driveID string) e
 			return ErrDriveBound
 		}
 		for _, table := range []string{"drive_files", "drive_versions", "drive_changes"} {
-			//nolint:gosec // G202: table comes from the fixed list above.
+			//nolint:gosec
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE workspace_id=$1 AND drive_id=$2`, string(ws), driveID); err != nil {
 				return err
 			}
@@ -311,15 +286,12 @@ func (s *Service) Delete(ctx context.Context, ws workspace.ID, driveID string) e
 	})
 }
 
-// lockedDrive is the part of the drive row a commit reads under its lock.
 type lockedDrive struct {
 	maxBytes, maxFiles     sql.NullInt64
 	usageBytes, usageFiles int64
 	lastSeq                int64
 }
 
-// lockDrive takes the drive row lock that serializes every commit, redaction,
-// restore and cleanup run of the drive, whichever service calls.
 func lockDrive(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveID string) (lockedDrive, error) {
 	var locked lockedDrive
 	err := tx.QueryRow(ctx, `SELECT max_bytes,max_files,usage_bytes,usage_files,last_seq FROM drives
@@ -331,9 +303,6 @@ func lockDrive(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveID s
 	return locked, err
 }
 
-// ShareLiveDrive locks driveID FOR SHARE until the transaction ends when it
-// is a live drive of the workspace, so it is not deleted meanwhile, and
-// answers ErrDriveNotFound otherwise.
 func ShareLiveDrive(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveID string) error {
 	err := tx.QueryRow(ctx, `SELECT 1 FROM drives WHERE workspace_id=$1 AND drive_id=$2 AND deleted_at IS NULL FOR SHARE`, string(ws), driveID).Scan(new(int))
 	if errors.Is(err, sql.ErrNoRows) {

@@ -13,8 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/drive"
 )
 
-// driveSkillUploadByteCap bounds a Skill upload's whole multipart body: an
-// archive of drive.MaxSkillArchiveBytes plus the multipart framing.
 const driveSkillUploadByteCap = 32_505_856
 
 type driveSkillObject struct {
@@ -27,14 +25,7 @@ func newDriveSkillObject(s drive.Skill) driveSkillObject {
 	return driveSkillObject{Name: s.Name, Description: s.Description, Error: s.Error}
 }
 
-// uploadSkill publishes the archive part. The drive is resolved before the
-// handler runs; the budget is taken after the declared-length check and
-// before any byte of the body is read.
 func (h *DriveHandler) uploadSkill(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, writer, err := drivePrincipal(r)
 	if err != nil {
 		writeError(w, r, err)
@@ -62,7 +53,6 @@ func (h *DriveHandler) uploadSkill(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, r, http.StatusCreated, newDriveSkillObject(skill))
 }
 
-// readSkillUpload stages the one part, archive, of the multipart body.
 func (h *DriveHandler) readSkillUpload(w http.ResponseWriter, r *http.Request) (*drive.SkillArchive, error) {
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
@@ -112,7 +102,7 @@ func driveSkillReadError(err error) error {
 }
 
 func (h *DriveHandler) listSkills(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"limit", "page"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -147,10 +137,6 @@ func (h *DriveHandler) listSkills(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getSkill(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -169,10 +155,6 @@ func (h *DriveHandler) getSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) deleteSkill(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, writer, err := drivePrincipal(r)
 	if err != nil {
 		writeError(w, r, err)

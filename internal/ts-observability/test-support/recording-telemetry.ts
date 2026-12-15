@@ -3,21 +3,12 @@ import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
 import { createTelemetry, createTetralJsonLogger, diagnosticDefaults, installTelemetry } from "../src/index.js";
 import type { Declarations, TetralDiagnosticLogger, Telemetry, UndeclaredNamePolicy } from "../src/index.js";
 
-/**
- * @packageDocumentation
- *
- * Test-only telemetry whose records and ended spans stay in memory. The
- * package entry does not export it.
- */
 
 export interface RecordingTelemetry {
   readonly telemetry: Telemetry;
   readonly logger: TetralDiagnosticLogger;
-  /** Every record written so far, parsed. */
   readonly records: () => Record<string, unknown>[];
-  /** Every sampled span ended so far. */
   readonly spans: () => readonly ReadableSpan[];
-  /** Restores the telemetry installed before this one. */
   readonly restore: () => void;
 }
 

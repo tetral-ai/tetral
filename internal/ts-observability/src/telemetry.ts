@@ -16,7 +16,6 @@ import type { OperationMetricsRegistry } from "./operation-metrics.js";
 import { createTracing, otlpTraceExporter } from "./tracing.js";
 import type { Tracing } from "./tracing.js";
 
-/** The logger methods the library writes its own records through. */
 type TelemetryLogger = TetralJsonLogger<TetralLogRecord> & Partial<Pick<TetralDiagnosticLogger<TetralLogRecord>, "debug" | "warn">>;
 
 export interface TelemetryOptions<TRecord extends TetralLogRecord = TetralLogRecord> {
@@ -24,25 +23,15 @@ export interface TelemetryOptions<TRecord extends TetralLogRecord = TetralLogRec
   readonly serviceVersion?: string | undefined;
   readonly deploymentEnvironment?: string | undefined;
   readonly instanceId?: string | undefined;
-  /** Writes the library's records; without one they are discarded. */
   readonly logger?: TetralJsonLogger<TRecord> & Partial<Pick<TetralDiagnosticLogger<TRecord>, "debug" | "warn">> | undefined;
-  /** The service's table, which declares its operations. */
   readonly declarations?: Declarations | undefined;
-  /** Sample ratio and OTLP endpoint; the endpoint builds the exporter only when set. */
   readonly diagnostics?: Pick<DiagnosticConfig, "traceSampleRatio" | "traceEndpoint"> | undefined;
-  /** Replaces the OTLP exporter; it receives sampled spans through the bounded queue. */
   readonly exporter?: SpanExporter | undefined;
   readonly spanProcessors?: readonly SpanProcessor[] | undefined;
-  /** Milliseconds on the process's monotonic clock, whose zero is process start. */
   readonly monotonicClock?: (() => number) | undefined;
   readonly undeclared?: UndeclaredNamePolicy | undefined;
 }
 
-/**
- * One process's recording owner: its service, logger, tracer and the metric
- * families the library records for every service. A process creates one at
- * startup and installs it with {@link installTelemetry}.
- */
 export class Telemetry {
   readonly service: string;
   readonly declarations: Declarations | undefined;
@@ -85,12 +74,10 @@ export class Telemetry {
     this.grpcRequests = this.registry.histogram("grpc_server_request_duration_seconds", "Duration of one internal gRPC call.", ["service", "method", "code"]);
   }
 
-  /** Starts operation, which the service's table must declare. */
   observe(operation: string, fields: Fields = {}): Observation {
     return startObservation(this, operation, fields);
   }
 
-  /** Writes one of the library's records; only a broken declaration rule under test escapes. */
   record(level: LogLevel, record: Readonly<Record<string, string | number | boolean | undefined>> | TetralLogRecord): void {
     try {
       const logger = this.#logger;
@@ -106,7 +93,6 @@ export class Telemetry {
 
   get droppedSpans(): number { return this.#tracing.processor?.dropped ?? 0; }
 
-  /** The library's families and the span drop counter. */
   collect(): MetricSample[] {
     return [...this.registry.collect(), {
       name: "tetral_diagnostic_spans_dropped_total", family: "tetral_diagnostic_spans_dropped_total",
@@ -114,7 +100,6 @@ export class Telemetry {
     }];
   }
 
-  /** Exports the spans still queued, within the budget; recording never waits past it. */
   async shutdown(budgetMs = 1_000): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
@@ -132,19 +117,16 @@ export function createTelemetry<TRecord extends TetralLogRecord>(options: Teleme
 let installed: Telemetry | undefined;
 let fallback: Telemetry | undefined;
 
-/** Makes telemetry the process's recording owner and returns the restoration of the previous one. */
 export function installTelemetry(telemetry: Telemetry): () => void {
   const previous = installed;
   installed = telemetry;
   return () => { installed = previous; };
 }
 
-/** The installed owner, or a quiet one that writes no record and exports no span. */
 export function currentTelemetry(): Telemetry {
   return installed ?? (fallback ??= new Telemetry({ serviceName: "unknown" }));
 }
 
-/** A service's operation histograms with the process telemetry's families, one header per family. */
 export function operationMetricsText(operations: OperationMetricsRegistry, telemetry: Telemetry = currentTelemetry()): string {
   return renderMetrics([...operations.collect(), ...telemetry.collect()]);
 }

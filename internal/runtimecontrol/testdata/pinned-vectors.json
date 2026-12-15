@@ -20,7 +20,7 @@
     "test": "TestCanonicalTaskNotificationPayloadVectors"
   },
   {
-    "path": "testdata/task-notifications/unknown-outcome-lowered.json",
+    "path": "testdata/task-notifications/unknown-outcome.json",
     "test": "TestCanonicalTaskNotificationPayloadVectors"
   }
 ]

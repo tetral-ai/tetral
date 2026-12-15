@@ -22,8 +22,6 @@ type PruneResult struct {
 	OldestExpiry   sql.NullTime
 }
 
-// PruneTokens uses the schema owner's retention, batch and concurrent-row
-// controls. The resolver borrows Auth's pool and never owns its lifetime.
 func (s *AuthorityResolver) PruneTokens(ctx context.Context, batch int) (PruneResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, tokenPruneDeadline)
 	defer cancel()
@@ -32,8 +30,6 @@ func (s *AuthorityResolver) PruneTokens(ctx context.Context, batch int) (PruneRe
 	return result, err
 }
 
-// TokenPruner owns one bounded expiry pass per minute. Close cancels the current
-// query and joins the loop before Auth closes its database pool.
 type TokenPruner struct {
 	cancel                                context.CancelFunc
 	done                                  chan struct{}
@@ -100,8 +96,6 @@ func (p *TokenPruner) run(ctx context.Context, prune func(context.Context, int) 
 	}
 }
 
-// Collector reports one aggregate snapshot without database work or credential
-// labels. A failed pass retains the last successful capacity observations.
 func (p *TokenPruner) Collector() workload.MetricsCollector {
 	return func(context.Context) ([]workload.Metric, error) {
 		if p == nil {

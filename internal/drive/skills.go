@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -13,48 +12,36 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// MaxSkillArchiveBytes bounds a published Skill archive.
 const MaxSkillArchiveBytes int64 = 30_000_000
 
 var ErrSkillArchiveTooLarge = fmt.Errorf("archive exceeds the limit of %d bytes", MaxSkillArchiveBytes)
 
-// Skill is an entry of a drive's Skills folder: a folder there that holds a
-// current SKILL.md directly. Description is set when its frontmatter is
-// valid, Error to the first failing rule otherwise.
 type Skill struct {
 	Name        string
 	Description *string
 	Error       *string
 }
 
-// SkillArchive is a Skill archive staged in the service's data directory.
 type SkillArchive struct {
 	staged *stagedBody
 }
 
-// Remove deletes the staged archive.
 func (a *SkillArchive) Remove() { a.staged.remove() }
 
-// StageSkillArchive copies an archive of at most MaxSkillArchiveBytes to a
-// server-named file, or returns ErrSkillArchiveTooLarge.
 func (s *Service) StageSkillArchive(archive io.Reader) (*SkillArchive, error) {
 	if s.stageDir == "" {
 		return nil, errNoStaging
 	}
-	file, err := os.CreateTemp(s.stageDir, "skill-*")
+	file, err := s.staged.Create(s.stageDir, skillPrefix+"*")
 	if err != nil {
 		return nil, fmt.Errorf("drive: stage skill archive: %w", err)
 	}
-	staged := &stagedBody{path: file.Name()}
+	staged := &stagedBody{path: file.Name(), held: file}
 	written, copyErr := io.Copy(file, io.LimitReader(archive, MaxSkillArchiveBytes+1))
-	closeErr := file.Close()
 	switch {
 	case copyErr != nil:
 		staged.remove()
 		return nil, copyErr
-	case closeErr != nil:
-		staged.remove()
-		return nil, closeErr
 	case written > MaxSkillArchiveBytes:
 		staged.remove()
 		return nil, ErrSkillArchiveTooLarge
@@ -63,10 +50,6 @@ func (s *Service) StageSkillArchive(archive io.Reader) (*SkillArchive, error) {
 	return &SkillArchive{staged: staged}, nil
 }
 
-// PublishSkill checks a staged archive and writes it to
-// <skills_path><name>/ in one all_or_nothing commit, deleting the folder's
-// files the archive lacks. A broken archive rule is a
-// *skillpackage.ValidationError and changes nothing.
 func (s *Service) PublishSkill(ctx context.Context, ws workspace.ID, driveID string, writer Writer, archive *SkillArchive) (Skill, error) {
 	d, err := s.Get(ctx, ws, driveID)
 	if err != nil {
@@ -96,10 +79,6 @@ func (s *Service) PublishSkill(ctx context.Context, ws workspace.ID, driveID str
 	return Skill{Name: pkg.Name, Description: &pkg.Description}, nil
 }
 
-// replaceFolder makes folder hold exactly writes, all under it, in one
-// all_or_nothing commit that also deletes every other current file under
-// folder. It lists the folder inside the commit, under the drive lock, so a
-// commit that changed the folder first cannot leave files behind.
 func (s *Service) replaceFolder(ctx context.Context, ws workspace.ID, driveID string, writer Writer, folder string, writes []Change) error {
 	if err := writer.validate(); err != nil {
 		return err
@@ -137,7 +116,6 @@ func (s *Service) putSkillFile(ctx context.Context, ws workspace.ID, driveID str
 	return s.PutContent(ctx, ws, driveID, body, f.SizeBytes, "")
 }
 
-// currentPathsUnder returns the path of every current file under folder.
 func currentPathsUnder(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveID, folder string) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT path FROM drive_files WHERE workspace_id=$1 AND drive_id=$2 AND path LIKE $3 ORDER BY path`,
 		string(ws), driveID, likePrefix(folder))
@@ -156,13 +134,10 @@ func currentPathsUnder(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, d
 	return paths, rows.Err()
 }
 
-// Skills returns at most limit entries with a name above after, in UTF-8
-// byte order of name, and whether more exist.
 func (s *Service) Skills(ctx context.Context, ws workspace.ID, driveID, after string, limit int) ([]Skill, bool, error) {
 	type found struct{ name, sha256 string }
 	var rows []found
 	err := s.read(ctx, ws, driveID, "drive.skills_list", func(tx *dbconnect.Tx) error {
-		// name is the one segment between skills_path and /SKILL.md.
 		result, err := tx.Query(ctx, `SELECT name, f.content_sha256 FROM drives d
 			JOIN drive_files f ON f.workspace_id=d.workspace_id AND f.drive_id=d.drive_id
 			CROSS JOIN LATERAL (SELECT substr(f.path, length(d.skills_path)+1, greatest(0, length(f.path)-length(d.skills_path)-length('/SKILL.md'))) COLLATE "C" AS name) n
@@ -198,8 +173,6 @@ func (s *Service) Skills(ctx context.Context, ws workspace.ID, driveID, after st
 	return skills, more, nil
 }
 
-// Skill returns the entry of the folder name, or ErrNotFound when it holds no
-// current SKILL.md.
 func (s *Service) Skill(ctx context.Context, ws workspace.ID, driveID, name string) (Skill, error) {
 	skillMD, err := s.skillMD(ctx, ws, driveID, name)
 	if err != nil {
@@ -208,9 +181,6 @@ func (s *Service) Skill(ctx context.Context, ws workspace.ID, driveID, name stri
 	return s.skillEntry(ctx, ws, driveID, name, skillMD.ContentSHA256)
 }
 
-// DeleteSkill deletes every current file under the folder name in one
-// all_or_nothing commit, or returns ErrNotFound when it holds no current
-// SKILL.md.
 func (s *Service) DeleteSkill(ctx context.Context, ws workspace.ID, driveID, name string, writer Writer) error {
 	skillMD, err := s.skillMD(ctx, ws, driveID, name)
 	if err != nil {

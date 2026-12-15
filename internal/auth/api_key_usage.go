@@ -16,8 +16,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// API-key usage is telemetry: a bounded, lossy sample of committed admissions,
-// never a durable queue, security evidence or a last-request guarantee.
 const (
 	apiKeyUsageCapacity            = 4096
 	apiKeyUsageTickInterval        = time.Second
@@ -27,10 +25,6 @@ const (
 	apiKeyUsageTransactionDeadline = 100 * time.Millisecond
 )
 
-// apiKeyUsageUpdate writes a sample only to the credential material, generation
-// and workspace it was admitted under, and only when its database observation
-// is at least five minutes after the stored sample. last_used_at never moves
-// backward. A zero-row result is a normal coalesced, stale or revoked sample.
 const apiKeyUsageUpdate = `UPDATE public.api_keys
 SET last_used_at = $5
 WHERE workspace_id = $1 AND id = $2
@@ -38,9 +32,6 @@ WHERE workspace_id = $1 AND id = $2
   AND revoked_at IS NULL
   AND (last_used_at IS NULL OR $5 >= last_used_at + interval '5 minutes')`
 
-// apiKeyUsageIdentity is one credential instance. Digest alone cannot fence a
-// delayed sample: rotation A to B and back to A, and revoke then reactivate,
-// both reuse the digest but advance the generation.
 type apiKeyUsageIdentity struct {
 	workspaceID workspace.ID
 	keyID       string
@@ -48,8 +39,6 @@ type apiKeyUsageIdentity struct {
 	generation  int64
 }
 
-// apiKeyUsageObservation is captured from one committed admission. observedAt
-// is the database clock read by the admission's post-lock recheck.
 type apiKeyUsageObservation struct {
 	identity   apiKeyUsageIdentity
 	observedAt time.Time
@@ -62,12 +51,6 @@ type apiKeyUsageEntry struct {
 	nextEligible time.Time
 }
 
-// APIKeyUsageRecorder owns Auth's one usage worker. Admission submits after its
-// transaction commits and never waits: a contended map, a closed recorder or a
-// new identity beyond capacity drops the observation and counts it. Each
-// one-second tick writes at most 128 due identities, one transaction at a time
-// on the borrowed Auth pool, and suppresses each written or attempted identity
-// locally for five minutes. Close discards pending samples without flushing.
 type APIKeyUsageRecorder struct {
 	db     *sql.DB
 	logger *slog.Logger
@@ -83,21 +66,15 @@ type APIKeyUsageRecorder struct {
 	droppedDeadline, droppedDatabase, droppedUnconfirmed atomic.Uint64
 	updated                                              atomic.Uint64
 
-	// In-package tests replace these before Start. now is the local monotonic
-	// scheduling clock; it never supplies a stored usage time.
 	now               func() time.Time
 	ticks             <-chan time.Time
 	beforeTransaction func(context.Context)
 }
 
-// NewAPIKeyUsageRecorder borrows Auth's pool and accepts submissions. Its
-// worker writes nothing until Start.
 func NewAPIKeyUsageRecorder(db *sql.DB, logger *slog.Logger) *APIKeyUsageRecorder {
 	return &APIKeyUsageRecorder{db: db, logger: logger, entries: map[apiKeyUsageIdentity]*apiKeyUsageEntry{}, now: time.Now}
 }
 
-// Start runs the worker under the application lifecycle context. Cancelling
-// that context also closes the recorder; Close still joins the worker.
 func (r *APIKeyUsageRecorder) Start(ctx context.Context) {
 	if r == nil {
 		return
@@ -135,9 +112,6 @@ func (r *APIKeyUsageRecorder) Start(ctx context.Context) {
 	}(r.done)
 }
 
-// Close marks submissions closed, cancels the worker, discards pending samples
-// and joins the worker. It never flushes, so shutdown does not wait for
-// best-effort writes. Close is idempotent and runs before the pool closes.
 func (r *APIKeyUsageRecorder) Close() {
 	if r == nil {
 		return
@@ -162,8 +136,6 @@ func (r *APIKeyUsageRecorder) discard() {
 	r.mu.Unlock()
 }
 
-// submit records one committed admission without waiting for the worker or
-// the database. It tries the map mutex exactly once.
 func (r *APIKeyUsageRecorder) submit(observation apiKeyUsageObservation) {
 	if r == nil {
 		return
@@ -188,8 +160,6 @@ func (r *APIKeyUsageRecorder) submit(observation apiKeyUsageObservation) {
 		entry.pending = true
 		return
 	}
-	// A new identity never evicts an older one: without evidence to prefer
-	// either, capacity pressure drops the newcomer.
 	if len(r.entries) >= apiKeyUsageCapacity {
 		r.droppedCapacity.Add(1)
 		return
@@ -203,11 +173,6 @@ type apiKeyUsageWork struct {
 	observedAt time.Time
 }
 
-// takeDue forgets identities whose suppression has ended without a new
-// sample, then claims up to one batch of due pending identities, oldest
-// eligibility first. A claimed identity is suppressed for five minutes whether
-// or not its write later succeeds; a sample arriving meanwhile marks it pending
-// again with the newest observation and is written after suppression ends.
 func (r *APIKeyUsageRecorder) takeDue() []apiKeyUsageWork {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -245,10 +210,6 @@ func (r *APIKeyUsageRecorder) takeDue() []apiKeyUsageWork {
 	return work
 }
 
-// flush writes one batch within a one-second total deadline. Work not started
-// by the deadline is dropped as "deadline". An attempted write that fails is
-// dropped as "database", or as "unconfirmed" if its update matched, because its
-// commit can still apply. Lifecycle cancellation abandons the batch silently.
 func (r *APIKeyUsageRecorder) flush(ctx context.Context) {
 	work := r.takeDue()
 	if len(work) == 0 {
@@ -292,10 +253,6 @@ func (r *APIKeyUsageRecorder) flush(ctx context.Context) {
 	}
 }
 
-// write is one transaction under the sample's trusted workspace. Its
-// deadline covers pool acquisition, workspace setting, the update, commit and
-// rollback. It reports whether the update matched the row even when the
-// commit then fails.
 func (r *APIKeyUsageRecorder) write(ctx context.Context, item apiKeyUsageWork) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, apiKeyUsageTransactionDeadline)
 	defer cancel()
@@ -311,8 +268,6 @@ func (r *APIKeyUsageRecorder) write(ctx context.Context, item apiKeyUsageWork) (
 	return rows == 1, err
 }
 
-// Collector reports fixed-label aggregate counters without taking the map
-// mutex, so scrapes never contend with submissions.
 func (r *APIKeyUsageRecorder) Collector() workload.MetricsCollector {
 	return func(context.Context) ([]workload.Metric, error) {
 		if r == nil {

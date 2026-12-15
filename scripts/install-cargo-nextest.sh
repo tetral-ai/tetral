@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Installs cargo-nextest 0.9.151, which runs the CLI's tests one process per
-# test with a time limit for each, from the upstream release archive of the
-# running system once its SHA-256 matches, into Cargo's bin directory.
 set -euo pipefail
 
 version=0.9.151

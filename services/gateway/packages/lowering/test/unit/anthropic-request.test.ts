@@ -7,12 +7,12 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderContextItem, ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "../../src/request.js";
+import { lowerProviderRequest, type ResolvedRequestMedia } from "../../src/request.js";
 import { classifyProviderStreamError, ProviderRequestLoweringError } from "../../src/errors.js";
-import { AnthropicOpus48Rules } from "../../src/rules/anthropic.js";
+import { AnthropicOpus55Rules } from "../../src/rules/anthropic.js";
 
 const approvalReviewerOutputSchemaJson = await readFile(
-  new URL("../../../../../agent-runtime/packages/runtime-pod/src/assets/approval-reviewer-output-schema.json", import.meta.url),
+  new URL("../../../../../agent-runtime/assets/approval-reviewer-output-schema.json", import.meta.url),
   "utf8",
 );
 
@@ -27,9 +27,9 @@ describe("anthropic request lowering", () => {
           content: [{
             toolResult: {
               modelToolCallId: "call_missing",
-              error: { errorJson: '{"error":{"message":"missing"}}' },
-              completed: undefined,
-              cancelled: undefined,
+              isError: true,
+              text: "missing",
+              parts: [],
             },
           }],
         }],
@@ -63,23 +63,34 @@ describe("anthropic request lowering", () => {
 			name: "duplicate Tool Result",
 			content: [
 				{ toolCall: { modelToolCallId: "call_result", name: "Read", inputJson: "{}" } },
-				{ toolResult: { modelToolCallId: "call_result", completed: { outputJson: "{}" }, error: undefined, cancelled: undefined } },
-				{ toolResult: { modelToolCallId: "call_result", completed: { outputJson: "{}" }, error: undefined, cancelled: undefined } },
+				{ toolResult: { modelToolCallId: "call_result", isError: false, text: "{}", parts: [] } },
+				{ toolResult: { modelToolCallId: "call_result", isError: false, text: "{}", parts: [] } },
 			],
 			message: "Provider Tool Result does not pair with exactly one prior Tool Call.",
 		},
 		{
-			name: "multiple Tool Result outcomes",
+			name: "a Tool Result with a text and parts",
 			content: [
 				{ toolCall: { modelToolCallId: "call_outcomes", name: "Read", inputJson: "{}" } },
-				{ toolResult: {
-					modelToolCallId: "call_outcomes",
-					completed: { outputJson: "{}" },
-					error: { errorJson: "{}" },
-					cancelled: undefined,
-				} },
+				{ toolResult: { modelToolCallId: "call_outcomes", isError: false, text: "{}", parts: [{ text: "more", media: undefined }] } },
 			],
-			message: "Provider Tool Result must select exactly one outcome.",
+			message: "Provider Tool Result must hold one text or a list of parts.",
+		},
+		{
+			name: "a Tool Result with no output",
+			content: [
+				{ toolCall: { modelToolCallId: "call_outcomes", name: "Read", inputJson: "{}" } },
+				{ toolResult: { modelToolCallId: "call_outcomes", isError: false, text: undefined, parts: [] } },
+			],
+			message: "Provider Tool Result must hold one text or a list of parts.",
+		},
+		{
+			name: "a Tool Result part with no value",
+			content: [
+				{ toolCall: { modelToolCallId: "call_outcomes", name: "Read", inputJson: "{}" } },
+				{ toolResult: { modelToolCallId: "call_outcomes", isError: false, text: undefined, parts: [{ text: undefined, media: undefined }] } },
+			],
+			message: "Provider Tool Result part must hold one text or one media reference.",
 		},
 	];
 	for (const scenario of invalidToolContexts) {
@@ -92,14 +103,14 @@ describe("anthropic request lowering", () => {
 			}))).toThrow(scenario.message);
 		});
 	}
-  test("rejects freeform tools before an unsupported provider adapter runs", () => {
+  test("rejects a tool declaration that holds no function", () => {
     expect(() => lowerAnthropicRequest(anthropicRequest({
       tools: [{
         name: "apply_patch",
         description: "Apply a patch",
-        freeform: { larkGrammar: "start: PATCH" },
+        function: undefined,
       }],
-    }))).toThrow("does not support freeform tool declarations");
+    }))).toThrow("tool declaration holds no function");
   });
 
   test("anthropic-content-normalization drops empty text and unsigned empty reasoning while preserving only declared signed reasoning", () => {
@@ -159,9 +170,9 @@ describe("anthropic request lowering", () => {
           } },
           { toolResult: {
             modelToolCallId: "call:with/slashes and spaces",
-            completed: { outputJson: JSON.stringify({ text: "ok" }) },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: JSON.stringify({ text: "ok" }),
+            parts: [],
           } },
         ],
       }],
@@ -190,15 +201,15 @@ describe("anthropic request lowering", () => {
           { text: { text: "after" } },
           { toolResult: {
             modelToolCallId: "call:a",
-            completed: { outputJson: JSON.stringify({ result: "alpha" }) },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: "alpha",
+            parts: [],
           } },
           { toolResult: {
             modelToolCallId: "call/a",
-            completed: { outputJson: JSON.stringify({ result: "beta" }) },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: "beta",
+            parts: [],
           } },
         ],
       }],
@@ -218,99 +229,49 @@ describe("anthropic request lowering", () => {
       {
         role: "tool",
         content: [
-          { type: "tool-result", toolCallId: "call_a", toolName: "Alpha", output: { result: "alpha" } },
-          { type: "tool-result", toolCallId: "call_a_2", toolName: "Beta", output: { result: "beta" } },
+          { type: "tool-result", toolCallId: "call_a", toolName: "Alpha", output: { type: "text", value: "alpha" } },
+          { type: "tool-result", toolCallId: "call_a_2", toolName: "Beta", output: { type: "text", value: "beta" } },
         ],
       },
     ]);
   });
 
-  test("anthropic-media-lowering lowers resolved image, PDF, and plain-text attachments into user media parts", () => {
-    expect(AnthropicOpus48Rules.supportedMedia).toEqual({
-      exactMimes: ["application/pdf", "text/plain"],
+  test("anthropic-media-lowering sends an image, a PDF and a plain text document at their places in the user message", () => {
+    expect(AnthropicOpus55Rules.supportedMedia).toEqual({
+      exactMimes: ["application/pdf"],
       mimePrefixes: ["image/"],
     });
-    const attachments: ResolvedProviderRequestAttachment[] = [
-      resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png", data: new Uint8Array([1, 2]) }),
-      resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
-      resolvedAttachment({
-        transient: undefined,
-        fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
-        mime: "text/plain",
-        filename: "notes.txt",
-        data: new TextEncoder().encode("hello"),
-      }),
-    ];
-    const lowered = lowerAnthropicRequest(anthropicRequest({ attachments }), { resolvedAttachments: attachments });
+    const lowered = lowerAnthropicRequest(anthropicRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [
+          { text: { text: "before" } },
+          { media: { attachmentRef: "att_image", mime: "image/png" } },
+          { text: { text: "between" } },
+          { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
+          { media: { attachmentRef: "att_text", mime: "text/plain" } },
+          { text: { text: "after" } },
+        ],
+      }],
+    }), {
+      resolvedMedia: [
+        { kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) },
+        { kind: "pdf", data: new Uint8Array([3, 4]) },
+        { kind: "text", text: "hello" },
+      ],
+    });
 
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
       content: [
+        { type: "text", text: "before" },
         { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
-        { type: "file", data: new Uint8Array([3, 4]), filename: "report.pdf", mediaType: "application/pdf" },
-        { type: "file", data: new TextEncoder().encode("hello"), filename: "notes.txt", mediaType: "text/plain" },
+        { type: "text", text: "between" },
+        { type: "file", data: new Uint8Array([3, 4]), filename: "document.pdf", mediaType: "application/pdf" },
+        { type: "text", text: "hello" },
+        { type: "text", text: "after" },
       ],
       providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
-    });
-    expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
-  });
-
-  test("attachment lowering matches resolved bytes by origin identity", () => {
-    const transient = resolvedAttachment({
-      transient: transientOrigin("shared"),
-      mime: "image/png",
-      filename: "image.png",
-      data: new Uint8Array([1]),
-    });
-    const fileBacked: ResolvedProviderRequestAttachment = {
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_user_1", fileId: "shared" },
-      mime: "application/pdf",
-      filename: "report.pdf",
-      data: new Uint8Array([2]),
-    };
-
-    const lowered = lowerAnthropicRequest(
-      anthropicRequest({ attachments: [transient, fileBacked] }),
-      { resolvedAttachments: [fileBacked, transient] },
-    );
-
-    expect(lowered.messages.at(-1)).toMatchObject({
-      role: "user",
-      content: [
-        { type: "image", image: new Uint8Array([1]), mediaType: "image/png" },
-        { type: "file", data: new Uint8Array([2]), filename: "report.pdf", mediaType: "application/pdf" },
-      ],
-    });
-  });
-
-  test("file attachment origin matching is collision-free for delimiter-bearing ids", () => {
-    const first: ResolvedProviderRequestAttachment = {
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt:a", fileId: "file" },
-      mime: "application/pdf",
-      filename: "first.pdf",
-      data: new Uint8Array([1]),
-    };
-    const second: ResolvedProviderRequestAttachment = {
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt", fileId: "a:file" },
-      mime: "application/pdf",
-      filename: "second.pdf",
-      data: new Uint8Array([2]),
-    };
-
-    const lowered = lowerAnthropicRequest(
-      anthropicRequest({ attachments: [first, second] }),
-      { resolvedAttachments: [second, first] },
-    );
-
-    expect(lowered.messages.at(-1)).toMatchObject({
-      role: "user",
-      content: [
-        { type: "file", data: new Uint8Array([1]), filename: "first.pdf" },
-        { type: "file", data: new Uint8Array([2]), filename: "second.pdf" },
-      ],
     });
   });
 
@@ -319,7 +280,7 @@ describe("anthropic request lowering", () => {
       system: [
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "stable one", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
         { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, text: "stable two", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_SESSION },
-        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+        { kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
       ],
       context: [
         textMessage("first"),
@@ -337,7 +298,7 @@ describe("anthropic request lowering", () => {
   });
 
   test("anthropic-adaptive-thinking emits adaptive summarized thinking with the ModelRef effort variant", () => {
-    const lowered = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "xhigh" } }));
+    const lowered = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "xhigh" } }));
 
     expect(lowered.options.providerOptions).toEqual({
       anthropic: {
@@ -346,17 +307,17 @@ describe("anthropic request lowering", () => {
         effort: "xhigh",
       },
     });
-    const defaultEffort = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" } }));
+    const defaultEffort = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } }));
     expect(defaultEffort.options.providerOptions).toEqual({
       anthropic: {
         thinking: { type: "adaptive", display: "summarized" },
         sendReasoning: true,
-        effort: "xhigh",
+        effort: "medium",
       },
     });
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "standard" } }))).toThrow("unsupported model variant");
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "fast" } }))).toThrow("unsupported model variant");
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "turbo" } }))).toThrow();
+    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "standard" } }))).toThrow("unsupported model variant");
+    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "fast" } }))).toThrow("unsupported model variant");
+    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "turbo" } }))).toThrow();
   });
 
   test("anthropic-reasoning-metadata preserves Anthropic reasoning metadata and enables reasoning send-through", () => {
@@ -380,12 +341,10 @@ describe("anthropic request lowering", () => {
     expect((lowered.options.providerOptions.anthropic as Record<string, unknown>).sendReasoning).toBe(true);
   });
 
-  test("anthropic-beta-header sends the exact Anthropic beta header only for official Anthropic rules", () => {
+  test("anthropic-header-absence sends no anthropic-beta header", () => {
     const lowered = lowerAnthropicRequest(anthropicRequest());
 
-    expect(lowered.options.headers).toEqual({
-      "anthropic-beta": "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
-    });
+    expect(lowered.options.headers).toEqual({});
   });
 
   test("anthropic-sampling-defaults omits temperature, top_p, and top_k sampling defaults", () => {
@@ -410,7 +369,6 @@ describe("anthropic request lowering", () => {
     }));
 
     expect(lowered.tools.Read).toEqual({
-      kind: "function",
       description: "Read a file",
       inputSchema: { kind: "ai-sdk-json-schema", schema: inputSchema },
       outputSchema: { kind: "ai-sdk-json-schema", schema: { type: "object", properties: { text: { type: "string" } } } },
@@ -441,7 +399,7 @@ describe("anthropic request lowering", () => {
   });
 
   test("anthropic-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
-    expect(AnthropicOpus48Rules.providerSpecificErrorRules).toEqual([]);
+    expect(AnthropicOpus55Rules.providerSpecificErrorRules).toEqual([]);
   });
 
   test("pins approval reviewer structured output to the configured Anthropic model rule", () => {
@@ -451,7 +409,7 @@ describe("anthropic request lowering", () => {
       outputSchemaJson: approvalReviewerOutputSchemaJson,
     }));
 
-    expect(AnthropicOpus48Rules.structuredOutputStrategy).toBe("native_json_schema");
+    expect(AnthropicOpus55Rules.structuredOutputStrategy).toBe("native_json_schema");
     expect(lowered.structuredOutput).toEqual({
       strategy: "native_json_schema",
       schema: { kind: "ai-sdk-json-schema", schema },
@@ -505,9 +463,9 @@ describe("anthropic request lowering", () => {
             } },
             { toolResult: {
               modelToolCallId: "call_1",
-              completed: { outputJson: JSON.stringify({ text: "bad \uDC00 output" }) },
-              error: undefined,
-              cancelled: undefined,
+              isError: false,
+              text: "bad \uDC00 output",
+              parts: [],
             } },
           ],
         },
@@ -525,39 +483,37 @@ describe("anthropic request lowering", () => {
     expect(lowered.messages[0]).toMatchObject({ role: "system", content: "bad \uFFFD text" });
     expect(lowered.messages[1]).toMatchObject({ role: "user", content: [{ type: "text", text: "bad \uFFFD text" }] });
     expect(lowered.messages[2]).toMatchObject({ role: "assistant", content: [{ type: "tool-call", input: { path: "bad \uFFFD input" } }] });
-    expect(lowered.messages[3]).toMatchObject({ role: "tool", content: [{ type: "tool-result", output: { text: "bad \uFFFD output" } }] });
+    expect(lowered.messages[3]).toMatchObject({ role: "tool", content: [{ type: "tool-result", output: { type: "text", value: "bad \uFFFD output" } }] });
     expect(lowered.tools.Read).toMatchObject({
       description: "bad \uFFFD description",
       inputSchema: { schema: { properties: { q: { const: "bad \uFFFD schema" } } } },
     });
   });
 
-  test("L6 attachment requests fail loudly when the process layer does not provide bytes", () => {
-    let caught: unknown;
-    try {
-      lowerAnthropicRequest(anthropicRequest({
-        attachments: [{
-          transient: {
-            attachmentRef: "att_1",
-            sourcePath: "/tmp/image.png",
-            pageRange: "",
-            detail: "auto",
-          },
-          fileBacked: undefined,
-          mime: "image/png",
-          filename: "image.png",
-        }],
-      }));
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(ProviderRequestLoweringError);
-    expect(classifyProviderStreamError(caught)).toMatchObject({
-      code: "provider_request_invalid",
-      retryable: false,
-      fatal: true,
+  test("L6 a request whose settled media do not match its media references fails loudly", () => {
+    const image = { kind: "image", mediaType: "image/png", data: new Uint8Array([1]) } as const;
+    const oneReference = anthropicRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [{ media: { attachmentRef: "att_1", mime: "image/png" } }],
+      }],
     });
+
+    for (const resolvedMedia of [[], [image, image]]) {
+      let caught: unknown;
+      try {
+        lowerAnthropicRequest(oneReference, { resolvedMedia });
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(ProviderRequestLoweringError);
+      expect(classifyProviderStreamError(caught)).toMatchObject({
+        code: "provider_request_invalid",
+        retryable: false,
+        fatal: true,
+      });
+    }
   });
 
   test("L8 clamps request max_output_tokens to the catalog model output cap", () => {
@@ -577,12 +533,12 @@ describe("anthropic request lowering", () => {
 
 function lowerAnthropicRequest(
   request: ProviderRequest,
-  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 16_384,
+  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedMedia?: readonly ResolvedRequestMedia[] } = 16_384,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
-  return lowerProviderRequest(request, AnthropicOpus48Rules, {
+  return lowerProviderRequest(request, AnthropicOpus55Rules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 16_384,
-    resolvedAttachments: normalized.resolvedAttachments,
+    resolvedMedia: normalized.resolvedMedia,
   });
 }
 
@@ -602,11 +558,10 @@ function anthropicRequest(overrides: Partial<ProviderRequest> = {}): ProviderReq
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "anthropic", modelId: "claude-opus-4-8", variant: "" },
+    model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
     system: [{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "You are concise.", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE }],
     context: [textMessage("hello")],
     tools: [],
-    attachments: [],
     limits: { maxOutputTokens: 2048, timeoutMs: 30_000 },
     ...overrides,
   };
@@ -616,28 +571,6 @@ function textMessage(text: string) {
   return {
     role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
     content: [{ text: { text } }],
-  };
-}
-
-function resolvedAttachment(
-  overrides: Partial<ResolvedProviderRequestAttachment> = {},
-): ResolvedProviderRequestAttachment {
-  return {
-    transient: transientOrigin("att_1"),
-    fileBacked: undefined,
-    mime: "image/png",
-    filename: "image.png",
-    data: new Uint8Array([1, 2, 3]),
-    ...overrides,
-  };
-}
-
-function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderRequestAttachment["transient"]> {
-  return {
-    attachmentRef,
-    sourcePath: "/tmp/image.png",
-    pageRange: "",
-    detail: "auto",
   };
 }
 

@@ -24,15 +24,15 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/testinfra"
 )
 
 func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
+	besideOtherTests(t)
 	p := transporttest.NewPostgreSQL(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	ca := filepath.Join(p.Directory, "ca.pem")
-	db := transporttest.Must(dbconnect.OpenProtectedDSN(ctx, p.URL, ca, "postgres.transport.test"))
+	db := transporttest.Must(dbconnect.OpenDSN(ctx, p.URL, ca, "postgres.transport.test"))
 	defer func() { _ = db.Client.Close() }()
 	if db.Provider != dbconnect.ProviderProtectedDSN {
 		t.Fatalf("protected open labelled %q", db.Provider)
@@ -44,7 +44,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	}
 	for name, input := range map[string]struct{ dsn, ca, dns string }{"WrongDNS": {p.URL, ca, "wrong.transport.test"}, "MissingTrust": {p.URL, "", "postgres.transport.test"}, "UnixSocket": {"postgres://postgres:fixture-password@/tetral?host=/tmp", ca, "postgres.transport.test"}} {
 		t.Run(name, func(t *testing.T) {
-			result, err := dbconnect.OpenProtectedDSN(ctx, input.dsn, input.ca, input.dns)
+			result, err := dbconnect.OpenDSN(ctx, input.dsn, input.ca, input.dns)
 			if err == nil {
 				_ = result.Client.Close()
 				t.Fatal("protected constructor accepted invalid transport")
@@ -56,13 +56,11 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	if err := os.WriteFile(wrong, root2.PEM, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := dbconnect.OpenProtectedDSN(ctx, p.URL, wrong, "postgres.transport.test"); err == nil {
+	if result, err := dbconnect.OpenDSN(ctx, p.URL, wrong, "postgres.transport.test"); err == nil {
 		_ = result.Client.Close()
 		t.Fatal("wrong issuer accepted")
 	}
 
-	// The administrative composition has the same verified TCP/no-fallback
-	// contract even when its input URL asks for sslmode=disable.
 	adminConfig, adminOwner, err := dbconnect.OpenProtectedConfig(ctx, p.URL, ca, "postgres.transport.test")
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +80,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	}
 	goTrust := filepath.Join(t.TempDir(), "go-trust")
 	p.Trust(t, goTrust, "initial", p.Authority.PEM)
-	owned := transporttest.Must(dbconnect.OpenProtectedDSN(ctx, p.URL, filepath.Join(goTrust, "ca.pem"), "postgres.transport.test"))
+	owned := transporttest.Must(dbconnect.OpenDSN(ctx, p.URL, filepath.Join(goTrust, "ca.pem"), "postgres.transport.test"))
 	defer func() { _ = owned.Client.Close() }()
 	tx := transporttest.Must(owned.RawDatabaseForExcludedStores.BeginTx(ctx, nil))
 	var transactionPID, idlePID, afterPID int
@@ -139,11 +137,11 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	}
 	trust := filepath.Join(t.TempDir(), "trust")
 	p.Trust(t, trust, "r1", p.Authority.PEM)
-	// Both stores run under the locked production Bun runtime, not host Bun.
-	image := transporttest.Must(testinfra.PinnedBunImage())
+
+	image := transporttest.PinnedBunImage()
 	config := filepath.Join(t.TempDir(), "bun.json")
 	transporttest.Must(0, transporttest.WriteJSON(config, map[string]string{"url": p.InternalURL, "caPath": "/trust/ca.pem", "serverName": "postgres.transport.test"}))
-	child := transporttest.Must(p.Resources.Run(ctx, testinfra.ContainerSpec{Image: image, Network: p.Network, Mounts: []testinfra.DockerMount{{Source: transporttest.RepositoryRoot(t), Target: "/workspace", ReadOnly: true}, {Source: trust, Target: "/trust", ReadOnly: true}, {Source: wrong, Target: "/wrong.pem", ReadOnly: true}, {Source: config, Target: "/fixture/config.json", ReadOnly: true}}, Ports: []int{8888}, User: "0", Entrypoint: "bun", Command: []string{"/workspace/integration/transporttest/bun/stores.ts", "/fixture/config.json"}}))
+	child := transporttest.Must(p.Resources.Run(ctx, transporttest.ContainerSpec{Image: image, Network: p.Network, Mounts: []transporttest.DockerMount{{Source: transporttest.RepositoryRoot(t), Target: "/workspace", ReadOnly: true}, {Source: trust, Target: "/trust", ReadOnly: true}, {Source: wrong, Target: "/wrong.pem", ReadOnly: true}, {Source: config, Target: "/fixture/config.json", ReadOnly: true}}, Ports: []int{8888}, User: "0", Entrypoint: "bun", Command: []string{"/workspace/integration/transporttest/bun/stores.ts", "/fixture/config.json"}}))
 	control := "http://" + transporttest.Must(child.Address(ctx, 8888))
 	t.Logf("locked Bun reference %s actual %s", image, child.ImageID)
 	state := func() map[string]any {
@@ -176,8 +174,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 		s := state()
 		return s != nil && s["activated"].(float64) >= 1 && s["pools"] == float64(2)
 	})
-	// A second observation while the old transaction is held must not allocate
-	// a third pool. Its current generation is re-read after the old pool joins.
+
 	p.Trust(t, trust, "latest", append(append([]byte{}, root2.PEM...), p.Authority.PEM...))
 	time.Sleep(350 * time.Millisecond)
 	if s := state(); s["maxPools"] != float64(2) {
@@ -227,8 +224,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	if s := state(); len(s["diagnostics"].([]any)) != 2 {
 		t.Fatalf("silent/failed diagnostics emitted payloads: %v", s)
 	}
-	// The production refresh writers hold actual row-lock transactions through
-	// a controlled issuer response while their SQL generation is retired.
+
 	if err := fixtureHTTP(ctx, control, "refresh-start", nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -270,14 +266,14 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 			return !state.DidResume && len(state.PeerCertificates) > 0 && sha256.Sum256(state.PeerCertificates[0].Raw) == sha256.Sum256(leaf.Parsed.Raw)
 		})
 	}
-	renewed := transporttest.Must(p.Authority.ValidLeaf("postgres.transport.test", ""))
+	renewed := transporttest.Must(p.Authority.ValidLeaf("postgres.transport.test"))
 	p.Reload(t, "renewed", renewed)
 	observeLeaf(renewed)
-	short := transporttest.Must(p.Authority.Issue("postgres.transport.test", "", time.Now().Add(-time.Second), time.Now().Add(5*time.Second)))
+	short := transporttest.Must(p.Authority.Issue("postgres.transport.test", time.Now().Add(-time.Second), time.Now().Add(5*time.Second)))
 	p.Reload(t, "issuer-short", short)
 	observeLeaf(short)
 	awaitStore(t, 7*time.Second, func() bool { return time.Now().After(short.Parsed.NotAfter) })
-	if candidate, err := dbconnect.OpenProtectedDSN(ctx, p.URL, ca, "postgres.transport.test"); err == nil {
+	if candidate, err := dbconnect.OpenDSN(ctx, p.URL, ca, "postgres.transport.test"); err == nil {
 		_ = candidate.Client.Close()
 		t.Fatal("fresh Go PG connection accepted expired server material")
 	}
@@ -290,10 +286,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	if err := fixtureHTTP(ctx, control, "read", nil, &read); err != nil {
 		t.Fatal("locked-Bun store did not recover after issuer restoration", err)
 	}
-	// A well-formed update that removes a still-valid CA is authoritative trust
-	// removal. The server still presents an R1 leaf, so the R2-only candidate
-	// cannot verify: new store work is refused instead of continuing under R1,
-	// while a transaction admitted before the update commits on its pool.
+
 	if err := fixtureHTTP(ctx, control, "hold", nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -313,8 +306,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	if err := fixtureHTTP(ctx, control, "read", nil, &read); err == nil {
 		t.Fatal("removed CA kept admitting store work after its narrowed candidate failed")
 	}
-	// Retries of the same unverifiable bundle are spaced (250 ms doubling to a
-	// 5 s cap) instead of building a full candidate pool on every 250 ms poll.
+
 	openedBeforeWindow := state()["opened"].(float64)
 	time.Sleep(2500 * time.Millisecond)
 	if s := state(); s["opened"].(float64)-openedBeforeWindow > 5 {
@@ -323,10 +315,9 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	if err := fixtureHTTP(ctx, control, "read", nil, &read); err == nil {
 		t.Fatal("store admission reopened without a verified candidate")
 	}
-	// Once the server presents a chain to the remaining trust, a spaced retry
-	// of the same bundle verifies and re-admits work.
+
 	transporttest.Must(0, os.WriteFile(ca, append(append([]byte{}, p.Authority.PEM...), root2.PEM...), 0600))
-	leafR2 := transporttest.Must(root2.ValidLeaf("postgres.transport.test", ""))
+	leafR2 := transporttest.Must(root2.ValidLeaf("postgres.transport.test"))
 	activatedBeforeRecovery, recoveredBeforeRecovery := state()["activated"].(float64), state()["recovered"].(float64)
 	p.Reload(t, "R2-leaf", leafR2)
 	observeLeaf(leafR2)
@@ -337,8 +328,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	if err := fixtureHTTP(ctx, control, "read", nil, &read); err != nil {
 		t.Fatal("verified narrowed candidate did not re-admit store work", err)
 	}
-	// An anchor past its validity is left out instead of invalidating the
-	// bundle, so an old CA expiring during the overlap does not disable trust.
+
 	expiredRoot := transporttest.Must(transporttest.NewAuthorityWithValidity("postgres-expired", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)))
 	failedBeforeOverlap, activatedBeforeOverlap := state()["failed"].(float64), state()["activated"].(float64)
 	p.Trust(t, trust, "overlap-with-expired", append(append(append([]byte{}, expiredRoot.PEM...), p.Authority.PEM...), root2.PEM...))
@@ -349,8 +339,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	if err := fixtureHTTP(ctx, control, "read", nil, &read); err != nil {
 		t.Fatal("store read failed with an expired anchor in the bundle", err)
 	}
-	// Planned retirement: every peer already presents an R2 leaf before R1 is
-	// removed, so the narrowed candidate verifies and replaces the generation.
+
 	beforeActivation := state()["activated"].(float64)
 	p.Trust(t, trust, "R2-only", root2.PEM)
 	transporttest.Must(0, os.WriteFile(ca, root2.PEM, 0600))
@@ -382,7 +371,7 @@ func testProtectedNotificationLifecycle(ctx context.Context, t *testing.T, p *tr
 	p.Trust(t, trust, "initial", p.Authority.PEM)
 	const application = "protected_notification_fixture"
 	const channel = "protected_notification_fixture"
-	opened := transporttest.Must(dbconnect.OpenProtectedDSN(ctx, p.URL+"&application_name="+application, filepath.Join(trust, "ca.pem"), "postgres.transport.test"))
+	opened := transporttest.Must(dbconnect.OpenDSN(ctx, p.URL+"&application_name="+application, filepath.Join(trust, "ca.pem"), "postgres.transport.test"))
 	t.Cleanup(func() {
 		if err := opened.Client.Close(); err != nil {
 			t.Errorf("notification owner cleanup: %v", err)
@@ -456,11 +445,11 @@ func testProtectedNotificationLifecycle(ctx context.Context, t *testing.T, p *tr
 	listenerPID := func() int {
 		var pid int
 		var secure bool
-		if err := admin.QueryRowContext(ctx, "SELECT activity.pid, transport.ssl FROM pg_stat_activity activity JOIN pg_stat_ssl transport USING(pid) WHERE application_name=$1", application).Scan(&pid, &secure); err != nil || !secure {
+		if err := admin.QueryRowContext(ctx, "SELECT activity.pid, transport.ssl FROM pg_stat_activity activity JOIN pg_stat_ssl transport USING(pid) WHERE application_name=$1 AND activity.query=$2", application, "LISTEN "+channel).Scan(&pid, &secure); err != nil || !secure {
 			t.Fatalf("listener connection is not independently observed TLS: ssl=%t err=%v", secure, err)
 		}
-		if opened.Client.Stats().InUse != 1 {
-			t.Fatal("listener did not hold exactly one counted pool lease")
+		if opened.Client.Stats().InUse != 0 {
+			t.Fatal("listener took a lease of the query pool")
 		}
 		return pid
 	}
@@ -472,18 +461,14 @@ func testProtectedNotificationLifecycle(ctx context.Context, t *testing.T, p *tr
 		t.Fatalf("fixture did not create a separate idle pool connection: pid=%d err=%v", idlePID, err)
 	}
 	p.Trust(t, trust, "overlap", append(append([]byte{}, p.Authority.PEM...), replacement.PEM...))
-	// Idle socket retirement independently establishes activation. No sleep or
-	// readiness callback substitutes for the active listener's actual payload.
+
 	awaitStore(t, 5*time.Second, func() bool { return !exists(idlePID) })
-	if !exists(oldPID) || opened.Client.Stats().InUse != 1 {
+	if !exists(oldPID) {
 		t.Fatal("valid trust activation terminated the admitted listener")
 	}
 	notify(first, "after-trust-update")
 	stop(first)
 	awaitStore(t, 3*time.Second, func() bool { return !exists(oldPID) })
-	if opened.Client.Stats().InUse != 0 {
-		t.Fatal("cancelled listener retained its pool lease")
-	}
 	second := start()
 	newPID := listenerPID()
 	if newPID == oldPID || newPID == idlePID {

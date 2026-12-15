@@ -65,7 +65,6 @@ func TestDiagnosticLimiterRecoveryAndContentBounds(t *testing.T) {
 	now := time.Now()
 	state.clock = func() time.Time { return now }
 	logger := newDiagnosticLogger(promptDiagnosticWriter{&output, &state.counts}, "test", "local", "unit", state)
-	// The failures are written under a declared service into the same state.
 	RegisterDeclarations("failure-test", []byte(failureTestTable))
 	failures := newDiagnosticLogger(promptDiagnosticWriter{&output, &state.counts}, "failure-test", "local", "unit", state)
 	for n := 0; n < 1000; n++ {
@@ -101,7 +100,7 @@ func TestDiagnosticLimiterRecoveryAndContentBounds(t *testing.T) {
 	}
 	before := output.Len()
 	attrs := []any{}
-	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "job.id", "queue.kind", "binding.id", "sandbox.id", "cleanup.id", "provider.request.id", "trace.id", "span.id", "input.kind", "status"} {
+	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "delivery.kind", "runtime.id", "binding.id", "runtime.process.id", "provider.request.id", "trace.id", "span.id", "input.kind", "status"} {
 		attrs = append(attrs, key, strings.Repeat("x", 1024))
 	}
 	logger.Info("oversize", attrs...)
@@ -174,9 +173,8 @@ func TestProductionDiagnosticPipeBackpressureHasFixedResourcesAndBoundedClose(t 
 	baselineWorkers := runtime.NumGoroutine()
 	observed := &observedPipeWriter{writer: writer, started: make(chan struct{})}
 	owner := NewProcessLogger(observed, "test", "local", "unit", DefaultDiagnosticConfig())
-	// Enough bounded data to fill a real pipe while its reader is paused.
 	attrs := []any{}
-	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "job.id", "queue.kind"} {
+	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "delivery.kind", "runtime.id"} {
 		attrs = append(attrs, key, strings.Repeat("x", 1024))
 	}
 	owner.Logger.Info("backpressure", attrs...)
@@ -191,8 +189,6 @@ func TestProductionDiagnosticPipeBackpressureHasFixedResourcesAndBoundedClose(t 
 		}
 		owner.Logger.Info("business.observation", attrs...)
 	}
-	// The worker is blocked on the full pipe, so a full queue's worth of further
-	// records is dropped one for one while the queue stays at capacity.
 	firstDrop := owner.Stats().Dropped
 	for n := 0; n < diagnosticQueueCapacity; n++ {
 		owner.Logger.Info("business.observation", attrs...)
@@ -210,7 +206,6 @@ func TestProductionDiagnosticPipeBackpressureHasFixedResourcesAndBoundedClose(t 
 	if observed.calls.Load() < 1 || runtime.NumGoroutine() > baselineWorkers+3 {
 		t.Fatal("blocked sink did not retain a fixed worker bound")
 	}
-	// io.Writer has no cancellation contract: release the one blocked worker in cleanup.
 	if err := reader.Close(); err != nil {
 		t.Fatalf("release blocked pipe writer: %v", err)
 	}
@@ -306,8 +301,6 @@ func TestRecordsRedactSessionTokensAndTheVaultKey(t *testing.T) {
 	}
 }
 
-// A token prefix redacts a value only where a token starts, so identifiers
-// that contain one, such as task and grant IDs, stay readable.
 func TestRecordsRedactTokensButKeepIdentifiersContainingTheirPrefix(t *testing.T) {
 	for value, redacted := range map[string]bool{
 		"sk-private-secret":      true,

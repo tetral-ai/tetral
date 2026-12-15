@@ -1,9 +1,3 @@
-//! The operation table of the mounts against a Drive sync owner with a stub
-//! `DriveTransfer` that lists a drive, serves its change records and its
-//! content by hash: path and exclusion checks, NFC names, the executable
-//! bit, local-only entries and their notices, hard links, bases, renames
-//! and reads.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,16 +35,13 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The drive as the stub serves it.
 #[derive(Default)]
 struct Stub {
     files: Mutex<Vec<Value>>,
     records: Mutex<Vec<Value>>,
     contents: Mutex<HashMap<String, Vec<u8>>>,
-    /// Hashes whose downloads are answered `404 content_not_found`.
     missing: Mutex<HashSet<String>>,
     downloads: AtomicU64,
-    /// When set, each download waits for a permit.
     permits: Option<Semaphore>,
     changes_gate: Mutex<Option<Arc<Semaphore>>>,
 }
@@ -136,7 +127,6 @@ impl DriveTransfer for Stub {
     }
 }
 
-/// `TASK_PID` belongs to `task_a`; every other process to no task.
 struct NoRegistry;
 
 impl Registry for NoRegistry {
@@ -164,10 +154,7 @@ struct Harness {
 }
 
 impl Harness {
-    /// A Session with `DRIVE` mounted and its first listing done.
     async fn start(stub: Stub, exclude: &[&str]) -> Harness {
-        // Canonical, as an App Server's root is; on macOS the temporary
-        // directory lies behind the `/var` link.
         let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let stub = Arc::new(stub);
         let transfer: Arc<dyn DriveTransfer> = Arc::new(drive::transfer::Checked(stub.clone()));
@@ -208,7 +195,6 @@ impl Harness {
             .expect("caught up");
     }
 
-    /// Starts the owner again over its sync state with `extra` written in.
     async fn restart(&mut self, extra: Write) {
         let path = self.session().join("sync-state.db");
         let mut state = SyncState::open(&path).await.unwrap();
@@ -242,7 +228,6 @@ impl Harness {
             .cloned()
     }
 
-    /// The inode of the present entry at `path`.
     async fn ino(&self, path: &str) -> u64 {
         let mut ino = TOP_INODE;
         for name in path.split('/').filter(|name| !name.is_empty()) {
@@ -315,7 +300,6 @@ impl Harness {
             .unwrap();
     }
 
-    /// A remote change of `path` to `content`, applied by a catch-up.
     async fn remote(&self, seq: i64, path: &str, content: &str) {
         let hash = self.stub.content(content);
         self.stub.records.lock().unwrap().push(json!({
@@ -358,7 +342,6 @@ async fn names_that_break_the_path_checks_fail_with_einval_and_store_nothing() {
     let stub = Stub::default();
     stub.list("notes.md", "notes", false);
     let harness = Harness::start(stub, &[]).await;
-    // Folders of 200-byte segments put a path at 1,024 or 1,025 bytes.
     let long = "f".repeat(200);
     let mut folder = String::new();
     for _ in 0..4 {
@@ -439,8 +422,6 @@ async fn excluded_paths_fail_with_eacces_at_them_and_enoent_below_and_record_not
     let stub = Stub::default();
     stub.list("notes.md", "notes", false);
     let mut harness = Harness::start(stub, &["datasets/"]).await;
-    // A local folder at the excluded path, as a binding that excludes it
-    // later would leave it.
     let top = harness.row("").await.unwrap();
     let folder = FileRow {
         path: "datasets".to_owned(),
@@ -570,8 +551,6 @@ async fn of_the_permissions_only_the_executable_bit_is_recorded() {
     assert_eq!(change.executable, Some(false));
     assert_eq!(change.content_sha256.as_deref(), Some(hash.as_str()));
 
-    // `chown` and `touch` reach the table as attribute changes without a
-    // size or a mode.
     let ino = harness.ino("data.txt").await;
     for set in [
         SetAttr::default(),
@@ -638,7 +617,6 @@ async fn local_only_entries_record_nothing_and_leave_one_notice_each() {
         )
         .await
         .unwrap();
-    // `ln -sf` makes the same link again: still one notice.
     harness
         .sync
         .unlink(&harness.drive, TOP_INODE, b"link", Some(TASK_PID))
@@ -649,7 +627,6 @@ async fn local_only_entries_record_nothing_and_leave_one_notice_each() {
         .symlink(&harness.drive, TOP_INODE, b"link", b"proj", Some(TASK_PID))
         .await
         .unwrap();
-    // A taskless notice belongs to the next Session sync point, not task_a.
     harness
         .sync
         .symlink(&harness.drive, TOP_INODE, b"other", b"proj", Some(1))
@@ -712,7 +689,6 @@ async fn a_link_is_listed_only_where_a_regular_file_would_sync() {
     }
     harness.mkdir("proj", ".git").await.unwrap();
     let task = Id::new("task_a").unwrap();
-    // The repository's own notice.
     harness.sync.notices(&task).await;
     for (folder, listed) in [
         ("node_modules", false),
@@ -758,7 +734,6 @@ async fn drive_files_at_local_only_paths_are_shown_and_replaced_only_while_unwri
     assert_eq!(row.synced_sha256, Some(sha256(b"v3")));
     assert_eq!(harness.read("node_modules/x.js").await.unwrap(), "lo");
 
-    // A write pending before its folder became a Git repository stays.
     harness.write("proj/a.txt", "b").await.unwrap();
     harness.mkdir("proj", ".git").await.unwrap();
     let pending: Vec<String> = harness
@@ -846,8 +821,6 @@ async fn reads_download_a_missing_blob_once_and_fail_at_once_on_a_permanent_erro
         );
         async move { sync.read(&drive, ino, 0, 64).await }
     });
-    // While the download waits, other operations are answered and the read
-    // is listed as downloading.
     let mut downloading = Vec::new();
     for _ in 0..200 {
         downloading = harness.sync.downloading().await;
@@ -901,7 +874,6 @@ async fn a_renamed_file_keeps_its_id_and_cache_content_and_its_source_keeps_the_
         Err(Errno::NOENT)
     );
 
-    // The blob is evicted; the next read downloads the same hash again.
     std::fs::remove_file(
         harness
             .root
@@ -914,7 +886,6 @@ async fn a_renamed_file_keeps_its_id_and_cache_content_and_its_source_keeps_the_
     assert_eq!(harness.stub.downloads.load(Ordering::SeqCst), 2);
 }
 
-/// A report outbox for owners whose tests make no drive sync report.
 struct NoReports;
 
 impl protocol::ports::ReportSink for NoReports {
@@ -1081,7 +1052,6 @@ async fn remote_git_marker_changes_refresh_existing_file_classification() {
     harness.sync.drive_changed(harness.drive.clone(), 3);
     harness.caught_up().await;
     assert_eq!(harness.row("file").await.unwrap().local_only, None);
-    // Catch-up changes classification; enrollment is specific to local marker removal.
     assert!(harness.tables().await.pending_changes.is_empty());
 }
 
@@ -1155,7 +1125,6 @@ async fn a_first_write_waits_for_catchup_before_requesting_uncached_content() {
             }
         }).await.unwrap();
         assert_eq!(harness.stub.downloads.load(Ordering::SeqCst), 0);
-        // A complete replacement needs no old bytes and does not wait.
         harness
             .sync
             .setattr(
@@ -1209,8 +1178,6 @@ async fn a_write_to_an_existing_file_at_an_excluded_path_fails_without_changing_
     assert_eq!(harness.tables().await, before);
 }
 
-/// Both platform reasons use the same transitions. Linux and malformed
-/// near-prefix controls remain ordinary paths under the same operations.
 #[tokio::test]
 async fn platform_local_paths_share_one_operation_and_rename_rule() {
     for (name, platform_reason) in [
@@ -1259,7 +1226,6 @@ async fn platform_local_paths_share_one_operation_and_rename_rule() {
             "{name}"
         );
 
-        // Local -> local replacement retains source inode and bytes.
         let other = if name.starts_with("._") {
             "._other"
         } else {
@@ -1270,13 +1236,10 @@ async fn platform_local_paths_share_one_operation_and_rename_rule() {
         h.rename(name, "", other.as_bytes()).await.unwrap();
         assert_eq!(h.ino(other).await, ino);
         assert_eq!(h.read(other).await.unwrap(), "local");
-        // The ordinary target records a write, without a strict-source delete.
         h.rename(other, "", b"ordinary").await.unwrap();
         let tables = h.tables().await;
         assert!(tables.pending_changes.contains_key(&key("ordinary")));
         assert!(!tables.pending_changes.contains_key(&key(other)));
-        // An unsynced ordinary source moved to a strict name leaves no
-        // pending source or destination. Subsequent writes cannot enroll it.
         h.rename("ordinary", "", name.as_bytes()).await.unwrap();
         h.write(name, "local-again").await.unwrap();
         h.sync
@@ -1285,8 +1248,6 @@ async fn platform_local_paths_share_one_operation_and_rename_rule() {
             .unwrap();
         assert!(h.tables().await.pending_changes.is_empty(), "{name}");
 
-        // A subtree crossing the boundary classifies descendants before
-        // recording either side; Git marker removal cannot enroll them.
         h.mkdir("", "tree").await.unwrap();
         h.create("tree", b"child").await.unwrap();
         h.write("tree/child", "child").await.unwrap();

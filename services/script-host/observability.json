@@ -1,0 +1,101 @@
+{
+  "service": "script-host",
+  "events": {
+    "scripthost.drain_started": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {}
+    },
+    "scripthost.host_exited": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "closed.count": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "session.id": "string",
+        "status": "string"
+      },
+      "errors": {
+        "host_exited": {
+          "class": "process_error",
+          "message_safe": "code-mode host process exited",
+          "cause": true
+        }
+      }
+    },
+    "scripthost.host_started": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "session.id": "string"
+      }
+    },
+    "scripthost.sessions_closed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "closed.count": "integer",
+        "reason": "string",
+        "session.id": "string"
+      }
+    }
+  },
+  "operations": {},
+  "metrics": {
+    "grpc_server_request_duration_seconds": {
+      "audience": "operators",
+      "buckets": "request",
+      "labels": {
+        "code": [
+          "OK",
+          "Canceled",
+          "Unknown",
+          "InvalidArgument",
+          "DeadlineExceeded",
+          "NotFound",
+          "AlreadyExists",
+          "PermissionDenied",
+          "ResourceExhausted",
+          "FailedPrecondition",
+          "Aborted",
+          "OutOfRange",
+          "Unimplemented",
+          "Internal",
+          "Unavailable",
+          "DataLoss",
+          "Unauthenticated"
+        ],
+        "method": "full gRPC method names the service registers",
+        "service": "service names"
+      },
+      "type": "histogram"
+    },
+    "scripthost_cells_in_progress": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
+    },
+    "scripthost_heap_limit_terminations_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "scripthost_sessions_in_progress": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
+    }
+  },
+  "spans": {
+    "{grpc.method}": {
+      "attributes": []
+    }
+  }
+}

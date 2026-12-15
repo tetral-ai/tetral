@@ -4,9 +4,6 @@ import "fmt"
 
 type Provider string
 
-// ProviderPlainDSN labels a client opened from a DSN string that honors only
-// the DSN's own sslmode; ProviderProtectedDSN labels a client whose TLS trust
-// and server name come from a mounted credential owner.
 const (
 	ProviderPlainDSN     Provider = "plain_dsn"
 	ProviderProtectedDSN Provider = "protected_dsn"
@@ -66,8 +63,6 @@ func (e *DiagnosticError) Unwrap() error {
 	return e.Cause
 }
 
-// RecordedCause gives a failure record the driver's error, which Error keeps
-// out of the text a caller may be answered with.
 func (e *DiagnosticError) RecordedCause() error {
 	return e.Cause
 }

@@ -40,7 +40,6 @@ var allowedCredentialUpdateFields = map[string]struct{}{
 	"auth":         {},
 }
 
-// DecodeCreateVaultRequest strictly decodes the public Vault create body.
 func DecodeCreateVaultRequest(body []byte) (CreateVaultRequest, error) {
 	raw, err := decodeObject(body)
 	if err != nil {
@@ -71,7 +70,6 @@ func DecodeCreateVaultRequest(body []byte) (CreateVaultRequest, error) {
 	return request, nil
 }
 
-// DecodeUpdateVaultRequest strictly decodes the public Vault update body.
 func DecodeUpdateVaultRequest(body []byte) (VaultPatch, error) {
 	raw, err := decodeObject(body)
 	if err != nil {
@@ -81,7 +79,6 @@ func DecodeUpdateVaultRequest(body []byte) (VaultPatch, error) {
 		return VaultPatch{}, err
 	}
 	if value, ok := raw["display_name"]; ok {
-		// A vault always has a name, so null cannot clear it.
 		if isJSONNull(value) {
 			return VaultPatch{}, &ValidationError{Message: "display_name must not be null"}
 		}
@@ -101,7 +98,6 @@ func DecodeUpdateVaultRequest(body []byte) (VaultPatch, error) {
 	return VaultPatch{raw: raw}, nil
 }
 
-// Materialize applies a Vault update patch to the current Vault value.
 func (p VaultPatch) Materialize(current Vault) (Vault, error) {
 	out := current
 	out.Metadata = normalizeMetadata(current.Metadata)
@@ -125,7 +121,6 @@ func (p VaultPatch) Materialize(current Vault) (Vault, error) {
 	return out, nil
 }
 
-// DecodeCreateCredentialRequest strictly decodes a credential create body.
 func DecodeCreateCredentialRequest(body []byte) (CreateCredentialRequest, error) {
 	raw, err := decodeObject(body)
 	if err != nil {
@@ -164,7 +159,6 @@ func DecodeCreateCredentialRequest(body []byte) (CreateCredentialRequest, error)
 	return request, nil
 }
 
-// DecodeUpdateCredentialRequest strictly decodes a credential update body.
 func DecodeUpdateCredentialRequest(body []byte) (CredentialPatch, error) {
 	raw, err := decodeObject(body)
 	if err != nil {
@@ -200,7 +194,6 @@ func DecodeUpdateCredentialRequest(body []byte) (CredentialPatch, error) {
 	return patch, nil
 }
 
-// Materialize applies a Credential update patch to current public metadata.
 func (p CredentialPatch) Materialize(current Credential) (Credential, error) {
 	out := current
 	out.Metadata = normalizeMetadata(current.Metadata)
@@ -830,8 +823,6 @@ func decodeCanonicalEndpoint(field string, raw json.RawMessage) (string, error) 
 	if err != nil {
 		return "", &ValidationError{Message: err.Error()}
 	}
-	// The cap keeps mcp_server_url within its unique btree index entry limit
-	// (2704 bytes); every credential URL shares the one rule.
 	if len(canonical) > maxEndpointURLBytes {
 		return "", &ValidationError{Message: fmt.Sprintf("%s must be at most %d bytes", field, maxEndpointURLBytes)}
 	}

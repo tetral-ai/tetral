@@ -52,7 +52,7 @@ func TestListenTCPRefusesAMalformedAddressWithoutQuotingIt(t *testing.T) {
 		{address: "0.0.0.0:9090", wellFormed: true},
 		{address: "[::]:8080", wellFormed: true},
 		{address: "localhost:0", wellFormed: true},
-		{address: "queue.tetral-system.svc.cluster.local:9090", wellFormed: true},
+		{address: "queue.internal.example:9090", wellFormed: true},
 		{address: "tetral_sk_abcdefghijklmnopqrstuvwxyz123456@db.internal:5432"},
 		{address: "127.0.0.1:bad"},
 		{address: "127.0.0.1:65536"},

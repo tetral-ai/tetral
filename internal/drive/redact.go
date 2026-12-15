@@ -7,9 +7,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Redact erases one past version's content under the drive lock: the record
-// stays, marked with who redacted it, and names no content from then on. The
-// content stays stored only while another version names the same hash.
 func (s *Service) Redact(ctx context.Context, ws workspace.ID, driveID, versionID string, writer Writer) (Version, error) {
 	if err := writer.validate(); err != nil {
 		return Version{}, err

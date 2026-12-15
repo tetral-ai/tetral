@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/workload"
 
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -34,12 +35,12 @@ func staticBearerAuth(token string) vault.CredentialAuth {
 	}
 }
 
-func newPGVaultEnv(t *testing.T) (runtime *sql.DB, admin *sql.DB, encryptor *vault.Encryptor) {
+func newPGVaultEnv(t *testing.T) (runtime *sql.DB, admin *sql.DB, encryptor *encryption.AES256GCMEncryptor) {
 	t.Helper()
 	r, a := storagetest.NewPostgreSQLDBWithAdmin(t)
-	enc, err := vault.NewEncryptor(testEncryptionKey)
+	enc, err := encryption.NewAES256GCMEncryptor(testEncryptionKey)
 	if err != nil {
-		t.Fatalf("NewEncryptor: %v", err)
+		t.Fatalf("NewAES256GCMEncryptor: %v", err)
 	}
 	return r, a, enc
 }
@@ -58,7 +59,6 @@ func seedVaultSession(t *testing.T, admin *sql.DB, ws workspace.ID, sessionID st
 	ctx := context.Background()
 	agentID := "agent_" + sessionID
 	agentVersionID := "agv_" + sessionID
-	environmentID := "env_" + sessionID
 	if _, err := admin.ExecContext(ctx,
 		`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at)
 		 VALUES ($1, $2, $3, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
@@ -72,21 +72,16 @@ func seedVaultSession(t *testing.T, admin *sql.DB, ws workspace.ID, sessionID st
 		t.Fatalf("seed agent version: %v", err)
 	}
 	if _, err := admin.ExecContext(ctx,
-		`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at)
-		 VALUES ($1, $2, $3, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(ws), environmentID, "environment-"+sessionID); err != nil {
-		t.Fatalf("seed environment: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx,
 		`INSERT INTO sessions (
-			workspace_id, id, type, status, lifecycle_state, agent_id, agent_version, environment_id, created_at, updated_at
-		) VALUES ($1, $2, 'session', 'idle', 'active', $3, 1, $4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		string(ws), sessionID, agentID, environmentID); err != nil {
+			workspace_id, id, type, status, lifecycle_state, agent_id, agent_version, created_at, updated_at
+		) VALUES ($1, $2, 'session', 'idle', 'active', $3, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		string(ws), sessionID, agentID); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 }
 
 func TestPostgreSQLVaultStoreCreateGetDelete(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -158,6 +153,7 @@ func TestPostgreSQLVaultStoreCreateGetDelete(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreCreateEnforcesDomainLimits(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -218,6 +214,7 @@ func TestPostgreSQLVaultStoreCreateEnforcesDomainLimits(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreCreateNormalizesNilMetadata(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -248,6 +245,7 @@ func TestPostgreSQLVaultStoreCreateNormalizesNilMetadata(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreUpdateRejectsArchived(t *testing.T) {
+	t.Parallel()
 	runtime, _, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -289,6 +287,7 @@ func TestPostgreSQLVaultStoreUpdateRejectsArchived(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreArchiveCascadesCredentialsAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -342,6 +341,7 @@ func TestPostgreSQLVaultStoreArchiveCascadesCredentialsAndIsIdempotent(t *testin
 }
 
 func TestPostgreSQLCredentialCreateWaitsForConcurrentVaultArchive(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
 	ctx := context.Background()
@@ -426,6 +426,7 @@ func waitForLockWaiters(t *testing.T, admin *sql.DB, lockerPID int, want int) {
 }
 
 func TestPostgreSQLVaultStoreListPaginationAndArchiveFilter(t *testing.T) {
+	t.Parallel()
 	runtime, _, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -467,6 +468,7 @@ func TestPostgreSQLVaultStoreListPaginationAndArchiveFilter(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreListRejectsCrossWorkspacePage(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -489,6 +491,7 @@ func TestPostgreSQLVaultStoreListRejectsCrossWorkspacePage(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreListPaginationAndArchiveFilter(t *testing.T) {
+	t.Parallel()
 	runtime, _, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -550,6 +553,7 @@ func TestPostgreSQLCredentialStoreListPaginationAndArchiveFilter(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreCrossWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -572,6 +576,7 @@ func TestPostgreSQLVaultStoreCrossWorkspaceIsolation(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -580,7 +585,7 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create vault: %v", err)
 	}
-	const token = "tetral_secret_value_xxxxxxxxxxxxxxxxxx" //nolint:gosec // G101: synthetic test token, not a real secret
+	const token = "tetral_secret_value_xxxxxxxxxxxxxxxxxx" //nolint:gosec
 	created, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "primary-key",
 		Auth:        staticBearerAuth(token),
@@ -589,10 +594,6 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 		t.Fatalf("Create credential: %v", err)
 	}
 
-	// Encrypted at rest: read the raw encrypted_auth bytes through
-	// the admin (BYPASSRLS) connection so the runtime role's RLS
-	// requirement does not gate this assertion. The bytes must NOT
-	// contain the raw token in any form.
 	var raw []byte
 	if err := admin.QueryRowContext(ctx,
 		`SELECT encrypted_auth FROM credentials WHERE id = $1`,
@@ -610,8 +611,6 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 		t.Errorf("credentials.encrypted_auth equals raw token; encryption-at-rest broken")
 	}
 
-	// DecryptCredential through the workspace-scoped path returns
-	// the secret.
 	dec, err := creds.DecryptCredential(ctx, workspace.DefaultID, created.ID)
 	if err != nil {
 		t.Fatalf("DecryptCredential: %v", err)
@@ -620,8 +619,6 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 		t.Errorf("decrypted token = %q; want %q", dec.Token, token)
 	}
 
-	// GetMetadata never returns secrets — explicit zero-value check
-	// on every secret-bearing field of the public auth view.
 	meta, err := creds.GetMetadata(ctx, workspace.DefaultID, v.ID, created.ID)
 	if err != nil {
 		t.Fatalf("GetMetadata: %v", err)
@@ -629,8 +626,6 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 	if meta.Auth.Type != "static_bearer" || meta.Auth.MCPServerURL == "" {
 		t.Errorf("public auth = %+v; want static_bearer metadata", meta.Auth)
 	}
-	// Defense-in-depth: the JSON serialization of the metadata must
-	// not contain the raw secret token even as a stray byte sequence.
 	encoded, jsonErr := json.Marshal(meta)
 	if jsonErr != nil {
 		t.Fatalf("marshal metadata: %v", jsonErr)
@@ -641,6 +636,7 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreAuthVariantsPublicRedactionAndSecrets(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -670,18 +666,18 @@ func TestPostgreSQLCredentialStoreAuthVariantsPublicRedactionAndSecrets(t *testi
 
 	oauth, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "oauth",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:         "mcp_oauth",
 			MCPServerURL: "https://OAuth.Example.com/mcp",
 			AccessToken:  "oauth-access-secret",
 			ExpiresAt:    "2026-05-04T05:00:00Z",
-			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec
 				RefreshToken:  "oauth-refresh-secret",
 				ClientID:      "client-123",
 				TokenEndpoint: "https://Auth.Example.com/token",
 				Scope:         "read write",
 				Resource:      "https://resource.example.com",
-				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{ //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{ //nolint:gosec
 					Type:         "client_secret_basic",
 					ClientSecret: "oauth-client-secret",
 				},
@@ -712,6 +708,7 @@ func TestPostgreSQLCredentialStoreAuthVariantsPublicRedactionAndSecrets(t *testi
 }
 
 func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -723,7 +720,7 @@ func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *t
 
 	apiKey, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "anthropic",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:       "provider_api_key",
 			ProviderID: "anthropic",
 			AccessMode: "user_api_key",
@@ -791,7 +788,7 @@ func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *t
 
 	providerOAuth, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "openai",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:         "provider_oauth",
 			ProviderID:   "openai",
 			AccessMode:   "oauth",
@@ -895,9 +892,6 @@ func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *t
 		t.Fatalf("provider_oauth changed after rejects: public=%+v secret=%+v", providerOAuthAfterRejects.Auth, decryptedProviderOAuth)
 	}
 
-	// A provider_oauth credential always holds a refresh token; its public
-	// trace is has_refresh_token, stored with the public auth when written and
-	// derived from the encrypted auth on read when the stored auth lacks it.
 	refreshPresence := func(when string) {
 		t.Helper()
 		read, err := creds.GetMetadata(ctx, workspace.DefaultID, v.ID, providerOAuth.ID)
@@ -932,6 +926,7 @@ func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *t
 }
 
 func TestPostgreSQLCredentialStoreUpdateRotateSecretsAndRejectImmutableAuth(t *testing.T) {
+	t.Parallel()
 	runtime, _, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1024,12 +1019,12 @@ func TestPostgreSQLCredentialStoreUpdateRotateSecretsAndRejectImmutableAuth(t *t
 			MCPServerURL: "https://oauth.example.com/mcp",
 			AccessToken:  "old-access",
 			ExpiresAt:    "2026-05-04T05:00:00Z",
-			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec
 				RefreshToken:      "old-refresh",
 				ClientID:          "client-123",
 				TokenEndpoint:     "https://auth.example.com/token",
 				Resource:          "https://resource.example.com",
-				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{Type: "client_secret_basic", ClientSecret: "old-client-secret"}, //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{Type: "client_secret_basic", ClientSecret: "old-client-secret"}, //nolint:gosec
 			},
 		},
 	})
@@ -1322,7 +1317,7 @@ func TestPostgreSQLCredentialStoreNormalizesAndRejectsProviderOAuthBeforePersist
 	if err != nil {
 		t.Fatalf("Create vault: %v", err)
 	}
-	validAuth := vault.CredentialAuth{ //nolint:gosec // synthetic credential values
+	validAuth := vault.CredentialAuth{ //nolint:gosec
 		Type:         "provider_oauth",
 		ProviderID:   "openai",
 		AccessMode:   "oauth",
@@ -1449,23 +1444,23 @@ func TestPostgreSQLCredentialStoreNormalizesAndRejectsProviderOAuthBeforePersist
 	}
 }
 
-// captureVaultStoreLogs runs run under the API's record writer at level.
 func captureVaultStoreLogs(t *testing.T, level slog.Level, run func() error) (string, error) {
 	t.Helper()
-	table, err := os.ReadFile("../../services/api/observability.json")
+	table, err := os.ReadFile("../../services/entry/observability/observability.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload.RegisterDeclarations("api", table)
+	workload.RegisterDeclarations("entry", table)
 	var logs bytes.Buffer
 	cfg := workload.DefaultDiagnosticConfig()
 	cfg.Level = level
-	defer workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "api", Logger: workload.NewLoggerWithConfig(&logs, "api", "test", "unit", cfg)}))()
+	defer workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "entry", Logger: workload.NewLoggerWithConfig(&logs, "entry", "test", "unit", cfg)}))()
 	err = run()
 	return logs.String(), err
 }
 
 func TestPostgreSQLCredentialStoreArchiveDeleteAndPurgedDecrypt(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1543,7 +1538,8 @@ func TestPostgreSQLCredentialStoreArchiveDeleteAndPurgedDecrypt(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLCredentialStoreDeletePrunesHistoricalSelectorsAndRestrictsActiveSelectors(t *testing.T) {
+func TestPostgreSQLCredentialStoreDeleteIsRefusedWhileASessionBindsTheCredential(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	credentials := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1552,107 +1548,61 @@ func TestPostgreSQLCredentialStoreDeletePrunesHistoricalSelectorsAndRestrictsAct
 	if err != nil {
 		t.Fatalf("Create vault: %v", err)
 	}
-	historicalCredential, err := credentials.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
-		DisplayName: "historical selector",
-		Auth:        staticBearerAuth("historical-selector"),
+	bound, err := credentials.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
+		DisplayName: "bound selector",
+		Auth:        staticBearerAuth("bound-selector"),
 	})
 	if err != nil {
-		t.Fatalf("Create historical credential: %v", err)
+		t.Fatalf("Create credential: %v", err)
 	}
-	activeCredential, err := credentials.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
-		DisplayName: "active selector",
-		Auth:        staticBearerAuth("active-selector"),
-	})
-	if err != nil {
-		t.Fatalf("Create active credential: %v", err)
-	}
-
 	const sessionID = "sesn_credential_delete_selectors"
 	seedVaultSession(t, admin, workspace.DefaultID, sessionID)
 	if _, err := admin.ExecContext(ctx,
 		`INSERT INTO session_provider_auth (
-			workspace_id, session_id, provider_id, vault_id, credential_id, access_mode, created_at, updated_at, deleted_at
-		) VALUES
-			($1, $2, 'historical-provider', $3, $4, 'user', $6, $6, $6),
-			($1, $2, 'active-provider', $3, $5, 'user', $6, $6, NULL)`,
-		string(workspace.DefaultID), sessionID, v.ID, historicalCredential.ID, activeCredential.ID, "2026-01-01T00:00:00Z"); err != nil {
-		t.Fatalf("seed provider selectors: %v", err)
+			workspace_id, session_id, provider_id, vault_id, credential_id, access_mode, created_at, updated_at
+		) VALUES ($1, $2, 'bound-provider', $3, $4, 'user', $5, $5)`,
+		string(workspace.DefaultID), sessionID, v.ID, bound.ID, "2026-01-01T00:00:00Z"); err != nil {
+		t.Fatalf("seed the Session's provider binding: %v", err)
+	}
+	selectors := func() int {
+		t.Helper()
+		var count int
+		if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM session_provider_auth WHERE workspace_id = $1 AND vault_id = $2`,
+			string(workspace.DefaultID), v.ID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
 	}
 
-	if _, err := credentials.Delete(ctx, workspace.DefaultID, v.ID, historicalCredential.ID); err != nil {
-		t.Fatalf("Delete credential referenced only by historical selector: %v", err)
-	}
-	var historicalSelectorRows int
-	if err := admin.QueryRowContext(ctx,
-		`SELECT count(*) FROM session_provider_auth
-		  WHERE workspace_id = $1 AND vault_id = $2 AND credential_id = $3`,
-		string(workspace.DefaultID), v.ID, historicalCredential.ID,
-	).Scan(&historicalSelectorRows); err != nil {
-		t.Fatalf("count historical selectors: %v", err)
-	}
-	if historicalSelectorRows != 0 {
-		t.Fatalf("historical selector rows after Delete = %d; want 0", historicalSelectorRows)
-	}
-
-	if _, err := credentials.Delete(ctx, workspace.DefaultID, v.ID, activeCredential.ID); err == nil {
-		t.Fatal("Delete credential referenced by active selector must fail")
-	} else {
-		var conflict *vault.ConflictError
-		if !errors.As(err, &conflict) {
-			t.Fatalf("Delete referenced credential error = %T %v; want ConflictError", err, err)
-		}
-		if !conflict.InvalidRequest {
-			t.Fatalf("Delete referenced credential conflict = %+v; want invalid-request classification", conflict)
-		}
-		if conflict.Message != "credential is still referenced by sessions" {
-			t.Fatalf("Delete referenced credential message = %q", conflict.Message)
-		}
-	}
-	var activeSelectorRows, activeCredentialRows int
-	if err := admin.QueryRowContext(ctx,
-		`SELECT count(*) FROM session_provider_auth
-		  WHERE workspace_id = $1 AND vault_id = $2 AND credential_id = $3 AND deleted_at IS NULL`,
-		string(workspace.DefaultID), v.ID, activeCredential.ID,
-	).Scan(&activeSelectorRows); err != nil {
-		t.Fatalf("count active selectors: %v", err)
-	}
-	if err := admin.QueryRowContext(ctx,
-		`SELECT count(*) FROM credentials WHERE workspace_id = $1 AND vault_id = $2 AND id = $3`,
-		string(workspace.DefaultID), v.ID, activeCredential.ID,
-	).Scan(&activeCredentialRows); err != nil {
-		t.Fatalf("count active credential: %v", err)
-	}
-	if activeSelectorRows != 1 || activeCredentialRows != 1 {
-		t.Fatalf("active selector rows = %d, credential rows = %d; want both 1", activeSelectorRows, activeCredentialRows)
-	}
-
-	// The vault holds the credential a Session still uses.
 	var conflict *vault.ConflictError
+	if _, err := credentials.Delete(ctx, workspace.DefaultID, v.ID, bound.ID); !errors.As(err, &conflict) ||
+		!conflict.InvalidRequest || conflict.Message != "credential is still referenced by sessions" {
+		t.Fatalf("Delete of a bound credential error = %T %v; want an invalid-request conflict", err, err)
+	}
 	if _, err := vaults.Delete(ctx, workspace.DefaultID, v.ID); !errors.As(err, &conflict) ||
 		!conflict.InvalidRequest || conflict.Message != "vault has a credential that is still referenced by sessions" {
-		t.Fatalf("Delete vault with a referenced credential error = %T %v; want an invalid-request conflict", err, err)
+		t.Fatalf("Delete of the vault of a bound credential error = %T %v; want an invalid-request conflict", err, err)
 	}
-	if _, err := vaults.Get(ctx, workspace.DefaultID, v.ID); err != nil {
-		t.Fatalf("vault after the refused delete: %v", err)
+	if _, err := credentials.GetMetadata(ctx, workspace.DefaultID, v.ID, bound.ID); err != nil || selectors() != 1 {
+		t.Fatalf("the credential after the refused deletes: %v with %d bindings; want it and its binding", err, selectors())
 	}
-	if _, err := admin.ExecContext(ctx,
-		`UPDATE session_provider_auth SET deleted_at = updated_at WHERE workspace_id = $1 AND vault_id = $2`,
-		string(workspace.DefaultID), v.ID); err != nil {
-		t.Fatalf("end the selector's use: %v", err)
+
+	if _, err := admin.ExecContext(ctx, `DELETE FROM sessions WHERE workspace_id = $1 AND id = $2`, string(workspace.DefaultID), sessionID); err != nil {
+		t.Fatalf("delete the Session: %v", err)
+	}
+	if selectors() != 0 {
+		t.Fatalf("bindings after the Session's delete = %d; want none", selectors())
+	}
+	if _, err := credentials.Delete(ctx, workspace.DefaultID, v.ID, bound.ID); err != nil {
+		t.Fatalf("Delete of a credential no Session binds: %v", err)
 	}
 	if deleted, err := vaults.Delete(ctx, workspace.DefaultID, v.ID); err != nil || deleted.Type != "vault_deleted" {
-		t.Fatalf("Delete vault referenced only by historical selectors = %+v, %v", deleted, err)
-	}
-	var remainingSelectors int
-	if err := admin.QueryRowContext(ctx,
-		`SELECT count(*) FROM session_provider_auth WHERE workspace_id = $1 AND vault_id = $2`,
-		string(workspace.DefaultID), v.ID,
-	).Scan(&remainingSelectors); err != nil || remainingSelectors != 0 {
-		t.Fatalf("selectors after the vault's delete = %d, %v; want 0", remainingSelectors, err)
+		t.Fatalf("Delete of a vault no Session binds = %+v, %v", deleted, err)
 	}
 }
 
 func TestPostgreSQLCredentialStoreRevokedSecretsFailClosed(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1712,6 +1662,7 @@ func TestPostgreSQLCredentialStoreRevokedSecretsFailClosed(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreMCPUniquenessAndCap(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -1787,7 +1738,7 @@ func TestPostgreSQLCredentialStoreMCPUniquenessAndCap(t *testing.T) {
 	}
 	if _, err := creds.Create(ctx, "workspace_b", workspaceBVault.ID, vault.CreateCredentialRequest{
 		DisplayName: "workspace-b-mcp",
-		Auth:        vault.CredentialAuth{Type: "static_bearer", MCPServerURL: "https://workspace-b.example.com/service", Token: "workspace-b-token"}, //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+		Auth:        vault.CredentialAuth{Type: "static_bearer", MCPServerURL: "https://workspace-b.example.com/service", Token: "workspace-b-token"}, //nolint:gosec
 	}); err != nil {
 		t.Fatalf("workspace_b MCP credential must not consume default workspace cap: %v", err)
 	}
@@ -1803,6 +1754,7 @@ func TestPostgreSQLCredentialStoreMCPUniquenessAndCap(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreMCPCreateCapIsSerializedByParentVaultLock(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1877,7 +1829,7 @@ func TestPostgreSQLCredentialStoreMCPCreateCapIsSerializedByParentVaultLock(t *t
 	}
 	if _, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "provider-over-mcp-cap",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:       "provider_api_key",
 			ProviderID: "anthropic",
 			AccessMode: "user_api_key",
@@ -1902,6 +1854,7 @@ func TestPostgreSQLCredentialStoreMCPCreateCapIsSerializedByParentVaultLock(t *t
 }
 
 func TestPostgreSQLCredentialStoreRejectsUnsupportedAuthTypes(t *testing.T) {
+	t.Parallel()
 	runtime, _, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1930,12 +1883,12 @@ func TestPostgreSQLCredentialStoreRejectsUnsupportedAuthTypes(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreCrossWorkspacePageRejected(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
 	ctx := context.Background()
-	// A default-workspace List with workspace_b's page token must be rejected.
 	bVault, err := vaults.Create(ctx, "workspace_b", vault.CreateVaultRequest{DisplayName: "b"})
 	if err != nil {
 		t.Fatalf("Create workspace_b vault: %v", err)
@@ -1974,6 +1927,7 @@ func TestPostgreSQLCredentialStoreCrossWorkspacePageRejected(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreCrossWorkspaceDecryptIsNotFound(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -1990,7 +1944,6 @@ func TestPostgreSQLCredentialStoreCrossWorkspaceDecryptIsNotFound(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Create cred: %v", err)
 	}
-	// Default tries to decrypt workspace_b's credential → NotFound.
 	_, err = creds.DecryptCredential(ctx, workspace.DefaultID, bCred.ID)
 	if err == nil {
 		t.Fatal("default must not DecryptCredential of workspace_b row")
@@ -2002,6 +1955,7 @@ func TestPostgreSQLCredentialStoreCrossWorkspaceDecryptIsNotFound(t *testing.T) 
 }
 
 func TestPostgreSQLCredentialStoreCrossWorkspaceDeleteIsNotFound(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))

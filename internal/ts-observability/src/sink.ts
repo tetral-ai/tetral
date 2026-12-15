@@ -1,4 +1,3 @@
-/** Writable stream subset; listeners are installed once, never per record. */
 export interface DiagnosticStream {
   readonly writableLength: number;
   readonly destroyed: boolean;
@@ -10,11 +9,6 @@ export interface DiagnosticStream {
 }
 const streamErrors = new WeakMap<DiagnosticStream, { failures: number; failed: boolean }>();
 
-/**
- * Production stderr adapter. No private queue: after backpressure reject writes
- * until drain. The stream's acceptance ceiling bounds existing buffered bytes.
- * Shutdown never waits for diagnostic flush; stderr remains process-owned.
- */
 export function createDiagnosticStreamSink(stream: DiagnosticStream, maxBufferedBytes = 65_536): {
   readonly write: (line: string) => boolean;
   readonly close: () => void;
@@ -36,7 +30,6 @@ export function createDiagnosticStreamSink(stream: DiagnosticStream, maxBuffered
       try { blocked = !stream.write(line); return true; }
       catch { failures++; dropped++; return false; }
     },
-    // Accepted asynchronous writes can still fail after close; retain error handler.
     close: () => { closed = true; stream.off("drain", drain); },
     stats: () => ({ dropped, failures: failures + errors.failures - errorBaseline, blocked }),
   };

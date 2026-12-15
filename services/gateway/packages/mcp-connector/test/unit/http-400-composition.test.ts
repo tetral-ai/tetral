@@ -10,8 +10,6 @@ import type { McpCredentialResolver } from "../../src/credential.js";
 import { fixtureServerResolver } from "../fixtures/registered-server.js";
 
 test("an ordinary MCP HTTP 400 never consumes the authentication refresh budget", async () => {
-	// A stand-in MCP server that initializes and lists one tool over the real
-	// transport, and answers every tool call with a plain HTTP 400.
 	let transport: StreamableHTTPServerTransport | undefined;
 	let mcpServer: McpServer | undefined;
 	let ordinaryBadRequests = 0;
@@ -83,7 +81,6 @@ test("an ordinary MCP HTTP 400 never consumes the authentication refresh budget"
 	const client = new McpSDKClient({
 		serverResolver: fixtureServerResolver,
 		credentialResolver,
-		onToolsListChanged: async () => undefined,
 		createTransport: () => new StreamableHTTPClientTransport(endpoint),
 		idleTimeoutMs: 60_000,
 		callTimeoutMs: 2_000,
@@ -112,7 +109,6 @@ test("an ordinary MCP HTTP 400 never consumes the authentication refresh budget"
 
 	expect(ordinaryBadRequests).toBe(1);
 	expect(refreshes).toBe(0);
-	// 400 is the HTTP status, not the code of an authentication failure.
 	expect(failure?.code).toBe(400);
 	expect(failure?.retryStatus).toBeUndefined();
 }, 10_000);

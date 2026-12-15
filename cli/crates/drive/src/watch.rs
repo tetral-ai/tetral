@@ -1,9 +1,3 @@
-//! A test's view of what the kernel asks of a mounted drive and what it is
-//! told: each operation that either mount adapter hands the drive sync owner,
-//! the owner's reply, and each notice that drops the kernel's cached pages.
-//! It only observes: nothing it does changes a reply, an order or a wait, and
-//! a build without the feature `test-seams` has none of it.
-
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,22 +10,16 @@ type Watcher = Box<dyn Fn(String) + Send + Sync>;
 static WATCHER: OnceLock<Watcher> = OnceLock::new();
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-/// Gives `watcher` each operation, reply and notice of every drive of this
-/// process from now on, as one line of text; the first call in a process
-/// sets it.
 pub fn watch(watcher: impl Fn(String) + Send + Sync + 'static) {
     let _ = WATCHER.set(Box::new(watcher));
 }
 
-/// Gives the watcher `line`, built only when there is one.
 pub(crate) fn seen(line: impl FnOnce() -> String) {
     if let Some(watcher) = WATCHER.get() {
         watcher(line());
     }
 }
 
-/// Notes that the operation `op` of `drive` is handed to the owner, and
-/// gives the number its reply is noted under; none without a watcher.
 pub(crate) fn asked(drive: &str, op: &Op) -> Option<u64> {
     WATCHER.get()?;
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -39,7 +27,6 @@ pub(crate) fn asked(drive: &str, op: &Op) -> Option<u64> {
     Some(number)
 }
 
-/// Notes the owner's reply to the operation noted as `number`.
 pub(crate) fn answered(number: Option<u64>, result: &Result<Done, Errno>) {
     let Some(number) = number else { return };
     seen(|| {

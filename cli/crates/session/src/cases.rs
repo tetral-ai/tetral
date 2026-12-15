@@ -1,27 +1,15 @@
-//! The cases of a `session.prepare` against the Session's binding on its
-//! connection.
-
 use protocol::local::SessionState;
 
 use crate::record::Binding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case {
-    /// No binding on this connection: a new preparation.
     New,
-    /// The binding has `failed` and another one replaces it; the Session's
-    /// local data stays.
     Replace,
-    /// The same binding with the same payload: it joins the running
-    /// preparation, or its saved result is reported again.
     Repeat,
-    /// The same binding with another payload, or another binding while this
-    /// one has not failed: `binding_conflict`.
     Conflict,
 }
 
-/// The case of a preparation of `binding_id` with payload `fingerprint`,
-/// given the Session's binding on the same connection.
 pub fn decide(current: Option<&Binding>, binding_id: &str, fingerprint: &str) -> Case {
     match current {
         None => Case::New,
@@ -51,7 +39,6 @@ mod tests {
             requested_cwd: AbsolutePath::new("/project").unwrap(),
             create_cwd: false,
             validated_cwd: None,
-            cwd_repositories: Vec::new(),
             cwd: None,
             state,
             error: None,
@@ -59,8 +46,6 @@ mod tests {
             operation: 1,
             waiting: Vec::new(),
             reports: Vec::new(),
-            repositories: Vec::new(),
-            repository_failures: Vec::new(),
             drives: Vec::new(),
             drive_exclude: Vec::new(),
             drive_mount_failures: Vec::new(),

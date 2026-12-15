@@ -41,7 +41,6 @@ func TestDistinctFinalSessionReportsAreAcknowledgedWithoutRepeatingInstructionSt
 		t.Fatalf("duplicate final results emitted downstream events: before=%+v after=%+v", events, after)
 	}
 
-	// A new instruction for the same Session and binding owns a separate answer.
 	laterRequest := ts.prepare("sess_1", "bind_1")
 	stream.expect("session.prepare")
 	if laterRequest == requestID {
@@ -81,9 +80,7 @@ func TestDistinctFinalSessionReportsAreAcknowledgedWithoutRepeatingInstructionSt
 	if stored[requestID] != 2 || stored[laterRequest] != 1 {
 		t.Fatalf("same-identity retry stored another report: %v", stored)
 	}
-	// The reference accepts both valid identities; CLI acceptance must count
-	// them, rather than treating accepted status or one state transition as
-	// evidence that the CLI emitted only one final report.
+
 	for _, instruction := range ts.connection(connectionID).Issued {
 		if !instruction.Reported {
 			t.Fatalf("instruction was not reported: %+v", instruction)
@@ -281,48 +278,6 @@ func TestAGrantIsCappedAtTheCredentialsExpiry(t *testing.T) {
 		"error": map[string]any{"code": "invalid_message", "message": "x"},
 	}); expired.status != http.StatusUnauthorized || expired.code() != "credential_expired" {
 		t.Errorf("after the expiry: %d %s; want 401 credential_expired", expired.status, expired.body)
-	}
-}
-
-func TestAGitTicketNeedsAnIssuedCloudPrepareAndEachFetchIssuesANewOne(t *testing.T) {
-	ts := startServer(t)
-	stream := ts.mustOpen("tetral_ck_a", "inst_a", "cred_a", nil)
-	connectionID := stream.expect("connected")["connection_id"].(string)
-	cloud := preparePayload("sess_2", "bind_cloud")
-	cloud["create_cwd"] = true
-	cloud["repositories"] = []any{map[string]any{
-		"url": "https://github.com/acme/backend", "checkout": nil, "path": "/home/user/project/backend",
-		"git_identity": map[string]any{"name": "n", "email": "e@example.com"},
-	}}
-	ts.call("prepare", map[string]any{"instance_id": "inst_a", "payload": cloud}, nil)
-	fetch := func(bindingID string) reply {
-		return ts.post("git-ticket", "tetral_ck_a", map[string]any{
-			"protocol_version": 1, "connection_id": connectionID, "message_id": "ticket_1", "binding_id": bindingID,
-		})
-	}
-	if refused := fetch("bind_cloud"); refused.status != http.StatusConflict || refused.code() != "unknown_instruction" {
-		t.Errorf("a prepare queued before the ready: %d %s; want 409 unknown_instruction", refused.status, refused.body)
-	}
-	if answer := ts.post("ready", "tetral_ck_a", readyBody(connectionID, "ready_1")); answer.status != http.StatusOK {
-		t.Fatalf("ready: %d %s", answer.status, answer.body)
-	}
-	stream.expect("session.prepare")
-	plain := ts.prepare("sess_1", "bind_plain")
-	stream.expect("session.prepare")
-	if refused := fetch("bind_plain"); refused.status != http.StatusConflict || refused.code() != "unknown_instruction" {
-		t.Errorf("a binding without repositories (%s): %d %s; want 409 unknown_instruction", plain, refused.status, refused.body)
-	}
-	first, second := fetch("bind_cloud"), fetch("bind_cloud")
-	for _, answer := range []reply{first, second} {
-		if answer.status != http.StatusOK || answer.header.Get("Cache-Control") != "no-store" || answer.member("git_proxy_url") != DefaultGitProxyURL {
-			t.Fatalf("fetch: %d %v %s", answer.status, answer.header, answer.body)
-		}
-	}
-	if first.member("ticket") == second.member("ticket") {
-		t.Error("a retry with the same message_id returned the same ticket")
-	}
-	if tickets := ts.state().Tickets["inst_a/sess_2"]; len(tickets) != 2 {
-		t.Errorf("tickets %v; want two, the first revoked by the second", tickets)
 	}
 }
 

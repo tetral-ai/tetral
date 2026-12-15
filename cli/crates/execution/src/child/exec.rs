@@ -1,11 +1,3 @@
-//! `exec_command`'s launcher entry, `__tetral-task exec <directory> <program>
-//! <args>...`, run inside the sandbox with the launch-status pipe at
-//! [`PASSED_DESCRIPTOR`] and the start pipe at [`START_DESCRIPTOR`]: it
-//! checks and enters the command's working directory, then, once its start
-//! arrives, executes `[<shell>, "-c", <cmd>]`, so that a directory missing or
-//! removed by the time the command starts is a directory error and never a
-//! fallback.
-
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::Write;
@@ -20,37 +12,25 @@ use serde_json::json;
 use super::DirectoryError;
 use crate::isolation::{ENVIRONMENT_DESCRIPTOR, PASSED_DESCRIPTOR, START_DESCRIPTOR};
 
-/// The entry's kind, after [`super::ENTRY`].
 pub const KIND: &str = "exec";
 
-/// The message of every failure to start other than a directory's.
 const NOT_STARTED: &str = "process could not start";
 
-/// The arguments of `tetral`, after its own path, that run `cmd` with
-/// `shell` in `directory`.
 pub fn arguments(directory: &Path, shell: &str, cmd: &str) -> Vec<OsString> {
-    program_arguments(directory, shell, &["-c", cmd])
-}
-
-/// The same final exec entry for an internal program with explicit argv.
-pub fn program_arguments(directory: &Path, program: &str, arguments: &[&str]) -> Vec<OsString> {
-    let mut argv = vec![
+    vec![
         super::ENTRY.into(),
         KIND.into(),
         directory.into(),
-        program.into(),
-    ];
-    argv.extend(arguments.iter().map(OsString::from));
-    argv
+        shell.into(),
+        "-c".into(),
+        cmd.into(),
+    ]
 }
 
 pub(super) fn run(arguments: &[OsString]) -> ExitCode {
     let [directory, program, command_arguments @ ..] = arguments else {
         return ExitCode::FAILURE;
     };
-    // SAFETY: the launch places the launch-status pipe and the start pipe at
-    // these descriptors for this entry alone, and nothing else in the
-    // process holds them.
     let (status, start) = unsafe {
         (
             OwnedFd::from_raw_fd(PASSED_DESCRIPTOR),
@@ -71,8 +51,6 @@ pub(super) fn run(arguments: &[OsString]) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// Enters `directory` and, once `start` gives its byte, executes the shell;
-/// returns only the failure, or nothing when `start` ends without its byte.
 fn launch(
     status: &OwnedFd,
     start: &OwnedFd,
@@ -80,8 +58,6 @@ fn launch(
     program: &OsStr,
     arguments: &[OsString],
 ) -> Option<serde_json::Value> {
-    // SAFETY: isolation passes this entry its own environment carrier at
-    // descriptor 4. Reading consumes it, and the file closes before exec.
     let environment_file = unsafe { File::from_raw_fd(ENVIRONMENT_DESCRIPTOR) };
     let environment =
         serde_json::from_reader::<_, std::collections::HashMap<String, String>>(environment_file);
@@ -99,11 +75,10 @@ fn launch(
     if let Err(error) = super::enter_directory(directory) {
         return Some(directory_failure(error));
     }
-    // The PID namespace's first process passes the signals it receives on
-    // to this process's group, which then holds the shell and every process
-    // it leaves behind.
     #[cfg(target_os = "linux")]
-    if rustix::process::setpgid(None, None).is_err() {
+    if rustix::process::getpgrp() != rustix::process::getpid()
+        && rustix::process::setpgid(None, None).is_err()
+    {
         return Some(not_started());
     }
     for descriptor in [status, start] {

@@ -18,8 +18,6 @@ func executePayload(taskID string) map[string]any {
 	}
 }
 
-// toolReport is a tool-status report on connectionID answering the
-// instruction requestMessageID of task_1.
 func toolReport(connectionID, messageID, requestMessageID string, members map[string]any) map[string]any {
 	report := map[string]any{
 		"protocol_version": 1, "connection_id": connectionID, "message_id": messageID,
@@ -39,8 +37,6 @@ func rejection() map[string]any {
 	}
 }
 
-// execResult is an exec_command result report of the given phase whose
-// stdout text is stdout.
 func execResult(phase string, stdout string) map[string]any {
 	stream := func(text string) map[string]any {
 		return map[string]any{"text": text, "total_bytes": len(text), "total_lines": 0, "returned_bytes": len(text), "truncated": false}
@@ -61,8 +57,6 @@ func execResult(phase string, stdout string) map[string]any {
 	return map[string]any{"kind": "execution", "phase": phase, "report_seq": 1, "result": envelope}
 }
 
-// viewImageResult is a terminal view_image result report whose image is
-// data, declared as sizeBytes.
 func viewImageResult(data string, sizeBytes int) map[string]any {
 	envelope := map[string]any{
 		"schema_version": 1, "tool": "view_image", "status": "success", "truncated": false, "error": nil,
@@ -72,16 +66,13 @@ func viewImageResult(data string, sizeBytes int) map[string]any {
 	return map[string]any{"kind": "execution", "phase": "terminal", "report_seq": 1, "result": envelope}
 }
 
-// mcpCallPayload is an mcp.call of task_1 to the cua tool click.
 func mcpCallPayload() map[string]any {
 	return map[string]any{
 		"session_id": "sess_1", "binding_id": "bind_1", "tool_use_event_id": "call_task_1", "task_id": "task_1",
-		"server": "cua", "tool": "click", "arguments": map[string]any{},
+		"server": "files", "tool": "click", "arguments": map[string]any{},
 	}
 }
 
-// mcpResult is a terminal mcp success report whose result's content is
-// content.
 func mcpResult(content ...map[string]any) map[string]any {
 	envelope := map[string]any{
 		"schema_version": 1, "tool": "mcp", "status": "success", "truncated": false, "error": nil,
@@ -98,9 +89,6 @@ func mcpImage(data string) map[string]any {
 func TestAToolInstructionIsWrittenWithTheBytesOfItsPayload(t *testing.T) {
 	ts := startServer(t)
 	stream, _ := ts.online()
-	// Two commands of equal length, one of characters that HTML escaping
-	// would lengthen, each written by hand into the control's body so that
-	// no encoder of the test escapes them.
 	for messageID, cmd := range map[string]string{"msg_html": "<a&b>", "msg_text": "xaxbx"} {
 		body := `{"instance_id":"inst_a","message_id":"` + messageID + `","payload":{"session_id":"sess_1",` +
 			`"binding_id":"bind_1","tool_use_event_id":"call_task_1","task_id":"task_1","tool":"exec_command",` +
@@ -124,10 +112,9 @@ func TestAToolInstructionIsWrittenWithTheBytesOfItsPayload(t *testing.T) {
 func TestAViewImageReportIsJudgedByTheIssuedToolAndItsImage(t *testing.T) {
 	image := base64.StdEncoding.EncodeToString([]byte("abc"))
 	for _, row := range []struct {
-		name    string
-		tool    string
-		members map[string]any
-		// bodyBytes, when set, is the body's size, which data_base64 fills.
+		name      string
+		tool      string
+		members   map[string]any
 		bodyBytes int
 		status    int
 		code      string

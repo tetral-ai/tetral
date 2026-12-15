@@ -1,0 +1,785 @@
+package runtimeapistore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/workload"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+)
+
+func marshalRuntimeDeclarationObject(value map[string]any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return runtimecontrol.RestoreJSONStringifySeparatorEscapes(bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'})), nil
+}
+
+func marshalRuntimeDeclarationObjectWithRawField(value map[string]any, fieldName string, rawJSON string) ([]byte, error) {
+	if !json.Valid([]byte(rawJSON)) {
+		return nil, fmt.Errorf("invalid raw declaration JSON")
+	}
+	encoded, err := marshalRuntimeDeclarationObject(value)
+	if err != nil {
+		return nil, err
+	}
+	encodedFieldName, err := json.Marshal(fieldName)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]byte, 0, len(encoded)+len(encodedFieldName)+len(rawJSON)+2)
+	result = append(result, encoded[:len(encoded)-1]...)
+	if len(encoded) > 2 {
+		result = append(result, ',')
+	}
+	result = append(result, encodedFieldName...)
+	result = append(result, ':')
+	result = append(result, rawJSON...)
+	result = append(result, '}')
+	return result, nil
+}
+
+func commitInputsDeclarationDigest(request *agentcontrollerv1.CommitInputsRequest, inputKind string) (string, error) {
+	raw, err := marshalRuntimeDeclarationObject(map[string]any{
+		"approval_review_text": request.GetApprovalReviewText(),
+		"input_kind":           inputKind,
+		"operation_kind":       runtimecontrol.OperationCommitInputs,
+		"runtime_input_id":     request.GetRuntimeInputId(),
+		"session_thread_id":    request.GetScope().GetSessionThreadId(),
+	})
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func writeEventDeclarationDigest(
+	request *agentcontrollerv1.WriteEventRequest,
+	payloadJSON string,
+) (string, error) {
+	assistantDelta, err := canonicalRuntimeContextDelta(request.GetAssistantContextDelta())
+	if err != nil {
+		return "", err
+	}
+	declaration := map[string]any{
+		"assistant_context_delta": assistantDelta,
+		"event_type":              request.GetEventType(),
+		"model_request_id":        nullableDeclarationString(request.GetModelRequestId()),
+		"operation_kind":          runtimeAPIOpWriteEvent,
+		"runtime_write_id":        request.GetRuntimeWriteId(),
+		"session_thread_id":       request.GetScope().GetSessionThreadId(),
+	}
+	if request.GetEventType() == "agent.message" || request.GetEventType() == "agent.thinking" {
+		declaration["preallocated_event_id"] = request.GetPreallocatedEventId()
+	}
+	if request.GetEventType() == "span.model_request_start" {
+		declaration["context_through_message_sequence"] = nullableDeclarationInt64(request.ContextThroughMessageSequence)
+		declaration["counted_input_ids"] = append([]string{}, request.GetCountedInputIds()...)
+		declaration["request_kind"] = nullableDeclarationString(request.GetRequestKind())
+	}
+	raw, err := marshalRuntimeDeclarationObjectWithRawField(declaration, "payload", payloadJSON)
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func writeToolDeclarationDigest(request *agentcontrollerv1.WriteEventRequest, prepared preparedRuntimeToolDeclaration) (string, error) {
+	declaration := prepared.projection
+	contextDelta := map[string]any{"parts": prepared.contextParts}
+	fields := map[string]any{
+		"assistant_context_delta": contextDelta,
+		"deny_message":            nullableDeclarationString(declaration.DenyMessage),
+		"evaluated_permission":    declaration.EvaluatedPermission,
+		"evaluation":              nullableDeclarationJSON(declaration.Evaluation),
+		"event_type":              declaration.EventType,
+		"mcp_server_name":         nullableDeclarationString(declaration.MCPServerName),
+		"model_request_id":        request.GetModelRequestId(),
+		"model_tool_call_id":      declaration.ModelToolCallID,
+		"operation_kind":          runtimeAPIOpWriteEvent,
+		"provider_input":          declaration.ProviderInput,
+		"public_execution_input":  declaration.CanonicalExecutionInput,
+		"route_capability":        declaration.RouteCapability,
+		"runtime_write_id":        request.GetRuntimeWriteId(),
+		"session_thread_id":       request.GetScope().GetSessionThreadId(),
+		"tool_name":               declaration.ToolName,
+	}
+	if declared := request.GetToolDeclaration(); declared != nil && declared.ScriptExecutionId != nil {
+		fields["script_execution_id"] = declared.GetScriptExecutionId()
+	}
+	raw, err := marshalPreparedRuntimeToolDeclarationObject(fields, prepared)
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func writeRequestEndDeclarationDigest(
+	request *agentcontrollerv1.WriteRequestEndRequest,
+	requestKind string,
+	finishReason string,
+	usage map[string]any,
+) (string, error) {
+	trailingDelta, err := canonicalRuntimeContextDelta(request.GetTrailingContextDelta())
+	if err != nil {
+		return "", err
+	}
+	var syncSummary any
+	if summary := request.GetSyncSummary(); summary != nil {
+		syncSummary = map[string]any{
+			"covered_parts":           summary.GetCoveredParts(),
+			"covers_through_parent":   summary.GetCoversThroughParent(),
+			"covers_through_sequence": summary.GetCoversThroughSequence(),
+			"text":                    summary.GetText(),
+		}
+	}
+	var reschedule any
+	if value := request.GetReschedule(); value != nil {
+		reschedule = map[string]any{
+			"attempt":    value.GetAttempt(),
+			"backoff_ms": value.GetBackoffMs(),
+			"deadline":   value.GetDeadline(),
+		}
+	}
+	var interruptSettlement any
+	if value := request.GetInterruptSettlement(); value != nil {
+		interruptSettlement = map[string]any{
+			"runtime_input_id": value.GetRuntimeInputId(),
+		}
+	}
+	var turnError any
+	if value := request.GetTurnError(); value != nil {
+		turnError = map[string]any{
+			"error_type":   value.GetErrorType(),
+			"message":      value.GetMessage(),
+			"retry_status": value.GetRetryStatus(),
+			"stop_reason":  value.GetStopReason(),
+		}
+	}
+	raw, err := marshalRuntimeDeclarationObject(map[string]any{
+		"counted_input_ids":      append([]string{}, request.GetCountedInputIds()...),
+		"error_kind":             nullableDeclarationString(request.GetErrorKind()),
+		"finish_reason":          finishReason,
+		"interrupt_settlement":   interruptSettlement,
+		"is_error":               request.GetIsError(),
+		"model_request_id":       request.GetModelRequestId(),
+		"operation_kind":         runtimeAPIOpWriteRequestEnd,
+		"request_kind":           requestKind,
+		"reschedule":             reschedule,
+		"session_thread_id":      request.GetScope().GetSessionThreadId(),
+		"sync_summary":           syncSummary,
+		"trailing_context_delta": trailingDelta,
+		"turn_error":             turnError,
+		"usage":                  usage,
+	})
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func finishIdleDeclarationDigest(request *agentcontrollerv1.FinishIdleRequest, stopReasonJSON string) (string, error) {
+	raw, err := marshalRuntimeDeclarationObject(map[string]any{
+		"completion_mail_text": nullableDeclarationString(request.GetCompletionMailText()),
+		"run_id":               request.GetRunId(),
+		"operation_kind":       runtimeAPIOpFinishIdle,
+		"session_thread_id":    request.GetScope().GetSessionThreadId(),
+		"stop_reason":          json.RawMessage(stopReasonJSON),
+	})
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func runtimeTerminationRequestHash(
+	request *agentcontrollerv1.CommitRuntimeTerminationRequest,
+	failureJSON string,
+) (string, error) {
+	raw, err := marshalRuntimeDeclarationObject(map[string]any{
+		"failure":            json.RawMessage(failureJSON),
+		"binding_id":         request.GetScope().GetBinding().GetBindingId(),
+		"binding_generation": request.GetScope().GetBinding().GetBindingGeneration(),
+		"runtime_id":         request.GetScope().GetBinding().GetTargetRuntimeId(),
+		"runtime_process_id": request.GetScope().GetBinding().GetRuntimeProcessId(),
+		"operation_kind":     runtimeAPIOpCommitRuntimeTermination,
+		"runtime_write_id":   request.GetRuntimeWriteId(),
+		"session_thread_id":  request.GetScope().GetSessionThreadId(),
+	})
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func childLifecycleDeclarationDigest(
+	operationKind string,
+	action string,
+	sessionThreadID string,
+	childThreadID string,
+	sourceKind string,
+	sourceCommandID string,
+	settlementKind string,
+	settlementEventID string,
+) (string, error) {
+	declaration := map[string]any{
+		"action":            action,
+		"child_thread_id":   childThreadID,
+		"operation_kind":    operationKind,
+		"session_thread_id": sessionThreadID,
+		"source_command_id": sourceCommandID,
+		"source_kind":       sourceKind,
+	}
+	if settlementKind != "" || settlementEventID != "" {
+		declaration["settlement_kind"] = settlementKind
+		declaration["settlement_event_id"] = settlementEventID
+	}
+	raw, err := marshalRuntimeDeclarationObject(declaration)
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func taskNotificationDeclarationDigest(
+	request *agentcontrollerv1.CommitTaskNotificationResultRequest,
+) (string, error) {
+	raw, err := marshalRuntimeDeclarationObject(map[string]any{
+		"operation_kind":    runtimecontrol.OperationCommitTaskNotificationResult,
+		"runtime_input_id":  request.GetRuntimeInputId(),
+		"session_thread_id": request.GetScope().GetSessionThreadId(),
+	})
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func mcpToolCommitDeclarationDigest(request *agentcontrollerv1.CommitMcpToolResultRequest) (string, error) {
+	resultJSON, err := canonicalRuntimeDeclarationJSON(request.GetResultJson())
+	if err != nil {
+		return "", status.Error(codes.InvalidArgument, "mcp tool result is invalid")
+	}
+	inlineMedia := make([]any, 0, len(request.GetInlineMedia()))
+	for _, media := range request.GetInlineMedia() {
+		if media == nil {
+			return "", status.Error(codes.InvalidArgument, "mcp inline media is invalid")
+		}
+		contentHash := sha256.Sum256(media.GetData())
+		inlineMedia = append(inlineMedia, map[string]any{
+			"content_sha256":     hex.EncodeToString(contentHash[:]),
+			"mime":               media.GetMime(),
+			"suggested_filename": media.GetSuggestedFilename(),
+		})
+	}
+	raw, err := marshalRuntimeDeclarationObject(map[string]any{
+		"claim_id":          request.GetClaimId(),
+		"inline_media":      inlineMedia,
+		"operation_kind":    runtimeAPIOpCommitMcpToolResult,
+		"result":            json.RawMessage(resultJSON),
+		"session_thread_id": request.GetScope().GetSessionThreadId(),
+		"tool_use_event_id": request.GetToolUseEventId(),
+	})
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func mcpToolRelinquishDeclarationDigest(request *agentcontrollerv1.RelinquishMcpToolResultRequest) (string, error) {
+	raw, err := marshalRuntimeDeclarationObject(map[string]any{
+		"claim_id":          request.GetClaimId(),
+		"operation_kind":    runtimeAPIOpRelinquishMcpToolResult,
+		"session_thread_id": request.GetScope().GetSessionThreadId(),
+		"tool_use_event_id": request.GetToolUseEventId(),
+	})
+	if err != nil {
+		return "", err
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(string(raw))
+	if err != nil {
+		return "", err
+	}
+	return runtimecontrol.Sha256Hex(canonical), nil
+}
+
+func nullableDeclarationJSON(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	return raw
+}
+
+func canonicalRuntimeDeclarationJSON(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("missing declaration JSON")
+	}
+	return runtimecontrol.CanonicalRunToolJSON(raw)
+}
+
+func nullableDeclarationString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func nullableDeclarationInt64(value *int64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+type durableContextWrite struct {
+	MessageID              string
+	MessageSequence        int64
+	CreatedToolUseEventIDs []string
+}
+
+type writeEventDurableFacts struct {
+	EventID         string `json:"eventId"`
+	MessageSequence *int64 `json:"messageSequence,omitempty"`
+}
+
+func commitWriteEventContextTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *agentcontrollerv1.RuntimeScope,
+	eventType string,
+	eventID string,
+	modelRequestID string,
+	delta *agentcontrollerv1.RuntimeContextDelta,
+	preparedTool *preparedRuntimeToolDeclaration,
+	now time.Time,
+) (writeEventDurableFacts, error) {
+	facts := writeEventDurableFacts{EventID: eventID}
+	if delta != nil {
+		write, err := appendPreparedRuntimeAssistantContextTx(ctx, tx, scope, eventType, eventID, modelRequestID, delta, preparedTool, now)
+		if err != nil {
+			return writeEventDurableFacts{}, err
+		}
+		facts.MessageSequence = &write.MessageSequence
+	}
+	return facts, nil
+}
+
+type requestEndDurableFacts struct {
+	RequestEndEventID     string
+	Disposition           string
+	SealedMessageSequence *int64
+	EffectiveDeadline     string
+	InterruptToolResults  []*agentcontrollerv1.RuntimeInterruptToolResult
+	ScriptNotices         []*agentcontrollerv1.ScriptNotice
+	CutReplyEntry         *agentcontrollerv1.LoadedEntry
+}
+
+func commitWriteRequestEndContextTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	request *agentcontrollerv1.WriteRequestEndRequest,
+	requestKind string,
+	threadScope runtimecontrol.ThreadMutationScope,
+	requestEndEventID string,
+	now time.Time,
+) (requestEndDurableFacts, error) {
+	facts := requestEndDurableFacts{RequestEndEventID: requestEndEventID}
+	if requestKind == runtimecontrol.RequestKindCompactionSummary {
+		if request.GetTrailingContextDelta() != nil {
+			return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "a summary request end appends no assistant context")
+		}
+		return facts, nil
+	}
+	if request.GetTrailingContextDelta() != nil {
+		if request.GetIsError() || request.GetReschedule() != nil {
+			return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "unsuccessful request end cannot append assistant context")
+		}
+		write, err := appendRuntimeAssistantContextTx(ctx, tx, request.GetScope(), "model_request", requestEndEventID, request.GetModelRequestId(), request.GetTrailingContextDelta(), now)
+		if err != nil {
+			return requestEndDurableFacts{}, err
+		}
+		facts.SealedMessageSequence = &write.MessageSequence
+	}
+	sequence, err := sealRuntimeAssistantContextTx(ctx, tx, request, now)
+	if err != nil {
+		return requestEndDurableFacts{}, err
+	}
+	if sequence != nil {
+		facts.SealedMessageSequence = sequence
+	}
+	return facts, nil
+}
+
+func sealRuntimeAssistantContextTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	request *agentcontrollerv1.WriteRequestEndRequest,
+	now time.Time,
+) (*int64, error) {
+	var messageID string
+	var sequence int64
+	err := tx.QueryRow(ctx, `SELECT message_id,sequence FROM session_messages
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
+		 AND model_request_id=$4 AND kind='assistant' FOR UPDATE`,
+		request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), request.GetModelRequestId()).Scan(&messageID, &sequence)
+	if dbconnect.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sequence, nil
+}
+
+func runtimeAssistantContextParts(delta *agentcontrollerv1.RuntimeContextDelta, preparedTool *preparedRuntimeToolDeclaration) ([]map[string]any, error) {
+	if preparedTool != nil {
+		return preparedTool.contextParts, nil
+	}
+	return canonicalRuntimeContextParts(delta)
+}
+
+func appendRuntimeAssistantContextTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *agentcontrollerv1.RuntimeScope,
+	eventType string,
+	eventID string,
+	modelRequestID string,
+	delta *agentcontrollerv1.RuntimeContextDelta,
+	now time.Time,
+) (durableContextWrite, error) {
+	return appendPreparedRuntimeAssistantContextTx(ctx, tx, scope, eventType, eventID, modelRequestID, delta, nil, now)
+}
+
+func appendPreparedRuntimeAssistantContextTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *agentcontrollerv1.RuntimeScope,
+	eventType string,
+	eventID string,
+	modelRequestID string,
+	delta *agentcontrollerv1.RuntimeContextDelta,
+	preparedTool *preparedRuntimeToolDeclaration,
+	now time.Time,
+) (durableContextWrite, error) {
+	if modelRequestID == "" || delta == nil || len(delta.GetParts()) == 0 {
+		return durableContextWrite{}, status.Error(codes.InvalidArgument, "assistant context append is incomplete")
+	}
+	switch eventType {
+	case "agent.message", "agent.tool_use", "agent.mcp_tool_use", "model_request":
+	default:
+		return durableContextWrite{}, status.Error(codes.InvalidArgument, "event cannot append assistant context")
+	}
+
+	header, found, err := runtimecontrol.LockAssistantMessageHeaderTx(ctx, tx, scope, modelRequestID)
+	if err != nil {
+		return durableContextWrite{}, err
+	}
+
+	toolCount := 0
+	textCount := 0
+	createdToolIDs := make([]string, 0)
+	declaredParts, err := runtimeAssistantContextParts(delta, preparedTool)
+	if err != nil {
+		return durableContextWrite{}, err
+	}
+	parts := make([]runtimecontrol.AssistantPart, 0, len(declaredParts))
+	for _, part := range declaredParts {
+		if part["type"] == "tool_call" {
+			toolCount++
+			createdToolIDs = append(createdToolIDs, eventID)
+		}
+		if part["type"] == "text" {
+			textCount++
+		}
+		if runtimecontrol.ValidateStoredRuntimeContextPart(part) != nil {
+			return durableContextWrite{}, status.Error(codes.InvalidArgument, "runtime context part is invalid")
+		}
+		appended := runtimecontrol.AssistantPart{Value: part}
+		if part["type"] == "reasoning" {
+			appended.ReasoningBytes, err = stableReasoningCharge(part)
+			if err != nil {
+				return durableContextWrite{}, err
+			}
+		}
+		parts = append(parts, appended)
+	}
+	switch eventType {
+	case "agent.tool_use", "agent.mcp_tool_use":
+		if toolCount != 1 || textCount != 0 {
+			return durableContextWrite{}, status.Error(codes.InvalidArgument, "Tool Use append must contain exactly one Tool Call")
+		}
+	case "agent.message":
+		if textCount != 1 || toolCount != 0 {
+			return durableContextWrite{}, status.Error(codes.InvalidArgument, "message append must contain exactly one text member")
+		}
+	case "model_request":
+		if toolCount != 0 || textCount != 0 {
+			return durableContextWrite{}, status.Error(codes.InvalidArgument, "request-end append may contain only reasoning context")
+		}
+	}
+	request := runtimecontrol.AssistantPartsAppend{
+		Scope: scope, ModelRequestID: modelRequestID, Parts: parts, Now: now,
+		ReasoningBudget: &runtimecontrol.ReasoningBudget{
+			Parts: MaxStableReasoningPartsPerRequest,
+			Bytes: MaxStableReasoningBytesPerRequest,
+		},
+	}
+	if found {
+		request.Header = &header
+	}
+	written, err := runtimecontrol.AppendAssistantMessagePartsTx(ctx, tx, request)
+	if err != nil {
+		return durableContextWrite{}, err
+	}
+	return durableContextWrite{MessageID: written.MessageID, MessageSequence: written.Sequence, CreatedToolUseEventIDs: createdToolIDs}, nil
+}
+
+type declarationApplicationObservation struct {
+	BindingID         string
+	BindingGeneration int64
+	Current           bool
+}
+
+func logRuntimeDeclaration(
+	logger *slog.Logger,
+	scope *agentcontrollerv1.RuntimeScope,
+	operation string,
+	sourceKind string,
+	operationID string,
+	declarationDigest string,
+	duplicate bool,
+	observation declarationApplicationObservation,
+) {
+	if logger == nil || scope == nil {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	eventKind := "runtime_declaration_committed"
+	outcome := "committed"
+	if duplicate {
+		eventKind = "runtime_declaration_replayed"
+		outcome = "replayed"
+	}
+	logger.Info(
+		"runtime declaration settled",
+		slog.String("operation", operation),
+		slog.String("event.kind", eventKind),
+		slog.String("component", runtimecontrol.AgentControllerName),
+		slog.String("workspace.id", scope.GetWorkspaceId()),
+		slog.String("session.id", scope.GetSessionId()),
+		slog.String("thread.id", scope.GetSessionThreadId()),
+		slog.String("declaration.source.kind", sourceKind),
+		slog.String("operation.id", operationID),
+		slog.String("declaration.digest", declarationDigest),
+		slog.Bool("runtime.binding.current", observation.Current),
+		slog.String("binding.id", observation.BindingID),
+		slog.Int64("binding.generation", observation.BindingGeneration),
+		slog.String("outcome", outcome),
+	)
+}
+
+type runtimeDeclarationRejectionEvidence struct {
+	Kind          string
+	Operation     string
+	OperationID   string
+	MessageOrPart string
+	ThreadRole    string
+}
+
+func logRuntimeDeclarationRejected(ctx context.Context, logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, evidence runtimeDeclarationRejectionEvidence, rejection error) {
+	if logger == nil || rejection == nil || errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	kind := evidence.Kind
+	if status.Code(rejection) == codes.AlreadyExists {
+		kind = "replay_conflict"
+	}
+	if kind == "transaction" {
+		switch status.Code(rejection) {
+		case codes.InvalidArgument, codes.FailedPrecondition, codes.NotFound:
+			kind = "lineage"
+		default:
+			kind = "durable_constraint"
+		}
+	}
+	if kind == "" {
+		kind = "durable_constraint"
+	}
+	attributes := []any{
+		slog.String("operation", evidence.Operation),
+		slog.String("event.kind", "runtime_declaration_rejected"),
+		slog.String("component", runtimecontrol.AgentControllerName),
+		slog.String("phase", "declaration_validation"),
+		slog.String("reason", kind),
+		slog.String("rejection.kind", kind),
+		slog.String("rpc.grpc.status_name", status.Code(rejection).String()),
+	}
+	if scope != nil {
+		attributes = append(attributes,
+			slog.String("workspace.id", safeActorDiagnosticIdentity(scope.GetWorkspaceId())),
+			slog.String("session.id", safeActorDiagnosticIdentity(scope.GetSessionId())),
+			slog.String("thread.id", safeActorDiagnosticIdentity(scope.GetSessionThreadId())),
+		)
+	}
+	if evidence.OperationID != "" {
+		attributes = append(attributes, slog.String("operation.id", safeActorDiagnosticIdentity(evidence.OperationID)))
+	}
+	if evidence.MessageOrPart != "" {
+		attributes = append(attributes, slog.String("declaration.kind", evidence.MessageOrPart))
+	}
+	if evidence.ThreadRole != "" {
+		attributes = append(attributes, slog.String("thread.role", safeActorDiagnosticIdentity(evidence.ThreadRole)))
+	}
+	workload.WriteFailure(context.Background(), logger, "runtime_declaration_rejected", "operation_failed", workload.CauseOf(rejection), attributes...)
+}
+
+func heldBindingObservation(scope *agentcontrollerv1.RuntimeScope) declarationApplicationObservation {
+	return declarationApplicationObservation{
+		BindingID:         scope.GetBinding().GetBindingId(),
+		BindingGeneration: scope.GetBinding().GetBindingGeneration(),
+		Current:           true,
+	}
+}
+
+func declarationApplicationObservationTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *agentcontrollerv1.RuntimeScope,
+) (declarationApplicationObservation, error) {
+	var observation declarationApplicationObservation
+	var runtimeID, processID string
+	err := tx.QueryRow(ctx,
+		`SELECT binding_id, binding_generation, runtime_id, runtime_process_id
+		   FROM session_runtime_bindings
+		  WHERE workspace_id = $1
+		    AND session_id = $2`,
+		scope.GetWorkspaceId(),
+		scope.GetSessionId(),
+	).Scan(&observation.BindingID, &observation.BindingGeneration, &runtimeID, &processID)
+	if dbconnect.IsNoRows(err) {
+		return observation, nil
+	}
+	if err != nil {
+		return declarationApplicationObservation{}, err
+	}
+	if observation.BindingID == scope.GetBinding().GetBindingId() &&
+		observation.BindingGeneration == scope.GetBinding().GetBindingGeneration() &&
+		runtimeID == scope.GetBinding().GetTargetRuntimeId() && processID == scope.GetBinding().GetRuntimeProcessId() {
+		observation.Current = true
+	}
+	return observation, nil
+}
+
+func marshalPreparedRuntimeToolDeclarationObject(value map[string]any, prepared preparedRuntimeToolDeclaration) ([]byte, error) {
+	if !prepared.rawInputsNormalized {
+		return marshalRuntimeDeclarationObject(value)
+	}
+	keys := []string{"assistant_context_delta", "deny_message", "evaluated_permission", "evaluation", "event_type", "mcp_server_name", "model_request_id", "model_tool_call_id", "operation_kind", "provider_input", "public_execution_input", "route_capability", "runtime_write_id", "session_thread_id", "tool_name"}
+	if len(value) != len(keys) {
+		return marshalRuntimeDeclarationObject(value)
+	}
+	for _, key := range keys {
+		if _, ok := value[key]; !ok {
+			return marshalRuntimeDeclarationObject(value)
+		}
+	}
+	fields := make([][]byte, len(keys))
+	size := 2 + len(keys) - 1
+	for i, key := range keys {
+		if key == "provider_input" || key == "public_execution_input" {
+			raw, ok := value[key].(json.RawMessage)
+			owned := prepared.projection.ProviderInput
+			if key == "public_execution_input" {
+				owned = prepared.projection.CanonicalExecutionInput
+			}
+			if !ok || len(raw) == 0 || !bytes.Equal(raw, owned) {
+				return marshalRuntimeDeclarationObject(value)
+			}
+			fields[i] = raw
+			size += len(key) + 3 + len(raw)
+			continue
+		}
+		var field bytes.Buffer
+		encoder := json.NewEncoder(&field)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(map[string]any{key: value[key]}); err != nil {
+			return marshalRuntimeDeclarationObject(value)
+		}
+		encoded := bytes.TrimSuffix(field.Bytes(), []byte{'\n'})
+		fields[i] = encoded[1 : len(encoded)-1]
+		size += len(fields[i])
+	}
+	encoded := make([]byte, 0, size)
+	encoded = append(encoded, '{')
+	for i, key := range keys {
+		if i > 0 {
+			encoded = append(encoded, ',')
+		}
+		if key == "provider_input" || key == "public_execution_input" {
+			encoded = append(encoded, '"')
+			encoded = append(encoded, key...)
+			encoded = append(encoded, '"', ':')
+		}
+		encoded = append(encoded, fields[i]...)
+	}
+	encoded = append(encoded, '}')
+	return runtimecontrol.RestoreJSONStringifySeparatorEscapes(encoded), nil
+}

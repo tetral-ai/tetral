@@ -1,17 +1,10 @@
-//! The start of `server run` after the command's own checks, in this order:
-//! the state-root lock, the removal of interrupted replacements, the
-//! configuration read under the lock, the entries of `T`
-//! deleted, the records an earlier App Server left in `execution/` read, the
-//! socket directory `S`, and the socket. A failure at any step leaves the
-//! steps before it and touches nothing after it; without the lock, nothing
-//! in `S` is touched, since the lock is what proves that no other App
-//! Server serves the root's socket.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use execution::cleanup::{Check, Leftovers};
+use execution::isolation::{Isolation, RunAs};
+use protocol::bootstrap::Bootstrap;
 use protocol::connection::Capabilities;
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_NOW, UTIME_OMIT};
 
@@ -24,30 +17,43 @@ use crate::capabilities;
 use crate::configuration::{self, Configuration, ConfigurationError};
 use crate::lock::{self, LockError, RootLock};
 
-/// What a started App Server holds until it exits.
+#[derive(Debug, Clone)]
+pub struct Container {
+    pub memory_credentials: Option<Bootstrap>,
+    pub local_api: bool,
+    pub run_as: Option<RunAs>,
+}
+
+pub fn protect_memory() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+        #[cfg(feature = "test-seams")]
+        if std::env::var_os(TEST_PTRACER_ANY_VARIABLE).is_some() {
+            rustix::process::set_ptracer(rustix::process::PTracer::Any)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-seams")]
+pub const TEST_PTRACER_ANY_VARIABLE: &str = "TETRAL_TEST_PTRACER_ANY";
+
 #[derive(Debug)]
 pub struct Started {
     pub configuration: Configuration,
-    pub socket: PathBuf,
-    pub listener: UnixListener,
+    pub local_api: Option<(PathBuf, UnixListener)>,
     pub ownership: SocketOwnership,
+    pub isolation: Isolation,
+    pub memory_credentials: bool,
     pub capabilities: Capabilities,
-    /// The running executable resolved once into its retained version directory.
-    /// Capability checks, directory probes and tool launches share this path.
     pub tetral: PathBuf,
-    /// The state root as `TETRAL_HOME` gives it.
     pub root: PathBuf,
-    /// The state root's canonical path.
     pub canonical_root: PathBuf,
-    /// The records an earlier App Server left, read before the first
-    /// connection, and which Sessions they keep `cleanup_pending`.
     pub leftovers: (Check, Leftovers),
-    /// Whether drives can be mounted, from the FUSE probe at start.
     pub mounting: drive::mount::Mounting,
 }
 
-/// Owns the socket name for exactly as long as its root lock is held.
-/// The listener must be closed before this value is dropped.
 #[derive(Debug)]
 pub struct SocketOwnership {
     socket: Option<PathBuf>,
@@ -76,7 +82,6 @@ impl Drop for SocketOwnership {
                 error.message = observe::Cause::system(&error.to_string())
             );
         }
-        // The lock field is dropped only after this cleanup returns.
         state::seams::barrier_blocking("shutdown.socket_removed");
     }
 }
@@ -93,6 +98,10 @@ pub enum StartError {
     Io(#[from] IoFailure),
     #[error("cannot resolve the running executable: {0}")]
     Executable(std::io::Error),
+    #[error(
+        "the https server_url needs the system's CA certificates, and the system gave none: {0}"
+    )]
+    Certificates(String),
     #[cfg(feature = "test-seams")]
     #[error("{0}")]
     TestToolExecution(String),
@@ -107,14 +116,8 @@ impl From<CheckError> for StartError {
     }
 }
 
-/// The highest soft limit of open descriptors that the start asks for:
-/// macOS refuses a soft limit above its `OPEN_MAX`, 10,240, whatever the hard
-/// limit.
 pub const DESCRIPTOR_LIMIT: u64 = 10_240;
 
-/// Raises this process's soft limit of open descriptors to its hard limit, at
-/// most [`DESCRIPTOR_LIMIT`], and never lowers it. Tool processes inherit the
-/// raised limit.
 pub fn raise_descriptor_limit() -> std::io::Result<()> {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let limit = getrlimit(Resource::Nofile);
@@ -134,10 +137,6 @@ pub fn raise_descriptor_limit() -> std::io::Result<()> {
     .map_err(std::io::Error::from)
 }
 
-/// Creates a missing `run/`, takes the lock without waiting and removes the
-/// temporary files of interrupted replacements, then prepares/migrates the
-/// stable credential directory before admission. A root that does not exist
-/// holds no configuration, so the start fails without creating it.
 pub fn lock(root: &StateRoot) -> Result<RootLock, StartError> {
     if let Err(error) = std::fs::symlink_metadata(root.path()) {
         return Err(if error.kind() == std::io::ErrorKind::NotFound {
@@ -157,45 +156,63 @@ pub fn lock(root: &StateRoot) -> Result<RootLock, StartError> {
     Ok(lock)
 }
 
-/// The steps after the lock: the configuration and the capabilities;
-/// `T` emptied of its tasks' temporary directories and the records
-/// of `execution/` read, only once both are valid, so that a start that
-/// fails on them leaves the root as it was; then `S` and the socket, bound
-/// with mode `0600` before it accepts a connection.
-pub fn serve(root: &StateRoot, lock: RootLock) -> Result<Started, StartError> {
-    let configuration = configuration::read(root)?;
+pub fn serve(
+    root: &StateRoot,
+    lock: RootLock,
+    container: Option<Container>,
+) -> Result<Started, StartError> {
+    let memory = container
+        .as_ref()
+        .and_then(|container| container.memory_credentials.as_ref());
+    let configuration = match memory {
+        Some(bootstrap) => configuration::in_memory(root, bootstrap)?,
+        None => configuration::read(root)?,
+    };
+    let memory_credentials = memory.is_some();
+    connection::http::server_trust(configuration.credentials.server_url.as_str())
+        .map_err(StartError::Certificates)?;
     let tetral = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(StartError::Executable)?;
     let canonical_root =
         std::fs::canonicalize(root.path()).map_err(|error| IoFailure::new(root.path(), error))?;
-    let mounting = drive::mount::probe(&canonical_root, configuration.config.drives_enabled);
-    let capabilities = capabilities::assemble(&tetral, &mounting)?;
+    let run_as = container.as_ref().and_then(|container| container.run_as);
+    let isolation = match &container {
+        Some(_) => Isolation::container(run_as),
+        None => Isolation::new(),
+    };
+    let mounting = match run_as {
+        Some(_) => drive::mount::Mounting::Unavailable(
+            "tasks run as another user, whom the mount does not reach".to_owned(),
+        ),
+        None => drive::mount::probe(&canonical_root, configuration.config.drives_enabled),
+    };
+    let capabilities = capabilities::assemble(
+        &tetral,
+        &mounting,
+        &configuration.config.mcp_servers,
+        container.is_some(),
+    )?;
     observe::STARTUP.config_loaded(state::seams::now());
     private::check_canonical_root_utf8(&canonical_root)?;
-    execution::store::clear_task_parent(&execution::store::task_parent(&canonical_root));
+    execution::store::clear_task_parent(
+        &execution::store::task_parent(&canonical_root),
+        run_as.is_some(),
+    );
     let leftovers = execution::cleanup::read(&canonical_root)?;
-
-    private::create_socket_dir()?;
-    let socket = paths::socket_path(root)
-        .map_err(|error| IoFailure::new(root.path(), error))?
-        .ok_or_else(|| IoFailure::new(root.path(), std::io::ErrorKind::NotFound))?;
-    match std::fs::remove_file(&socket) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(IoFailure::new(&socket, error).into()),
-    }
     let mut ownership = SocketOwnership::new(lock);
-    let listener = UnixListener::bind(&socket).map_err(|error| IoFailure::new(&socket, error))?;
-    ownership.socket = Some(socket.clone());
-    state::seams::barrier_blocking("startup.socket_bound");
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
-        .map_err(|error| IoFailure::new(&socket, error))?;
+    let local_api = match container {
+        Some(Container {
+            local_api: false, ..
+        }) => None,
+        _ => Some(bind_socket(root, &mut ownership)?),
+    };
     Ok(Started {
         ownership,
         configuration,
-        socket,
-        listener,
+        local_api,
+        isolation,
+        memory_credentials,
         capabilities,
         tetral,
         root: root.path().to_path_buf(),
@@ -205,15 +222,29 @@ pub fn serve(root: &StateRoot, lock: RootLock) -> Result<Started, StartError> {
     })
 }
 
-/// How often the socket's modification time is set to the current time, so
-/// that age-based cleanup of `/tmp` never removes the socket of a running App
-/// Server.
+fn bind_socket(
+    root: &StateRoot,
+    ownership: &mut SocketOwnership,
+) -> Result<(PathBuf, UnixListener), StartError> {
+    private::create_socket_dir()?;
+    let socket = paths::socket_path(root)
+        .map_err(|error| IoFailure::new(root.path(), error))?
+        .ok_or_else(|| IoFailure::new(root.path(), std::io::ErrorKind::NotFound))?;
+    match std::fs::remove_file(&socket) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(IoFailure::new(&socket, error).into()),
+    }
+    let listener = UnixListener::bind(&socket).map_err(|error| IoFailure::new(&socket, error))?;
+    ownership.socket = Some(socket.clone());
+    state::seams::barrier_blocking("startup.socket_bound");
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
+        .map_err(|error| IoFailure::new(&socket, error))?;
+    Ok((socket, listener))
+}
+
 pub const SOCKET_TOUCH_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// Sets the socket's modification time to now at `first` and then one
-/// interval of the seam clock after each, counting each as the test seam
-/// counter `socket.touched` only once the next one is scheduled, so that a
-/// harness that advances the clock on seeing the count reaches the next.
 pub(crate) async fn keep_socket_fresh(socket: PathBuf, first: Duration, interval: Duration) {
     let mut next = first;
     loop {
@@ -259,8 +290,6 @@ mod tests {
         let _records = tracing::subscriber::set_default(tracing_subscriber::registry().with(
             observe::RecordLayer::new(observe::Level::Warn, sinks.clone()),
         ));
-        // A directory where the socket was: unlinking it fails with an error
-        // other than NotFound.
         let socket = home.path().join("socket");
         std::fs::create_dir(&socket).unwrap();
         let fault = std::fs::remove_file(&socket).unwrap_err();
@@ -290,7 +319,6 @@ mod tests {
             ),
             "{record}"
         );
-        // The lock is released after the cleanup.
         lock::acquire(&root).unwrap();
     }
 }

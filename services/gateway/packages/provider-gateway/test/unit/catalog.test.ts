@@ -1,127 +1,111 @@
 import { describe, expect, test } from "bun:test";
+import { GatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
+import { ModelMediaModelIds } from "@tetral/gateway-protocol/src/model-media.js";
 import {
+  describeGatewayModelLimits,
   GatewayModelCatalog,
   lookupGatewayModel,
   routeEffectiveGatewayModelLimits,
 } from "../../src/providers/catalog.js";
 
-describe("Gateway model catalog", () => {
-  test("enumerates exactly the approved seven provider/model pairs", () => {
-    const supported = GatewayModelCatalog
-      .map((entry) => `${entry.providerId}/${entry.modelId}`)
-      .sort((left, right) => left.localeCompare(right));
+const lineup = [
+  "openai/gpt-6.2-astra",
+  "openai/gpt-6.2-sol",
+  "openai/gpt-6-luna",
+  "anthropic/claude-opus-5-5",
+  "anthropic/claude-fable-5-2",
+  "anthropic/claude-sonnet-5-5",
+  "anthropic/claude-haiku-5-5",
+  "deepseek/deepseek-flash",
+  "moonshotai/kimi-k3.1-pro",
+  "zai/glm-5.3",
+];
 
-    expect(supported).toEqual([
-      "anthropic/claude-opus-4-8",
-      "anthropic/claude-fable-5",
-      "deepseek/deepseek-v4-pro",
-      "moonshotai/kimi-k3",
-      "openai/gpt-5.5",
-      "openai/gpt-5.6-sol",
-      "zai/glm-5.2",
-    ].sort((left, right) => left.localeCompare(right)));
-    expect(GatewayModelCatalog.map((entry) => entry.supplyProviderId).sort()).toEqual([
-      "anthropic",
-      "anthropic",
-      "deepseek",
-      "moonshotai",
-      "openai",
-      "openai",
-      "zai",
-    ]);
-    expect(GatewayModelCatalog.map((entry) => [entry.providerId, entry.platformHosted])).toEqual([
-      ["openai", true],
-      ["openai", true],
-      ["anthropic", true],
-      ["anthropic", true],
-      ["deepseek", true],
-      ["moonshotai", false],
-      ["zai", false],
-    ]);
-    expect(lookupGatewayModel("openai", "gpt-5.6-sol")).toMatchObject({
-      apiModelId: "gpt-5.6-sol",
-      supplyModes: ["openai-api-key", "openai-chatgpt-oauth"],
-      baseURLs: ["https://api.openai.com", "https://chatgpt.com/backend-api/codex/responses"],
-      platformHosted: true,
-    });
-    expect(lookupGatewayModel("anthropic", "claude-fable-5")).toMatchObject({
-      apiModelId: "claude-fable-5",
-      supplyModes: ["anthropic-api-key"],
-      baseURLs: ["https://api.anthropic.com"],
-      platformHosted: true,
-    });
-    expect(lookupGatewayModel("moonshotai", "kimi-k3")).toMatchObject({
-      apiModelId: "k3",
-      supplyModes: ["moonshotai-code-api-key"],
-      baseURLs: ["https://api.kimi.com/coding/v1"],
-      platformHosted: false,
-    });
-    expect(lookupGatewayModel("zai", "glm-5.2")).toMatchObject({
-      apiModelId: "glm-5.2",
-      baseURLs: ["https://api.z.ai/api/coding/paas/v4"],
-      platformHosted: false,
-    });
-    expect(lookupGatewayModel("anthropic", "claude-opus-4-8")?.apiModelId).toBe("claude-opus-4-8");
-    expect(Object.fromEntries(GatewayModelCatalog.map((entry) => [
-      `${entry.providerId}/${entry.modelId}`,
-      entry.modelOutputTokenLimit,
-    ]))).toEqual({
-      "openai/gpt-5.5": 128_000,
-      "openai/gpt-5.6-sol": 128_000,
-      "anthropic/claude-opus-4-8": 128_000,
-      "anthropic/claude-fable-5": 128_000,
-      "deepseek/deepseek-v4-pro": 384_000,
-      "moonshotai/kimi-k3": 131_072,
-      "zai/glm-5.2": 131_072,
-    });
-    expect(Object.fromEntries(GatewayModelCatalog.map((entry) => [
-      `${entry.providerId}/${entry.modelId}`,
-      entry.modelContextWindowTokens,
-    ]))).toEqual({
-      "openai/gpt-5.5": 1_050_000,
-      "openai/gpt-5.6-sol": 1_050_000,
-      "anthropic/claude-opus-4-8": 1_000_000,
-      "anthropic/claude-fable-5": 1_000_000,
-      "deepseek/deepseek-v4-pro": 1_000_000,
-      "moonshotai/kimi-k3": 1_048_576,
-      "zai/glm-5.2": 1_048_576,
-    });
-    for (const model of supported) {
-      const [providerId, modelId] = model.split("/");
-      expect(lookupGatewayModel(providerId ?? "", modelId ?? "")).toBeDefined();
+function byModel<T>(value: (entry: (typeof GatewayModelCatalog)[number]) => T): Record<string, T> {
+  return Object.fromEntries(GatewayModelCatalog.map((entry) => [`${entry.providerId}/${entry.modelId}`, value(entry)]));
+}
+
+describe("Gateway model catalog", () => {
+  test("holds the lineup in its order, as the lowering rules and the media table do", () => {
+    expect(GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`)).toEqual(lineup);
+    expect(GatewayProviderRules.map((rules) => `${rules.providerId}/${rules.modelId}`)).toEqual(lineup);
+    expect(ModelMediaModelIds).toEqual(lineup);
+    for (const entry of GatewayModelCatalog) {
+      expect(entry.modelContextWindowTokens, entry.modelId).toBeGreaterThan(0);
+      expect(entry.modelOutputTokenLimit, entry.modelId).toBeGreaterThan(0);
+      expect(Number.isInteger(entry.imageCountLimit), entry.modelId).toBe(true);
     }
   });
 
-  test("reports route-effective OpenAI limits for API-key and ChatGPT OAuth supplies", () => {
-    const gpt55 = lookupGatewayModel("openai", "gpt-5.5");
-    const gpt56 = lookupGatewayModel("openai", "gpt-5.6-sol");
-    expect(gpt55).toBeDefined();
-    expect(gpt56).toBeDefined();
-
-    expect(routeEffectiveGatewayModelLimits(gpt55!, "openai-api-key")).toEqual({
-      contextWindowTokens: 1_050_000,
-      inputLimitTokens: undefined,
-      outputTokenLimit: 128_000,
-    });
-    expect(routeEffectiveGatewayModelLimits(gpt55!, "openai-chatgpt-oauth")).toEqual({
-      contextWindowTokens: 400_000,
-      inputLimitTokens: 272_000,
-      outputTokenLimit: 128_000,
-    });
-    expect(routeEffectiveGatewayModelLimits(gpt56!, "openai-api-key")).toEqual({
-      contextWindowTokens: 1_050_000,
-      inputLimitTokens: undefined,
-      outputTokenLimit: 128_000,
-    });
-    expect(routeEffectiveGatewayModelLimits(gpt56!, "openai-chatgpt-oauth")).toEqual({
-      contextWindowTokens: 500_000,
-      inputLimitTokens: 372_000,
-      outputTokenLimit: 128_000,
+  test("holds the published provider model ID, supply, endpoint and hosting of each model", () => {
+    expect(byModel((entry) => [entry.apiModelId, entry.supplyProviderId, entry.providerFamily, entry.supplyModes, entry.baseURLs, entry.platformHosted])).toEqual({
+      "openai/gpt-6.2-astra": ["gpt-6.2-astra", "openai", "openai", ["openai-api-key", "openai-chatgpt-oauth"], ["https://api.openai.com", "https://chatgpt.com/backend-api/codex/responses"], true],
+      "openai/gpt-6.2-sol": ["gpt-6.2-sol", "openai", "openai", ["openai-api-key", "openai-chatgpt-oauth"], ["https://api.openai.com", "https://chatgpt.com/backend-api/codex/responses"], true],
+      "openai/gpt-6-luna": ["gpt-6-luna", "openai", "openai", ["openai-api-key", "openai-chatgpt-oauth"], ["https://api.openai.com", "https://chatgpt.com/backend-api/codex/responses"], true],
+      "anthropic/claude-opus-5-5": ["claude-opus-5-5", "anthropic", "anthropic", ["anthropic-api-key"], ["https://api.anthropic.com"], true],
+      "anthropic/claude-fable-5-2": ["claude-fable-5-2", "anthropic", "anthropic", ["anthropic-api-key"], ["https://api.anthropic.com"], true],
+      "anthropic/claude-sonnet-5-5": ["claude-sonnet-5-5", "anthropic", "anthropic", ["anthropic-api-key"], ["https://api.anthropic.com"], true],
+      "anthropic/claude-haiku-5-5": ["claude-haiku-5-5", "anthropic", "anthropic", ["anthropic-api-key"], ["https://api.anthropic.com"], true],
+      "deepseek/deepseek-flash": ["deepseek-flash", "deepseek", "openai-compatible", ["deepseek-api-key"], ["https://api.deepseek.com"], true],
+      "moonshotai/kimi-k3.1-pro": ["k3.1-pro", "moonshotai", "anthropic", ["moonshotai-code-api-key"], ["https://api.kimi.com/coding/v1"], false],
+      "zai/glm-5.3": ["glm-5.3", "zai", "openai-compatible", ["zai-coding-api-key"], ["https://api.z.ai/api/coding/paas/v4"], false],
     });
   });
 
+  test("holds each model's published token, image and PDF limits", () => {
+    expect(byModel((entry) => [entry.modelContextWindowTokens, entry.modelOutputTokenLimit, entry.imageCountLimit, entry.imagePixelRule, entry.pdfPageLimit])).toEqual({
+      "openai/gpt-6.2-astra": [1_050_000, 128_000, 1_500, undefined, 100],
+      "openai/gpt-6.2-sol": [1_050_000, 128_000, 1_500, undefined, 100],
+      "openai/gpt-6-luna": [1_050_000, 128_000, 1_500, undefined, 100],
+      "anthropic/claude-opus-5-5": [1_000_000, 128_000, 600, { aboveImageCount: 20, maxEdgePx: 2_000 }, 600],
+      "anthropic/claude-fable-5-2": [1_000_000, 128_000, 600, { aboveImageCount: 20, maxEdgePx: 2_000 }, 600],
+      "anthropic/claude-sonnet-5-5": [1_000_000, 128_000, 600, { aboveImageCount: 20, maxEdgePx: 2_000 }, 600],
+      "anthropic/claude-haiku-5-5": [1_000_000, 128_000, 600, { aboveImageCount: 20, maxEdgePx: 2_000 }, 600],
+      "deepseek/deepseek-flash": [1_000_000, 384_000, 600, { aboveImageCount: 14, maxEdgePx: 4_096 }, 0],
+      "moonshotai/kimi-k3.1-pro": [1_048_576, 131_072, 100, undefined, 0],
+      "zai/glm-5.3": [1_000_000, 128_000, 0, undefined, 0],
+    });
+  });
+
+  test("gives an OpenAI model the same limits on both supply routes", () => {
+    for (const modelId of ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]) {
+      const entry = lookupGatewayModel("openai", modelId);
+      expect(entry?.supplyModeLimitOverrides, modelId).toBeUndefined();
+      for (const supplyMode of ["openai-api-key", "openai-chatgpt-oauth"] as const) {
+        expect(routeEffectiveGatewayModelLimits(entry!, supplyMode), `${modelId} ${supplyMode}`).toEqual({
+          contextWindowTokens: 1_050_000,
+          inputLimitTokens: undefined,
+          outputTokenLimit: 128_000,
+        });
+      }
+    }
+  });
+
+  test("describes a model's limits on its supply route beside the model's own window", () => {
+    expect(byModel((entry) => entry.supplyModes.map((supplyMode) => describeGatewayModelLimits(entry, supplyMode)))).toEqual(
+      byModel((entry) => entry.supplyModes.map(() => ({
+        contextWindowTokens: entry.modelContextWindowTokens,
+        outputTokenLimit: entry.modelOutputTokenLimit,
+        nativeContextWindowTokens: entry.modelContextWindowTokens,
+      }))),
+    );
+    const narrowedOnOneRoute = {
+      ...lookupGatewayModel("openai", "gpt-6.2-astra")!,
+      supplyModeLimitOverrides: { "openai-chatgpt-oauth": { contextWindowTokens: 272_000, inputLimitTokens: 258_000 } },
+    } as const;
+    expect([
+      describeGatewayModelLimits(narrowedOnOneRoute, "openai-chatgpt-oauth"),
+      describeGatewayModelLimits(narrowedOnOneRoute, "openai-api-key"),
+      describeGatewayModelLimits(narrowedOnOneRoute, undefined),
+    ]).toEqual([
+      { contextWindowTokens: 272_000, inputLimitTokens: 258_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 },
+      { contextWindowTokens: 1_050_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 },
+      { contextWindowTokens: 1_050_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 },
+    ]);
+  });
+
   test("fails closed for providerless and same-provider non-catalog models", () => {
-    expect(lookupGatewayModel("", "gpt-5.5")).toBeUndefined();
+    expect(lookupGatewayModel("", "gpt-6.2-astra")).toBeUndefined();
     expect(lookupGatewayModel("openai", "gpt-4.1")).toBeUndefined();
     expect(lookupGatewayModel("anthropic", "claude-opus-4-9")).toBeUndefined();
     expect(lookupGatewayModel("zai", "glm-5.1")).toBeUndefined();

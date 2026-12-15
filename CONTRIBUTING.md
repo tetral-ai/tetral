@@ -7,7 +7,8 @@ clear paper trail can merge; a 3-line change nobody can explain cannot.
 Read [AGENTS.md](AGENTS.md) first for the repository map, build and test
 commands, and where each service's contract lives. What follows is the
 pre-PR self-check, and it is tool-neutral: run it by hand, or have whatever
-coding agent you use run it. Claude Code also exposes it as `/pr-selfcheck`.
+coding agent you use run it. Claude Code also exposes it as `/pr-selfcheck`,
+and the check before a push as `/verify`.
 
 This procedure extracts the evidence of understanding. Run it before opening a
 PR and paste the filled answer sheet into the PR description. **If you cannot
@@ -18,19 +19,20 @@ review. Polish is the contributor's cost; clarity is everyone's gain.
 
 ## Local verification
 
-Run `make test` while iterating; it needs no Docker, PostgreSQL, or MinIO. Run
-`make test-affected` before submitting a focused change. The runner prints the
-exact selection and starts only required disposable dependencies; uncertain
-ownership expands to the full profile. `make test-full` is the complete local
-pull-request gate and may take materially longer. Native `go test` and
-`bun test` commands remain available for a single owning package.
+Run `make test` while iterating; it needs no Docker, PostgreSQL, or MinIO.
+Before submitting, run `make lint` and the tests that own what you changed:
+`go test` for a package, with `TETRAL_TEST_DATABASE_URL` set when its tests
+need a database, and the whole-system tests of
+[integration](integration/README.md) for a path of the product. Native
+`go test` and `bun test` commands remain available for a single owning
+package.
 
-See [docs/testing.md](docs/testing.md) for the CI ownership model and
-structured evidence. Pull requests merge only after the repository-owned
-`Merge Gate` reconciles every required producer for the tested revision.
-Online dependency audits run for dependency-changing pull requests and every
-day on the default branch; deterministic security checks remain in the normal
-local and CI evidence.
+Before a push, run the check of
+[Before a push](docs/testing.md#before-a-push): the cheapest checks of what
+changed, the five processes once, and the record of what ran under `Tests`.
+See [docs/testing.md](docs/testing.md) for the test layers and each command.
+On GitHub the workflows of [CI](docs/testing.md#ci) run the commands again;
+a red workflow is read, never run again in the hope it turns green.
 
 ## During the work, not after
 
@@ -57,8 +59,7 @@ reads differently from one grown during the work, and reviewers can tell.
    (the touched service's README section) and either point at your doc delta
    or state in one line why no doc is affected.
 4. **Tests prove claims.** Every behavioral claim in your sheet names the test
-   that pins it. Run the focused suites and `make test-affected`; record the
-   counts and any fail-closed expansion to Full.
+   that pins it. Run the focused suites and `make test`; record the counts.
 5. **Fill the answer sheet** below and paste it into the PR description.
 
 ## The answer sheet
@@ -93,4 +94,13 @@ the right heading.
 
 ## Tests
 - <claim> → <test name / file>, <pass counts>
+- verification: <each command run before the push, its counts and time>, or
+  `none` and the reason
+
+## Risk
+- <what could go wrong once merged, who would notice and how>
+
+## How to revert
+- <the revert of the merge commit is enough | what else must be undone: a
+  migration, stored data, a setting>
 ```

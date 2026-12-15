@@ -1,13 +1,3 @@
-//! The drive transfer client: `drive::DriveTransfer` over HTTP to the
-//! configured `server_url`, with the held connection's key, the deadlines
-//! of the drive transfer wire, the bounds of its answers, their validation
-//! against the request, and the class of each answer. A temporary answer is
-//! sent again after its delay; a rebind, a refusal under the connection's
-//! rules and a connection's end wait until the drive sync holds a binding of
-//! a later preparation for list and commit requests. Content requests return
-//! the rebind to their capacity owners. A credential switch holds every
-//! attempt back until its new key.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -39,19 +29,13 @@ use crate::backoff::{BASE_MAX, BASE_START, Backoff, random_jitter};
 use crate::http::{DriveBody, Failure, Transport};
 use crate::outbox::OutboxEvent;
 
-/// The time an attempt may go without a byte written or read, from its
-/// start: connecting and TLS, and waiting for the headers, included.
 pub const STALL: Duration = Duration::from_secs(10);
 
-/// The bytes read of a `2xx` body, by endpoint, and of an error body.
 pub const UPLOAD_ANSWER_MAX_BYTES: usize = 65_536;
 pub const ERROR_MAX_BYTES: usize = 16_777_216;
 
 pub use drive::transfer::{SCALE_BYTES, TOTAL_PER_SCALE, total};
 
-/// What drive transfer requests take from the Connection owner: the held
-/// connection, if any, its key and whether a credential switch holds
-/// attempts back. `key_number` counts each new key.
 #[derive(Debug, Clone)]
 pub struct Link {
     connection: Option<Id>,
@@ -60,12 +44,10 @@ pub struct Link {
     switching: bool,
 }
 
-/// The Connection owner's side of [`Link`].
 #[derive(Debug)]
 pub struct DriveLink(watch::Sender<Link>);
 
 impl DriveLink {
-    /// A link with no connection yet, whose first connection uses `key`.
     pub fn new(key: BootstrapKey) -> (DriveLink, watch::Receiver<Link>) {
         let (sender, receiver) = watch::channel(Link {
             connection: None,
@@ -87,7 +69,6 @@ impl DriveLink {
         });
     }
 
-    /// No attempt starts until the switch ends or the connection does.
     pub fn switch_started(&self, connection: &Id) {
         self.0.send_modify(|link| {
             if link.connection.as_ref() == Some(connection) {
@@ -116,7 +97,6 @@ impl DriveLink {
     }
 }
 
-/// The HTTP implementation of `drive::DriveTransfer`.
 pub struct HttpDriveTransfer {
     transport: Arc<Transport>,
     link: watch::Receiver<Link>,
@@ -131,9 +111,6 @@ impl std::fmt::Debug for HttpDriveTransfer {
 }
 
 impl HttpDriveTransfer {
-    /// A client of `server_url` that takes its key from `link`, waits on
-    /// `clock` and tells a refusal under the connection's rules as an
-    /// [`OutboxEvent::Refused`] on `events`.
     pub fn new(
         server_url: &str,
         link: watch::Receiver<Link>,
@@ -158,26 +135,20 @@ impl HttpDriveTransfer {
     }
 }
 
-/// The parts of an attempt's answer that the client reads.
 struct Raw {
     status: u16,
     headers: HeaderMap,
-    /// The body of an error answer, or of a `2xx` that is not streamed;
-    /// `None` when it passed its bound.
     body: Option<Vec<u8>>,
 }
 
-/// What one attempt is.
 struct Attempt {
     method: http::Method,
     url: Url,
     headers: Vec<(http::HeaderName, String)>,
     body: DriveBody,
-    /// The request's bytes, for the total of a PUT or a commit.
     total_bytes: Option<u64>,
 }
 
-/// Where a `2xx` body goes.
 enum Into2xx<'a> {
     Memory(usize),
     Sink {
@@ -186,13 +157,10 @@ enum Into2xx<'a> {
     },
 }
 
-/// What a `2xx` download answer said before its body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Streamed {
     Whole,
     Rest,
-    /// A range other than the one asked for, or a size other than the
-    /// content's.
     Unrelated,
 }
 
@@ -207,8 +175,6 @@ impl HttpDriveTransfer {
         url
     }
 
-    /// Sends attempts until an answer the caller acts on. `build` makes each
-    /// attempt with the binding it carries and the bytes the sink holds.
     async fn exchange(
         &self,
         endpoint: DriveTransferEndpoint,
@@ -236,7 +202,6 @@ impl HttpDriveTransfer {
             };
             let current = link.borrow_and_update().clone();
             if current.connection.as_ref() != Some(&held.connection_id) {
-                // The binding's connection ended: a rebind.
                 if content {
                     return Err(Ended::Rebind(Some(held)));
                 }
@@ -358,11 +323,7 @@ impl HttpDriveTransfer {
                     if {
                         let now = link.borrow();
                         now.switching || current.key_number < now.key_number
-                    } =>
-                {
-                    // It waits for the switch's key, or goes again with the
-                    // key that replaced its own.
-                }
+                    } => {}
                 code if code.status() == 401 || code == ErrorCode::InstanceUnavailable => {
                     self.refused(&held, error);
                     if content {
@@ -386,8 +347,6 @@ impl HttpDriveTransfer {
         }
     }
 
-    /// One attempt: its answer's status, headers and body, the `2xx` body
-    /// into `into`.
     async fn attempt(
         &self,
         attempt: Attempt,
@@ -435,7 +394,6 @@ impl HttpDriveTransfer {
         Ok(())
     }
 
-    /// A refusal under the connection's rules goes to the Connection owner.
     fn refused(&self, held: &Binding, error: ErrorBody) {
         let _ = self.events.send(OutboxEvent::Refused {
             connection: held.connection_id.clone(),
@@ -443,8 +401,6 @@ impl HttpDriveTransfer {
         });
     }
 
-    /// A permanent answer with a valid error body, recorded with its
-    /// operation and status.
     fn rejected(&self, endpoint: DriveTransferEndpoint, status: u16, code: ErrorCode) -> Ended {
         if recorded_here(endpoint) {
             observe::error!(
@@ -460,8 +416,6 @@ impl HttpDriveTransfer {
         }
     }
 
-    /// An answer the client's own checks refuse, recorded with its operation,
-    /// status and case.
     fn invalid(&self, endpoint: DriveTransferEndpoint, status: u16, case: &'static str) -> Ended {
         if recorded_here(endpoint) {
             observe::error!(
@@ -476,8 +430,6 @@ impl HttpDriveTransfer {
     }
 }
 
-/// Upload/commit outcomes are handled and recorded once by DriveSync, with
-/// the pending-change count and its Session/drive correlation.
 fn recorded_here(endpoint: DriveTransferEndpoint) -> bool {
     !matches!(
         endpoint,
@@ -495,8 +447,6 @@ fn operation(endpoint: DriveTransferEndpoint) -> &'static str {
     }
 }
 
-/// Waits for a change of the binding; once its drive sync has dropped the
-/// sender, the request ends.
 async fn rebound(binding: &mut BindingWatch) -> Result<(), Ended> {
     binding.changed().await.map_err(|_| Ended::Invalid {
         status: 0,
@@ -504,15 +454,12 @@ async fn rebound(binding: &mut BindingWatch) -> Result<(), Ended> {
     })
 }
 
-/// Waits for a change of the link, which closes only at shutdown; a closed
-/// channel never changes again.
 async fn wait<E>(changed: impl std::future::Future<Output = Result<(), E>>) {
     if changed.await.is_err() {
         std::future::pending::<()>().await;
     }
 }
 
-/// Ends once `link` holds no longer `connection`.
 async fn ended(link: &mut watch::Receiver<Link>, connection: &Id) {
     loop {
         if link.borrow_and_update().connection.as_ref() != Some(connection) {
@@ -522,8 +469,6 @@ async fn ended(link: &mut watch::Receiver<Link>, connection: &Id) {
     }
 }
 
-/// Reads an answer: a `2xx` body into `into`, an error body up to
-/// [`ERROR_MAX_BYTES`], each byte counted in `received`.
 async fn read(
     response: http::Response<Incoming>,
     received: Arc<AtomicU64>,
@@ -590,9 +535,6 @@ async fn read(
     })
 }
 
-/// What a `2xx` download answer continues: the whole content from byte 0
-/// on `200` with the full size, the rest on a `206` whose range starts at
-/// `received` and names the full size.
 fn streamed(status: u16, headers: &HeaderMap, received: u64, size: u64) -> Streamed {
     let header = |name| {
         headers
@@ -877,8 +819,6 @@ impl DriveTransfer for HttpDriveTransfer {
 }
 
 impl HttpDriveTransfer {
-    /// A `2xx` body decoded and checked against its request, or a
-    /// permanent answer.
     fn checked<T>(
         &self,
         endpoint: DriveTransferEndpoint,
@@ -1052,8 +992,6 @@ mod tests {
                             .map(|_| ())
                     }
                 });
-                // Poll the real caller in this task so each observed time also
-                // includes its timeout/retry transition before advancing again.
                 for millis in [0, 7000, last_alive] {
                     tick.store(millis, Ordering::SeqCst);
                     tokio::time::timeout(Duration::from_secs(2), async {
@@ -1091,7 +1029,6 @@ mod tests {
                     .await
                     .unwrap();
                     tick.store(deadline + 1200, Ordering::SeqCst);
-                    // Keep the first answer held while the timed-out attempt retries.
                 }
                 tokio::time::timeout(Duration::from_secs(2), sending)
                     .await
@@ -1155,8 +1092,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_put_whose_bytes_keep_moving_past_ten_seconds_completes_within_its_total() {
-        // Far more than the loopback socket buffers hold, read 512 KiB in
-        // each second of the clock: only the bytes the client writes move.
         const SIZE: usize = 32 << 20;
         const READ: usize = 512 << 10;
         let listening = tokio::net::TcpSocket::new_v4().unwrap();
@@ -1209,7 +1144,6 @@ mod tests {
         let sending = client.clone();
         let sent = tokio::spawn(async move { sending.upload_content(request).await });
         let (mut socket, _) = listener.accept().await.unwrap();
-        // A second connection is an attempt sent again: the first failed.
         tokio::spawn(async move {
             while listener.accept().await.is_ok() {
                 counting.fetch_add(1, Ordering::SeqCst);

@@ -1,5 +1,3 @@
-// Layer 1: the API's handlers in process against the OpenAPI file's error
-// types.
 package httpapi
 
 import (
@@ -17,11 +15,8 @@ import (
 	sessionErrors "github.com/tetral-ai/tetral/internal/session"
 )
 
-// Each error type of the contract is one the API answers: for every value of
-// ErrorDetail.type in the OpenAPI file, the table names an error that is
-// answered with it. An answer with a type outside the contract is refused by
-// the fake developer client in every test that reaches one.
 func TestEachContractErrorTypeIsAnswered(t *testing.T) {
+	t.Parallel()
 	file, err := api.Files.ReadFile(api.File)
 	if err != nil {
 		t.Fatal(err)

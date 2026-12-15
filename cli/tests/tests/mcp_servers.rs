@@ -1,8 +1,3 @@
-//! Local MCP servers across processes: `tetral` against the reference
-//! control server, with the test MCP server as Computer Use's driver, under
-//! the controlled clock: the tool-list reports, their listing, start and
-//! limits, the ready capability, the server's messages and its processes.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,46 +5,33 @@ use serde_json::{Value, json};
 use tetral_tests::app_server::wait_until;
 use tetral_tests::machine::{Machine, answer_fault, seconds, send, wait_for_received};
 use tetral_tests::mcp::{
-    self, Setup, TestDriver, alive, enable, group_alive, names, page, record_before_start, reports,
-    tool, wait_for_reports,
+    self, SERVER, Setup, TestServer, alive, group_alive, names, page, reports, tool,
+    wait_for_reports,
 };
 use tetral_tests::record::Case;
 use tetral_tests::reference::ReferenceServer;
+use tetral_tests::run::Tetral;
 use tetral_tests::socket_directory;
 use tetral_tests::tasks::HEARTBEAT_INTERVAL;
 
 const TEST_SERVER: &str = env!("CARGO_BIN_EXE_mcp-test-server");
 
-/// An App Server online with `scenario` as its test driver's, Computer Use
-/// not yet recorded; `prepare` runs on the configured root before it starts.
 fn online_with(
     case: &mut Case,
     scenario: Value,
-    prepare: impl FnOnce(&Path, &TestDriver),
+    prepare: impl FnOnce(&Path, &TestServer),
 ) -> Setup {
     mcp::online_with(case, Path::new(TEST_SERVER), scenario, prepare)
 }
 
-/// [`online_with`] and then `tetral computer-use enable` on the running
-/// App Server.
-fn enabled(case: &mut Case, scenario: Value) -> Setup {
-    let setup = online_with(case, scenario, |_, _| {});
-    let run = enable(&setup.machine, setup.driver.driver());
-    case.command(
-        "tetral computer-use enable --app app_one --driver <test server>",
-        &run.exit(),
-    );
-    assert_eq!(run.status.code(), Some(0), "{}", run.exit());
-    assert_eq!(run.object(), json!({}));
-    setup
+fn configured(case: &mut Case, scenario: Value) -> Setup {
+    online_with(case, scenario, |_, _| {})
 }
 
 fn test_server_info() -> Value {
     json!({ "name": "mcp-test-server", "title": null, "version": "1.0.0" })
 }
 
-/// Ends the current connection with a connection-ending `disconnect` and
-/// waits for the next one to be online.
 fn new_connection(engine: &ReferenceServer, machine: &Machine) {
     let connection = machine.status()["connection_id"].clone();
     send(
@@ -78,9 +60,9 @@ fn tool_list_reports_follow_list_changes_an_exit_and_new_connections() {
     let Setup {
         engine,
         machine,
-        driver,
+        server,
         directory: _directory,
-    } = enabled(
+    } = configured(
         &mut case,
         json!({ "pages": [page(None, vec![tool("a"), tool("b")], None)] }),
     );
@@ -92,9 +74,9 @@ fn tool_list_reports_follow_list_changes_an_exit_and_new_connections() {
     assert_eq!(first["error"], Value::Null);
     case.observe("the first report has seq 1 and the full list");
 
-    let pid = driver.wait_for_processes(1)[0];
-    driver.control(pid, json!({ "pages": [page(None, vec![tool("c")], None)] }));
-    driver.control(
+    let pid = server.wait_for_processes(1)[0];
+    server.control(pid, json!({ "pages": [page(None, vec![tool("c")], None)] }));
+    server.control(
         pid,
         json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
     );
@@ -122,7 +104,7 @@ fn tool_list_reports_follow_list_changes_an_exit_and_new_connections() {
     assert_eq!(reports(&engine).len(), 2);
     case.observe("a stream-only disconnect resumes the connection and reports nothing");
 
-    driver.control(pid, json!({ "exit": 3 }));
+    server.control(pid, json!({ "exit": 3 }));
     let third = &wait_for_reports(&engine, 3)[2];
     assert_eq!(third["seq"], 3);
     assert_eq!(third["tools"], json!([]));
@@ -139,16 +121,15 @@ fn tool_list_reports_follow_list_changes_an_exit_and_new_connections() {
     assert_ne!(fourth["connection_id"], connection);
     assert_eq!(fourth["seq"], 1);
     assert_eq!(fourth["error"], third["error"]);
-    assert_eq!(driver.processes(), [pid]);
+    assert_eq!(server.processes(), [pid]);
     case.observe(
-        "the new connection's first report has seq 1 and the exit's error; no new driver process started",
+        "the new connection's first report has seq 1 and the exit's error; no new server process started",
     );
     case.pass();
 }
 
-/// The first report of a server whose `tools/list` answers are `pages`.
 fn first_report(case: &mut Case, pages: Vec<Value>) -> (Value, Setup) {
-    let setup = enabled(case, json!({ "pages": pages }));
+    let setup = configured(case, json!({ "pages": pages }));
     let report = wait_for_reports(&setup.engine, 1)[0].clone();
     (report, setup)
 }
@@ -157,18 +138,15 @@ fn list_failed(message: &str) -> Value {
     json!({ "code": "mcp_list_failed", "message": message })
 }
 
-/// `count` tools named `t0`, `t1`, ...
 fn tools(count: usize) -> Vec<Value> {
     (0..count).map(|index| tool(&format!("t{index}"))).collect()
 }
 
-/// One tool whose report, the first on `connection_id`, is exactly `bytes`
-/// bytes of compact JSON.
 fn tool_of_report_bytes(connection_id: &str, bytes: usize) -> Value {
     let report = |tool: &Value| {
         json!({
             "protocol_version": 1, "connection_id": connection_id, "message_id": "r1",
-            "server": "cua", "seq": 1, "server_info": test_server_info(), "tools": [tool],
+            "server": SERVER, "seq": 1, "server_info": test_server_info(), "tools": [tool],
             "error": null,
         })
     };
@@ -178,7 +156,6 @@ fn tool_of_report_bytes(connection_id: &str, bytes: usize) -> Value {
     big
 }
 
-/// The size of each `mcp-tools` body the reference control server read.
 fn body_sizes(engine: &ReferenceServer) -> Vec<u64> {
     engine
         .requests("mcp-tools")
@@ -272,8 +249,8 @@ fn a_listing_reports_every_page_and_fails_at_each_bound() {
         report["error"],
         list_failed("tools/list needs more than 100 pages")
     );
-    let pid = setup.driver.processes()[0];
-    assert_eq!(setup.driver.received(pid, "tools/list").len(), 100);
+    let pid = setup.server.processes()[0];
+    assert_eq!(setup.server.received(pid, "tools/list").len(), 100);
     case.observe("mcp_list_failed after 100 tools/list requests, no 101st");
     case.pass();
 
@@ -313,8 +290,8 @@ fn a_listing_reports_every_page_and_fails_at_each_bound() {
     );
     assert_eq!(report["error"]["code"], "mcp_list_failed");
     assert_eq!(report["tools"], json!([]));
-    let pid = setup.driver.wait_for_processes(1)[0];
-    let listed = setup.driver.received(pid, "tools/list");
+    let pid = setup.server.wait_for_processes(1)[0];
+    let listed = setup.server.received(pid, "tools/list");
     assert_eq!(
         listed.len(),
         1,
@@ -347,21 +324,19 @@ fn a_listing_reports_every_page_and_fails_at_each_bound() {
     ] {
         let accepted = refused.is_none();
         let mut case = record.case(row);
-        let setup = enabled(&mut case, json!({ "pages": [] }));
+        let setup = configured(&mut case, json!({ "pages": [] }));
         let connection_id = setup.machine.status()["connection_id"].clone();
         let big = bytes.map_or(dense.clone(), |bytes| {
             tool_of_report_bytes(connection_id.as_str().unwrap(), bytes)
         });
-        let pid = setup.driver.wait_for_processes(1)[0];
+        let pid = setup.server.wait_for_processes(1)[0];
         setup
-            .driver
+            .server
             .control(pid, json!({ "pages": [page(None, vec![big], None)] }));
-        setup.driver.control(
+        setup.server.control(
             pid,
             json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
         );
-        // The first listing found no page; the second lists the tool, and a
-        // refused report's failure goes with the same `seq`.
         let report = wait_for_reports(&setup.engine, 2)[1].clone();
         assert_eq!(report["seq"], 2, "{report:#}");
         let sizes = body_sizes(&setup.engine);
@@ -384,19 +359,19 @@ fn a_listing_reports_every_page_and_fails_at_each_bound() {
     );
     let mut first = page(None, vec![tool("a")], Some("p1"));
     first["hold"] = json!("first");
-    let setup = enabled(
+    let setup = configured(
         &mut case,
         json!({ "pages": [
             first,
             { "cursor": "p1", "result": { "tools": [tool("b")] }, "hold": "second" },
         ] }),
     );
-    let pid = setup.driver.wait_for_processes(1)[0];
+    let pid = setup.server.wait_for_processes(1)[0];
     let seams = &setup.machine.seams;
-    setup.driver.wait_for_received(pid, "tools/list", 1);
+    setup.server.wait_for_received(pid, "tools/list", 1);
     seams.advance_within(seconds(10.0), "mcp.listing_checked");
-    setup.driver.control(pid, json!({ "release": "first" }));
-    setup.driver.wait_for_received(pid, "tools/list", 2);
+    setup.server.control(pid, json!({ "release": "first" }));
+    setup.server.wait_for_received(pid, "tools/list", 2);
     seams.advance_within(seconds(19.999), "mcp.listing_checked");
     assert!(reports(&setup.engine).is_empty());
     case.observe("no report at 29.999 seconds after the first tools/list, 19.999 after the second");
@@ -410,14 +385,11 @@ fn a_listing_reports_every_page_and_fails_at_each_bound() {
     case.pass();
 }
 
-/// How fast the reference control server reads a throttled tool-list
-/// report: 4,194,304 bytes in 60 seconds of its clock.
 const THROTTLE_BYTES_PER_SECOND: u64 = 69_906;
 
-/// Lists `tool` on the running test server `pid`.
-fn list_changed_to(driver: &TestDriver, pid: u32, tool: Value) {
-    driver.control(pid, json!({ "pages": [page(None, vec![tool], None)] }));
-    driver.control(
+fn list_changed_to(server: &TestServer, pid: u32, tool: Value) {
+    server.control(pid, json!({ "pages": [page(None, vec![tool], None)] }));
+    server.control(
         pid,
         json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
     );
@@ -431,14 +403,13 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
         "a 4,194,304-byte report read in 60 seconds while both clocks move a second at a time, \
          then one whose reading stalls",
     );
-    let setup = enabled(&mut case, json!({ "pages": [] }));
+    let setup = configured(&mut case, json!({ "pages": [] }));
     let seams = &setup.machine.seams;
     let engine = &setup.engine;
-    // The first listing finds no page and reports a failure.
     wait_for_reports(engine, 1);
     seams.wait_for_count("outbox.answered", 1);
     let connection_id = setup.machine.status()["connection_id"].clone();
-    let pid = setup.driver.wait_for_processes(1)[0];
+    let pid = setup.server.wait_for_processes(1)[0];
     let size = 4_194_304;
     let big = tool_of_report_bytes(connection_id.as_str().unwrap(), size);
 
@@ -451,7 +422,7 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
     );
     let heartbeats = engine.received("heartbeat").len();
     let answered = seams.count("outbox.answered");
-    list_changed_to(&setup.driver, pid, big);
+    list_changed_to(&setup.server, pid, big);
     let read = |index: usize| engine.state()["throttled"][index]["read"].as_u64();
     wait_until("the throttled read", || read(0).is_some());
     let mut elapsed = Duration::ZERO;
@@ -477,9 +448,6 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
             read_at_heartbeats.push(read(0));
         }
         seams.advance(Duration::from_secs(1));
-        // The upload reads its acknowledged bytes from its socket apart from
-        // the clock, so the clock moves on only once it has read them at
-        // this time.
         let checked = seams.count("outbox.upload_checked");
         wait_until("the upload's reading of its socket", || {
             seams.count("outbox.upload_checked") >= checked + 2
@@ -494,7 +462,6 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
     assert_eq!(names(&report), ["big"]);
     assert_eq!(elapsed, Duration::from_secs(60));
     assert_eq!(body_sizes(engine), [body_sizes(engine)[0], size as u64]);
-    // The heartbeats at 15, 30 and 45 seconds came while the body was read.
     assert_eq!(read_at_heartbeats.len(), 4);
     assert!(
         read_at_heartbeats[..3]
@@ -518,11 +485,8 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
         }),
     );
     let answered = seams.count("outbox.answered");
-    list_changed_to(&setup.driver, pid, stalled);
+    list_changed_to(&setup.server, pid, stalled);
     wait_until("the stalled read", || read(1).is_some());
-    // The reference control server's clock stays still, so it reads nothing
-    // and the upload stops progressing once the socket's buffers are full,
-    // well within 20 of its readings.
     seams.wait_for_more("outbox.upload_checked", 20);
     seams.advance(Duration::from_secs(10));
     seams.wait_for_count("outbox.answered", answered + 1);
@@ -552,37 +516,37 @@ fn list_changes_during_a_listing_give_exactly_one_more() {
     let record = tetral_tests::record!();
     let mut case = record
         .case("five notifications during a listing held 10 seconds, then one more notification");
-    let setup = enabled(
+    let setup = configured(
         &mut case,
         json!({ "pages": [{ "cursor": null, "result": { "tools": [tool("first")] }, "hold": "listing" }] }),
     );
-    let pid = setup.driver.wait_for_processes(1)[0];
-    setup.driver.wait_for_received(pid, "tools/list", 1);
+    let pid = setup.server.wait_for_processes(1)[0];
+    setup.server.wait_for_received(pid, "tools/list", 1);
     for _ in 0..5 {
-        setup.driver.control(
+        setup.server.control(
             pid,
             json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
         );
     }
     setup.machine.seams.advance(Duration::from_secs(10));
-    setup.driver.control(
+    setup.server.control(
         pid,
         json!({ "pages": [page(None, vec![tool("final")], None)] }),
     );
-    setup.driver.control(pid, json!({ "release": "listing" }));
+    setup.server.control(pid, json!({ "release": "listing" }));
     setup.machine.seams.wait_for_count("mcp.listed", 2);
     let listed = wait_for_reports(&setup.engine, 2);
     assert_eq!(names(&listed[0]), ["first"]);
     assert_eq!(names(&listed[1]), ["final"]);
     assert_eq!(listed[1]["seq"], 2);
-    assert_eq!(setup.driver.received(pid, "tools/list").len(), 2);
+    assert_eq!(setup.server.received(pid, "tools/list").len(), 2);
     case.observe("exactly 2 listings; the last report is the final list");
 
-    setup.driver.control(
+    setup.server.control(
         pid,
         json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
     );
-    let requests = setup.driver.wait_for_received(pid, "tools/list", 3);
+    let requests = setup.server.wait_for_received(pid, "tools/list", 3);
     assert_eq!(requests[2]["params"].get("cursor"), None);
     let third = wait_for_reports(&setup.engine, 3)[2].clone();
     assert_eq!(third["seq"], 3);
@@ -595,18 +559,10 @@ fn a_start_is_bounded_and_server_requests_get_only_ping_answered() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
 
-    let mut case = record.case(
-        "an App Server started with Computer Use recorded enabled and a server that never answers initialize",
-    );
-    let setup = online_with(
-        &mut case,
-        json!({ "initialize": "never" }),
-        |root, driver| {
-            record_before_start(root, &["enable", "--driver", driver.driver()]);
-        },
-    );
-    let pid = setup.driver.wait_for_processes(1)[0];
-    setup.driver.wait_for_received(pid, "initialize", 1);
+    let mut case = record.case("an App Server started with a server that never answers initialize");
+    let setup = configured(&mut case, json!({ "initialize": "never" }));
+    let pid = setup.server.wait_for_processes(1)[0];
+    setup.server.wait_for_received(pid, "initialize", 1);
     setup
         .machine
         .seams
@@ -627,12 +583,12 @@ fn a_start_is_bounded_and_server_requests_get_only_ping_answered() {
 
     let mut case =
         record.case("a server that sends ping, roots/list, sampling and elicitation requests");
-    let setup = enabled(
+    let setup = configured(
         &mut case,
         json!({ "pages": [page(None, vec![tool("a")], None)] }),
     );
     wait_for_reports(&setup.engine, 1);
-    let pid = setup.driver.processes()[0];
+    let pid = setup.server.processes()[0];
     let requests = [
         ("s1", json!({ "method": "ping" })),
         ("s2", json!({ "method": "roots/list" })),
@@ -654,12 +610,12 @@ fn a_start_is_bounded_and_server_requests_get_only_ping_answered() {
         let mut message = request.clone();
         message["jsonrpc"] = json!("2.0");
         message["id"] = json!(id);
-        setup.driver.control(pid, json!({ "send": message }));
+        setup.server.control(pid, json!({ "send": message }));
     }
     let mut answers = Vec::new();
     wait_until("four answers", || {
         answers = setup
-            .driver
+            .server
             .messages(pid)
             .into_iter()
             .filter(|message| message["id"].as_str().is_some_and(|id| id.starts_with('s')))
@@ -684,13 +640,13 @@ fn initialize_carries_the_fixed_client_and_any_answered_version_starts() {
     let record = tetral_tests::record!();
 
     let mut case = record.case("the record of a started server");
-    let setup = enabled(
+    let setup = configured(
         &mut case,
         json!({ "pages": [page(None, vec![tool("a")], None)] }),
     );
-    let pid = setup.driver.wait_for_processes(1)[0];
+    let pid = setup.server.wait_for_processes(1)[0];
     wait_for_reports(&setup.engine, 1);
-    let messages = setup.driver.messages(pid);
+    let messages = setup.server.messages(pid);
     assert_eq!(messages[0]["method"], "initialize");
     assert_eq!(
         messages[0]["params"],
@@ -706,7 +662,7 @@ fn initialize_carries_the_fixed_client_and_any_answered_version_starts() {
 
     let mut case = record.case("a server answering protocolVersion 2025-03-26");
     let (report, _setup) = {
-        let setup = enabled(
+        let setup = configured(
             &mut case,
             json!({
                 "initialize": { "protocol_version": "2025-03-26" },
@@ -719,25 +675,25 @@ fn initialize_carries_the_fixed_client_and_any_answered_version_starts() {
     case.observe("it starts and reports its tools");
     case.pass();
 
-    let mut case = record.case("a --driver naming no file");
-    let setup = online_with(&mut case, json!({}), |_, _| {});
-    let run = enable(&setup.machine, "/nonexistent/driver");
-    case.command(
-        "tetral computer-use enable --app app_one --driver /nonexistent/driver",
-        &run.exit(),
-    );
-    let message = "could not start /nonexistent/driver: No such file or directory (os error 2)";
-    assert_eq!(run.status.code(), Some(1));
+    let mut case = record.case("a server whose command names no file");
+    let pages = json!({ "pages": [page(None, vec![tool("a")], None)] });
+    let setup = online_with(&mut case, pages, |root, _| {
+        let run = Tetral::new(["mcp", "add", "missing", "--", "/nonexistent/server"])
+            .home(root)
+            .run();
+        assert_eq!(run.status.code(), Some(0), "{}", run.exit());
+    });
+    let message = "could not start /nonexistent/server: No such file or directory (os error 2)";
+    let report = mcp::wait_for_reports_of(&setup.engine, "missing", 1)[0].clone();
     assert_eq!(
-        run.object(),
-        json!({ "error": { "code": "driver_failed", "message": message } })
+        (&report["tools"], &report["error"]),
+        (
+            &json!([]),
+            &json!({ "code": "mcp_start_failed", "message": message })
+        )
     );
-    let report = wait_for_reports(&setup.engine, 1)[0].clone();
-    assert_eq!(
-        report["error"],
-        json!({ "code": "mcp_start_failed", "message": message })
-    );
-    case.observe("driver_failed and an mcp_start_failed report with the spawn error");
+    assert_eq!(wait_for_reports(&setup.engine, 1)[0]["error"], Value::Null);
+    case.observe("an mcp_start_failed report of missing with the spawn error and no tools, beside files' list");
     case.pass();
 }
 
@@ -779,25 +735,24 @@ fn only_the_newest_list_waits_behind_a_report_in_flight() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
     let mut case = record.case("three list changes while the first report's ACK is withheld");
-    let setup = online_with(
+    let setup = configured(
         &mut case,
-        json!({ "pages": [page(None, vec![tool("v0")], None)] }),
-        |_, _| {},
+        json!({ "pages": [{ "cursor": null, "result": { "tools": [tool("v0")] }, "hold": "first" }] }),
     );
+    let pid = setup.server.wait_for_processes(1)[0];
+    setup.server.wait_for_received(pid, "tools/list", 1);
     setup.engine.control(
         "answer",
         json!({ "endpoint": "mcp-tools", "action": "withhold" }),
     );
-    let run = enable(&setup.machine, setup.driver.driver());
-    assert_eq!(run.status.code(), Some(0), "{}", run.exit());
+    setup.server.control(pid, json!({ "release": "first" }));
     wait_for_reports(&setup.engine, 1);
-    let pid = setup.driver.processes()[0];
     for version in 1..=3 {
-        setup.driver.control(
+        setup.server.control(
             pid,
             json!({ "pages": [page(None, vec![tool(&format!("v{version}"))], None)] }),
         );
-        setup.driver.control(
+        setup.server.control(
             pid,
             json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
         );
@@ -813,7 +768,6 @@ fn only_the_newest_list_waits_behind_a_report_in_flight() {
     let second = wait_for_reports(&setup.engine, 2)[1].clone();
     assert_eq!(second["seq"], 2);
     assert_eq!(names(&second), ["v3"]);
-    // The second report's ACK leaves nothing queued.
     wait_until("the second report's answer", || {
         setup
             .engine
@@ -829,59 +783,30 @@ fn only_the_newest_list_waits_behind_a_report_in_flight() {
 }
 
 #[test]
-fn every_ready_declares_local_mcp_with_cancel() {
-    let _socket_dir = socket_directory::isolated();
-    let record = tetral_tests::record!();
-    let mut case = record.case("an App Server started with Computer Use recorded disabled");
-    let setup = online_with(&mut case, json!({}), |root, _| {
-        record_before_start(root, &["disable"]);
-    });
-    let ready = setup.engine.received("ready")[0]["body"].clone();
-    assert_eq!(
-        ready["capabilities"]["local_mcp"],
-        json!({ "schema_version": 1 })
-    );
-    let controls = ready["capabilities"]["tool_execution"]["controls"]
-        .as_array()
-        .unwrap();
-    assert!(controls.contains(&json!("cancel")), "{controls:?}");
-    let report = wait_for_reports(&setup.engine, 1)[0].clone();
-    assert_eq!(
-        (
-            &report["seq"],
-            &report["server_info"],
-            &report["tools"],
-            &report["error"]
-        ),
-        (&json!(1), &Value::Null, &json!([]), &Value::Null)
-    );
-    assert!(setup.driver.processes().is_empty());
-    case.observe("the accepted ready has local_mcp {schema_version: 1} and cancel; cua is reported disabled with seq 1 and no driver runs");
-    case.pass();
-}
-
-#[test]
 fn a_server_runs_in_the_root_directory_and_one_overlong_line_ends_it() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
-    let mut case = record
-        .case("the server connection's process and stdout lines at and over 14,680,064 bytes");
-    let setup = enabled(
+    let mut case =
+        record.case("the server's process and stdout lines at and over 14,680,064 bytes");
+    let setup = configured(
         &mut case,
         json!({ "pages": [page(None, vec![tool("a")], None)] }),
     );
     wait_for_reports(&setup.engine, 1);
-    let pid = setup.driver.processes()[0];
+    let pid = setup.server.processes()[0];
     assert_eq!(
-        setup.driver.started(pid),
-        json!({ "pid": pid, "cwd": "/", "tetral_home": false })
+        setup.server.started(pid),
+        json!({ "pid": pid, "cwd": "/", "tetral_variables": [], "descriptors": [] })
     );
-    case.observe("the server connection's process runs in / without TETRAL_HOME");
+    case.observe(format!(
+        "the server's process runs in / with no TETRAL_ variable, although the App Server had TETRAL_HOME and TETRAL_TEST_SEAMS, and with no descriptor beyond 0, 1 and 2, not {} that the App Server inherited",
+        tetral_tests::run::INHERITED_DESCRIPTOR
+    ));
 
     setup
-        .driver
+        .server
         .control(pid, json!({ "line_bytes": 14_680_064 }));
-    setup.driver.control(
+    setup.server.control(
         pid,
         json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
     );
@@ -890,7 +815,7 @@ fn a_server_runs_in_the_root_directory_and_one_overlong_line_ends_it() {
     case.observe("a 14,680,064-byte line is read and the connection lists again");
 
     setup
-        .driver
+        .server
         .control(pid, json!({ "line_bytes": 14_680_065 }));
     let third = wait_for_reports(&setup.engine, 3)[2].clone();
     assert_eq!(

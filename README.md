@@ -15,28 +15,26 @@ Scaling agents for everyone
 ## About
 
 Tetral is an open-source platform for scaling AI agents. The agent loop runs
-as a first-class cloud runtime on your own Kubernetes — sessions are durable
-resources that sleep when idle, wake on input, and keep going through sandbox
-and pod restarts — behind an Anthropic-compatible API. Cost follows active
-compute.
+in Tetral's own Runtime processes — sessions are durable resources that sleep
+when idle, wake on input, and keep going when a Runtime dies — behind an
+Anthropic-compatible API. Cost follows active compute.
 
 Tetral scales agents with:
 
-- **A cloud-native runtime**: the agent loop is scheduled by Kubernetes;
-  sessions sleep and wake; settlement is durable and replay-safe; sandbox
-  loss and runtime-pod loss are recovered conditions, handled by design.
-- **Disposable sandboxes**: every session gets its own sandbox as an
-  execution surface — created on demand, stopped when idle, archived and
-  cleaned up on schedule.
-- **One database**: sessions, full event history, queues, memory,
+- **A durable runtime**: sessions sleep and wake; settlement is durable and
+  replay-safe; a Runtime that stops reporting is retired by the database and
+  its sessions move to another one.
+- **Computers as the execution surface**: a session's tools run on its
+  computers — machines running the Tetral CLI, requested from your own
+  Computer Controller or connected directly — while the agent loop stays in the
+  Runtime.
+- **One database**: sessions, full event history, owed work, memory,
   credentials — everything durable lives in PostgreSQL. One system to
   operate and back up, and the complete audit trail is a SQL query.
-- **Single-version releases**: one git tag, four images, and one Helm chart
-  carry the same platform version.
 
 Tetral is compatible and complete:
 
-- **Anthropic-compatible API**: sessions, files, skills, memory stores, and
+- **Anthropic-compatible API**: sessions, agents, vaults, and
   models served under `/v1` in the upstream shape; the
   [TypeScript SDK](https://github.com/tetral-ai/tetral-sdk-typescript) is a
   maintained fork of the official Anthropic SDK, and every deviation is a
@@ -44,86 +42,103 @@ Tetral is compatible and complete:
 - **Bring your own model**: request lowering, stream raising, and the model
   catalog live in one gateway package — adding a model or provider is a
   catalog-and-lowering change.
-- **A full agent toolbelt**: per-session sandboxes, file resources, skills,
-  memory, MCP connectors, web search and fetch, and credential-injecting
-  Git — sandboxes never hold repository credentials.
-- **Storage you choose**: one S3-compatible configuration surface across
-  Cloudflare R2, AWS S3, MinIO, and B2.
-- **Sandboxes you choose**: sandbox providers sit behind a narrow driver
-  seam (Daytona today).
+- **A full agent toolbelt**: per-session computers, drives that carry files,
+  memory and skills, and MCP connectors.
+- **Storage you choose**: objects go to a folder on the machine by default, or
+  to one S3-compatible store (Cloudflare R2, AWS S3, MinIO, B2).
 
 ## Getting Started
 
-Tetral is self-hosted infrastructure for teams that operate their own
-Kubernetes. It deploys on any conformant cluster — from a single-node K3s
-machine to a full multi-node cluster, the same manifests and the same
-version. Prerequisites:
+Tetral runs on one machine. You need Go 1.26.12, Rust (the toolchain in
+`services/agent-runtime/rust-toolchain.toml`), Bun 1.4.5, and PostgreSQL 18 —
+from Docker Compose, as below, or your own.
 
-- Kubernetes 1.33–1.36.
-- A separately installed [Istiod](deploy/istio/README.md); internal routing
-  requires it in every profile, even with one replica.
-- [Envoy Gateway and the Gateway API CRDs](deploy/envoy-gateway/README.md) for
-  the public edge.
-- A [Core NATS broker](deploy/nats/README.md) while public previews are
-  enabled, which is the default.
-- PostgreSQL 18 reachable over verified TLS (CA and server name), plus a
-  separate administrative connection used only by the one-shot database
-  preparation and Auth policy import commands.
-- An S3-compatible bucket reached over verified HTTPS.
-- A credential for a Daytona Tier 3 or higher account for the current Sandbox
-  provider implementation.
-- [cert-manager](deploy/cert-manager/README.md) only for the hardened
-  profile's native-certificate automation.
-
-The [managed installation contract](deploy/managed/README.md) gives the ordered
-preparation, installation and admission sequence.
-
-Two install paths, one platform version:
-
-- **Helm** — reproducible, versioned installs: chart values, operator-created
-  Secrets and the separately installed prerequisites above make up the
-  configuration. The first installation of this architecture uses a dedicated
-  empty database; there is no in-place database upgrade from earlier releases.
-  The [service-stack upgrade guide](docs/upgrade-service-stack.md) lists what an
-  existing installation changes and what cannot be carried over. Later
-  compatible revisions follow the chart's
-  [database preparation and compatible rollout](deploy/helm/tetral/README.md#database-preparation-and-compatible-rollout)
-  procedure; `helm rollback` changes workloads, not database state.
-- **Source examples** — the raw manifests in
-  [`deploy/kubernetes/`](deploy/kubernetes/) use an explicit development
-  image identity. They are auditable deployment examples, not a versioned
-  release channel.
-
-Numbered Alpha releases use `v0.1.0-alpha.N`. GitHub Releases is the sole
-availability lookup: if no numbered Alpha appears there, no public Alpha is
-available yet. A release page records the exact source, four image digests,
-and Helm artifact to install. Until then, build from source:
+**1. Dependencies.** Start PostgreSQL with the repository's compose file:
 
 ```bash
-make build && make test          # build plus fast no-infrastructure evidence
-bun install && bun run build     # services/agent-runtime, services/gateway
+docker compose up -d --wait
 ```
 
-Before the first install, follow the
-[from-zero bootstrap sequence](docs/bootstrap.md) to generate the required
-Secrets, install the database roles/schema contract, and seed the initial
-workspace.
+It listens on `127.0.0.1:7799` (set `TETRAL_POSTGRES_PORT` to change it) with
+an ordinary account `tetral`, password `tetral`, that owns the database
+`tetral`. To use your own PostgreSQL instead, create an account that is neither
+a superuser nor `BYPASSRLS` and give it an empty database it owns.
+
+**2. Build** every program into `bin/`:
+
+```bash
+make build
+```
+
+**3. Bring the system up** with two commands:
+
+```bash
+./bin/tetral-server init
+./bin/tetral-server start
+```
+
+`init` writes its files to `.tetral-server/` in the current directory
+(`--home` chooses another), makes the keys, and applies the schema to the
+compose database (`TETRAL_DATABASE_URL` in the environment names another, so
+its password stays off the command line; `--database-ca` makes every
+connection verify the server against a CA, for the DNS name the address gives
+as its host). It creates nothing you own and can
+be repeated. `start` starts every process, each with its own log in
+`.tetral-server/logs/` and listening on `127.0.0.1` ports 7700–7799
+(`init --port-base` moves them), and returns when all are ready; the public
+API is `http://127.0.0.1:7700`. It is plain HTTP and API keys travel in each
+request, so anywhere but this machine put a TLS terminator in front of it.
+`./bin/tetral-server stop` ends what `start` started.
+
+**4. Get an API key.** The public API refuses every request until a workspace
+exists:
+
+```bash
+./bin/tetral-server workspace create my-team
+```
+
+prints the workspace's first API key, once; it is stored nowhere readable.
+Run it again with another name for another workspace. It needs the database,
+not the running system.
+
+**5. Use it** with the key, as with Anthropic's API:
+
+```bash
+curl -s http://127.0.0.1:7700/v1/models -H "X-Api-Key: $KEY"
+```
+
+A model answers only after its provider's key is in the platform key pool:
+
+```bash
+./bin/tetral-server provider-key add openai < openai-key.txt
+```
+
+**More Runtimes.** `init` writes the first Runtime's file,
+`.tetral-server/runtimes/runtime-1.json`. Copy it under another name with
+another `id`, `grpc_address` and `http_address` (and `capacity`, the number of
+Sessions it takes), and the next `start` starts that Runtime too.
+
+To run it on a server, under systemd and behind a reverse proxy, with
+upgrade, rollback, backup and restore, follow the
+[operator's handbook](docs/bootstrap.md).
+
+The processes speak to each other without encryption: keep them on one
+machine or a private network. Stored objects go to `.tetral-server/objects/`, a folder
+for one machine.
 
 Configure client API keys or explicit OIDC federation with the
-[authentication guide](docs/authentication.md); Auth's operator contract covers
-registered issuers, Engine workspace grants and administrative provisioning.
+[authentication guide](docs/authentication.md); `./bin/tetral-auth-policy`
+imports a federation policy ([Auth](services/entry/auth/README.md#administrative-policy-changes)).
 
-Each service's contract — responsibilities, lifecycle, seams, testing —
-lives in `services/<name>/README.md`.
+A client that shows a Session's conversation reads its events as the
+[Session events guide](docs/session-events.md) describes: the list after a
+reload, the stream while connected, one copy per event ID, and the attachment
+lifetime.
 
-Bridge handles Runtime RPCs and durable settlement; Job Runner consumes Queue
-work and owns Runtime placement, delivery and recovery. They run in separate
-workloads with separate database pools and process resources. Provider Gateway,
-MCP Connector and Web Connector also deploy independently. See the
-[service map](AGENTS.md#service-map) for their owning packages and contracts.
-
-Repository test profiles, CI ownership, and evidence artifacts are documented
-in [docs/testing.md](docs/testing.md).
+The [architecture](docs/architecture.md) is the map of the five processes.
+Each one's contract lives in `services/<name>/README.md`; the
+[service map](AGENTS.md#service-map) names their packages. The tests that
+start the whole system are in [integration](integration/README.md).
 
 ## Contributing
 
@@ -151,5 +166,5 @@ Tetral learned from and builds with:
 
 ## License
 
-[MIT](LICENSE). Commercial use is welcome; if Tetral or its design shows up
+[Apache-2.0](LICENSE). Commercial use is welcome; if Tetral or its design shows up
 in your work, a credit is appreciated.

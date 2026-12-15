@@ -1,47 +1,27 @@
-/**
- * @packageDocumentation
- *
- * Orchestrates the provider-gateway data plane for one Runtime request. The
- * service shell authenticates the caller, checks readiness and request bounds,
- * verifies the Runtime binding, admits the turn, resolves attachments and
- * credentials, and streams catalog-approved provider events back to gRPC.
- * Platform credentials may switch only before the provider streamer emits its
- * first event; session credentials always receive one attempt. The request-local
- * block assembler emits complete content and forwards success only after every
- * explicit fragment lifecycle closes; provider faults discard partial fragments and retain their own error.
- *
- * The application and gRPC server construct and call this module. It delegates
- * binding checks to `RuntimeBindingTokenVerifier`, attachment reads to
- * `ProviderAttachmentResolver`, credential selection to
- * `ProviderCredentialResolver`, provider lowering and I/O to
- * `ProviderRequestStreamer`, and stream liveness to `controlProviderStream`.
- * The shell holds only per-process admission and metrics state and does not own
- * session, message, event, or usage persistence.
- */
 import { Metadata, status } from "@grpc/grpc-js";
+import type { RuntimeCaller, RuntimeCallerResult } from "@tetral/gateway-protocol/src/role-token.js";
 import { causeOf, grpcStatusCodeName, semanticErrorFields } from "@tetral/ts-observability";
-import type { FailureCause } from "@tetral/ts-observability";
+import type { FailureCause, MetricSample } from "@tetral/ts-observability";
 import type {
-  ProviderAttachmentRejection,
+  DescribeModelLimitsRequest,
+  DescribeModelLimitsResponse,
   ProviderRequest,
   ProviderStreamEvent,
   RequestUsage,
-  RunWebRequest,
-  RunWebResponse,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { NormalizedProviderEventType, validateNormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import { ProviderBlockAssembler, ProviderIncompleteStreamError, ProviderAssemblyLimitError } from "./providers/block-assembler.js";
 import type { ProviderAssemblyBounds, ProviderAssemblyResources } from "./providers/block-assembler.js";
 import { DefaultProviderAssemblyBounds } from "./providers/resource-policy.js";
-import { ProviderStreamEventType } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { ProviderRequestKind, ProviderStreamEventType } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { MaxIdBytes, validateProviderRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { classifyProviderStreamError, ProviderRequestLoweringError, ProviderStreamTimeoutError, providerErrorEvent } from "@tetral/gateway-lowering/src/errors.js";
 import { GrpcStatusError } from "./errors.js";
 import type { RuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import type { GatewayLogger } from "./logger.js";
 import { providerGatewayDeclarations } from "./logger.js";
-import { lookupGatewayModel } from "./providers/catalog.js";
+import { describeGatewayModelLimits, lookupGatewayModel } from "./providers/catalog.js";
 import type { GatewayModelCatalogEntry } from "./providers/catalog.js";
 import { controlProviderStream } from "./providers/stream-control.js";
 import type { ProviderStreamWatchdogKind } from "./providers/stream-control.js";
@@ -49,32 +29,20 @@ import { classifyProviderFailure, PlatformKeyPoolConstants, ProviderKeyFailureEr
 import type { ProviderFailureClassification } from "./providers/pool.js";
 import type { ProviderCredentialResolver, ResolvedProviderCredential } from "./providers/credentials.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
-import type { ResolvedProviderRequestAttachment } from "@tetral/gateway-lowering/src/request.js";
+import { providerRequestMediaRefs } from "@tetral/gateway-lowering/src/request.js";
+import type { ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.js";
+import { lookupGatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
+import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, settleRequestMedia } from "./media.js";
+import type { RequestMediaBudget, RequestMediaSource } from "./media.js";
 import { ProviderGatewayMetricsRegistry } from "./metrics.js";
 import type { ProviderStageSample, ProviderStageOutcome, ProviderContentKind, ProviderStreamSample } from "./metrics.js";
 import { ProviderStreamEvent as ProviderStreamFrame } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { PreviewRequestProducer } from "./providers/preview-publisher.js";
 
-/**
- * Authenticates the internal gRPC caller and returns the workload identity
- * whose pod UID participates in Runtime binding verification.
- */
 export interface GatewayAuthenticator {
-  authenticate(input: { readonly metadata: Metadata; readonly method: string }): Promise<{
-    readonly ok: true;
-    readonly serviceAccount: { readonly namespace: string; readonly name: string; readonly podUid: string };
-  } | {
-    readonly ok: false;
-    readonly code: "Unauthenticated" | "PermissionDenied";
-    readonly message: string;
-    readonly cause?: unknown;
-  }>;
+  authenticate(input: { readonly metadata: Metadata; readonly method: string }): RuntimeCallerResult | Promise<RuntimeCallerResult>;
 }
 
-/**
- * Supplies the admission, identity, provider, attachment, timeout, logging,
- * and observability dependencies used by `ProviderGatewayServiceShell`.
- */
 export interface ProviderGatewayServiceOptions {
   readonly authenticator: GatewayAuthenticator;
   readonly runtimeBindingTokenVerifier: RuntimeBindingTokenVerifier;
@@ -82,7 +50,8 @@ export interface ProviderGatewayServiceOptions {
   readonly ready: () => boolean;
   readonly providerStreamer?: ProviderRequestStreamer | undefined;
   readonly credentialResolver?: ProviderCredentialResolver | undefined;
-  readonly attachmentResolver?: ProviderAttachmentResolver | undefined;
+  readonly mediaSource?: RequestMediaSource | undefined;
+  readonly mediaBudget?: RequestMediaBudget | undefined;
   readonly maxConcurrentTurns?: number | undefined;
   readonly providerStreamTimeouts?: ProviderStreamTimeoutOptions | undefined;
   readonly metrics?: ProviderGatewayMetricsRegistry | undefined;
@@ -92,15 +61,6 @@ export interface ProviderGatewayServiceOptions {
   readonly observationClock?: ()=>number;
 }
 
-/**
- * Coordinates authenticated provider turns for the gRPC and ops-plane server
- * adapters.
- *
- * The shell performs request-wide admission and orchestration while injected
- * resolvers own external reads and the provider streamer owns provider-specific
- * lowering and transport. Its mutable state is limited to the local concurrent-
- * turn counter and metrics registry.
- */
 export class ProviderGatewayServiceShell {
   private readonly providerStreamer: ProviderRequestStreamer;
   private readonly admission: TurnAdmissionGate;
@@ -115,7 +75,7 @@ export class ProviderGatewayServiceShell {
   recordCompleteFrameWriteStarted(event: ProviderStreamEvent): void {
     const frame = this.completeFrameTimes.get(event);
     if (frame === undefined || frame.release !== undefined) return;
-    try { frame.release = this.metrics.holdCompleteFrame(frame.encodedBytes); } catch { /* Observability is fail-open. */ }
+    try { frame.release = this.metrics.holdCompleteFrame(frame.encodedBytes); } catch { }
   }
   recordCompleteFrameWriteCallback(event: ProviderStreamEvent): void {
     const frame = this.completeFrameTimes.get(event);
@@ -126,11 +86,11 @@ export class ProviderGatewayServiceShell {
     this.frameDeadlines.delete(event);
     if (frame === undefined) return;
     this.completeFrameTimes.delete(event);
-    try { frame.release?.(); } catch { /* Observability is fail-open. */ }
+    try { frame.release?.(); } catch { }
     this.observeStage({stage:"complete_frame_write", outcome, durationMs:(frame.callbackAt ?? this.clock()) - frame.completedAt});
   }
   private observeStage(sample: ProviderStageSample): void {
-    try { this.metrics.observeProviderStage(sample); } catch { /* Observability is fail-open. */ }
+    try { this.metrics.observeProviderStage(sample); } catch { }
   }
   private clock():number { return this.options.observationClock?.() ?? performance.now(); }
   private readonly workers = new Map<AbortController, Promise<void>>();
@@ -141,20 +101,46 @@ export class ProviderGatewayServiceShell {
     this.admission = new TurnAdmissionGate(options.maxConcurrentTurns ?? 8, this.metrics);
   }
 
-  /**
-   * Returns a lazy event stream for one provider request.
-   *
-   * Iteration performs TokenReview authentication and binding checks before
-   * attachment, credential, or provider I/O, holds one admission slot through
-   * completion, and propagates caller aborts to attachment and provider work
-   * while ending its wait for credential resolution.
-   */
   streamProviderRequest(
     request: ProviderRequest,
     metadata: Metadata,
     options: { readonly abortSignal?: AbortSignal } = {},
   ): AsyncIterable<ProviderStreamEvent> {
     return this.streamProviderRequestGenerator(request, metadata, options.abortSignal);
+  }
+
+  async describeModelLimits(request: DescribeModelLimitsRequest, metadata: Metadata): Promise<DescribeModelLimitsResponse> {
+    const caller = await this.authorize(metadata, "/tetral.provider_gateway.v1.ProviderGatewayService/DescribeModelLimits");
+    this.ensureReady();
+    if (
+      request.requestKind !== ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST &&
+      request.requestKind !== ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER
+    ) {
+      throw new GrpcStatusError(status.INVALID_ARGUMENT, "model limits are described for an agent request or an approval review");
+    }
+    if (request.model === undefined || request.model.providerId === "" || request.model.modelId === "") {
+      throw new GrpcStatusError(status.INVALID_ARGUMENT, "model limits are described for a named model");
+    }
+    if (!this.options.runtimeBindingTokenVerifier.verify({
+      request,
+      runtimeBindingToken: request.runtimeBindingToken,
+      runtimeId: caller.runtimeId,
+    })) {
+      throw new GrpcStatusError(status.PERMISSION_DENIED, "runtime binding token rejected");
+    }
+    const entry = lookupGatewayModel(request.model.providerId, request.model.modelId);
+    if (entry === undefined) {
+      throw new GrpcStatusError(status.FAILED_PRECONDITION, "provider_unavailable");
+    }
+    const credential = await this.resolveCredential(request, new Set(), undefined, undefined);
+    if (!credential.ok) {
+      const code = credential.error.code;
+      throw new GrpcStatusError(
+        status.FAILED_PRECONDITION,
+        code === "credential_required" || code === "credential_unavailable" ? code : "provider_unavailable",
+      );
+    }
+    return describeGatewayModelLimits(entry, credential.credential?.supplyMode);
   }
 
   private async *streamProviderRequestGenerator(
@@ -164,19 +150,20 @@ export class ProviderGatewayServiceShell {
   ): AsyncGenerator<ProviderStreamEvent> {
     let previewProducer: PreviewRequestProducer | undefined;
     let assemblyMetrics:ReturnType<ProviderGatewayMetricsRegistry["startContentAssembly"]> | undefined;
-    try { assemblyMetrics=this.metrics.startContentAssembly(); } catch { /* Fail-open metrics. */ }
+    try { assemblyMetrics=this.metrics.startContentAssembly(); } catch { }
     const assembler = new ProviderBlockAssembler({
       bounds: this.options.assemblyBounds ?? DefaultProviderAssemblyBounds,
       request,
       observeResources: resources=>{
-        try { assemblyMetrics?.observe(resources); } catch { /* Fail-open metrics. */ }
-        try { this.options.observeAssemblyResources?.(resources,request.requestId); } catch { /* Fail-open metrics. */ }
+        try { assemblyMetrics?.observe(resources); } catch { }
+        try { this.options.observeAssemblyResources?.(resources,request.requestId); } catch { }
       },
       offerPreview: preview => {
-        try { previewProducer?.offer(preview); } catch { /* Previews never change complete delivery. */ }
+        try { previewProducer?.offer(preview); } catch { }
       },
     });
     const processController = new AbortController();
+    const callerSignal = abortSignal;
     abortSignal =
       abortSignal === undefined
         ? processController.signal
@@ -198,7 +185,7 @@ export class ProviderGatewayServiceShell {
     let providerFailureOrigin: "http_rejection" | "transport_failure" | undefined;
     let gatewayRefusal: string | Error | undefined;
     let validationMember: string | undefined;
-    let callerServiceAccount: string | undefined;
+    let callerRole: string | undefined;
     let requestIdentity: Partial<{
       readonly "workspace.id": string;
       readonly "session.id": string;
@@ -208,7 +195,7 @@ export class ProviderGatewayServiceShell {
     }> | undefined;
     try {
       const caller = await this.authorize(metadata, "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest");
-      callerServiceAccount = `${caller.serviceAccount.namespace}/${caller.serviceAccount.name}`;
+      callerRole = "runtime";
       this.ensureReady();
       requestIdentity = safeRequestIdentity(request);
       const validation = validateProviderRequest(request);
@@ -221,14 +208,13 @@ export class ProviderGatewayServiceShell {
         throw refusal;
       }
       const limits = request.limits;
-      // Request validation above proves this required member is present.
       if (limits === undefined) {
         throw new Error("validated provider limits are absent");
       }
       if (!this.options.runtimeBindingTokenVerifier.verify({
         request,
         runtimeBindingToken: request.runtimeBindingToken,
-        runtimePodUid: caller.serviceAccount.podUid,
+        runtimeId: caller.runtimeId,
       })) {
         throw new GrpcStatusError(status.PERMISSION_DENIED, "runtime binding token rejected");
       }
@@ -248,8 +234,7 @@ export class ProviderGatewayServiceShell {
         return;
       }
       const finishMetrics = this.metrics.startProviderStream();
-      // Scope and durable Start are validated before any best-effort publication.
-      try { previewProducer = this.options.previewProducerFactory?.(request); } catch { /* Publication cannot reject an admitted model request. */ }
+      try { previewProducer = this.options.previewProducerFactory?.(request); } catch { }
       let failed = false;
       const providerAbortController = new AbortController();
       const providerStartedAt = started;
@@ -264,7 +249,7 @@ export class ProviderGatewayServiceShell {
       try {
         for await (const event of this.streamProviderAttempts(
           request,
-          caller.serviceAccount.podUid,
+          caller.runtimeId,
           providerAbortController.signal,
           providerDeadline,
           assembler,
@@ -301,8 +286,6 @@ export class ProviderGatewayServiceShell {
           failureCause = causeOf(error);
           throw error;
         }
-        // Model backend errors end inside the attempt loop; what reaches here
-        // is the Gateway's own, and its text is the cause.
         const classified = classifyProviderStreamError(error);
         errorClass = "provider_error";
         errorCode = providerLogErrorCode(classified.code);
@@ -326,10 +309,10 @@ export class ProviderGatewayServiceShell {
       }
       throw error;
     } finally {
-      try { previewProducer?.close(); } catch { /* Previews have no durable custody. */ }
+      try { previewProducer?.close(); } catch { }
       done();
       assembler.release();
-      try { assemblyMetrics?.close(); } catch { /* Fail-open metrics. */ }
+      try { assemblyMetrics?.close(); } catch { }
       this.workers.delete(processController);
       try {
         const outcome = requestOutcome === "ok" ? "success"
@@ -337,14 +320,14 @@ export class ProviderGatewayServiceShell {
           : errorCode === "provider_timeout" ? "timeout"
           : errorClass === "request_validation" || (errorClass === "grpc_status" && ["invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode)) || capacityRejected ? "rejected" : "error";
         this.metrics.observeRequest(outcome, (performance.now() - started) / 1000);
-      } catch { /* Metrics cannot replace the request outcome. */ }
+      } catch { }
       const record = {
         event: "provider_request_streamed",
         "event.kind": "provider_request_streamed",
         operation: "StreamProviderRequest",
         component: "gateway",
         "grpc.method": "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest",
-        "caller.service_account": callerServiceAccount,
+        "caller.role": callerRole,
         ...requestIdentity,
         ...(validationMember === undefined ? {} : { "validation.member": validationMember }),
         "request.outcome": requestOutcome,
@@ -358,27 +341,17 @@ export class ProviderGatewayServiceShell {
             ...semanticErrorFields({ errorCode, cause: failureCause }),
             ...(providerStatusCode === undefined ? {} : { "provider.status_code": providerStatusCode }),
           };
-          // Ordinary denial, cancellation and a capacity refusal are expected control flow and keep the
-          // summary's level, the failure meaning retained; every other failure has an event of its own.
-          if (capacityRejected || errorClass === "request_validation" || (errorClass === "grpc_status" && ["canceled", "invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode))) {
+          if ((errorCode === "provider_cancelled" && callerSignal?.aborted === true) || capacityRejected || errorClass === "request_validation" || (errorClass === "grpc_status" && ["canceled", "invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode))) {
             this.options.logger.info({ ...record, ...failure });
           } else {
             this.options.logger.error({ ...record, event: "provider_request_streamed_failed", "event.kind": "provider_request_streamed_failed", ...failure });
           }
         }
       } catch {
-        // Observability must not replace the request's outcome.
       }
     }
   }
 
-  /**
-   * Stops admission, lets admitted workers finish until `drainDeadline`, then aborts their provider
-   * and attachment work and waits for them to join until `deadline`. A worker suspended on a stream
-   * write held by HTTP/2 flow control cannot observe that abort, so when the cancellation and join
-   * window expires `closeStreams` force-closes the remaining streams before the final join and the
-   * missed-deadline error.
-   */
   async shutdown(
     deadline: Date,
     drainDeadline: Date = deadline,
@@ -396,7 +369,7 @@ export class ProviderGatewayServiceShell {
     });
     const result = await Promise.race([joined, cutoff]);
     if (timer !== undefined) clearTimeout(timer);
-    try { this.metrics.operations.observeShutdown("shutdown_drain", result === "cutoff" ? "timeout" : "success", (performance.now()-drainStarted)/1000, this.options.logger); } catch { /* Metrics are best effort. */ }
+    try { this.metrics.operations.observeShutdown("shutdown_drain", result === "cutoff" ? "timeout" : "success", (performance.now()-drainStarted)/1000, this.options.logger); } catch { }
     if (result === "cutoff") {
       const joinStarted = performance.now();
       for (const controller of this.workers.keys())
@@ -416,49 +389,34 @@ export class ProviderGatewayServiceShell {
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
-      // Keep ownership through forced cancellation even when a dependency ignores it.
-      // Commands may close required clients only after this promise has joined.
       if (expired) {
         closeStreams?.();
         await joined;
-        try { this.metrics.operations.observeShutdown("shutdown_cancel_join", "timeout", (performance.now()-joinStarted)/1000, this.options.logger); } catch { /* Metrics are best effort. */ }
+        try { this.metrics.operations.observeShutdown("shutdown_cancel_join", "timeout", (performance.now()-joinStarted)/1000, this.options.logger); } catch { }
         throw new Error(
           "Provider workers did not join before shutdown deadline",
         );
       }
-      try { this.metrics.operations.observeShutdown("shutdown_cancel_join", "success", (performance.now()-joinStarted)/1000, this.options.logger); } catch { /* Metrics are best effort. */ }
+      try { this.metrics.operations.observeShutdown("shutdown_cancel_join", "success", (performance.now()-joinStarted)/1000, this.options.logger); } catch { }
     }
   }
 
-  /** Renders the current provider-stream metrics with live readiness state. */
   metricsText(): string {
     return this.metrics.render({ ready: this.options.ready() });
   }
 
-  /**
-   * Rejects the provider port's Web RPC. Web execution belongs to the
-   * `web-connector` container, which serves this same service definition on its
-   * own port; the Runtime Pod dials it directly. A call arriving here is a
-   * misrouted client, not a deferred feature.
-   */
-  async runWeb(_request: RunWebRequest, metadata: Metadata): Promise<RunWebResponse> {
-    const caller = await this.authorize(metadata, "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb");
-    this.options.logger.info({
-      event: "gateway_web_misrouted",
-      "event.kind": "gateway_web_misrouted",
-      operation: "RunWeb",
-      component: "gateway",
-      "grpc.method": "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb",
-      "caller.service_account": `${caller.serviceAccount.namespace}/${caller.serviceAccount.name}`,
-      ...semanticErrorFields({ errorCode: "web_not_served_here", cause: causeOf("web execution is served by the web-connector port") }),
-    });
-    throw new GrpcStatusError(status.UNIMPLEMENTED, "web execution is served by the web-connector port");
+  ownMetricsText(): string {
+    return this.metrics.renderOwn({ ready: this.options.ready() });
   }
 
-  private async authorize(metadata: Metadata, method: string): Promise<{ readonly serviceAccount: { readonly namespace: string; readonly name: string; readonly podUid: string } }> {
+  operationSamples(): MetricSample[] {
+    return this.metrics.operations.collect();
+  }
+
+  private async authorize(metadata: Metadata, method: string): Promise<RuntimeCaller> {
     const caller = await this.options.authenticator.authenticate({ metadata, method });
     if (!caller.ok) {
-      throw new GrpcStatusError(caller.code === "Unauthenticated" ? status.UNAUTHENTICATED : status.PERMISSION_DENIED, caller.message, { cause: caller.cause });
+      throw new GrpcStatusError(caller.code === "Unauthenticated" ? status.UNAUTHENTICATED : status.PERMISSION_DENIED, caller.message);
     }
     return caller;
   }
@@ -491,7 +449,7 @@ export class ProviderGatewayServiceShell {
 
   private async *streamProviderAttempts(
     request: ProviderRequest,
-    runtimePodUid: string,
+    runtimeId: string,
     abortSignal: AbortSignal,
     providerDeadline: number,
     assembler: ProviderBlockAssembler,
@@ -499,7 +457,6 @@ export class ProviderGatewayServiceShell {
     recordFailureOrigin: (origin: "http_rejection" | "transport_failure") => void,
     recordGatewayRefusal: (reason: string | Error) => void,
   ): AsyncGenerator<ProviderStreamEvent> {
-    // An error the Gateway itself decides, in its own words, is its record's cause.
     const refusal = (error: ProviderErrorInput, cause?: unknown) => {
       if (error.message !== undefined) recordGatewayRefusal(cause === undefined ? error.message : new Error(error.message.replace(/\.$/, ""), { cause }));
       return providerErrorEvent(error);
@@ -510,10 +467,11 @@ export class ProviderGatewayServiceShell {
       yield* assembler.accept(refusal(catalogUnavailableError()));
       return;
     }
-    const attachmentResolution = await withinProviderDeadline(
-      this.resolveAttachments(
+    const settledMedia = await withinProviderDeadline(
+      this.settleMedia(
         request,
-        runtimePodUid,
+        runtimeId,
+        catalogEntry,
         abortSignal,
         Date.now() + Math.max(0, providerDeadline - performance.now()),
       ),
@@ -521,40 +479,10 @@ export class ProviderGatewayServiceShell {
       providerDeadline,
       () => abortOnTimeout({ kind: "overall_timeout" }),
     );
-    if (!attachmentResolution.ok) {
-      yield* assembler.accept(refusal(attachmentResolution.error, attachmentResolution.cause));
+    if (!settledMedia.ok) {
+      yield* assembler.accept(refusal(settledMedia.error, settledMedia.cause));
       return;
     }
-    if (attachmentResolution.rejections.length > 0) {
-      yield* assembler.accept({
-        type: NormalizedProviderEventType.AttachmentRejections,
-        attachmentRejections: { rejections: [...attachmentResolution.rejections] },
-      });
-    }
-    const providerRequest = {
-      ...request,
-      attachments: attachmentResolution.attachments.map(({ data: _data, ...attachment }) => attachment),
-    };
-    // Per-turn provider loop. The `emitted` latch is set by the first event from
-    // the provider client and splits HTTP credential rejection from Runtime-owned
-    // stream recovery. Transport and watchdog failures without a captured
-    // provider semantic signal never mutate or switch credentials. Attachment
-    // rejections are emitted before this loop and do not close the failover window:
-    //
-    //   | phase                     | credential | on provider fault                        | re-enters loop? |
-    //   | ------------------------- | ---------- | ---------------------------------------- | --------------- |
-    //   | emitted == false          | platform   | classify; optionally cool/quarantine;     | yes, unless     |
-    //   |                           |            | exclude this key for the turn              | fail-fast or    |
-    //   |                           |            |                                            | max attempts    |
-    //   | emitted == false          | session    | one attempt only; forward provider-error | no              |
-    //   | emitted == true (platform)| platform   | record key failure; no switch or retry;    | no              |
-    //   |                           |            | forward terminal; Runtime owns recovery   |                 |
-    //   | emitted == true (session) | session    | no switch or retry; forward terminal;      | no              |
-    //   |                           |            | Runtime owns recovery                     |                 |
-    //
-    // The request-local assembler validates this attempt. A nominal finish or
-    // EOF with unresolved fragments becomes one retryable provider-stream failure;
-    // an explicit provider fault retains its classification without synthetic ENDs.
     const attemptedPlatformKeyIds = new Set<string>();
     let platformAttempts = 0;
     let lastPlatformProviderError: ProviderErrorInput | undefined;
@@ -571,7 +499,6 @@ export class ProviderGatewayServiceShell {
         if (lastPlatformProviderError !== undefined && lastPlatformFailureOrigin !== undefined) {
           recordFailureOrigin(lastPlatformFailureOrigin);
         }
-        // With no attempt behind it, the refusal is the resolver's own.
         yield* assembler.accept(lastPlatformProviderError === undefined ? refusal(credential.error, credential.cause) : providerErrorEvent(credential.error));
         return;
       }
@@ -589,10 +516,10 @@ export class ProviderGatewayServiceShell {
       let attemptOutcome: ProviderStageOutcome = "cancelled";
       try {
         const providerEvents = controlProviderStream(this.providerStreamer.stream({
-          request: providerRequest,
+          request,
           abortSignal,
           credential: resolvedCredential,
-          resolvedAttachments: attachmentResolution.attachments,
+          resolvedMedia: settledMedia.media,
           onTransportActivity: () => {
             lastTransportActivityAt = Date.now();
           },
@@ -673,7 +600,6 @@ export class ProviderGatewayServiceShell {
             : undefined;
         const capturedSemanticSignal = providerKeyFailure?.classification.semanticSignal === "deepseek_insufficient_balance";
         if (error instanceof ProviderStreamTimeoutError) {
-          // The deadline is the Gateway's own.
           recordGatewayRefusal(error);
           yield* assembler.accept(providerErrorEvent(classifyProviderStreamError(error)));
           return;
@@ -697,7 +623,7 @@ export class ProviderGatewayServiceShell {
             providerKeyFailure.classification.action === "quarantine" ||
             providerKeyFailure.classification.providerError.statusCode === 401 ||
             providerKeyFailure.classification.providerError.statusCode === 403
-              ? sessionCredentialUnavailableError(providerKeyFailure.classification.providerError.statusCode)
+              ? sessionCredentialRejectedError(providerKeyFailure.classification.providerError.statusCode)
               : providerKeyFailure.classification.providerError,
           ));
           return;
@@ -761,7 +687,7 @@ export class ProviderGatewayServiceShell {
   }
 
   private async resolveCredential(
-    request: ProviderRequest,
+    request: Pick<ProviderRequest, "workspaceId" | "sessionId" | "requestKind" | "model">,
     attemptedPlatformKeyIds: ReadonlySet<string>,
     lastPlatformProviderError: ProviderErrorInput | undefined,
     lastPlatformFailureAction: ProviderFailureClassification["action"] | undefined,
@@ -786,47 +712,67 @@ export class ProviderGatewayServiceShell {
     return resolved;
   }
 
-  private async resolveAttachments(
+  private async settleMedia(
     request: ProviderRequest,
-    runtimePodUid: string,
+    runtimeId: string,
+    catalogEntry: GatewayModelCatalogEntry,
     abortSignal: AbortSignal,
     deadline: number,
-  ): Promise<{
-    readonly ok: true;
-    readonly attachments: readonly ResolvedProviderRequestAttachment[];
-    readonly rejections: readonly ProviderAttachmentRejection[];
-  } | ProviderAttachmentFailure> {
-    if (request.attachments.length === 0) {
-      return { ok: true, attachments: [], rejections: [] };
+  ): Promise<
+    | { readonly ok: true; readonly media: readonly ResolvedRequestMedia[] }
+    | { readonly ok: false; readonly error: ProviderErrorInput; readonly cause?: unknown }
+  > {
+    if (providerRequestMediaRefs(request.context).length === 0) {
+      return { ok: true, media: [] };
     }
-    if (this.options.attachmentResolver === undefined) {
+    const rules = lookupGatewayProviderRules(catalogEntry.providerId, catalogEntry.modelId);
+    if (rules === undefined) {
+      return { ok: true, media: [] };
+    }
+    const source = this.options.mediaSource;
+    if (source === undefined) {
       return { ok: false, error: attachmentUnavailableProviderError() };
     }
     try {
-      return await this.options.attachmentResolver.resolve({
+      const media = await settleRequestMedia(
         request,
-        runtimePodUid,
-        abortSignal,
-        deadline,
-      });
+        {
+          providerId: catalogEntry.providerId,
+          modelId: catalogEntry.modelId,
+          supportedMedia: rules.supportedMedia,
+          imageCountLimit: catalogEntry.imageCountLimit,
+          imagePixelRule: catalogEntry.imagePixelRule,
+          pdfPageLimit: catalogEntry.pdfPageLimit,
+          budget: this.options.mediaBudget ?? {
+            triggerBytes: DefaultRequestMediaTriggerBytes,
+            targetBytes: DefaultRequestMediaTargetBytes,
+          },
+        },
+        (reference) => source.fetch({
+          request,
+          runtimeId,
+          attachmentRef: reference.attachmentRef,
+          abortSignal,
+          deadline,
+        }),
+      );
+      return { ok: true, media };
     } catch (error) {
       return { ok: false, error: attachmentUnavailableProviderError(), cause: error };
     }
   }
 
-  /** Observes one ended provider stream; the speed and token families are best effort. */
   private observeProviderStream(sample: ProviderStreamSample): void {
-    try { this.metrics.observeProviderStream(sample); } catch { /* Observability is fail-open. */ }
+    try { this.metrics.observeProviderStream(sample); } catch { }
   }
 
-  /** A provider's own HTTP refusal of one attempt, before or during its stream. */
   private recordProviderRejection(entry: GatewayModelCatalogEntry, error: unknown): void {
     try {
       const statusCode = error instanceof ProviderKeyFailureError
         ? error.origin === "http_rejection" ? error.classification.providerError.statusCode : undefined
         : providerAttemptFailureInput(error).statusCode;
       if (statusCode !== undefined) this.metrics.recordProviderRejection(entry.providerId, statusCode);
-    } catch { /* Observability is fail-open. */ }
+    } catch { }
   }
 }
 
@@ -850,10 +796,10 @@ function platformCredentialPoolUnavailableError(statusCode: number | undefined):
   };
 }
 
-function sessionCredentialUnavailableError(statusCode: number | undefined): ProviderErrorInput {
+function sessionCredentialRejectedError(statusCode: number | undefined): ProviderErrorInput {
   return {
-    code: "provider_key_unavailable",
-    message: "The supplied provider credential is not usable.",
+    code: "credential_required",
+    message: "The provider rejected the Session's credential.",
     retryable: false,
     fatal: true,
     ...(statusCode === undefined ? {} : { statusCode }),
@@ -900,7 +846,6 @@ function logGatewayProviderTimeout(
       }),
     });
   } catch {
-    // Provider timeout settlement does not depend on observability delivery.
   }
 }
 
@@ -918,7 +863,6 @@ function boundedProviderEventKind(type: NormalizedProviderEventType): string {
     case NormalizedProviderEventType.ToolCall: return "tool_call";
     case NormalizedProviderEventType.Finish: return "finish";
     case NormalizedProviderEventType.ProviderError: return "provider_error";
-    case NormalizedProviderEventType.AttachmentRejections: return "attachment_rejections";
     default: return "unknown";
   }
 }
@@ -952,18 +896,12 @@ function safeRequestIdentity(request: ProviderRequest): Partial<{
   };
 }
 
-/**
- * The cause of a failure that reached the request as a provider error: the
- * Gateway's own statement of where it arose, never the model backend's text.
- * A provider error the Gateway decided itself is given in its own words.
- */
 function providerFailureCause(statusCode: number | undefined, origin: "http_rejection" | "transport_failure" | undefined, gatewayStatement: string | Error): FailureCause {
   if (origin === "http_rejection") return causeOf(`the model backend rejected the request${statusCode === undefined ? "" : ` with HTTP ${statusCode}`}`);
   if (origin === "transport_failure") return causeOf("the connection to the model backend failed");
   return causeOf(gatewayStatement);
 }
 
-/** A provider error's code when the request's failure event declares it, otherwise `provider_error`. */
 function providerLogErrorCode(value: string | undefined): string {
   const declared = providerGatewayDeclarations.events.provider_request_streamed_failed?.errors ?? {};
   return value !== undefined && Object.hasOwn(declared, value) ? value : "provider_error";
@@ -1022,69 +960,22 @@ function logProviderStreamIncomplete(
       ...semanticErrorFields({ errorCode: "provider_stream_incomplete", cause: causeOf(error) }),
     });
   } catch {
-    // Provider settlement does not depend on observability delivery.
   }
 }
 
-/**
- * Resolves request attachment references into bounded bytes and reports
- * identity-bearing per-reference rejections without owning those bytes.
- */
-export interface ProviderAttachmentResolver {
-  readonly resolve: (input: ProviderAttachmentResolveInput) => Promise<
-    {
-      readonly ok: true;
-      readonly attachments: readonly ResolvedProviderRequestAttachment[];
-      readonly rejections: readonly ProviderAttachmentRejection[];
-    } |
-    ProviderAttachmentFailure
-  >;
-}
-
-/**
- * A failed attachment resolution: the error the Runtime is answered with and,
- * where Bridge or the call to it failed, that failure for the record's cause.
- */
-export interface ProviderAttachmentFailure {
-  readonly ok: false;
-  readonly error: ProviderErrorInput;
-  readonly cause?: unknown;
-}
-
-/** Carries the authenticated Runtime scope and cancellation signal for attachment resolution. */
-export interface ProviderAttachmentResolveInput {
-  readonly request: ProviderRequest;
-  readonly runtimePodUid: string;
-  readonly abortSignal?: AbortSignal | undefined;
-  readonly deadline?: number;
-}
-
-/**
- * Streams normalized provider events for one resolved, catalog-approved
- * provider attempt. The service shell validates each returned event and, when
- * the implementation throws a non-gRPC-status fault, closes any tracked open
- * fragments before emitting the terminal provider error. Explicit gRPC status
- * failures propagate to the transport adapter instead.
- */
 export interface ProviderRequestStreamer {
-  /** Actual native SDK adapter guarantees abortable iterator closure. */
   readonly joinIteratorReturn?: true;
   readonly stream: (input: ProviderRequestStreamInput) => AsyncIterable<NormalizedProviderEvent>;
 }
 
-/**
- * Carries the request, selected credential, resolved attachment bytes, and
- * cancellation signal from orchestration into a provider client adapter.
- */
 export interface ProviderRequestStreamInput {
   readonly request: ProviderRequest;
   readonly abortSignal?: AbortSignal | undefined;
   readonly credential?: ResolvedProviderCredential | undefined;
-  readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] | undefined;
+  readonly resolvedMedia?: readonly ResolvedRequestMedia[] | undefined;
   readonly onTransportActivity?: (() => void) | undefined;
 }
 
-/** Configures first-event, between-event, and semantic-progress watchdog budgets. */
 export interface ProviderStreamTimeoutOptions {
   readonly firstByteTimeoutMs?: number | undefined;
   readonly interChunkTimeoutMs?: number | undefined;
@@ -1115,7 +1006,6 @@ class CatalogGatedProviderStreamer implements ProviderRequestStreamer {
   }
 }
 
-/** The point providergateway_turns: it refuses a turn beyond the limit and never queues one. */
 class TurnAdmissionGate {
   private inFlight = 0;
 
@@ -1142,18 +1032,9 @@ class TurnAdmissionGate {
 }
 
 function observeAdmission(observe: () => void): void {
-  try { observe(); } catch { /* Metrics cannot change an admission decision. */ }
+  try { observe(); } catch { }
 }
 
-// The normalized provider-event watchdog default, applied as both the first-event
-// and between-event budget (each clamped down to the overall deadline). This
-// watchdog is the guard that ends a stalled event stream: it re-arms per event,
-// so an actively emitting provider adapter keeps resetting it. The raw HTTP body
-// has a separate inter-chunk watchdog in clients.ts. The overall ProviderRequest
-// deadline (request.limits.timeoutMs, applied via providerDeadline) bounds total
-// duration and is sized at deployment (default 1,800 s, tunable) ABOVE legitimate
-// long generations, so a healthy long stream finishes under the watchdog rather
-// than being truncated by the overall deadline.
 const DefaultProviderChunkTimeoutMs = 30_000;
 const DefaultProviderSemanticProgressTimeoutMs = 60_000;
 

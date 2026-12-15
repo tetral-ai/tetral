@@ -14,10 +14,6 @@ import (
 
 const serviceModule = "github.com/tetral-ai/tetral/"
 
-// A service's packages belong to that service. Another service or a shared
-// package reaches it only through its generated protocol, and a generated
-// protocol imports no service code, so no route leads from one service's
-// behavior into another's.
 func TestSeparatedServiceDependencyDirection(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	graph := map[string][]string{}
@@ -61,7 +57,7 @@ func TestSeparatedServiceDependencyDirection(t *testing.T) {
 			t.Fatalf("inspect production imports under %s: %v", directory, err)
 		}
 	}
-	for _, owner := range []string{"services/bridge", "services/job-runner", "internal/runtimeconfig", "internal/mcpmanifest", "internal/runtimecontrol"} {
+	for _, owner := range []string{"services/agent-controller", "services/entry", "internal/runtimeconfig", "internal/runtimecontrol"} {
 		if _, exists := graph[serviceModule+owner]; !exists {
 			t.Errorf("required separated owner %s has no production Go package", owner)
 		}
@@ -72,8 +68,6 @@ func TestSeparatedServiceDependencyDirection(t *testing.T) {
 }
 
 func serviceDependencyViolations(graph map[string][]string) []string {
-	// service is the service a package belongs to and whether the package is
-	// that service's generated protocol.
 	service := func(path string) (name string, protocol bool) {
 		parts := strings.Split(strings.TrimPrefix(path, serviceModule), "/")
 		if !strings.HasPrefix(path, serviceModule) || len(parts) < 2 || parts[0] != "services" {
@@ -102,18 +96,18 @@ func TestSeparatedServiceDependencyDirectionRejectsForbiddenGraphs(t *testing.T)
 		graph map[string][]string
 		bad   bool
 	}{
-		{"bridge to runner", map[string][]string{"services/bridge": {"services/job-runner"}}, true},
-		{"runner to bridge subpackage", map[string][]string{"services/job-runner/cmd/job-runner": {"services/bridge/store"}}, true},
-		{"indirect service dependency", map[string][]string{"services/bridge": {"internal/adapter"}, "internal/adapter": {"services/job-runner"}}, true},
-		{"shared upward dependency", map[string][]string{"internal/runtimeconfig": {"services/bridge"}}, true},
-		{"shared indirect upward dependency", map[string][]string{"internal/mcpmanifest": {"internal/adapter"}, "internal/adapter": {"services/job-runner"}}, true},
-		{"shared to other service", map[string][]string{"internal/runtimecontrol": {"services/sandbox"}}, true},
-		{"generated protocol boundary", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "internal/mcpmanifest": {"services/gateway/gen/tetral/gateway/v1"}}, false},
-		{"protocol cannot hide business dependency", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "services/bridge/gen/tetral/bridge/v1": {"services/bridge"}}, true},
-		{"protocol cannot hide shared upward dependency", map[string][]string{"internal/mcpmanifest": {"services/gateway/gen/tetral/gateway/v1"}, "services/gateway/gen/tetral/gateway/v1": {"services/gateway"}}, true},
-		{"lower level shared rules", map[string][]string{"services/bridge": {"internal/runtimecontrol"}, "services/job-runner": {"internal/runtimecontrol"}, "internal/runtimecontrol": {"internal/storage"}}, false},
-		{"service to another service", map[string][]string{"services/api": {"services/event-stream"}}, true},
-		{"own packages", map[string][]string{"services/bridge": {"services/bridge/store"}, "services/bridge/cmd/bridge-api": {"services/bridge"}}, false},
+		{"controller to entry", map[string][]string{"services/agent-controller": {"services/entry"}}, true},
+		{"entry to a controller subpackage", map[string][]string{"services/entry/cmd/tetral-entry": {"services/agent-controller/store"}}, true},
+		{"indirect service dependency", map[string][]string{"services/agent-controller": {"internal/adapter"}, "internal/adapter": {"services/entry"}}, true},
+		{"shared upward dependency", map[string][]string{"internal/runtimeconfig": {"services/agent-controller"}}, true},
+		{"shared indirect upward dependency", map[string][]string{"internal/runtimeconfig": {"internal/adapter"}, "internal/adapter": {"services/entry"}}, true},
+		{"shared to other service", map[string][]string{"internal/runtimecontrol": {"services/entry"}}, true},
+		{"generated protocol boundary", map[string][]string{"services/entry": {"services/agent-controller/gen/tetral/agent_controller/v1"}, "internal/runtimeconfig": {"services/gateway/gen/tetral/gateway/v1"}}, false},
+		{"protocol cannot hide business dependency", map[string][]string{"services/entry": {"services/agent-controller/gen/tetral/agent_controller/v1"}, "services/agent-controller/gen/tetral/agent_controller/v1": {"services/agent-controller"}}, true},
+		{"protocol cannot hide shared upward dependency", map[string][]string{"internal/runtimeconfig": {"services/gateway/gen/tetral/gateway/v1"}, "services/gateway/gen/tetral/gateway/v1": {"services/gateway"}}, true},
+		{"lower level shared rules", map[string][]string{"services/agent-controller": {"internal/runtimecontrol"}, "services/entry": {"internal/runtimecontrol"}, "internal/runtimecontrol": {"internal/storage"}}, false},
+		{"service to another service", map[string][]string{"services/gateway/api": {"services/agent-controller"}}, true},
+		{"own packages", map[string][]string{"services/agent-controller": {"services/agent-controller/store"}, "services/agent-controller/cmd/tetral-agent-controller": {"services/agent-controller"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			graph := map[string][]string{}

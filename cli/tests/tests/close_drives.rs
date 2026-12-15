@@ -1,8 +1,3 @@
-//! `session.close` of a Session that binds a drive: the real Session binding
-//! owner of a `Factory`, its real drive sync with a FUSE mount, the real
-//! directory probe of a `test-seams` `tetral`, a stub `DriveTransfer` that
-//! holds every upload until the test answers it, a stub connection port that
-//! keeps `lost_changes`, and a drive clock the test moves.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -28,7 +23,7 @@ use protocol::local::SessionEntry;
 use protocol::ports::{
     Close, ConnectionPort, Drives, KeptReply, Prepare, ProbeRequest, ProbeSlot,
     ReportAdmissionError, ReportId, ReportOutcome, ReportSink, SessionFactory, SessionHandle,
-    Submission, TicketRequest,
+    Submission,
 };
 use serde_json::{Value, json};
 use session::drives::DriveContext;
@@ -42,26 +37,20 @@ const SESSION: &str = "sess_a";
 const DRIVE: &str = "drive_a";
 const OTHER: &str = "drive_b";
 
-/// A held upload: its hash, and the way to answer it.
 type HeldUpload = (
     String,
     oneshot::Sender<Result<UploadContentResponse, Ended>>,
 );
 
-/// The seam harness of this test process, which counts `sync_state.write`.
 static SEAMS: LazyLock<(tempfile::TempDir, Seams)> = LazyLock::new(|| {
     let directory = tempfile::tempdir().unwrap();
     let seams = Seams::serve(directory.path(), Duration::ZERO);
-    // SAFETY: set once, before any thread of this process reads it.
     unsafe { std::env::set_var(SOCKET_VARIABLE, seams.socket()) };
     (directory, seams)
 });
 
-/// The tests share the process's counters, so they run one at a time.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Lists an empty drive and holds every commit, and every upload until the
-/// test answers it.
 struct Stub(mpsc::UnboundedSender<HeldUpload>);
 
 impl DriveTransfer for Stub {
@@ -113,8 +102,6 @@ impl Registry for SyncRegistry {
     fn detached(&self, _: Id, _: SafeId) {}
 }
 
-/// Grants every probe slot at once and keeps the `lost_changes` entries it
-/// is given.
 #[derive(Default)]
 struct Port {
     owner: OnceLock<Arc<dyn SessionHandle>>,
@@ -132,7 +119,6 @@ impl ConnectionPort for Port {
     }
     fn probe_slot_withdraw(&self, _: &SafeId, _: ProbeRequest) {}
     fn probe_slot_free(&self) {}
-    fn fetch_git_ticket(&self, _: &SafeId, _: TicketRequest, _: &Id, _: &Id, _: Option<String>) {}
     fn record_gone(&self, _: &SafeId) {}
     fn tasks_gone(&self, _: &SafeId) {}
     fn task_staged(&self, _: Duration) {}
@@ -145,7 +131,7 @@ impl ConnectionPort for Port {
         if let Some(held) = self.hold_kept.lock().unwrap().as_ref() {
             held.send(kept).unwrap();
         } else {
-            kept();
+            kept(true);
         }
     }
     fn owner_idle(&self, _: &SafeId, _: u64) {
@@ -153,7 +139,6 @@ impl ConnectionPort for Port {
     }
 }
 
-/// Acknowledges every report at once and tells the test its body.
 struct Reports(mpsc::UnboundedSender<Value>, AtomicU64, Arc<AtomicU64>);
 
 impl ReportSink for Reports {
@@ -188,7 +173,6 @@ fn id(value: &str) -> Id {
     Id::new(value).unwrap()
 }
 
-/// One Session binding owner on a fresh state root.
 struct Env {
     _unmount: Unmount,
     _directory: tempfile::TempDir,
@@ -203,7 +187,6 @@ struct Env {
     sink: Arc<Reports>,
     notice_mode: Arc<AtomicU64>,
     registry: Arc<SyncRegistry>,
-    /// The Sessions' drive context, and the one a held context publishes.
     drives: (watch::Sender<Option<Arc<DriveContext>>>, Arc<DriveContext>),
 }
 
@@ -212,8 +195,6 @@ impl Env {
         Env::with_drives(true)
     }
 
-    /// An `Env` whose drive context is published only when `published`;
-    /// [`Env::publish`] publishes it later.
     fn with_drives(published: bool) -> Env {
         Self::with_times(published, Times::default())
     }
@@ -269,8 +250,9 @@ impl Env {
                     capability: None,
                     socket_directory: canonical.join("sockets"),
                     tetral,
-                    cua_driver: watch::channel(None).1,
+                    mcp_programs: Vec::new(),
                     drive_server_port: None,
+                    tracking: execution::process::Tracking::Sandbox,
                 }),
                 leftovers: Leftovers::none(),
                 drives,
@@ -303,7 +285,6 @@ impl Env {
         }
     }
 
-    /// Publishes the drive context a held `Env` keeps back.
     fn publish(&self) {
         let _ = self.drives.0.send(Some(self.drives.1.clone()));
     }
@@ -325,13 +306,10 @@ impl Env {
             .join(drive)
     }
 
-    /// Prepares `binding` on `conn_a`, binding the drive read-write, with
-    /// `cwd` as its working directory.
     fn prepare(&self, message: &str, binding: &str, cwd: &Path) {
         self.prepare_drives(message, binding, cwd, &[DRIVE]);
     }
 
-    /// [`Env::prepare`] binding each of `drives` read-write.
     fn prepare_drives(&self, message: &str, binding: &str, cwd: &Path, drives: &[&str]) {
         let drives: Vec<Value> = drives
             .iter()
@@ -343,7 +321,6 @@ impl Env {
             "cwd": cwd,
             "drives": drives,
             "drive_exclude": [],
-            "repositories": [],
         });
         self.owner.prepare(Prepare {
             connection_id: id("conn_a"),
@@ -364,7 +341,6 @@ impl Env {
         });
     }
 
-    /// The next report, within 30 seconds.
     async fn report(&mut self) -> Value {
         tokio::time::timeout(Duration::from_secs(30), self.reports.recv())
             .await
@@ -372,7 +348,6 @@ impl Env {
             .unwrap()
     }
 
-    /// The owner's entries, once it has handled every earlier message.
     async fn entries(&self) -> Vec<SessionEntry> {
         let (reply, entries) = tokio::sync::oneshot::channel();
         self.owner.entries(Box::new(move |entries| {
@@ -397,7 +372,6 @@ async fn a_close_stopped_by_the_connections_end_abandons_its_changes_once_under_
         .unwrap()
         .unwrap();
 
-    // The close's final upload holds the content upload of `f`.
     env.close("conn_a", "close_1", "bind_a");
     let (hash, held) = tokio::time::timeout(Duration::from_secs(30), env.uploads.recv())
         .await
@@ -437,7 +411,6 @@ async fn a_close_stopped_by_the_connections_end_abandons_its_changes_once_under_
     let seams = &SEAMS.1;
     let writes = seams.count("sync_state.write");
     assert!(writes > 0, "the harness counts the drive sync's writes");
-    // The held upload's answer comes after the delete; nothing writes it.
     assert!(
         held.is_closed(),
         "the completed close cancelled the transfer"
@@ -455,8 +428,6 @@ async fn a_close_stopped_by_the_connections_end_abandons_its_changes_once_under_
     );
     assert!(!session.exists());
 
-    // A repeat on the same connection gets the saved report; one on a
-    // later connection is a late close with nothing left to abandon.
     env.close("conn_b", "close_3", "bind_a");
     let repeated = env.report().await;
     assert_eq!(repeated["request_message_id"], "close_3");
@@ -473,7 +444,6 @@ async fn a_close_stopped_by_the_connections_end_abandons_its_changes_once_under_
     assert_eq!(env.port.kept.lock().unwrap().len(), 1);
 }
 
-/// Prepares `bind_a` with the drive and writes `f` into its mount.
 async fn prepared_with_a_write(env: &mut Env) {
     let project = env.project.clone();
     env.prepare("prepare_1", "bind_a", &project);
@@ -505,7 +475,6 @@ async fn a_close_abandons_its_held_upload_at_the_constructed_deadline() {
             .unwrap();
         env.advance(wait - Duration::from_secs(1));
         let sync = env.registry.0.lock().unwrap().clone().unwrap();
-        // Two owner replies cross the progress pass after the first message.
         sync.tables().await;
         sync.tables().await;
         env.entries().await;
@@ -538,7 +507,6 @@ async fn a_close_during_a_session_drives_uploads_only_after_its_applied_report()
             .unwrap()
             .unwrap();
     }
-    // The session.drives keeps only the other drive.
     env.owner.drives(Drives {
         connection_id: id("conn_a"),
         message_id: id("drives_1"),
@@ -563,8 +531,6 @@ async fn a_close_during_a_session_drives_uploads_only_after_its_applied_report()
         "{applied}"
     );
     assert_eq!(applied["lost_changes"][0]["paths"], json!(["f"]));
-    // The close's own final upload starts only now, 30 seconds after its
-    // admission, so it abandons what it holds at once.
     let closed = env.report().await;
     assert_eq!(closed["status"], "closed", "{closed}");
     assert_eq!(
@@ -612,7 +578,6 @@ async fn a_close_of_a_replaced_binding_leaves_the_live_bindings_mount() {
 async fn a_close_of_a_failed_binding_abandons_the_pending_changes_of_its_sync_state() {
     let _serial = SERIAL.lock().await;
     let mut env = Env::new();
-    // A change still pending from an earlier App Server.
     let directory = env.root.join("sessions").join(SESSION);
     state::files::create_private_dirs(&directory).unwrap();
     let mut sync_state = drive::state::SyncState::create(&directory.join(drive::state::FILE_NAME))
@@ -660,7 +625,6 @@ async fn a_close_admitted_while_the_drive_sync_opens_waits_for_the_open_and_leav
     let opening = seams.count("drive_sync.opening");
     let project = env.project.clone();
     env.prepare("prep_a", "bind_a", &project);
-    // The open waits for the drive context, which the test holds back.
     seams.wait_for_count("drive_sync.opening", opening + 1);
     env.close("conn_a", "close_a", "bind_a");
     env.entries().await;
@@ -682,7 +646,6 @@ async fn a_close_admitted_while_the_drive_sync_opens_waits_for_the_open_and_leav
     assert!(!session.exists(), "no file of the Session is left");
 }
 
-/// Developer writes have no tool-task owner.
 struct Developer;
 
 impl protocol::ports::TaskOwnership for Developer {
@@ -726,8 +689,6 @@ async fn a_late_close_releases_running_and_queued_uploads_for_another_session() 
                 .unwrap(),
         );
     }
-    // A second Session shares the machine's actual Content cache and
-    // waits behind the first Session's eight running uploads.
     let directory = env.root.join("sessions/sess_b");
     std::fs::create_dir_all(&directory).unwrap();
     let state = drive::state::SyncState::create(&directory.join("sync-state.db"))
@@ -770,8 +731,6 @@ async fn a_late_close_releases_running_and_queued_uploads_for_another_session() 
     other.tables().await;
     assert!(env.uploads.try_recv().is_err());
 
-    // No ordinary final-upload path has run. The old connection ends,
-    // then the next connection asks to remove the old local computer.
     env.owner.connection_ended(id("conn_a"));
     env.entries().await;
     env.close("conn_b", "late_close", "bind_a");
@@ -829,7 +788,6 @@ async fn close_reclaims_only_content_unreferenced_by_remaining_persistent_sessio
         let shared = env.root.join("cache/blobs").join("b".repeat(64));
         std::fs::write(&exclusive, b"only A").unwrap();
         std::fs::write(&shared, b"shared").unwrap();
-        // An already opened descriptor remains usable after cache unlink.
         let mut opened = std::fs::File::open(&exclusive).unwrap();
         env.close("conn_a", "close_a", "bind_a");
         assert_eq!(env.report().await["status"], "closed");
@@ -894,8 +852,6 @@ async fn disconnected_late_close_keeps_pending_state_until_a_live_requester_take
     })
     .await
     .unwrap();
-    // Let the released opening completion and close progress run. Neither
-    // the invalid close nor idle time may abandon the durable change.
     SEAMS.1.wait_for_count("drive_sync.opened", opened + 1);
     env.entries().await;
     let directory = env.root.join("sessions").join(SESSION);
@@ -930,7 +886,7 @@ async fn a_close_joined_during_deletion_saves_the_result_for_the_live_connection
     env.owner.connection_ended(id("conn_b"));
     env.close("conn_c", "close_c", "bind_a");
     env.entries().await;
-    kept();
+    kept(true);
     let closed = env.report().await;
     assert_eq!(
         closed["connection_id"], "conn_c",
@@ -963,8 +919,8 @@ async fn close_removes_owned_read_only_directories_without_following_symlinks() 
     env.prepare("prepare_a", "bind_a", &env.project);
     assert_eq!(env.report().await["status"], "prepared");
     let session = env.root.join("sessions").join(SESSION);
-    let repository = env.project.join("repository");
-    let nested = repository.join("read-only");
+    let owned = session.join("owned");
+    let nested = owned.join("read-only");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::write(nested.join("data"), "owned").unwrap();
     let outside = env.project.join("outside");
@@ -972,12 +928,7 @@ async fn close_removes_owned_read_only_directories_without_following_symlinks() 
     std::fs::write(outside.join("kept"), "outside").unwrap();
     symlink(&outside, nested.join("link")).unwrap();
     std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o555)).unwrap();
-    std::fs::set_permissions(&repository, std::fs::Permissions::from_mode(0o555)).unwrap();
-    std::fs::write(
-        session.join("repositories.json"),
-        serde_json::to_vec(std::slice::from_ref(&repository)).unwrap(),
-    )
-    .unwrap();
+    std::fs::set_permissions(&owned, std::fs::Permissions::from_mode(0o555)).unwrap();
     let task_name = "task_cleanup";
     std::fs::create_dir_all(session.join(execution::store::TASKS).join(task_name)).unwrap();
     let temporary = execution::store::task_temporary_directory(
@@ -991,7 +942,7 @@ async fn close_removes_owned_read_only_directories_without_following_symlinks() 
     let closed = env.report().await;
     assert_eq!(closed["status"], "closed");
     assert!(closed.get("cleanup_failures").is_none(), "{closed}");
-    assert!(!repository.exists());
+    assert!(!owned.exists());
     assert!(!temporary.exists());
     assert!(!session.exists());
     assert_eq!(std::fs::read(outside.join("kept")).unwrap(), b"outside");
@@ -1003,26 +954,42 @@ async fn close_reports_root_owned_residuals_and_replays_the_same_loss_and_cleanu
     let record = tetral_tests::record!();
     let mut case = record
         .case("root-owned residuals produce a typed closed result and replay with lost changes");
-    let first = match tetral_tests::other_user::RootDirectory::new("tetral-close-residual-a") {
-        Ok(directory) => directory,
-        Err(reason) => {
-            case.not_run(reason);
-            return;
-        }
-    };
-    let second = tetral_tests::other_user::RootDirectory::new("tetral-close-residual-b").unwrap();
     let mut env = Env::new();
     prepared_with_a_write(&mut env).await;
     let source = env.project.join("fixture");
     std::fs::write(&source, b"must remain for operator cleanup").unwrap();
-    first.install(&source, "residual", (0, 0)).unwrap();
-    second.install(&source, "residual", (0, 0)).unwrap();
     let session = env.root.join("sessions").join(SESSION);
-    std::fs::write(
-        session.join("repositories.json"),
-        serde_json::to_vec(&[first.path(), second.path()]).unwrap(),
-    )
-    .unwrap();
+    let parent = execution::store::task_parent(&env.root);
+    execution::store::ensure_task_parent(&parent, false).unwrap();
+    let residuals = RootOwned(
+        ["task_residual_a", "task_residual_b"]
+            .map(|name| {
+                std::fs::create_dir_all(session.join(execution::store::TASKS).join(name)).unwrap();
+                execution::store::task_temporary_directory(&parent, name)
+            })
+            .to_vec(),
+    );
+    for temporary in &residuals.0 {
+        let installed = tetral_tests::other_user::sudo(
+            ["install", "-d", "-m", "0755", "-o", "0", "-g", "0"]
+                .map(std::ffi::OsStr::new)
+                .into_iter()
+                .chain([temporary.as_os_str()]),
+        )
+        .and_then(|()| {
+            tetral_tests::other_user::sudo(
+                ["install", "-m", "0555", "-o", "0", "-g", "0"]
+                    .map(std::ffi::OsStr::new)
+                    .into_iter()
+                    .chain([source.as_os_str(), temporary.join("residual").as_os_str()]),
+            )
+        });
+        if let Err(reason) = installed {
+            case.not_run(reason);
+            return;
+        }
+    }
+    let [first, second] = [&residuals.0[0], &residuals.0[1]];
     env.owner.connection_ended(id("conn_a"));
     env.close("conn_b", "close_b", "bind_a");
     let closed = env.report().await;
@@ -1030,15 +997,15 @@ async fn close_reports_root_owned_residuals_and_replays_the_same_loss_and_cleanu
     assert_eq!(closed["cleanup_failures"].as_array().unwrap().len(), 2);
     assert_eq!(
         closed["cleanup_failures"][0]["path"],
-        first.path().to_str().unwrap()
+        first.to_str().unwrap()
     );
     assert_eq!(
         closed["cleanup_failures"][1]["path"],
-        second.path().to_str().unwrap()
+        second.to_str().unwrap()
     );
     assert_eq!(closed["lost_changes"][0]["paths"], json!(["f"]));
-    assert!(first.path().join("residual").exists());
-    assert!(second.path().join("residual").exists());
+    assert!(first.join("residual").exists());
+    assert!(second.join("residual").exists());
     assert!(!session.exists());
     let _: protocol::connection::SessionStatus =
         protocol::decode(&serde_json::to_vec(&closed).unwrap()).unwrap();
@@ -1049,7 +1016,19 @@ async fn close_reports_root_owned_residuals_and_replays_the_same_loss_and_cleanu
     case.pass();
 }
 
-/// An isolated FUSE server which the close test stops without unmounting.
+struct RootOwned(Vec<PathBuf>);
+
+impl Drop for RootOwned {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::process::Command::new("sudo")
+                .args(["-n", "rm", "-rf"])
+                .arg(path)
+                .status();
+        }
+    }
+}
+
 #[test]
 fn leftover_mount_helper() {
     let Some(point) = std::env::var_os("TETRAL_TEST_LEFTOVER_MOUNT") else {
@@ -1160,7 +1139,6 @@ async fn ordinary_and_late_close_end_unacknowledged_and_unadmitted_notice_lifeti
             env.advance(Duration::from_secs(5));
             tokio::time::sleep(Duration::from_millis(30)).await;
             assert!(env.reports.try_recv().is_err(), "no post-removal retries");
-            // Re-adding this computer creates a new owner and fresh local state.
             env.port = Arc::new(Port::default());
             env.owner = env.factory.create(
                 SafeId::new(SESSION).unwrap(),

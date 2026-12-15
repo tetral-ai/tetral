@@ -1,0 +1,54 @@
+{
+  "thread": {
+    "session_thread_id": "sthr_multi_tool_cold",
+    "role": "main",
+    "visibility": "public",
+    "status": "idle"
+  },
+  "latest_ended_request": {
+    "model_request_id": "mreq_multi",
+    "request_kind": "agent_provider_request",
+    "start_event_id": "evt_0000000000000001",
+    "start_sequence": "1",
+    "state": "completed",
+    "usage": {
+      "input_uncached_tokens": "0",
+      "total_tokens": "0"
+    },
+    "started_at": "2026-01-01T00:00:01Z",
+    "ended_at": "2026-01-01T00:00:02Z"
+  },
+  "latest_completed_request": {
+    "model_request_id": "mreq_multi",
+    "request_kind": "agent_provider_request",
+    "start_event_id": "evt_0000000000000001",
+    "start_sequence": "1",
+    "state": "completed",
+    "usage": {
+      "input_uncached_tokens": "0",
+      "total_tokens": "0"
+    },
+    "started_at": "2026-01-01T00:00:01Z",
+    "ended_at": "2026-01-01T00:00:02Z"
+  },
+  "entries": [
+    {
+      "sequence": "1",
+      "kind": "assistant",
+      "model_request_id": "mreq_multi",
+      "parts_json": [
+        "{\"canonicalInput\":{},\"modelToolCallId\":\"call_multi_a\",\"toolName\":\"Read\",\"type\":\"tool_call\"}",
+        "{\"canonicalInput\":{},\"modelToolCallId\":\"call_multi_b\",\"toolName\":\"Glob\",\"type\":\"tool_call\"}",
+        "{\"modelToolCallId\":\"call_multi_b\",\"output\":\"B complete\",\"type\":\"tool_result\"}",
+        "{\"modelToolCallId\":\"call_multi_a\",\"output\":\"A complete\",\"type\":\"tool_result\"}"
+      ],
+      "content_bytes": "336"
+    }
+  ],
+  "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+  "retry_budgets": {
+    "provider_reschedule": "3",
+    "compaction_reschedule": "2"
+  },
+  "machine_table_json": "[]"
+}

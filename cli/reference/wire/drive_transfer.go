@@ -5,8 +5,6 @@ import (
 	"strings"
 )
 
-// The limits of DriveTransferLimits that the messages below are checked
-// against.
 const (
 	ListPageMaxItems            = 1_000
 	ListPageMaxJSONBytes        = 4_194_304
@@ -30,23 +28,20 @@ type CommonQuery struct {
 func (CommonQuery) MaxBytes() int { return MessageMaxBytes }
 
 type ListFilesQuery struct {
-	ProtocolVersion string `json:"protocol_version" wire:"const=1"`
-	ConnectionID    ID     `json:"connection_id"`
-	BindingID       ID     `json:"binding_id"`
-	// AfterPath is the last path of the previous page, absent for the first
-	// page.
-	AfterPath Opt[string] `json:"after_path,omitzero"`
+	ProtocolVersion string      `json:"protocol_version" wire:"const=1"`
+	ConnectionID    ID          `json:"connection_id"`
+	BindingID       ID          `json:"binding_id"`
+	AfterPath       Opt[string] `json:"after_path,omitzero"`
 }
 
 func (ListFilesQuery) MaxBytes() int { return MessageMaxBytes }
 
 type ListChangesQuery struct {
-	ProtocolVersion string  `json:"protocol_version" wire:"const=1"`
-	ConnectionID    ID      `json:"connection_id"`
-	BindingID       ID      `json:"binding_id"`
-	AfterSeq        Decimal `json:"after_seq"`
-	// AfterIndex continues inside the commit AfterSeq names.
-	AfterIndex Opt[Decimal] `json:"after_index,omitzero"`
+	ProtocolVersion string       `json:"protocol_version" wire:"const=1"`
+	ConnectionID    ID           `json:"connection_id"`
+	BindingID       ID           `json:"binding_id"`
+	AfterSeq        Decimal      `json:"after_seq"`
+	AfterIndex      Opt[Decimal] `json:"after_index,omitzero"`
 }
 
 func (ListChangesQuery) MaxBytes() int { return MessageMaxBytes }
@@ -67,8 +62,7 @@ type ContentPathParams struct {
 func (ContentPathParams) MaxBytes() int { return MessageMaxBytes }
 
 type UploadContentRequestHeaders struct {
-	ContentType string `json:"Content-Type" wire:"const=application/octet-stream"`
-	// ContentLength is required: Engine refuses an upload without it.
+	ContentType   string  `json:"Content-Type" wire:"const=application/octet-stream"`
 	ContentLength Decimal `json:"Content-Length"`
 }
 
@@ -78,11 +72,8 @@ func (headers *UploadContentRequestHeaders) check() error {
 	return rule(headers.ContentLength.Value() <= FileMaxBytes, "Content-Length over 500,000,000")
 }
 
-// ByteRange is one range of a Range header: `first-last`, `first-` (Last
-// -1) or the suffix `-n` (First -1, Last n).
 type ByteRange struct{ First, Last int64 }
 
-// RangeHeader is a Range value of the form `bytes=<range>[, <range>…]`.
 type RangeHeader string
 
 func (header *RangeHeader) check() error {
@@ -90,8 +81,6 @@ func (header *RangeHeader) check() error {
 	return want(ok, "a byte range")
 }
 
-// Ranges are the header's ranges in the order written; ok is false for a
-// value that is no list of byte ranges.
 func (header RangeHeader) Ranges() ([]ByteRange, bool) { return byteRanges(string(header)) }
 
 func byteRanges(text string) ([]ByteRange, bool) {
@@ -102,7 +91,6 @@ func byteRanges(text string) ([]ByteRange, bool) {
 	parts := strings.Split(specs, ",")
 	ranges := make([]ByteRange, 0, len(parts))
 	for position, spec := range parts {
-		// Spaces and tabs may stand only next to a comma.
 		if position > 0 {
 			spec = strings.TrimLeft(spec, " \t")
 		}
@@ -135,7 +123,6 @@ func byteRanges(text string) ([]ByteRange, bool) {
 	return ranges, true
 }
 
-// digits reads a run of decimal digits, leading zeros allowed.
 func digits(text string) (int64, bool) {
 	var value int64
 	for _, digit := range []byte(text) {
@@ -147,8 +134,6 @@ func digits(text string) (int64, bool) {
 	return value, true
 }
 
-// Answer is the bytes first to last that a 206 answer to the range over
-// total bytes holds; ok is false where the answer is 416.
 func (byteRange ByteRange) Answer(total int64) (first, last int64, ok bool) {
 	switch {
 	case byteRange.First < 0:
@@ -183,7 +168,6 @@ func (headers *DownloadContentRequestHeaders) check() error {
 	return rule(len(ranges) == 1, "more than one range")
 }
 
-// ContentRange is a Content-Range value `bytes <first>-<last>/<total>`.
 type ContentRange string
 
 func (contentRange *ContentRange) check() error {
@@ -191,7 +175,6 @@ func (contentRange *ContentRange) check() error {
 	return want(ok, "a content range")
 }
 
-// Bounds are the first byte, the last byte and the content's total size.
 func (contentRange ContentRange) Bounds() (first, last, total int64, ok bool) {
 	rest, isBytes := strings.CutPrefix(string(contentRange), "bytes ")
 	firstText, rest, hasDash := strings.Cut(rest, "-")
@@ -226,7 +209,6 @@ func (headers *PartialContentResponseHeaders) checkAnswer(request DownloadConten
 	return rule(satisfiable && askedFirst == first && askedLast == last, "content range not the one requested")
 }
 
-// RetryAfter is a Retry-After value: whole seconds from 1 to 60.
 type RetryAfter string
 
 func (retryAfter *RetryAfter) check() error {
@@ -250,11 +232,9 @@ type FileEntry struct {
 }
 
 type ListFilesResponse struct {
-	Files   []FileEntry `json:"files" wire:"max=1000"`
-	HasMore bool        `json:"has_more"`
-	// StartSeq is the drive's change sequence at the first page, from which
-	// catch-up lists changes; only the first page carries it.
-	StartSeq Opt[int64] `json:"start_seq,omitzero" wire:"min=0"`
+	Files    []FileEntry `json:"files" wire:"max=1000"`
+	HasMore  bool        `json:"has_more"`
+	StartSeq Opt[int64]  `json:"start_seq,omitzero" wire:"min=0"`
 }
 
 func (ListFilesResponse) MaxBytes() int { return ListPageMaxJSONBytes }
@@ -264,7 +244,6 @@ func (page *ListFilesResponse) check() error {
 	for index, entry := range page.Files {
 		paths[index] = string(entry.Path)
 	}
-	// Strictly increasing, so no path is listed twice.
 	for index := 1; index < len(paths); index++ {
 		if paths[index-1] >= paths[index] {
 			return rule(false, "files not in path order")
@@ -301,14 +280,12 @@ func (page *ListFilesResponse) checkAnswer(query ListFilesQuery) error {
 	return nil
 }
 
-// ChangeRecord is one change of a drive: commit Seq's change Index.
 type ChangeRecord struct {
-	Seq       int64     `json:"seq" wire:"min=1"`
-	Index     int64     `json:"index" wire:"min=0"`
-	Path      DrivePath `json:"path"`
-	Operation string    `json:"operation"`
-	VersionID ID        `json:"version_id"`
-	// ContentSha256 is null exactly for a deletion.
+	Seq           int64            `json:"seq" wire:"min=1"`
+	Index         int64            `json:"index" wire:"min=0"`
+	Path          DrivePath        `json:"path"`
+	Operation     string           `json:"operation"`
+	VersionID     ID               `json:"version_id"`
 	ContentSha256 Nullable[Sha256] `json:"content_sha256"`
 	SizeBytes     int64            `json:"size_bytes" wire:"min=0,max=500000000"`
 	Executable    bool             `json:"executable"`
@@ -336,7 +313,6 @@ type ListChangesResponse struct {
 func (ListChangesResponse) MaxBytes() int { return ListPageMaxJSONBytes }
 
 func (page *ListChangesResponse) check() error {
-	// Within one commit, records count up from index 0, deletions first.
 	for index := 1; index < len(page.Records); index++ {
 		earlier, later := page.Records[index-1], page.Records[index]
 		if !later.after(earlier.Seq, earlier.Index) {
@@ -378,7 +354,6 @@ func (page *ListChangesResponse) checkAnswer(query ListChangesQuery) error {
 	return rule(first.Index == next, "index gap")
 }
 
-// DriveChanged is a drive.changed event of the connection's stream.
 type DriveChanged struct{ Downstream }
 
 func (event *DriveChanged) decodeTree(tree any) error {
@@ -399,8 +374,6 @@ type UploadContentResponse struct {
 
 func (UploadContentResponse) MaxBytes() int { return MessageMaxBytes }
 
-// UploadRequest is what an upload response answers: the content's URL
-// parameters and its headers.
 type UploadRequest struct {
 	Path    ContentPathParams
 	Headers UploadContentRequestHeaders
@@ -413,9 +386,6 @@ func (response *UploadContentResponse) checkAnswer(request UploadRequest) error 
 	return rule(response.SizeBytes == request.Headers.ContentLength.Value(), "size differs from Content-Length")
 }
 
-// CommitChange is one change of a commit, a WriteChange or a DeleteChange
-// named by the member `change`. Both are closed objects: a member the hub
-// does not know, such as a writer, is refused rather than ignored.
 type CommitChange struct{ Change commitChange }
 
 type commitChange interface {
@@ -425,11 +395,8 @@ type commitChange interface {
 }
 
 type WriteChange struct {
-	_ Closed
-	// Path is any string; the hub refuses a path that breaks the path rules
-	// in that change's result.
-	Path string `json:"path"`
-	// BaseSha256 is the content this machine last saw, null for a new file.
+	_             Closed
+	Path          string           `json:"path"`
 	BaseSha256    Nullable[Sha256] `json:"base_sha256"`
 	ContentSha256 Sha256           `json:"content_sha256"`
 	Executable    bool             `json:"executable"`
@@ -476,9 +443,6 @@ func (request *CommitRequest) check() error {
 		"path twice in one commit")
 }
 
-// UncountedCommitRequest is a CommitRequest read without the upper limit on
-// its number of changes: the hub checks a commit's shape first and that
-// limit only after the connection, the binding and the drive access.
 type UncountedCommitRequest struct {
 	_               Closed
 	ProtocolVersion int64          `json:"protocol_version" wire:"const=1"`
@@ -494,7 +458,6 @@ func (request *UncountedCommitRequest) check() error {
 	return counted.check()
 }
 
-// Counted is the request as a CommitRequest, whatever its number of changes.
 func (request UncountedCommitRequest) Counted() CommitRequest {
 	return CommitRequest{
 		ProtocolVersion: request.ProtocolVersion, ConnectionID: request.ConnectionID,
@@ -502,10 +465,8 @@ func (request UncountedCommitRequest) Counted() CommitRequest {
 	}
 }
 
-// CurrentVersion is a path's current version where a change was rejected.
 type CurrentVersion struct {
-	VersionID ID `json:"version_id"`
-	// ContentSha256 is null when the current version is a deletion.
+	VersionID     ID               `json:"version_id"`
 	ContentSha256 Nullable[Sha256] `json:"content_sha256"`
 	SizeBytes     int64            `json:"size_bytes" wire:"min=0,max=500000000"`
 	Executable    bool             `json:"executable"`
@@ -517,20 +478,16 @@ func (current *CurrentVersion) check() error {
 		"a current deletion without content")
 }
 
-// CommitResult is one change's result, an AcceptedResult or a
-// RejectedResult named by the member `status`.
 type CommitResult struct{ Result commitResult }
 
 type commitResult interface{ variant }
 
 type AcceptedResult struct {
-	// VersionID is null only for the deletion of a path that holds no file.
 	VersionID Nullable[ID] `json:"version_id"`
 }
 
 type RejectedResult struct {
-	Reason string `json:"reason"`
-	// Rule is the rule broken, for path_rule and limit.
+	Reason  string              `json:"reason"`
 	Rule    Opt[NonEmpty]       `json:"rule,omitzero"`
 	Current Opt[CurrentVersion] `json:"current,omitzero"`
 }
@@ -557,9 +514,6 @@ func (result CommitResult) MarshalJSON() ([]byte, error) {
 	return encodeVariant("status", result.Result)
 }
 
-// checkDecision holds a result to its change and the path's current
-// version: a rejection says why the hub did not take a change it could not
-// have taken, in the order the hub decides.
 func (result CommitResult) checkDecision(change commitChange) error {
 	_, isWrite := change.(*WriteChange)
 	rejected, isRejected := result.Result.(*RejectedResult)
@@ -590,8 +544,6 @@ func (result CommitResult) checkDecision(change commitChange) error {
 }
 
 type CommitResponse struct {
-	// Seq is the drive's new change sequence, null when the commit made no
-	// new version.
 	Seq     Nullable[int64] `json:"seq" wire:"min=1"`
 	Results []CommitResult  `json:"results" wire:"min=1,max=10000"`
 }

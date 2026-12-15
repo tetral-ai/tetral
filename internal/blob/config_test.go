@@ -255,25 +255,6 @@ func TestAssertProductionReadyAcceptsHTTPSDefault(t *testing.T) {
 	}
 }
 
-func TestConfigPresentDetectsAnyVar(t *testing.T) {
-	t.Setenv(blob.EnvRegion, "")
-	t.Setenv(blob.EnvBucket, "")
-	t.Setenv(blob.EnvAccessKey, "")
-	t.Setenv(blob.EnvSecretKey, "")
-	t.Setenv(blob.EnvEndpoint, "")
-	if blob.ConfigPresent() {
-		t.Error("ConfigPresent must return false when no env vars set")
-	}
-	t.Setenv(blob.EnvRegion, "us-east-1")
-	if !blob.ConfigPresent() {
-		t.Error("ConfigPresent must return true when at least one var set")
-	}
-}
-
-// assertConfigErrorNoSecretLeak pins that LoadConfig error strings
-// never echo the actual access key or secret key values, even when
-// rejecting the env that contains them. The HTTP error layer relies
-// on this property to keep operator-readable but secret-safe text.
 func assertConfigErrorNoSecretLeak(t *testing.T, err error) {
 	t.Helper()
 	var cfgErr *blob.ConfigError

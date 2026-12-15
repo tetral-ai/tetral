@@ -10,15 +10,11 @@ import (
 	"time"
 )
 
-// The traffic log states only what the server can know of how a request
-// ended: whether a client that went away is seen depends on whether its body
-// was read to the end.
 func TestTrafficRecordsHowEachRequestEndedAsTheServerSawIt(t *testing.T) {
 	for _, row := range []struct {
 		name   string
 		method string
 		body   string
-		// leaves: the client goes while the handler holds the request.
 		leaves bool
 		handle func(http.ResponseWriter, *http.Request, <-chan struct{})
 		want   outcome
@@ -103,7 +99,6 @@ func TestTrafficRecordsHowEachRequestEndedAsTheServerSawIt(t *testing.T) {
 	}
 }
 
-// waitForTraffic waits until the log's one entry meets condition.
 func waitForTraffic(t *testing.T, log *traffic, condition func(trafficEntry) bool) trafficEntry {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

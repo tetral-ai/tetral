@@ -1,8 +1,3 @@
-//! The task pressure point `tetral_tasks`: started supervised tasks plus unfinished
-//! admitted local MCP calls. Queue/wait/rejection series describe only `tool.execute`;
-//! MCP admission/end changes only the active count. The Connection owner publishes
-//! these series at changes and timer checks; the pressure point has no limit.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -25,16 +20,12 @@ struct Series {
 pub struct TaskPressure {
     running: u64,
     mcp_active: u64,
-    /// The times on the seam clock at which the waiting instructions were
-    /// staged, each with how many were staged then.
     staged: BTreeMap<Duration, u64>,
     series: Series,
     episodes: Episodes,
 }
 
 impl TaskPressure {
-    /// The pressure point on `registry`'s series, whose episodes end after
-    /// `quiet`.
     pub fn new(registry: &Registry, quiet: Duration) -> TaskPressure {
         TaskPressure {
             running: 0,
@@ -54,21 +45,17 @@ impl TaskPressure {
         }
     }
 
-    /// A `tool.execute` staged at `staged` waits in a staging queue.
     pub fn staged(&mut self, staged: Duration, now: Duration) {
         *self.staged.entry(staged).or_default() += 1;
         self.episodes.admitted(now);
         self.show(now);
     }
 
-    /// The instruction staged at `staged` left its queue without starting.
     pub fn unstaged(&mut self, staged: Duration, now: Duration) {
         self.leave(staged);
         self.show(now);
     }
 
-    /// A task starts: from its staging queue, which it waited in since
-    /// `staged`, or at once, as an admission.
     pub fn started(&mut self, staged: Option<Duration>, now: Duration) {
         match staged {
             Some(staged) => {
@@ -98,7 +85,6 @@ impl TaskPressure {
         self.show(now);
     }
 
-    /// A `tool.execute` rejected `resource_exhausted`.
     pub fn refused(&mut self, now: Duration) {
         self.series.rejected.increment();
         self.episodes.rejected(RESOURCE_EXHAUSTED, now);
@@ -140,10 +126,8 @@ mod tests {
 
     use super::*;
 
-    /// The string fields of one event, by name.
     type Fields = Vec<(String, String)>;
 
-    /// The fields of each event recorded.
     #[derive(Clone, Default)]
     struct Recorded(Arc<Mutex<Vec<Fields>>>);
 

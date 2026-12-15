@@ -3,38 +3,20 @@
 Test clients that stand in for Engine's remote peers in cross-process tests.
 
 `CLI` (`cli.go`) is an HTTP and SSE client in the CLI's place: it speaks the
-client connection protocol of `internal/protocol` to `computer-hub`, directly
-or through the public edge. It sends the connection key as a bearer token,
-as the CLI does through the edge, unless its `Authorize` hook sets the
-request's credentials instead, such as a signed internal principal in tests
-that reach `computer-hub` without the edge.
-
-`Runtime` (`runtime_client.go`) stands in for one Runtime pod. It calls
-Bridge through the client its test gives it, whose connection sends the
-bearer token that the test's identity stand-in maps to the service account
-`tetral-agent-runtime/agent-runtime`: it registers its process
-(`RegisterRuntimeProcess`, then an accepting `ReportRuntimeProcess`), takes a
-binding of a Session through Job Runner's delivery store
-(`PrepareRuntimeCommand` of a configuration update, the store seeing this
-client as its only Runtime pod and reading its placement load from an
-endpoint the client serves) and loads it with `LoadContext`. Before each
-machine-bound call it writes the model request start and the tool-use event
-with decision `allow` and route capability `machine_tool` (`machine_control`
-for `write_stdin`), as the Runtime does, then calls `AdmitToolCall`,
-`AdmitToolControl` or `CancelToolCall`. It runs no SQL of its own; the
-delivery store runs Job Runner's.
+client connection protocol of `internal/protocol` to the public entry's
+Computer Hub routes. It sends the connection key as a bearer token, as the CLI
+does, unless its `Authorize` hook sets the request's credentials instead.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
-or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The
+or a Computer Controller's place, held to Engine's OpenAPI file (`api/`); see "The
 developer client" below.
 
 ## Design rule
 
 The clients send exactly what a test gives them and decode what Engine
 answers. They apply no retry and never repair a message, so a test controls
-every byte that reaches Engine. Beyond the Runtime process's registration
-receipt, the only protocol state they keep is what the stream rules below
-need.
+every byte that reaches Engine. The only protocol state they keep is what the
+stream rules below need.
 
 ## The contract check
 
@@ -54,7 +36,7 @@ Each message is checked against three things:
   with its query, a commit's results with its changes, an upload's answer
   with its URL and length, a returned range with the requested one. The check
   itself holds an ACK to its request's `connection_id` and `message_id`, a
-  credential or git-ticket answer to `Cache-Control: no-store`, and a success
+  credential answer to `Cache-Control: no-store`, and a success
   status to the ones the endpoint has (`exchange.go`). The endpoints are the
   table of `protocol/README.md`, "Endpoints", and the drive transfer schema's
   `DriveTransferEndpoints` (`routes.go`). An answer of status 500 or above has
@@ -91,23 +73,38 @@ checked and is not reported.
 `cases.go` reads `protocol/behaviour-v1.cases.json` (`protocol/README.md`,
 "Behaviour cases") and holds what every runner of the cases needs: the file's
 form check, the symbols and captured values of one run, and the matcher of an
-expected value. Engine's runner of the Engine-direction cases is
-`integration/behaviour_cases_test.go`: it brings each state about and runs
-each stimulus against `computer-hub` with real PostgreSQL, sends the case's
-requests through a `CLI`, and fails on a state or stimulus it does not
-implement.
+expected value.
 
 ## The scripted machine
 
 A `Machine` (`machine.go`) is a `CLI` with the connection's default script:
-`Connect` opens the stream and sends ready, and each heartbeat is answered. A
+`Connect` opens the stream and sends ready, and each heartbeat is answered,
+again after its `Retry-After` (one second when it gives none) for as long as
+Engine answers it with a `5xx` or not at all, since the CLI retries a
+temporary failure. A
 test sends every other report itself. What a test sends as the real CLI's
-behaviour goes through `React`, or is checked with `HoldReaction`, against the
-CLI-direction behaviour case that states it: the instruction is the case's
-trigger and the reports are its requests, one each and in its order, so the
-sequence is read from the case file and a report the case does not state is
-refused before it is sent. The CLI's own tests run the same cases against the
-real CLI.
+behaviour is held to the CLI-direction behaviour case that states it, and the
+CLI's own tests run the same cases against the real CLI.
+
+`Play(name)` gives a `Reaction`, one run of the case, which a test plays in
+the order of the case's steps: `Event` hands it the event Engine sent, which
+must be the case's next step in every field the step states, `Report` sends
+a report, which must be the case's next step, and `End` fails while a step is
+left. Between two steps the test does what its scenario needs, so Engine can
+act between two reports of one command, and a report that no instruction
+asked for is sent where its case states it, with no event before it. A report the case does not state, a report
+or an event out of the case's order and an event that differs from its step
+are refused, with the step and the field named, and a refused report is not
+sent. `Reaction.Deliveries` holds each event the case took, an instruction
+delivered again twice. `React(name, trigger, reports…)` plays at once a case
+that is one event and its reports, and sends none of them unless the case
+states every one. `PlayAny(names…)` gives `Reactions`, for a test that does
+not know at an instruction's arrival which case it will be, a command that may
+end, be rejected or be cancelled: each event and report must be the next step
+of a case still followed, the cases it is not the next step of are followed no
+longer, a step of none is refused and not sent, and `End` names the case that
+was played to its end. `Resume` closes the stream and opens the next one of the
+same connection, on which Engine delivers an open instruction again.
 
 A test that needs a step late, twice, changed or missing replaces `Ready` or
 `Heartbeat`, or sends through the `CLI` directly; such a step needs no case.
@@ -115,6 +112,13 @@ A test that needs a step late, twice, changed or missing replaces `Ready` or
 the same way, and a test holds each closed or applied report and each
 command's terminal report it sends as what the real CLI sends, with the
 command's running report before it when there is one.
+
+A local MCP call (`mcp_call.go`) has no behaviour case yet. `McpCall` decodes
+the `mcp.call` payload of an event; `McpCallSucceeded`, `McpCallFailed`,
+`McpCallErrored`, `McpCallTimedOut` and `McpCallRejected` build its one
+`terminal` report (`report_seq` 1) or its `rejected` one, with `McpCallResult`,
+`McpTextContent` and `McpImageContent` for a `CallToolResult`; a `Machine`
+sends one with `ReportMcpCall` to `POST /v1/client/tool-status`.
 
 ## The developer client
 
@@ -140,16 +144,21 @@ states and nothing else:
 - for a `/v1` path the file does not declare for the request's method, the
   status `x-undeclared-paths` gives it: 401 `authentication_error` for any
   path, else 400 `invalid_request_error` for an `unsupported` surface, 405
-  for a path declared with other methods, and 404 for any other;
-- for an answer `x-edge-answers` gives the edge, that it is an ErrorResponse
-  of the status's error type whose `request_id` is its `request-id`: the 400
-  to a path `x-path-handling` refuses, and a 503 to any request. A 503 that is
-  not the edge's is held to its operation.
+  for a path declared with other methods, and 404 for any other; that the
+  answer is an ErrorResponse of the type `types` gives the status, whose
+  `request_id` is its `request-id`, with the headers `headers` gives it (a
+  405 has `Allow`, a list of methods);
+- for the answer `x-edge-answers` gives, that it is an ErrorResponse of the
+  status's error type whose `request_id` is its `request-id`, with the
+  headers `headers` gives the status: the 400 to a path `x-path-handling`
+  refuses, and the 503 with `Retry-After` that any operation answers while
+  the service stops, which no operation declares.
 
-A path is matched to the file's routes as `x-path-handling` states the edge
-routes it: a percent-encoded unreserved character decoded, dot segments
-removed and repeated slashes merged. A path it refuses is answered only by
-the edge. A path parameter with `x-rest-of-path` takes the rest of the path,
+A path is matched to the file's routes as `x-path-handling` states: a
+percent-encoded unreserved character decoded, dot segments removed and
+repeated slashes merged. A path it refuses is answered as above; a path
+with an invalid percent-encoding is answered 400 by the HTTP server, in any
+form. A path parameter with `x-rest-of-path` takes the rest of the path,
 one segment or more.
 
 A request made invalid on purpose, or sent to a `/v1` path the file does not

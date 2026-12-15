@@ -11,8 +11,11 @@ import (
 )
 
 const (
-	KindUser  = "user"
-	KindCloud = "cloud"
+	KindPersistent = "persistent"
+	KindEphemeral  = "ephemeral"
+
+	IsolationSandboxed  = "sandboxed"
+	IsolationPermissive = "permissive"
 
 	RegistrationActive       = "active"
 	RegistrationDeregistered = "deregistered"
@@ -20,75 +23,54 @@ const (
 	CredentialPending = "pending"
 	CredentialActive  = "active"
 	CredentialRevoked = "revoked"
-	// CredentialExpired is only read, never stored (CredentialState).
 	CredentialExpired = "expired"
 )
 
-// ErrNotFound is returned when no row with the ID exists in the transaction's
-// Workspace.
 var ErrNotFound = errors.New("instance: not found")
 
-// Instance is one instances row.
 type Instance struct {
 	WorkspaceID       workspace.ID
 	ID                string
 	Kind              string
+	Isolation         string
 	Name              *string
 	RegistrationState string
 	CreatedAt         time.Time
 	DeregisteredAt    *time.Time
-	// CLIVersion is the cli_version of the instance's latest ready.
-	CLIVersion *string
-	// LastReuse is the latest use of a credential that a pending
-	// credential's activation revoked, nil before the first.
-	LastReuse *Reuse
-	// ComputerID and SessionID name, for a cloud instance, the computer
-	// whose claim created it; nil for a user instance. Unused is the
-	// instance object's unused (SetUnused).
-	ComputerID      *string
-	SessionID       *string
-	Unused          bool
-	StorageSequence int64
+	CLIVersion        *string
+	LastReuse         *Reuse
+	ComputerID        *string
+	SessionID         *string
+	Unused            bool
+	StorageSequence   int64
 }
 
-// Reuse is one recorded use of a credential that an activation revoked.
 type Reuse struct {
 	CredentialID string
 	DetectedAt   time.Time
 }
 
-// Credential is one instance_credentials row without its digest, which no
-// read returns. State is the stored state; expiry is read from ExpiresAt.
 type Credential struct {
-	WorkspaceID     workspace.ID
-	InstanceID      string
-	ID              string
-	State           string
-	IssuedAt        time.Time
-	ExpiresAt       time.Time
-	RevokedAt       *time.Time
-	RevocationCause *string
-	// Delivery is DeliveryResponse, DeliveryStream or DeliveryClaim. A stream delivery
-	// renews the connection RenewalConnectionID, replacing
-	// ReplacesCredentialID; FetchedAt is when its key was fetched.
+	WorkspaceID          workspace.ID
+	InstanceID           string
+	ID                   string
+	State                string
+	IssuedAt             time.Time
+	ExpiresAt            time.Time
+	RevokedAt            *time.Time
+	RevocationCause      *string
 	Delivery             string
 	RenewalConnectionID  *string
 	ReplacesCredentialID *string
 	FetchedAt            *time.Time
-	// UsedAt is the first authenticated use of a pending credential, which
-	// activated it.
-	UsedAt          *time.Time
-	StorageSequence int64
+	UsedAt               *time.Time
+	StorageSequence      int64
 }
 
-const instanceColumns = `workspace_id,id,kind,name,registration_state,created_at,deregistered_at,cli_version,
+const instanceColumns = `workspace_id,id,kind,isolation,name,registration_state,created_at,deregistered_at,cli_version,
  last_credential_reuse_credential_id,last_credential_reuse_at,computer_id,session_id,unused,storage_sequence`
 const credentialColumns = `workspace_id,instance_id,id,state,issued_at,expires_at,revoked_at,revocation_cause,
  delivery,renewal_connection_id,replaces_credential_id,fetched_at,used_at,storage_sequence`
-
-// The row functions run inside a transaction scoped to ws
-// (dbconnect.Client.WithWorkspaceTx), so Workspace row-level security bounds
-// every statement.
 
 func ReadInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) (Instance, error) {
 	return scanInstance(tx.QueryRow(ctx, `SELECT `+instanceColumns+` FROM instances WHERE workspace_id=$1 AND id=$2`, string(ws), instanceID))
@@ -104,7 +86,7 @@ func scanInstance(row scanner) (Instance, error) {
 	var value Instance
 	var name, cliVersion, reused, computerID, sessionID sql.NullString
 	var deregistered, reusedAt sql.NullTime
-	err := row.Scan(&value.WorkspaceID, &value.ID, &value.Kind, &name, &value.RegistrationState, &value.CreatedAt, &deregistered, &cliVersion, &reused, &reusedAt,
+	err := row.Scan(&value.WorkspaceID, &value.ID, &value.Kind, &value.Isolation, &name, &value.RegistrationState, &value.CreatedAt, &deregistered, &cliVersion, &reused, &reusedAt,
 		&computerID, &sessionID, &value.Unused, &value.StorageSequence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Instance{}, ErrNotFound

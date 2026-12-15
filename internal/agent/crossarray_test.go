@@ -7,7 +7,7 @@ import (
 )
 
 func crossArrayConfig(toolsRaw []string, serversRaw []string) AgentConfig {
-	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	for _, tool := range toolsRaw {
 		cfg.Tools = append(cfg.Tools, json.RawMessage(tool))
 	}
@@ -18,9 +18,10 @@ func crossArrayConfig(toolsRaw []string, serversRaw []string) AgentConfig {
 }
 
 func TestValidateCrossArrayHappyPath(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(
 		[]string{
-			`{"type":"tetral_agent_toolset","family":"claude"}`,
+			`{"type":"tetral_agent_toolset"}`,
 			`{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":true,"permission_policy":{"type":"always_ask"}}}`,
 		},
 		[]string{`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`},
@@ -31,6 +32,7 @@ func TestValidateCrossArrayHappyPath(t *testing.T) {
 }
 
 func TestValidateCrossArrayRejectsMissingMCPReference(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(
 		[]string{`{"type":"mcp_toolset","mcp_server_name":"github"}`},
 		nil,
@@ -45,6 +47,7 @@ func TestValidateCrossArrayRejectsMissingMCPReference(t *testing.T) {
 }
 
 func TestValidateCrossArrayRejectsDuplicateMCPServerName(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(
 		nil,
 		[]string{
@@ -62,23 +65,9 @@ func TestValidateCrossArrayRejectsDuplicateMCPServerName(t *testing.T) {
 }
 
 func TestValidateCrossArrayAllowsUnreferencedMCPServer(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(nil, []string{`{"type":"url","name":"orphan","url":"https://api.githubcopilot.com/mcp/"}`})
 	if err := ValidateCrossArray(cfg); err != nil {
 		t.Errorf("ValidateCrossArray must allow unreferenced server; got %v", err)
-	}
-}
-
-func TestValidateCrossArrayRejectsDuplicateSkillIDs(t *testing.T) {
-	cfg := crossArrayConfig(nil, nil)
-	cfg.Skills = RawArray{
-		json.RawMessage(`{"type":"custom","skill_id":"skill_dup","version":"latest"}`),
-		json.RawMessage(`{"type":"custom","skill_id":"skill_dup","version":"1759178010641129"}`),
-	}
-	err := ValidateCrossArray(cfg)
-	if err == nil {
-		t.Fatal("duplicate skill_id must reject")
-	}
-	if !strings.Contains(err.Error(), "skill_dup") {
-		t.Errorf("error %q must name the duplicated skill_id", err.Error())
 	}
 }

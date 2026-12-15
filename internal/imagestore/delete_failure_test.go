@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -33,8 +35,6 @@ func (s *retryDeleteStore) Delete(ctx context.Context, key string) error {
 	return s.BlobStore.Delete(ctx, key)
 }
 
-// Attachment production writers are staged. These fixtures exercise the shared
-// storage owner using installed computer_hub and bridge database roles.
 func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 	for _, mode := range []string{"returned error", "deadline"} {
 		for _, stored := range []bool{true, false} {
@@ -42,14 +42,14 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 				name := mode + map[bool]string{true: "/reference", false: "/upload"}[stored] + map[bool]string{true: "/missing", false: "/success"}[missing]
 				t.Run(name, func(t *testing.T) {
 					_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-					sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_delete", "thr_delete")
-					roles := storagetest.OpenWorkloadDB(t, admin, "computer_hub")
-					writer := dbconnect.NewClientForTesting(roles.DB)
-					collector := dbconnect.NewClientForTesting(roles.OpenWorkload(t, "bridge", nil))
+					sessionfixture.SeedRuntimeAPISession(t, admin, "default", "sesn_delete", "thr_delete")
+					roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+					writer := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
+					collector := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
 					var store blob.BlobStore
 					var retry atomic.Bool
 					var calls atomic.Int32
-					fake := &retryDeleteStore{BlobStore: blob.NewFakeBlobStore(), missing: missing, fail: true}
+					fake := &retryDeleteStore{BlobStore: blobtest.NewFakeBlobStore(), missing: missing, fail: true}
 					if mode == "returned error" {
 						store = fake
 					} else {
@@ -79,7 +79,7 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					defer cancel()
-					upload, err := Upload(ctx, writer, store, workspace.DefaultID, "image/png", []byte("fixture bytes"))
+					upload, err := Upload(ctx, writer, store, workspace.DefaultID, "image/png", []byte("fixture bytes"), nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -100,17 +100,22 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					result, err := CollectExpired(ctx, collector, store, time.Minute, 100)
-					if err != nil || result.Failed != 1 || result.Deleted != 0 {
+					released := func() (rows, objects int) {
+						t.Helper()
+						if err := admin.QueryRow("SELECT (SELECT count(*) FROM "+table+"), (SELECT count(*) FROM session_attachment_objects WHERE released_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM session_attachment_objects WHERE released_at IS NULL))").Scan(&rows, &objects); err != nil {
+							t.Fatal(err)
+						}
+						return rows, objects
+					}
+					result, err := CollectExpired(ctx, collector, store, incharge.Controller{}.Limit(time.Minute), 100)
+					if want := map[bool]int{true: 1, false: 0}[stored]; err != nil || result.Failed != 1 || result.Deleted != want {
 						t.Fatalf("first collection: %+v %v", result, err)
 					}
 					if mode == "deadline" && calls.Load() != 1 {
 						t.Fatalf("stalled DELETE attempts %d", calls.Load())
 					}
-					var count int
-					// table comes from the two fixed custody shapes above.
-					if err := admin.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 1 {
-						t.Fatalf("custody count %d %v", count, err)
+					if rows, objects := released(); rows != 0 || objects != 1 {
+						t.Fatalf("after the failed delete %d rows name the bytes and %d released objects wait; want no row and the one object", rows, objects)
 					}
 					tx, err := admin.BeginTx(ctx, nil)
 					if err != nil {
@@ -126,12 +131,12 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 					}
 					retry.Store(true)
 					fake.fail = false
-					result, err = CollectExpired(ctx, collector, store, time.Minute, 100)
+					result, err = CollectExpired(ctx, collector, store, incharge.Controller{}.Limit(time.Minute), 100)
 					if err != nil || result.Failed != 0 {
 						t.Fatalf("retry: %+v %v", result, err)
 					}
-					if err := admin.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
-						t.Fatalf("retry custody count %d %v", count, err)
+					if rows, objects := released(); rows != 0 || objects != 0 {
+						t.Fatalf("after the retry %d rows name the bytes and %d released objects wait; want neither", rows, objects)
 					}
 				})
 			}

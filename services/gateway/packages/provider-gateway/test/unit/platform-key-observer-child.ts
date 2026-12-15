@@ -1,5 +1,3 @@
-// Runs the phase observer against descriptor 3, inherited from the test as an
-// operator would hand it to the CLI, and prints what it saw as JSON.
 import { closeSync, readFileSync } from "node:fs";
 import { createPlatformKeyPhaseObserver } from "../../../../scripts/platform-key.js";
 import type { PlatformKeyPhase } from "../../../../scripts/platform-key.js";

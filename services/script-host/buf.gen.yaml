@@ -1,0 +1,12 @@
+version: v2
+clean: true
+inputs:
+  - directory: services/script-host/proto
+plugins:
+  - local: protoc-gen-prost
+    out: services/agent-runtime/crates/protocol/src/code_mode_host
+  - local: protoc-gen-tonic
+    out: services/agent-runtime/crates/grpc/src/code_mode_host
+    opt:
+      - no_include=true
+      - extern_path=.codex=::tetral_runtime_protocol::codex

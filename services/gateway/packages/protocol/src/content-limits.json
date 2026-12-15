@@ -4,7 +4,7 @@
   "MaxMetadataBytes": 16384,
   "MaxStableReasoningPartsPerRequest": 16,
   "MaxStableReasoningBytesPerRequest": 2097152,
+  "MaxProviderRequestMessageBytes": 67108864,
   "MaxProviderResponseFrameBytes": 33554432,
-  "MaxProviderRequestToolOutputJsonBytes": 524288,
-  "MaxProviderRequestAttachments": 32
+  "MaxProviderRequestToolOutputJsonBytes": 524288
 }

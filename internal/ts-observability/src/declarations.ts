@@ -1,11 +1,5 @@
 import libraryTable from "../observability.json";
 
-/**
- * One component's observability table: the events it writes, the operations
- * it observes, its metric families and its span templates. The file is
- * `observability.json` at the root of the component's package; the Go library
- * reads the same format.
- */
 export interface Declarations {
   readonly service: string;
   readonly events: Readonly<Record<string, EventDeclaration>>;
@@ -21,29 +15,20 @@ export interface EventDeclaration {
   readonly log_type: "app" | "audit";
   readonly audience: Audience;
   readonly fields: Readonly<Record<string, FieldType>>;
-  /** What a failure record carries for each error.code. */
   readonly errors?: Readonly<Record<string, ErrorDeclaration>>;
 }
-/**
- * The fixed class and safe text of one error.code, and exactly one of
- * `cause` (its records carry the failure's cause as error.message) and
- * `no_cause` (the failure's only text is of the named source, which is never
- * recorded).
- */
 export interface ErrorDeclaration {
   readonly class: string;
   readonly message_safe: string;
   readonly cause?: true;
   readonly no_cause?: NoCauseSource;
 }
-/** The sources whose text is never a cause; the Go library holds the same list. */
-export const noCauseSources = ["command_output", "tool_output", "mcp_server_response", "model_response", "web_backend_response", "remote_git_output", "cli_report"] as const;
+export const noCauseSources = ["command_output", "tool_output", "mcp_server_response", "model_response", "cli_report", "panic_message"] as const;
 export type NoCauseSource = (typeof noCauseSources)[number];
 export interface OperationDeclaration {
   readonly long: boolean;
   readonly errors?: readonly string[];
 }
-/** A label lists its allowed values, or names, as a string, a closed domain fixed in code. */
 export interface MetricDeclaration {
   readonly type: "counter" | "gauge" | "histogram" | "summary";
   readonly audience: Audience;
@@ -60,7 +45,6 @@ const fieldTypes = new Set(["string", "integer", "number", "boolean"]);
 const audiences = new Set(["operators", "benchmarks", "developers"]);
 const metricTypes = new Set(["counter", "gauge", "histogram", "summary"]);
 
-/** Reads and validates one observability table; the error names the first invalid entry. */
 export function parseDeclarations(value: unknown): Declarations {
   const table = object(value, "observability table", ["service", "events", "operations", "metrics", "spans"]);
   if (typeof table.service !== "string" || table.service === "") throw new Error("observability table has no service");
@@ -127,13 +111,8 @@ function object(value: unknown, what: string, keys?: readonly string[]): Record<
   return value as Record<string, unknown>;
 }
 
-/**
- * The records and metric families this package writes for every service; a
- * service's own table must not repeat them.
- */
 export const libraryDeclarations: Declarations = parseDeclarations(libraryTable);
 
-/** Validates a service table and rejects any name it shares with the library table. */
 export function serviceDeclarations(value: unknown): Declarations {
   const table = parseDeclarations(value);
   for (const name of Object.keys(table.events)) {
@@ -160,18 +139,12 @@ export function lookupMetric(table: Declarations | undefined, name: string): Met
   return table !== undefined && Object.hasOwn(table.metrics, name) ? table.metrics[name] : undefined;
 }
 
-/** How a recorder treats a name its table does not declare. */
 export type UndeclaredNamePolicy = "throw" | "record";
 
-/** A test run fails at once; production records diagnostic.invalid_event instead. */
 export function defaultUndeclaredNamePolicy(): UndeclaredNamePolicy {
   return process.env.NODE_ENV === "test" ? "throw" : "record";
 }
 
-/**
- * Thrown in a test run for a failure record that breaks the rules of its
- * entry; the logger lets it escape its own containment.
- */
 export class FailureRecordError extends Error {
   constructor(problem: string) {
     super(`${problem}; written at ${writingSite(new Error().stack)}`);
@@ -179,15 +152,6 @@ export class FailureRecordError extends Error {
   }
 }
 
-/**
- * The file and line of the first frame the stack holds that is neither this
- * library's nor the runtime's own (`node:`, `native:`), or "an unknown site"
- * when there is none. That frame is the call that wrote the record, with two
- * exceptions: a write in tail position leaves no frame, so its caller is
- * named, if the stack holds one outside the runtime; and a record written
- * through the Effect logger names the Effect runtime, whose fiber holds no
- * frame of the call.
- */
 function writingSite(stack: string | undefined): string {
   for (const frame of stack?.split("\n").slice(1) ?? []) {
     if (frame.includes("/ts-observability/src/")) continue;
@@ -197,7 +161,6 @@ function writingSite(stack: string | undefined): string {
   return "an unknown site";
 }
 
-/** Thrown for a name missing from its table; the logger lets it escape its own containment. */
 export class UndeclaredNameError extends Error {
   constructor(kind: "event" | "operation" | "metric family", name: string) {
     super(`undeclared ${kind} ${JSON.stringify(name)}; declare it in the service's observability.json`);

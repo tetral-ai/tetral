@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["outcome"],"properties":{"outcome":{"enum":["allow","deny"]},"risk_level":{"enum":["low","medium","high","critical"]},"user_authorization":{"enum":["unknown","low","medium","high"]},"rationale":{"type":"string"}}}

@@ -8,10 +8,6 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference/wire"
 )
 
-// offerRenewal sends credential.renew for a pending credential on its
-// instance's live connection. The offer belongs to that connection: a
-// resume repeats it while the credential is pending, a new connection never
-// does.
 func (server *Server) offerRenewal(pending *credential) {
 	conn := server.live(pending.InstanceID)
 	if conn == nil {
@@ -34,8 +30,6 @@ func (server *Server) sendRenewal(conn *connection, pending *credential) {
 	pending.renewalSent++
 }
 
-// renewAgain repeats, on a resumed stream, the offers of the credentials
-// that are still pending.
 func (server *Server) renewAgain(conn *connection) {
 	for _, candidate := range server.credentials {
 		if candidate.State == "pending" && candidate.renewalConnection == conn.id {
@@ -44,10 +38,6 @@ func (server *Server) renewAgain(conn *connection) {
 	}
 }
 
-// commitRenewal completes a renewal at the first authenticated use of a
-// fetched pending credential, by a resume or by a new connection: it becomes
-// the connection's credential, which caps later grants at its expiry, and
-// the credential it replaces is revoked.
 func (server *Server) commitRenewal(conn *connection, used *credential) {
 	if used.State != "pending" {
 		return
@@ -59,8 +49,6 @@ func (server *Server) commitRenewal(conn *connection, used *credential) {
 	}
 }
 
-// credential serves POST /v1/client/credential. A retry is a new fetch, so
-// the replay rule does not apply: the key is returned once.
 func (server *Server) credential(w http.ResponseWriter, request *http.Request) {
 	server.serve(w, request, endpoint{
 		name: "credential", maxBytes: wire.MessageMaxBytes,

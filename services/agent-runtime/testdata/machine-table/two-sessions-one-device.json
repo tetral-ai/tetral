@@ -1,0 +1,77 @@
+{
+  "default": {
+    "table": [
+      {
+        "computerId": "comp_0000000000000001",
+        "kind": "persistent",
+        "isolation": "sandboxed",
+        "workingDirectory": "/Users/me/one",
+        "networking": {
+          "type": "blocked"
+        },
+        "driveExclude": [
+          {
+            "driveId": "drive_team",
+            "paths": [
+              "datasets/",
+              "tmp/"
+            ]
+          }
+        ]
+      },
+      {
+        "computerId": "comp_0000000000000002",
+        "kind": "ephemeral",
+        "isolation": "permissive",
+        "workingDirectory": "/workspace",
+        "networking": {
+          "type": "unrestricted"
+        },
+        "driveExclude": []
+      }
+    ],
+    "messages": []
+  },
+  "unrestricted": {
+    "table": [
+      {
+        "computerId": "comp_0000000000000003",
+        "kind": "persistent",
+        "isolation": "sandboxed",
+        "workingDirectory": "/Users/me/two",
+        "networking": {
+          "type": "unrestricted"
+        },
+        "driveExclude": []
+      }
+    ],
+    "messages": [
+      {
+        "change": "added",
+        "row": {
+          "computerId": "comp_0000000000000004",
+          "kind": "ephemeral",
+          "isolation": "permissive",
+          "workingDirectory": "/srv",
+          "networking": {
+            "type": "unrestricted"
+          },
+          "driveExclude": []
+        }
+      },
+      {
+        "change": "removed",
+        "row": {
+          "computerId": "comp_0000000000000004",
+          "kind": "ephemeral",
+          "isolation": "permissive",
+          "workingDirectory": "/srv",
+          "networking": {
+            "type": "unrestricted"
+          },
+          "driveExclude": []
+        }
+      }
+    ]
+  }
+}

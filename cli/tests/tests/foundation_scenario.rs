@@ -1,15 +1,9 @@
-//! The foundation units in one run of the actual `tetral` against the
-//! reference control server: `configure` from stdin, `server run`, Session
-//! preparations across a staged ready ACK, a resumed stream and a fresh
-//! connection, a report in flight when its connection ends, a close,
-//! `server stop`, a start at once after it, and SIGTERM while online.
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tetral_tests::machine::{
-    APP, CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
+    CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
     one_credential_engine, seconds, wait_for_received, wait_for_requests,
 };
 use tetral_tests::run::Tetral;
@@ -20,7 +14,6 @@ use tetral_tests::socket_directory;
 
 const PROBE_SPAWN: &str = "probe.spawn";
 
-/// A `session.prepare` payload with no drives and no repositories.
 fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
     json!({
         "session_id": session,
@@ -28,7 +21,6 @@ fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
         "cwd": cwd,
         "drives": [],
         "drive_exclude": [],
-        "repositories": [],
     })
 }
 
@@ -44,7 +36,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     let engine = one_credential_engine();
 
     let mut case =
-        record.case("configure, server run and a preparation staged behind the ready ACK");
+        record.case("configure, tetral run and a preparation staged behind the ready ACK");
     answer_fault(
         &engine,
         json!({ "endpoint": "ready", "count": 1, "action": "withhold" }),
@@ -64,8 +56,6 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     let preparation_b = prepare(&engine, &payload("sess_b", "bind_b", &project_b));
     assert_eq!(outcome(&engine, &preparation_a), prepared(&project_a));
     assert_eq!(outcome(&engine, &preparation_b), prepared(&project_b));
-    // What the App Server shows of its connection is what the server knows
-    // of it, and what it declared it can do.
     let status = machine.status();
     let event = &engine.requests("events")[0];
     assert_eq!(
@@ -115,8 +105,6 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     case.pass();
 
     let mut case = record.case("the resume withheld past the deadline, then a fresh connection");
-    // A preparation whose report the reference server holds before reading
-    // it, while the first connection ends.
     let held = || engine.state()["held"].as_array().map_or(0, Vec::len);
     let on_first = || {
         engine
@@ -141,10 +129,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     engine.advance(seconds(44.5));
     machine.advance(seconds(43.81));
     assert_eq!(machine.state(), "disconnected");
-    // The connection's end stops the report's attempt.
     tetral_tests::app_server::wait_until("the held report withdrawn", || held() == 0);
-    // The CLI retries on its own until Engine's lease of the ended
-    // connection lapses.
     for _ in 0..60 {
         if machine.state() == "online" {
             break;
@@ -170,7 +155,6 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     case.pass();
 
     let mut case = record.case("a report in flight when the first connection ended");
-    // Past the first retry wait of a report.
     machine.advance(seconds(1.5));
     assert!(reports_for(&engine, &in_flight).is_empty());
     assert_eq!(
@@ -183,7 +167,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     case.observe("the report held at the reference server when the first connection ended was withdrawn by the CLI and never sent on the fresh connection, which stayed online");
     case.pass();
 
-    let mut case = record.case("one Session closed, then server stop");
+    let mut case = record.case("one Session closed, then tetral stop");
     let closing = engine.control(
         "close",
         json!({
@@ -197,30 +181,28 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     assert_eq!(state_of(&machine, "sess_a"), "prepared");
     let disconnects = engine.requests("disconnect").len();
     let stopping = Instant::now();
-    let stop = Tetral::new(["server", "stop", "--app", APP])
-        .home(&machine.root)
-        .run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    let stop = Tetral::new(["stop"]).home(&machine.root).run();
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     let (run, _) = machine.app_server.exited();
     let took = stopping.elapsed();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert_eq!(engine.requests("disconnect").len(), disconnects + 1);
     case.observe(format!(
-        "the closed Session left the records and the other stayed prepared; server stop ended server run {took:?} after it began, with one disconnect"
+        "the closed Session left the records and the other stayed prepared; tetral stop ended tetral run {took:?} after it began, with one disconnect"
     ));
     case.pass();
 
-    let mut case = record.case("server run again at once after the server stop");
+    let mut case = record.case("tetral run again at once after the tetral stop");
     let attempts = engine.requests("events").len();
     let again = Machine {
         app_server: Machine::run(&machine.root, &machine.seams),
         seams: machine.seams,
         root: machine.root,
     };
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     again.wait_for("online");
     let events = engine.requests("events");
     assert_eq!(events.len(), attempts + 1, "{events:?}");
@@ -235,14 +217,14 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
     let (run, _) = again.app_server.exited();
     let took = signalled.elapsed();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(took < Duration::from_secs(5), "{took:?}");
     let sent = engine.requests("disconnect");
     assert_eq!(sent.len(), disconnects + 1, "{sent:?}");
     assert_eq!(sent[disconnects]["status"], 200, "{}", sent[disconnects]);
     case.observe(format!(
-        "server run exited 0 {took:?} after the signal, with one disconnect answered 200"
+        "tetral run exited 0 {took:?} after the signal, with one disconnect answered 200"
     ));
     case.pass();
 }

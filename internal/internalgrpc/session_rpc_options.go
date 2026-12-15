@@ -13,8 +13,11 @@ import (
 const (
 	internalServerMaxConnectionAge      = 5 * time.Minute
 	internalServerMaxConnectionAgeGrace = 30 * time.Minute
-	internalClientKeepaliveTime         = 30 * time.Second
-	internalClientKeepaliveTimeout      = 10 * time.Second
+)
+
+var (
+	internalClientKeepaliveTime    = sessionrpc.InternalClientKeepaliveTime
+	internalClientKeepaliveTimeout = sessionrpc.InternalClientKeepaliveTimeout
 )
 
 func internalServerKeepaliveParameters() keepalive.ServerParameters {
@@ -66,25 +69,4 @@ func SessionRPCDialOptions() []grpc.DialOption {
 
 func RuntimeCommandRPCDialOptions() []grpc.DialOption {
 	return boundedInternalDialOptions(sessionrpc.MaxRuntimeCommandGRPCMessageBytes)
-}
-
-func MCPConnectorRPCDialOptions() []grpc.DialOption {
-	return boundedInternalDialOptions(sessionrpc.MaxMCPConnectorGRPCMessageBytes)
-}
-
-func TaskResultRPCDialOptions() []grpc.DialOption {
-	return boundedInternalDialOptions(sessionrpc.MaxTaskResultGRPCMessageBytes)
-}
-
-func QueueRPCServerOptions() []grpc.ServerOption {
-	return []grpc.ServerOption{
-		grpc.MaxRecvMsgSize(sessionrpc.MaxQueueLeaseGRPCMessageBytes),
-		grpc.MaxSendMsgSize(sessionrpc.MaxQueueLeaseGRPCMessageBytes),
-		grpc.KeepaliveParams(internalServerKeepaliveParameters()),
-		grpc.KeepaliveEnforcementPolicy(internalServerKeepaliveEnforcementPolicy()),
-	}
-}
-
-func QueueRPCDialOptions() []grpc.DialOption {
-	return boundedInternalDialOptions(sessionrpc.MaxQueueLeaseGRPCMessageBytes)
 }

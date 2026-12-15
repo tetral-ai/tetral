@@ -98,8 +98,6 @@ func TestPreviewProtocolAndPublicProjectionMatchSharedFixture(t *testing.T) {
 	}
 }
 
-// Gateway writes the frames these bounds admit; its protocol package owns
-// the file both sides read.
 func TestPreviewBoundsEqualGatewayProtocolFile(t *testing.T) {
 	raw, err := os.ReadFile("../../services/gateway/packages/protocol/src/preview-limits.json")
 	if err != nil {
@@ -150,8 +148,6 @@ func TestPreviewDecoderRejectsUnsafeVocabularyAndUnicode(t *testing.T) {
 func TestPreviewEncodedFrameByteBound(t *testing.T) {
 	fields, _ := previewFixture(t)
 	subject := PreviewSubject(fields["workspace_id"].(string), fields["session_id"].(string))
-	// Independently pad the known ASCII JSON wire, measuring encoded bytes rather
-	// than rune counts or the production encoder's computed budget.
 	skeleton := string(encodeFixtureFrame(t, "event_delta", "padding"))
 	overhead := len(skeleton) - len("padding")
 	for _, size := range []int{262143, 262144, 262145} {
@@ -167,8 +163,6 @@ func TestPreviewEncodedFrameByteBound(t *testing.T) {
 }
 
 func TestPublicPreviewExactEncodingReservationAgainstIndependentJSON(t *testing.T) {
-	// Standard-library encoders are an independent oracle for the exact fixed
-	// SDK wrapper and Go HTML/control/UTF-8 escaping used in the public contract.
 	for _, text := range []string{"alpha βeta omega\n", "😀é𝄞", "\x00\x01\b\f\n\r\t\"\\", "<>&\u2028\u2029", strings.Repeat("<", 40000)} {
 		frame := PreviewFrame{Kind: "event_delta", EventType: "agent.message", EventID: "event<&\"\\😀", Text: &text}
 		want, err := json.Marshal(map[string]any{"type": "event_delta", "event_id": frame.EventID, "delta": map[string]any{"type": "content_delta", "index": 0, "content": map[string]string{"type": "text", "text": text}}})

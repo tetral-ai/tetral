@@ -40,7 +40,6 @@ func nullableInt(value sql.NullInt64) *int64 {
 	return &value.Int64
 }
 
-// File is a current file.
 type File struct {
 	Path          string
 	ContentSHA256 string
@@ -57,7 +56,6 @@ func scanFile(row scanner) (File, error) {
 	return f, err
 }
 
-// Operation is a version's or change record's kind of change.
 type Operation string
 
 const (
@@ -66,8 +64,6 @@ const (
 	OperationDeleted  Operation = "deleted"
 )
 
-// Version is a kept version. A deletion has no ContentSHA256, size 0 and is
-// not executable.
 type Version struct {
 	VersionID     string
 	Path          string
@@ -104,7 +100,6 @@ func scanVersion(row scanner) (Version, error) {
 	return v, nil
 }
 
-// ChangeRecord is one listed change record.
 type ChangeRecord struct {
 	Seq           int64
 	Index         int
@@ -134,7 +129,6 @@ func scanChange(row scanner) (ChangeRecord, error) {
 	return c, nil
 }
 
-// writerArgs are the three writer columns in table order.
 func writerArgs(w Writer) []any {
 	var computer any
 	if w.ComputerID != "" {

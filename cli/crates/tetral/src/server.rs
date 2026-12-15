@@ -1,25 +1,36 @@
-//! `server run`, `server status` and `server stop`, after the checks of
-//! `commands`. `server run` holds the root until it exits and then writes the
-//! status as of its exit; `server status` and `server stop` reach the App
-//! Server only through the local API.
-
+use std::io::Read;
 use std::time::Duration;
 
 use appserver::lifecycle::{self, Times};
 use appserver::local_api::FixedStatus;
 use appserver::startup::{self, StartError};
+use protocol::bootstrap::{BOOTSTRAP_MAX_BYTES, Bootstrap};
 use serde_json::{Value, json};
 use state::paths::{self, StateRoot};
 
 use crate::commands::{check_failed, io_failed};
 use crate::output::{Code, CommandError};
 
-/// `idle_exit` is the `--idle-exit` duration, already checked.
+pub struct Container {
+    pub credentials_from_stdin: bool,
+    pub local_api: bool,
+    pub run_as: Option<execution::isolation::RunAs>,
+}
+
 pub fn run(
     root: &StateRoot,
     observer: &observe::Observer,
     idle_exit: Option<Duration>,
+    from_stdin: bool,
+    container: Option<Container>,
 ) -> Result<Value, CommandError> {
+    let container = match container {
+        Some(container) => Some(container_start(root, container)?),
+        None => None,
+    };
+    if from_stdin {
+        crate::configure::run(root, std::io::stdin().lock())?;
+    }
     if let Err(error) = startup::raise_descriptor_limit() {
         observe::warn!(
             "server.descriptor_limit_not_raised",
@@ -31,9 +42,7 @@ pub fn run(
     let runtime = runtime()?;
     let lock = startup::lock(root).map_err(start_failed)?;
     let ended = runtime.block_on(async {
-        let started = startup::serve(root, lock).map_err(start_failed)?;
-        // Opened once the start can no longer fail, so that a refused start
-        // creates no log file under the root.
+        let started = startup::serve(root, lock, container).map_err(start_failed)?;
         if let Err(error) = observer.open_log_file(&root.join(paths::LOGS)) {
             observe::warn!(
                 "log.file_open_failed",
@@ -46,27 +55,39 @@ pub fn run(
             cli_version: env!("CARGO_PKG_VERSION").to_owned(),
         };
         let times = Times::default();
-        #[cfg(feature = "test-seams")]
-        let times = {
-            let mut times = times;
-            if let Ok(seconds) = std::env::var("TETRAL_TEST_GIT_LOW_SPEED_SECONDS") {
-                let seconds = seconds
-                    .parse::<std::num::NonZeroU64>()
-                    .expect("test Git low-speed window is a positive whole number of seconds");
-                times.session.git_low_speed_window = Duration::from_secs(seconds.get());
-            }
-            times
-        };
         lifecycle::run(started, fixed, times, idle_exit)
             .await
             .map_err(|error| CommandError::new(Code::IoFailed, error.to_string()))
     })?;
-    // Handlers still blocked past the shutdown's deadline are left behind.
     runtime.shutdown_background();
-    // The exit's wait for the log sinks ends by the shutdown's deadline too,
-    // so that the process exits within it.
     observer.end_flush_within(ended.left);
     Ok(serde_json::to_value(ended.status).expect("a status always serializes"))
+}
+
+fn container_start(
+    root: &StateRoot,
+    container: Container,
+) -> Result<startup::Container, CommandError> {
+    startup::protect_memory()
+        .map_err(|error| CommandError::new(Code::IoFailed, error.to_string()))?;
+    let memory_credentials = if container.credentials_from_stdin {
+        let mut input = Vec::new();
+        std::io::stdin()
+            .take(BOOTSTRAP_MAX_BYTES as u64 + 1)
+            .read_to_end(&mut input)
+            .map_err(|_| CommandError::new(Code::InvalidBootstrap, "stdin could not be read"))?;
+        let bootstrap = Bootstrap::decode(&input)
+            .map_err(|error| CommandError::new(Code::InvalidBootstrap, error.to_string()))?;
+        state::files::create_private_dirs(&root.join(paths::RUN)).map_err(io_failed)?;
+        Some(bootstrap)
+    } else {
+        None
+    };
+    Ok(startup::Container {
+        memory_credentials,
+        local_api: container.local_api,
+        run_as: container.run_as,
+    })
 }
 
 pub fn status(root: &StateRoot) -> Result<Value, CommandError> {
@@ -113,7 +134,9 @@ fn start_failed(error: StartError) -> CommandError {
         },
         StartError::Unsafe(check) => check_failed(check),
         StartError::Io(failure) => io_failed(failure),
-        StartError::Executable(_) => CommandError::new(Code::IoFailed, error.to_string()),
+        StartError::Executable(_) | StartError::Certificates(_) => {
+            CommandError::new(Code::IoFailed, error.to_string())
+        }
         #[cfg(feature = "test-seams")]
         StartError::TestToolExecution(_) => {
             CommandError::new(Code::InvalidConfiguration, error.to_string())

@@ -76,7 +76,7 @@ description, schemas and fixtures are in `protocol/` at the repository root.
 - `connection.rs`: the messages of `connection-v1.schema.json`: the
   event-stream query, `Downstream` and its payloads, `Envelope`, a
   downstream event read before its payload's schema, ready, heartbeats,
-  Session reports, the local MCP tool list, credentials and Git tickets; and
+  Session reports, the local MCP tool list and credentials; and
   `ToolDownstream`, the envelope of a tool instruction.
 - `tool.rs`: the messages of `tool-execution-v1.schema.json`: tool
   instructions, `sandbox_policy`, tool-status and drive sync reports, ACKs,

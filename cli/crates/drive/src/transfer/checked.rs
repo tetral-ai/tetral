@@ -1,8 +1,3 @@
-//! [`Checked`], the wrapper every test's stand-in for the drive transfer
-//! goes through. The crate compiles it for its unit tests and under the
-//! feature `test-seams`; its integration tests include this file, since a
-//! package cannot turn on a feature of its own for them.
-
 use std::sync::Arc;
 
 use drive::transfer::{
@@ -14,21 +9,8 @@ use protocol::drive_transfer::{
 };
 use protocol::id::Id;
 
-/// A stand-in for the drive transfer held to what the HTTP implementation
-/// can give: each `2xx` answer of a listing, an upload or a commit passes
-/// [`answer`], and a request ends with an error only as its endpoint's error
-/// answers end it. It panics otherwise, so that no test runs against an
-/// answer Engine cannot give. A download's bytes are the caller's to check,
-/// as they are behind the HTTP implementation.
 pub struct Checked<T: ?Sized>(pub Arc<T>);
 
-/// Panics when the HTTP implementation ends no request of `endpoint` as
-/// `ended`: an error body passes the endpoint's decoder, each end that one
-/// error code gives comes from an endpoint that sends the code, a permanent
-/// end's code comes with its status and is one the client does not act on,
-/// no permanent end is a status the client tries again, and a rebind, a sink
-/// failure or an end without a status comes only from an endpoint that can
-/// give it.
 fn standin_ended(endpoint: protocol::errors::DriveTransferEndpoint, ended: Ended) -> Ended {
     use protocol::errors::ErrorCode;
     let sends = |code: ErrorCode| endpoint.spec().errors.contains(&code);
@@ -92,8 +74,6 @@ fn standin_ended(endpoint: protocol::errors::DriveTransferEndpoint, ended: Ended
                 !matches!(status, 500 | 502 | 503 | 504),
                 "a stand-in's {endpoint:?} ends permanently on {status}, which is retried"
             );
-            // Without a status, only a waiting listing or commit ends, when
-            // its binding ends.
             assert!(
                 *status != 0 || !content(endpoint),
                 "a stand-in's {endpoint:?} ends without an answer's status"
@@ -193,9 +173,6 @@ impl<T: DriveTransfer + ?Sized> DriveTransfer for Checked<T> {
     }
 }
 
-/// The binding a stand-in's request holds; the checks read a request's own
-/// parameters, so a request without one is checked under a binding that
-/// names nothing.
 fn standin_binding(binding: &BindingWatch) -> Binding {
     binding.borrow().clone().unwrap_or_else(|| Binding {
         connection_id: Id::new("conn_standin").expect("an identity"),

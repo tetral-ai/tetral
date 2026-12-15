@@ -1,20 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Applies cancellation and liveness deadlines while pulling an asynchronous
- * provider event stream. The controller consumes at most one iterator result at
- * a time, yields values unchanged, and races each pull against caller abort,
- * the applicable first-event or inter-event watchdog, a semantic-progress
- * watchdog, and one absolute overall budget measured from iteration start.
- * Completion, timeout, abort, and consumer exit all request closure of the
- * upstream iterator.
- *
- * Provider turn orchestration calls this module around a
- * `ProviderRequestStreamer`. It reports typed timeout failures through
- * `ProviderStreamTimeoutError`, invokes the supplied abort callback so provider
- * transport can stop, and otherwise depends only on the injected or system
- * clock.
- */
 import { ProviderStreamTimeoutError } from "@tetral/gateway-lowering/src/errors.js";
 import type { ProviderStreamTimeoutKind } from "@tetral/gateway-lowering/src/errors.js";
 
@@ -29,7 +12,6 @@ class ProviderSemanticProgressError extends Error {
   }
 }
 
-/** Defines cancellation, timeout budgets, and optional test-time clock control. */
 export interface ProviderStreamControlOptions {
   readonly abortSignal?: AbortSignal | undefined;
   readonly abortOnTimeout?: ((kind: ProviderStreamWatchdogKind) => void) | undefined;
@@ -40,27 +22,15 @@ export interface ProviderStreamControlOptions {
   readonly isSemanticProgress: (event: unknown) => boolean;
   readonly transportActivityAt?: (() => number) | undefined;
   readonly clock?: ProviderStreamClock | undefined;
-  /** Native provider streams abort their source and join iterator closure before request release. */
   readonly joinIteratorReturn?: boolean;
 }
 
-/** Provides timer operations used to test stream deadlines deterministically. */
 export interface ProviderStreamClock {
   readonly now: () => number;
   readonly setTimeout: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
   readonly clearTimeout: (handle: ReturnType<typeof setTimeout>) => void;
 }
 
-/**
- * Yields an upstream provider stream unchanged while enforcing cancellation
- * and first-event, inter-event, semantic-progress, and absolute overall
- * deadlines. Transport-only markers may keep the inter-event watchdog alive,
- * but only caller-classified content progress re-arms the semantic watchdog.
- *
- * A timeout throws `ProviderStreamTimeoutError` with the winning deadline kind
- * and calls `abortOnTimeout`; caller cancellation throws an abort error. The
- * controller never reads ahead or buffers provider events.
- */
 export async function* controlProviderStream<T>(
   events: AsyncIterable<T>,
   options: ProviderStreamControlOptions,
@@ -101,7 +71,7 @@ export async function* controlProviderStream<T>(
     }
   } finally {
     const returned = iterator.return?.();
-    if(options.joinIteratorReturn===true){try{await returned;}catch{/* Preserve original fault. */}}
+    if(options.joinIteratorReturn===true){try{await returned;}catch{}}
     else returned?.catch(() => undefined);
   }
 }

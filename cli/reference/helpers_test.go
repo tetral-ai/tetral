@@ -18,8 +18,6 @@ import (
 
 var testStart = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// waitLimit only bounds how long a test waits for something that must
-// happen; no test reads its passing as evidence that something did not.
 const waitLimit = 10 * time.Second
 
 type testServer struct {
@@ -52,8 +50,7 @@ func startServer(t *testing.T, change ...func(*Config)) *testServer {
 		ts.api.CloseClientConnections()
 		ts.api.Close()
 		ts.control.Close()
-		// A request the server could not answer within the protocol fails
-		// the test that sent it, as it fails a test of the CLI.
+
 		server.mu.Lock()
 		defer server.mu.Unlock()
 		if len(server.failures) != 0 {
@@ -63,7 +60,6 @@ func startServer(t *testing.T, change ...func(*Config)) *testServer {
 	return ts
 }
 
-// call runs a control and decodes its result into result, when given.
 func (ts *testServer) call(name string, input any, result any) {
 	ts.t.Helper()
 	status, answer := ts.callStatus(name, input)
@@ -77,9 +73,6 @@ func (ts *testServer) call(name string, input any, result any) {
 	}
 }
 
-// callStatus runs a control and returns its status and body as they are.
-// The input is written with no character escaped, as the CLI's tests write
-// it.
 func (ts *testServer) callStatus(name string, input any) (int, []byte) {
 	ts.t.Helper()
 	body, _ := marshalAsGiven(input)
@@ -92,8 +85,6 @@ func (ts *testServer) callStatus(name string, input any) (int, []byte) {
 	return response.StatusCode, answer
 }
 
-// eventsOf is the types of the events the server wrote on a connection, as
-// the state control reports them.
 func (ts *testServer) eventsOf(connectionID string) []string {
 	ts.t.Helper()
 	var kinds []string
@@ -128,7 +119,6 @@ func (ts *testServer) advance(step time.Duration) {
 	ts.call("clock", map[string]any{"advance_ms": step.Milliseconds()}, nil)
 }
 
-// reply is an HTTP answer as a test reads it.
 type reply struct {
 	status int
 	header http.Header
@@ -168,27 +158,23 @@ func (ts *testServer) postContext(ctx context.Context, endpoint, key string, bod
 	return reply{status: response.StatusCode, header: response.Header, body: answer, err: err}
 }
 
-// postAsync sends a request whose answer the test expects later.
 func (ts *testServer) postAsync(endpoint, key string, body any) <-chan reply {
 	done := make(chan reply, 1)
 	go func() { done <- ts.post(endpoint, key, body) }()
 	return done
 }
 
-// eventStream is an open events request.
 type eventStream struct {
 	t        *testing.T
 	events   chan map[string]any
 	comments chan string
 	ended    chan struct{}
 	cancel   context.CancelFunc
-	// mu guards sizes, the data bytes of each event in arrival order.
+
 	mu    sync.Mutex
 	sizes []int
 }
 
-// open sends GET /v1/client/events and returns the stream, or the
-// refusal.
 func (ts *testServer) open(key, instanceID, credentialID string, extra url.Values) (*eventStream, reply) {
 	ts.t.Helper()
 	query := url.Values{"protocol_version": {"1"}, "instance_id": {instanceID}, "credential_id": {credentialID}}
@@ -198,8 +184,6 @@ func (ts *testServer) open(key, instanceID, credentialID string, extra url.Value
 	return ts.openQuery(key, query, nil)
 }
 
-// openQuery sends an events request with exactly this query and these
-// headers, and returns the stream, or the refusal.
 func (ts *testServer) openQuery(key string, query url.Values, header http.Header) (*eventStream, reply) {
 	ts.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -271,7 +255,6 @@ func (stream *eventStream) next() map[string]any {
 	}
 }
 
-// comment waits for the next SSE comment line.
 func (stream *eventStream) comment() string {
 	stream.t.Helper()
 	select {
@@ -283,7 +266,6 @@ func (stream *eventStream) comment() string {
 	}
 }
 
-// dataBytes is the size of each event's data received so far.
 func (stream *eventStream) dataBytes() []int {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
@@ -299,8 +281,6 @@ func (stream *eventStream) expect(kind string) map[string]any {
 	return event
 }
 
-// waitEnded waits until the server closes the stream, and returns the
-// events written before it closed.
 func (stream *eventStream) waitEnded() []map[string]any {
 	stream.t.Helper()
 	select {
@@ -350,12 +330,10 @@ func preparedReport(connectionID, messageID, requestMessageID, sessionID, bindin
 func preparePayload(sessionID, bindingID string) map[string]any {
 	return map[string]any{
 		"session_id": sessionID, "binding_id": bindingID, "cwd": "/home/user/project",
-		"drives": []any{}, "drive_exclude": []any{}, "repositories": []any{},
+		"drives": []any{}, "drive_exclude": []any{},
 	}
 }
 
-// receive waits for the answer of a request sent with postAsync, failing the
-// test past waitLimit.
 func receive(t *testing.T, done <-chan reply) reply {
 	t.Helper()
 	select {
@@ -367,7 +345,6 @@ func receive(t *testing.T, done <-chan reply) reply {
 	}
 }
 
-// online opens inst_a's stream and has its ready accepted.
 func (ts *testServer) online() (*eventStream, string) {
 	ts.t.Helper()
 	stream := ts.mustOpen("tetral_ck_a", "inst_a", "cred_a", nil)
@@ -378,7 +355,6 @@ func (ts *testServer) online() (*eventStream, string) {
 	return stream, connectionID
 }
 
-// prepare issues a session.prepare for inst_a and returns its message_id.
 func (ts *testServer) prepare(sessionID, bindingID string) string {
 	ts.t.Helper()
 	var issued struct {

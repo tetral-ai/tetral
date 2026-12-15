@@ -20,7 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	ProviderGatewayService_StreamProviderRequest_FullMethodName = "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest"
-	ProviderGatewayService_RunWeb_FullMethodName                = "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb"
+	ProviderGatewayService_DescribeModelLimits_FullMethodName   = "/tetral.provider_gateway.v1.ProviderGatewayService/DescribeModelLimits"
 )
 
 // ProviderGatewayServiceClient is the client API for ProviderGatewayService service.
@@ -28,7 +28,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ProviderGatewayServiceClient interface {
 	StreamProviderRequest(ctx context.Context, in *ProviderRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProviderStreamEvent], error)
-	RunWeb(ctx context.Context, in *RunWebRequest, opts ...grpc.CallOption) (*RunWebResponse, error)
+	DescribeModelLimits(ctx context.Context, in *DescribeModelLimitsRequest, opts ...grpc.CallOption) (*DescribeModelLimitsResponse, error)
 }
 
 type providerGatewayServiceClient struct {
@@ -58,10 +58,10 @@ func (c *providerGatewayServiceClient) StreamProviderRequest(ctx context.Context
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ProviderGatewayService_StreamProviderRequestClient = grpc.ServerStreamingClient[ProviderStreamEvent]
 
-func (c *providerGatewayServiceClient) RunWeb(ctx context.Context, in *RunWebRequest, opts ...grpc.CallOption) (*RunWebResponse, error) {
+func (c *providerGatewayServiceClient) DescribeModelLimits(ctx context.Context, in *DescribeModelLimitsRequest, opts ...grpc.CallOption) (*DescribeModelLimitsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RunWebResponse)
-	err := c.cc.Invoke(ctx, ProviderGatewayService_RunWeb_FullMethodName, in, out, cOpts...)
+	out := new(DescribeModelLimitsResponse)
+	err := c.cc.Invoke(ctx, ProviderGatewayService_DescribeModelLimits_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (c *providerGatewayServiceClient) RunWeb(ctx context.Context, in *RunWebReq
 // for forward compatibility.
 type ProviderGatewayServiceServer interface {
 	StreamProviderRequest(*ProviderRequest, grpc.ServerStreamingServer[ProviderStreamEvent]) error
-	RunWeb(context.Context, *RunWebRequest) (*RunWebResponse, error)
+	DescribeModelLimits(context.Context, *DescribeModelLimitsRequest) (*DescribeModelLimitsResponse, error)
 	mustEmbedUnimplementedProviderGatewayServiceServer()
 }
 
@@ -87,8 +87,8 @@ type UnimplementedProviderGatewayServiceServer struct{}
 func (UnimplementedProviderGatewayServiceServer) StreamProviderRequest(*ProviderRequest, grpc.ServerStreamingServer[ProviderStreamEvent]) error {
 	return status.Errorf(codes.Unimplemented, "method StreamProviderRequest not implemented")
 }
-func (UnimplementedProviderGatewayServiceServer) RunWeb(context.Context, *RunWebRequest) (*RunWebResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RunWeb not implemented")
+func (UnimplementedProviderGatewayServiceServer) DescribeModelLimits(context.Context, *DescribeModelLimitsRequest) (*DescribeModelLimitsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DescribeModelLimits not implemented")
 }
 func (UnimplementedProviderGatewayServiceServer) mustEmbedUnimplementedProviderGatewayServiceServer() {
 }
@@ -123,20 +123,20 @@ func _ProviderGatewayService_StreamProviderRequest_Handler(srv interface{}, stre
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ProviderGatewayService_StreamProviderRequestServer = grpc.ServerStreamingServer[ProviderStreamEvent]
 
-func _ProviderGatewayService_RunWeb_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RunWebRequest)
+func _ProviderGatewayService_DescribeModelLimits_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DescribeModelLimitsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ProviderGatewayServiceServer).RunWeb(ctx, in)
+		return srv.(ProviderGatewayServiceServer).DescribeModelLimits(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ProviderGatewayService_RunWeb_FullMethodName,
+		FullMethod: ProviderGatewayService_DescribeModelLimits_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ProviderGatewayServiceServer).RunWeb(ctx, req.(*RunWebRequest))
+		return srv.(ProviderGatewayServiceServer).DescribeModelLimits(ctx, req.(*DescribeModelLimitsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -149,8 +149,8 @@ var ProviderGatewayService_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*ProviderGatewayServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
-			MethodName: "RunWeb",
-			Handler:    _ProviderGatewayService_RunWeb_Handler,
+			MethodName: "DescribeModelLimits",
+			Handler:    _ProviderGatewayService_DescribeModelLimits_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

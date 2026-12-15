@@ -1,157 +1,52 @@
-// Layer 1: the Runtime's pinned provider requests, received by the Gateway in
-// process.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { lowerProviderRequest } from "@tetral/gateway-lowering/src/request.js";
-import type { LoweredProviderMessage } from "@tetral/gateway-lowering/src/request.js";
+import type { LoweredProviderMessage, ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.js";
 import { GatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
 import { validateProviderRequest } from "@tetral/gateway-protocol/src/bounds.js";
-import { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { ProviderContextRole, ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
 import type { ResolvedProviderCredential } from "../../src/providers/credentials.js";
 
-// ProviderRequests the Runtime built from Bridge envelopes, written by the
-// Runtime's tests (see testdata/README.md at the repository root). Each row
-// states what every approved model path must send for one of them.
 const vectors = new URL("../../../../../../testdata/provider-requests/", import.meta.url);
 
 type ToolPair = {
 	readonly id: string;
 	readonly name: string;
 	readonly input: unknown;
-	readonly output: unknown;
+	readonly output: string;
 	readonly isError?: true;
 };
 type Row = {
 	readonly tools: readonly ToolPair[];
-	// Assistant text and reasoning the Runtime declared. Every rule set keeps
-	// each and invents no Assistant text; it may send declared reasoning as text.
 	readonly assistantText: readonly string[];
-	// The request also reaches each provider family's HTTP body.
 	readonly wire?: {
-		// Text that appears exactly once in the body.
 		readonly once?: string;
 	};
 };
 
-const cancelled = { type: "text", text: "[tool execution cancelled]" };
-
-// The Runtime sends a Tool error as the error object it declared.
-function toolError(message: string) {
-	return { error: { type: "runtime_invalid_sequence", message, retryable: false } };
-}
-
 const rows: Record<string, Row> = {
-	"cleanup-expired-tool-error": {
-		tools: [
-			{
-				id: "call_cleanup_narrow_tool",
-				name: "Read",
-				input: {},
-				output: {
-					error: {
-						type: "cleanup_expired",
-						message: "Sandbox tool execution expired during session cleanup.",
-						retryable: false,
-					},
-				},
-				isError: true,
-			},
-		],
-		assistantText: [],
-	},
-	// The internal cancellation error stays out; the model sees the fixed text.
-	"durable-tool-cancelled-settled": {
-		tools: [{ id: "call_durable_cancel", name: "Read", input: {}, output: cancelled, isError: true }],
-		assistantText: [],
-	},
-	"durable-tool-error-settled": {
-		tools: [
-			{
-				id: "call_durable_error",
-				name: "Read",
-				input: { file_path: "/missing.txt" },
-				output: toolError("path does not exist\n\nPartial result:\n{}"),
-				isError: true,
-			},
-		],
-		assistantText: ["provider-declared reasoning"],
-	},
-	// Only the final text with its notice; the truncation flag is not output.
-	"durable-tool-truncated-settled": {
-		tools: [
-			{
-				id: "call_durable_truncation",
-				name: "Read",
-				input: {},
-				output: {
-					text: "partial output\n\n[Tool output was truncated to fit the provider context limit.]",
-				},
-			},
-		],
-		assistantText: [],
-	},
-	// An internal repair reaches the model as one call/error pair.
 	"invalid-tool-repair-continued": {
 		tools: [
 			{
 				id: "call_invalid_tool_repair_fixture",
 				name: "exec_command",
 				input: { command: "must not execute" },
-				output: toolError("disabled or unknown tool call: exec_command"),
+				output: "disabled or unknown tool call: exec_command",
 				isError: true,
 			},
 		],
 		assistantText: ["continuing", "continued"],
 		wire: {},
 	},
-	"mcp-five-tools-settled": {
-		tools: [
-			{
-				id: "call_mcp_durable_claim",
-				name: "create_issue",
-				input: { body: "Details", title: "Bug" },
-				output: { text: "takeover claimant" },
-			},
-			{
-				id: "call_mcp_production_cancelled",
-				name: "create_issue",
-				input: { mode: "cancel-between" },
-				output: cancelled,
-				isError: true,
-			},
-			{
-				id: "call_mcp_oauth_success",
-				name: "create_issue",
-				input: { mode: "oauth-success" },
-				output: { text: "oauth refreshed" },
-			},
-			{
-				id: "call_mcp_oauth_failure",
-				name: "create_issue",
-				input: { mode: "oauth-failure" },
-				output: { error: { type: "tool_error", message: "MCP tool execution is unavailable." } },
-				isError: true,
-			},
-			{
-				id: "call_mcp_production_cleanup",
-				name: "create_issue",
-				input: { mode: "cleanup" },
-				output: { text: "reacquired claimant" },
-			},
-		],
-		assistantText: [],
-	},
-	// Results stored in the reverse of call order still pair with their calls.
 	"multi-tool-settled-out-of-order": {
 		tools: [
-			{ id: "call_multi_a", name: "Read", input: {}, output: { text: "A complete" } },
-			{ id: "call_multi_b", name: "Glob", input: {}, output: { text: "B complete" } },
+			{ id: "call_multi_a", name: "Read", input: {}, output: "A complete" },
+			{ id: "call_multi_b", name: "Glob", input: {}, output: "B complete" },
 		],
 		assistantText: [],
 	},
-	// A child's first request carries its parent's prefix once and no Tool.
 	"subagent-first-request-with-parent-prefix": {
 		tools: [],
 		assistantText: [],
@@ -183,8 +78,6 @@ describe("Runtime ProviderRequest vectors", () => {
 			(rules) => [name, `${rules.providerId}/${rules.modelId}`, rules] as const,
 		),
 	);
-	// Cache placement and similar options are each rule set's own; the claim is
-	// the pairing and the text.
 	test.each(lowering)("%s lowers for %s", (name, _model, rules) => {
 		const row = rows[name] as Row;
 		const request = runtimeRequest(name, rules.providerId, rules.modelId);
@@ -202,8 +95,7 @@ describe("Runtime ProviderRequest vectors", () => {
 			const result = results.find(({ part }) => part.toolCallId === tool.id);
 			expect(call?.part.input).toEqual(tool.input);
 			expect(result?.part).toMatchObject({ toolName: tool.name });
-			expect(result?.part.output).toEqual(tool.output);
-			expect(result?.part.isError).toBe(tool.isError);
+			expect(result?.part.output).toEqual({ type: tool.isError === true ? "error-text" : "text", value: tool.output });
 			expect(result?.message).toBeGreaterThan(call?.message ?? Number.POSITIVE_INFINITY);
 		}
 		const declared = [...row.assistantText];
@@ -230,9 +122,7 @@ describe("Runtime ProviderRequest vectors", () => {
 		for (const tool of row.tools) {
 			const call = pairs.calls.find((candidate) => candidate.id === tool.id);
 			const result = pairs.results.find((candidate) => candidate.id === tool.id);
-			expect(JSON.parse(result?.content ?? "null")).toEqual(tool.output);
-			// Only Anthropic's body marks a Tool error; the other families
-			// carry it in the output alone.
+			expect(result?.content).toEqual(tool.output);
 			if (family.family === "anthropic") expect(result?.isError === true).toBe(tool.isError === true);
 			expect(result?.index).toBeGreaterThan(call?.index ?? Number.POSITIVE_INFINITY);
 		}
@@ -243,8 +133,155 @@ describe("Runtime ProviderRequest vectors", () => {
 	});
 });
 
-// partsOf lists the parts of one type in messages of one role, with the index
-// of the message that carries each.
+describe("a tool result of parts", () => {
+	const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+	const second = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
+	const third = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x02]);
+	const base64 = (data: Uint8Array) => Buffer.from(data).toString("base64");
+	const note = "[This image is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]";
+	const call = (id: string, name: string) => ({ toolCall: { modelToolCallId: id, name, inputJson: "{}" } });
+	const text = (value: string) => ({ text: value, media: undefined });
+	const media = (attachmentRef: string) => ({ text: undefined, media: { attachmentRef, mime: "image/png" } });
+	const request = (providerId: string, modelId: string): ProviderRequest => ({
+		...runtimeRequest("subagent-first-request-with-parent-prefix", providerId, modelId),
+		context: [
+			{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "look" } }] },
+			{
+				role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
+				content: [
+					call("call_seen", "view_image"),
+					call("call_failed", "exec_command"),
+					call("call_also", "view_image"),
+					call("call_gone", "view_image"),
+					{ toolResult: { modelToolCallId: "call_seen", isError: false, text: undefined, parts: [text("first"), media("att_seen"), text("tail")] } },
+					{ toolResult: { modelToolCallId: "call_failed", isError: true, text: "boom", parts: [] } },
+					{ toolResult: { modelToolCallId: "call_also", isError: false, text: undefined, parts: [media("att_also"), text("beside")] } },
+					{ toolResult: { modelToolCallId: "call_gone", isError: false, text: undefined, parts: [media("att_gone")] } },
+				],
+			},
+			{
+				role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
+				content: [
+					call("call_again", "view_image"),
+					{ toolResult: { modelToolCallId: "call_again", isError: false, text: undefined, parts: [media("att_again")] } },
+				],
+			},
+			{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "continue" } }] },
+		],
+		tools: ["view_image", "exec_command"].map((name) => ({
+			name,
+			description: name,
+			function: { inputSchemaJson: JSON.stringify({ type: "object" }), outputSchemaJson: undefined },
+		})),
+	});
+	const settled: readonly ResolvedRequestMedia[] = [
+		{ kind: "image", mediaType: "image/png", data: png },
+		{ kind: "image", mediaType: "image/png", data: third },
+		{ kind: "text", text: note },
+		{ kind: "image", mediaType: "image/png", data: second },
+	];
+	const imageOf = (data: Uint8Array) => ({ type: "image", image: data, mediaType: "image/png" });
+
+	test.each(GatewayProviderRules.map((rules) => [`${rules.providerId}/${rules.modelId}`, rules] as const))(
+		"lowers for %s with each part at its place, or its media after the turn's results",
+		(_model, rules) => {
+			const built = request(rules.providerId, rules.modelId);
+			expect(validateProviderRequest(built)).toMatchObject({ ok: true });
+			const { messages } = lowerProviderRequest(built, rules, { modelOutputTokenLimit: 32_000, resolvedMedia: settled });
+			const shape: unknown[] = messages
+				.filter((message) => message.role !== "system")
+				.map((message) => message.role === "tool"
+					? { role: message.role, results: message.content.map((part) => [part.toolCallId, part.output]) }
+					: message.role === "user"
+						? { role: message.role, content: message.content.map((part) => part.type === "text" ? part.text : part) }
+						: { role: message.role });
+			const joined = rules.providerFamily === "openai-compatible";
+			expect(shape).toEqual([
+				{ role: "user", content: ["look"] },
+				{ role: "assistant" },
+				{
+					role: "tool",
+					results: [
+						["call_seen", joined
+							? { type: "text", value: "first\ntail" }
+							: { type: "content", value: [{ type: "text", text: "first" }, imageOf(png), { type: "text", text: "tail" }] }],
+						["call_failed", { type: "error-text", value: "boom" }],
+						["call_also", joined
+							? { type: "text", value: "beside" }
+							: { type: "content", value: [imageOf(third), { type: "text", text: "beside" }] }],
+						["call_gone", joined ? { type: "text", value: note } : { type: "content", value: [{ type: "text", text: note }] }],
+					],
+				},
+				...(joined ? [{ role: "user", content: [imageOf(png), imageOf(third)] }] : []),
+				{ role: "assistant" },
+				{
+					role: "tool",
+					results: [["call_again", joined ? { type: "text", value: "" } : { type: "content", value: [imageOf(second)] }]],
+				},
+				...(joined ? [{ role: "user", content: [imageOf(second)] }] : []),
+				{ role: "user", content: ["continue"] },
+			]);
+		},
+	);
+
+	test("reaches the anthropic HTTP body inside its tool result", async () => {
+		const family = families[0] as Family;
+		const body = await httpBody(family, request(family.providerId, family.modelId), settled);
+		const results = (body.messages as { content: Record<string, unknown>[] | string }[])
+			.flatMap((message) => Array.isArray(message.content) ? message.content : [])
+			.filter((part) => part.type === "tool_result")
+			.map((part) => ({ id: part.tool_use_id, content: part.content, isError: part.is_error }));
+		const image = (data: Uint8Array) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: base64(data) } });
+		expect(results).toEqual([
+			{ id: "call_seen", content: [{ type: "text", text: "first" }, image(png), { type: "text", text: "tail" }], isError: undefined },
+			{ id: "call_failed", content: "boom", isError: true },
+			{ id: "call_also", content: [image(third), { type: "text", text: "beside" }], isError: undefined },
+			{ id: "call_gone", content: [{ type: "text", text: note }], isError: undefined },
+			{ id: "call_again", content: [image(second)], isError: undefined },
+		]);
+	});
+
+	test("reaches the openai HTTP body inside its tool result", async () => {
+		const family = families[1] as Family;
+		const body = await httpBody(family, request(family.providerId, family.modelId), settled);
+		const results = (body.input as Record<string, unknown>[])
+			.filter((item) => item.type === "function_call_output")
+			.map((item) => [item.call_id, item.output]);
+		const image = (data: Uint8Array) => ({ type: "input_image", image_url: `data:image/png;base64,${base64(data)}` });
+		expect(results).toEqual([
+			["call_seen", [{ type: "input_text", text: "first" }, image(png), { type: "input_text", text: "tail" }]],
+			["call_failed", "boom"],
+			["call_also", [image(third), { type: "input_text", text: "beside" }]],
+			["call_gone", [{ type: "input_text", text: note }]],
+			["call_again", [image(second)]],
+		]);
+	});
+
+	test("reaches the openai-compatible HTTP body as text, with the turn's images in one user message after its results", async () => {
+		const family = families[2] as Family;
+		const body = await httpBody(family, request(family.providerId, family.modelId), settled);
+		const image = (data: Uint8Array) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${base64(data)}` } });
+		const messages = (body.messages as Record<string, unknown>[])
+			.filter((message) => message.role !== "system")
+			.map((message) => message.role === "tool"
+				? [message.role, message.tool_call_id, message.content]
+				: message.role === "assistant" ? [message.role] : [message.role, message.content]);
+		expect(messages).toEqual([
+			["user", "look"],
+			["assistant"],
+			["tool", "call_seen", "first\ntail"],
+			["tool", "call_failed", "boom"],
+			["tool", "call_also", "beside"],
+			["tool", "call_gone", note],
+			["user", [image(png), image(third)]],
+			["assistant"],
+			["tool", "call_again", ""],
+			["user", [image(second)]],
+			["user", "continue"],
+		]);
+	});
+});
+
 function partsOf(
 	messages: readonly LoweredProviderMessage[],
 	role: LoweredProviderMessage["role"],
@@ -288,29 +325,31 @@ const families: readonly Family[] = [
 	{
 		family: "anthropic",
 		providerId: "anthropic",
-		modelId: "claude-opus-4-8",
+		modelId: "claude-opus-5-5",
 		credential: credential("anthropic", "anthropic-api-key", "api_key"),
 		stream: new URL("../golden/fixtures/anthropic-claude-opus-4-8-live-2026-07-03.sse", import.meta.url),
 	},
 	{
 		family: "openai",
 		providerId: "openai",
-		modelId: "gpt-5.5",
+		modelId: "gpt-6.2-astra",
 		credential: credential("openai", "openai-api-key", "user_api_key"),
 		stream: new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url),
 	},
 	{
 		family: "openai-compatible",
 		providerId: "zai",
-		modelId: "glm-5.2",
+		modelId: "glm-5.3",
 		credential: credential("zai", "zai-coding-api-key", "api_key"),
 		stream: new URL("../golden/fixtures/zai-glm-5.2-live-2026-07-04.sse", import.meta.url),
 	},
 ];
 
-// httpBody streams the request through the production provider client and
-// returns the one HTTP body it sent; the response is a recorded stream.
-async function httpBody(family: Family, request: ProviderRequest): Promise<Record<string, unknown>> {
+async function httpBody(
+	family: Family,
+	request: ProviderRequest,
+	resolvedMedia?: readonly ResolvedRequestMedia[],
+): Promise<Record<string, unknown>> {
 	const recorded = readFileSync(family.stream, "utf8");
 	const bodies: Record<string, unknown>[] = [];
 	const fetchImpl = Object.assign(
@@ -326,8 +365,8 @@ async function httpBody(family: Family, request: ProviderRequest): Promise<Recor
 	for await (const _event of new ProviderClientRegistry({ fetch: fetchImpl }).stream({
 		request,
 		credential: family.credential,
+		resolvedMedia,
 	})) {
-		// Consuming the stream makes the client finish its HTTP conversion.
 	}
 	expect(bodies).toHaveLength(1);
 	return bodies[0] as Record<string, unknown>;
@@ -336,8 +375,6 @@ async function httpBody(family: Family, request: ProviderRequest): Promise<Recor
 type WireCall = { id: unknown; name: unknown; input: unknown; index: number };
 type WireResult = { id: unknown; content: string; isError?: unknown; index: number };
 
-// wireToolPairs reads the Tool calls and results out of one family's body,
-// each with the index of the message or item that carries it.
 function wireToolPairs(
 	family: Family["family"],
 	body: Record<string, unknown>,

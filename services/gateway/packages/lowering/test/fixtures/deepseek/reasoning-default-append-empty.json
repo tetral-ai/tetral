@@ -2,7 +2,7 @@
   "name": "assistant message without reasoning yields empty reasoning_content",
   "rule": "deepseek-reasoning-default",
   "input": {
-    "model": { "provider_id": "deepseek", "model_id": "deepseek-v4-pro" },
+    "model": { "provider_id": "deepseek", "model_id": "deepseek-flash" },
     "context": [
       {
         "role": 2,

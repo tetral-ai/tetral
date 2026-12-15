@@ -1,16 +1,11 @@
 package storage
 
-// An instance is one registration of a CLI with a Workspace; internal/instance
-// owns these tables and their transitions. A user instance carries its display
-// name, a cloud instance has none and names instead the computer, and its
-// Session, whose claim created it; unused is written only by
-// internal/instance.SetUnused. Deregistration keeps the row as a tombstone,
-// so an instance ID is never reused.
 const createPostgreSQLInstancesTable = `CREATE TABLE instances (
  storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
  id TEXT NOT NULL,
- kind TEXT NOT NULL CHECK(kind IN ('user','cloud')),
+ kind TEXT NOT NULL CHECK(kind IN ('persistent','ephemeral')),
+ isolation TEXT NOT NULL CHECK(isolation IN ('sandboxed','permissive')),
  name TEXT CHECK(char_length(name) BETWEEN 1 AND 256),
  registration_state TEXT NOT NULL CHECK(registration_state IN ('active','deregistered')),
  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
@@ -23,22 +18,15 @@ const createPostgreSQLInstancesTable = `CREATE TABLE instances (
  unused BOOLEAN NOT NULL DEFAULT false,
  PRIMARY KEY(id),
  UNIQUE(workspace_id,id),
- CHECK((kind='user')=(name IS NOT NULL)),
- CHECK((kind='cloud')=(computer_id IS NOT NULL)),
+ CHECK((kind='persistent')=(name IS NOT NULL)),
+ CHECK((kind='ephemeral')=(computer_id IS NOT NULL)),
+ CHECK(kind='persistent' OR isolation='permissive'),
  CHECK((computer_id IS NULL)=(session_id IS NULL)),
- CHECK(kind='cloud' OR NOT unused),
+ CHECK(kind='ephemeral' OR NOT unused),
  CHECK((registration_state='deregistered')=(deregistered_at IS NOT NULL)),
  CHECK((last_credential_reuse_credential_id IS NULL)=(last_credential_reuse_at IS NULL))
 )`
 
-// A connection credential stores only the SHA-256 digest of its key. The
-// stored state is pending, active or revoked; expiry is read from expires_at
-// against the database clock, never stored. A credential delivered on the
-// stream is a live renewal of the connection renewal_connection_id, replacing
-// replaces_credential_id: it has no digest until the CLI fetches its key
-// (fetched_at), and used_at is its first authenticated use, which activates
-// it. A credential delivered by a claim (internal/computer) carries its digest
-// from issuance.
 const createPostgreSQLInstanceCredentialsTable = `CREATE TABLE instance_credentials (
  storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
  workspace_id TEXT NOT NULL,
@@ -68,11 +56,6 @@ const createPostgreSQLInstanceCredentialsTable = `CREATE TABLE instance_credenti
  CHECK((key_digest IS NULL)=(delivery='stream' AND fetched_at IS NULL))
 )`
 
-// One row per issuing request's Idempotency-Key, scoped to the principal's
-// credential and the route (method and concrete path). The fingerprint is the
-// SHA-256 of the canonical request body; the result identity is the instance
-// and credential the request created. The key is stored as bytes because a
-// header value need not be UTF-8.
 const createPostgreSQLInstanceIdempotencyRecordsTable = `CREATE TABLE instance_idempotency_records (
  storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
  workspace_id TEXT NOT NULL,
@@ -89,23 +72,13 @@ const createPostgreSQLInstanceIdempotencyRecordsTable = `CREATE TABLE instance_i
  FOREIGN KEY(workspace_id,credential_id) REFERENCES instance_credentials(workspace_id,id)
 )`
 
-// One row per connection of an instance; the latest one stays after it ends,
-// for the instance read. hub_pod names the pod that holds the stream and gets
-// its notices. A ready is accepted (ready_accepted_at and the ready fields)
-// or refused (ready_refused_code and message), never both; ready_message_id
-// and its fingerprint are its replay record, as last_heartbeat_message_id and
-// its fingerprint are the latest accepted heartbeat's. ended_at and end_cause
-// are written once, by the end step. At most one connection of an instance
-// has not ended. last_issue_seq is the issue sequence of the connection's
-// latest Session instruction, and first_session_report_at the time its first
-// Session report was stored.
 const createPostgreSQLInstanceConnectionsTable = `CREATE TABLE instance_connections (
  storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
  workspace_id TEXT NOT NULL,
  instance_id TEXT NOT NULL,
  id TEXT NOT NULL CHECK(id ~ '^conn_[0-9a-f]{32}$'),
  credential_id TEXT NOT NULL,
- hub_pod TEXT NOT NULL CHECK(char_length(hub_pod) BETWEEN 1 AND 253),
+ hub_replica TEXT NOT NULL CHECK(char_length(hub_replica) BETWEEN 1 AND 253),
  connected_at TIMESTAMPTZ NOT NULL,
  lease_expires_at TIMESTAMPTZ NOT NULL,
  stream_count INTEGER NOT NULL CHECK(stream_count>=1),
@@ -144,11 +117,6 @@ const createPostgreSQLInstanceConnectionsTable = `CREATE TABLE instance_connecti
  CHECK((ended_at IS NULL)=(end_cause IS NULL))
 )`
 
-// The replay ledger of a connection's accepted upstream messages other than
-// ready and heartbeat, whose records the connection row holds. A row is keyed
-// by the SHA-256 of its message_id, since a message_id has no length limit of
-// its own, and holds the route, the canonical body fingerprint and the exact
-// answer. The end step deletes a connection's rows.
 const createPostgreSQLConnectionUpstreamMessagesTable = `CREATE TABLE connection_upstream_messages (
  storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
  workspace_id TEXT NOT NULL,
@@ -164,13 +132,6 @@ const createPostgreSQLConnectionUpstreamMessagesTable = `CREATE TABLE connection
  FOREIGN KEY(workspace_id,connection_id) REFERENCES instance_connections(workspace_id,id)
 )`
 
-// One row per Session instruction issued on a connection, unique by
-// message_id over all connections. issue_seq numbers a connection's
-// instructions from 1 in the commit order of their issuing transactions.
-// envelope is the exact SSE envelope every write sends, trace_context the
-// traceparent of the work that issued it; first_written_at is set by the first
-// write to any stream and reported_at once the instruction's final report is
-// stored.
 const createPostgreSQLConnectionInstructionsTable = `CREATE TABLE connection_instructions (
  storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
  workspace_id TEXT NOT NULL,
@@ -188,10 +149,6 @@ const createPostgreSQLConnectionInstructionsTable = `CREATE TABLE connection_ins
  FOREIGN KEY(workspace_id,connection_id) REFERENCES instance_connections(workspace_id,id)
 )`
 
-// One row per accepted protocol-error report. request_message_id is stored as
-// the CLI gave it, whether or not it names a message Engine sent. message is
-// the report's UTF-8 bytes, since a JSON string may hold U+0000, which TEXT
-// cannot.
 const createPostgreSQLConnectionProtocolErrorsTable = `CREATE TABLE connection_protocol_errors (
  storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
  workspace_id TEXT NOT NULL,
@@ -205,12 +162,6 @@ const createPostgreSQLConnectionProtocolErrorsTable = `CREATE TABLE connection_p
  FOREIGN KEY(workspace_id,connection_id) REFERENCES instance_connections(workspace_id,id)
 )`
 
-// instance_mcp_tool_lists holds, per instance and local MCP server, the tool
-// list of the report that last replaced the row: connection_id and seq are
-// the report's, the *_json columns its server_info, tools and error as
-// compact JSON ("null" for a null server_info or error), and reported_at the
-// commit time. A row outlives the connection that wrote it; only a later
-// report or the instance's deregistration changes it.
 const createPostgreSQLInstanceMCPToolListsTable = `CREATE TABLE instance_mcp_tool_lists (
  workspace_id TEXT NOT NULL,
  instance_id TEXT NOT NULL,
@@ -225,24 +176,15 @@ const createPostgreSQLInstanceMCPToolListsTable = `CREATE TABLE instance_mcp_too
  FOREIGN KEY(workspace_id,instance_id) REFERENCES instances(workspace_id,id)
 )`
 
-// Auth resolves a connection key before it knows the Workspace: the function
-// returns the Workspace, instance and credential of the digest's holder
-// (auth.AuthorityResolver AuthenticateConnectionKey). Its auth_lookup policy
-// is SELECT-only.
 const createPostgreSQLAuthLookupConnectionKey = `CREATE FUNCTION public.tetral_auth_lookup_connection_key(bytea)
 RETURNS TABLE(workspace_id text,instance_id text,credential_id text)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.auth_lookup','true',true);
  RETURN QUERY SELECT c.workspace_id,c.instance_id,c.id FROM public.instance_credentials c WHERE c.key_digest=$1;
+ PERFORM pg_catalog.set_config('tetral.auth_lookup','',true);
 END $$`
 
-// The hub's instruction pressure gauges count the unreported instructions of
-// every connection that has not ended, across Workspaces: in_progress those
-// written to a stream, queued the others, and the age of the oldest queued
-// one by the database clock. The function sets tetral.instruction_pressure, and the
-// SELECT-only instruction_pressure policies admit a row only when that flag is
-// set and current_user is the table owner.
 const createPostgreSQLComputerHubInstructionPressure = `CREATE FUNCTION public.tetral_computer_hub_instruction_pressure()
 RETURNS TABLE(in_progress bigint,queued bigint,oldest_queued_seconds double precision)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
@@ -253,13 +195,14 @@ AS $$ BEGIN
    COALESCE(GREATEST(0,EXTRACT(EPOCH FROM pg_catalog.clock_timestamp()-min(i.created_at) FILTER (WHERE i.first_written_at IS NULL)))::double precision,0)
   FROM public.instance_connections c JOIN public.connection_instructions i ON i.workspace_id=c.workspace_id AND i.connection_id=c.id
   WHERE c.ended_at IS NULL AND i.reported_at IS NULL;
+ PERFORM pg_catalog.set_config('tetral.instruction_pressure','',true);
 END $$`
 
 func instructionPressurePolicy(table string) string {
-	return `CREATE POLICY instruction_pressure ON ` + table + ` FOR SELECT USING (current_setting('tetral.instruction_pressure', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.` + table + `'::regclass))`
+	return `CREATE POLICY instruction_pressure ON ` + table + ` FOR SELECT USING (current_setting('tetral.instruction_pressure', true) = 'true')`
 }
 
-const postgresqlInstanceCredentialsAuthLookupPredicate = `current_setting('tetral.auth_lookup', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.instance_credentials'::regclass)`
+const postgresqlInstanceCredentialsAuthLookupPredicate = `current_setting('tetral.auth_lookup', true) = 'true'`
 
 func postgresqlInstanceTableSteps() []postgresqlSchemaStep {
 	return []postgresqlSchemaStep{

@@ -1,31 +1,3 @@
-//! The final upload of some of a Session's drives, at a close, a
-//! `session.drives` or before an idle exit. It covers every pending change
-//! of those drives, tries their faults again, starts every upload not
-//! started and makes every covered change due. It ends once each covered
-//! change is accepted, rejected or faulted, or at its end time, and then
-//! cancels every upload and commit of those drives.
-//!
-//! In abandon mode every change of those drives still pending, one
-//! recorded after the start included, is then abandoned: its `lost_changes`
-//! entries go to the Connection owner, and once they are written its
-//! pending row and the drive's stored commit go in one transaction, its
-//! path taking the drive's version, and its content file is removed after
-//! it; nothing of those drives is uploaded or committed until they are
-//! mounted again. On a Mac a WRITE to one of those drives that the NFS
-//! server still holds is named with them, and answers `NFS3ERR_IO` and
-//! changes nothing when its download ends. In keep mode the changes stay
-//! pending; a stored commit is sent again when the binding becomes current
-//! on a new connection, or at the next start.
-//! A released final upload ends at once and cancels nothing: its uploads
-//! and commits go on as ordinary ones.
-//!
-//! On a Mac it starts once the client's cache of the drives' mounts is
-//! flushed and the NFS server has answered the WRITEs to them it received
-//! before the flush began, at its end time when those have not ended by
-//! then, or at once when its caller ends it during them. Ends its caller
-//! gave during the flush reach the owner with the start and apply, in their
-//! order, right after it, before the final upload can end by itself.
-
 use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -38,33 +10,24 @@ use protocol::id::Id;
 use protocol::ports::ConnectionPort;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::state::Key;
+use crate::state::{AbandonedChange, Key};
 use crate::sync::{DriveSync, Message, Owner, now_ns};
 
-/// What a final upload is asked for.
 pub struct FinalUploadRequest {
-    /// Session removal ends result upload waits for these drives. Binding
-    /// changes and idle exit preserve their ordinary result waits.
     pub session_close: bool,
     pub drives: Vec<Id>,
-    /// Its end time, on the drive sync's clock.
     pub end: Duration,
     pub mode: FinalMode,
 }
 
-/// What happens to the changes no commit answer decided by the end.
 pub enum FinalMode {
-    /// They are abandoned and named in entries for the `session.close` or
-    /// `session.drives` of `request_message_id`, which `connection` keeps.
     Abandon {
         request_message_id: Id,
         connection: Arc<dyn ConnectionPort>,
     },
-    /// They stay pending.
     Keep,
 }
 
-/// A final upload in progress.
 pub struct FinalUpload {
     id: u64,
     mailbox: mpsc::UnboundedSender<Message>,
@@ -72,26 +35,20 @@ pub struct FinalUpload {
     lost_changes: oneshot::Receiver<Vec<LostChange>>,
 }
 
-/// What ends a final upload at once, in keep mode or released, apart from
-/// its end.
 pub struct FinalKeeper {
     id: u64,
     mailbox: mpsc::UnboundedSender<Message>,
     flushing: Flushing,
 }
 
-/// An end a keeper gives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FinalEnd {
     Keep,
     Release,
 }
 
-/// The flush of the drives' mounts a final upload waits for.
 pub(crate) type Flush = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// While a final upload waits for its flush, the keepers' ends, which
-/// stop the wait and reach the owner with the start.
 #[derive(Clone, Default)]
 struct Flushing {
     ends: Arc<std::sync::Mutex<Option<Vec<FinalEnd>>>>,
@@ -107,13 +64,10 @@ impl Flushing {
 }
 
 impl FinalKeeper {
-    /// Ends it at once in keep mode, as the connection's end does.
     pub fn keep_now(&self) {
         self.end(FinalEnd::Keep);
     }
 
-    /// Ends it at once without cancelling anything; its uploads and commits
-    /// go on as ordinary ones, as when a tool call ends an idle exit.
     pub fn release(&self) {
         self.end(FinalEnd::Release);
     }
@@ -136,7 +90,6 @@ impl FinalKeeper {
 }
 
 impl FinalUpload {
-    /// Ends it at once in keep mode, as the connection's end does.
     pub fn keep_now(&self) {
         self.keeper().keep_now();
     }
@@ -149,16 +102,12 @@ impl FinalUpload {
         }
     }
 
-    /// Waits for its end: the `lost_changes` entries it kept, unfitted, in
-    /// `drive_id` order; none in keep mode.
     pub async fn ended(&mut self) -> Vec<LostChange> {
         (&mut self.lost_changes).await.unwrap_or_default()
     }
 }
 
 impl DriveSync {
-    /// Starts a final upload of `request.drives`, which reaches the owner
-    /// after the flush of their mounts, at its end, or at a keeper's end.
     pub fn final_upload(&self, request: FinalUploadRequest) -> FinalUpload {
         let drives = request
             .drives
@@ -169,7 +118,6 @@ impl DriveSync {
         self.final_upload_after(request, flush)
     }
 
-    /// [`DriveSync::final_upload`] once `flush`, when there is one, ends.
     pub(crate) fn final_upload_after(
         &self,
         request: FinalUploadRequest,
@@ -193,8 +141,6 @@ impl DriveSync {
                         () = flush => {}
                         () = flushing.ended.notified() => {}
                     }
-                    // Under the lock, an end goes either with the start or
-                    // to the mailbox after it.
                     let mut ends = flushing.ends();
                     let _ = mailbox.send(Message::FinalUpload {
                         id,
@@ -214,13 +160,16 @@ impl DriveSync {
     }
 }
 
-/// A final upload as its owner holds it.
+pub(crate) const ABANDONED_RETRY: Duration = Duration::from_secs(1);
+
 pub(crate) struct Final {
     session_close: bool,
     drives: BTreeSet<String>,
     covered: HashSet<Key>,
     end: Duration,
     mode: FinalMode,
+    refused: Vec<Key>,
+    marking: bool,
     reply: oneshot::Sender<Vec<LostChange>>,
 }
 
@@ -260,6 +209,8 @@ impl Owner {
                 covered,
                 end: request.end,
                 mode: request.mode,
+                refused: Vec::new(),
+                marking: false,
                 reply,
             },
         );
@@ -268,7 +219,6 @@ impl Owner {
             self.release_sync_waits(&request.drives).await;
         }
         self.changes_ready().await;
-        // The first end takes effect; the ones after it find nothing.
         for end in ends {
             match end {
                 FinalEnd::Keep => self.final_keep(id).await,
@@ -277,7 +227,6 @@ impl Owner {
         }
     }
 
-    /// The drives of the Session removal's final uploads in progress.
     pub(crate) fn closing_drives(&self) -> Vec<Id> {
         self.final_uploads
             .values()
@@ -287,24 +236,24 @@ impl Owner {
             .collect()
     }
 
-    /// The final upload `id` ends now in keep mode.
     pub(crate) async fn final_keep(&mut self, id: u64) {
         if let Some(upload) = self.final_uploads.get_mut(&id) {
             upload.mode = FinalMode::Keep;
+            if upload.marking {
+                for drive in &upload.drives {
+                    self.closed.remove(drive);
+                }
+            }
             self.end_final(id).await;
         }
     }
 
-    /// The final upload `id` ends now and leaves its uploads and commits
-    /// running.
     pub(crate) fn final_release(&mut self, id: u64) {
         if let Some(upload) = self.final_uploads.remove(&id) {
             let _ = upload.reply.send(Vec::new());
         }
     }
 
-    /// Ends every final upload whose covered changes are decided or whose
-    /// end time passed.
     pub(crate) async fn final_uploads_progress(&mut self) {
         let now = self.clock.now();
         let pending = &self.state.tables().pending_changes;
@@ -313,11 +262,12 @@ impl Owner {
             .iter()
             .filter(|(_, upload)| {
                 now >= upload.end
-                    || upload.covered.iter().all(|key| {
-                        pending
-                            .get(key)
-                            .is_none_or(|change| change.fault_code.is_some())
-                    })
+                    || !upload.marking
+                        && upload.covered.iter().all(|key| {
+                            pending
+                                .get(key)
+                                .is_none_or(|change| change.fault_code.is_some())
+                        })
             })
             .map(|(id, _)| *id)
             .collect();
@@ -326,16 +276,12 @@ impl Owner {
         }
     }
 
-    /// The earliest end time of a final upload in progress.
     pub(crate) fn final_wake(&self) -> Option<Duration> {
         self.final_uploads.values().map(|upload| upload.end).min()
     }
 
-    /// Cancels every upload and commit of the drives, then abandons or keeps
-    /// what no commit answer decided. A commit whose `200` arrived counts as
-    /// answered: only the verification of its copies is cut short.
     async fn end_final(&mut self, id: u64) {
-        let Some(upload) = self.final_uploads.remove(&id) else {
+        let Some(mut upload) = self.final_uploads.remove(&id) else {
             return;
         };
         let uploading: Vec<Key> = self
@@ -363,23 +309,32 @@ impl Owner {
         }
         self.recorded_during_flight
             .retain(|(drive, _), _| !upload.drives.contains(drive));
-        let lost_changes = match &upload.mode {
-            FinalMode::Keep => Vec::new(),
+        let abandoning = match &upload.mode {
+            FinalMode::Keep => None,
             FinalMode::Abandon {
                 request_message_id,
                 connection,
-            } => {
-                self.abandon(&upload, request_message_id, connection.as_ref())
-                    .await
+            } => Some((request_message_id.clone(), connection.clone())),
+        };
+        let lost_changes = match abandoning {
+            None => Vec::new(),
+            Some((request_message_id, connection)) => {
+                let abandoned = self
+                    .abandon(&mut upload, &request_message_id, connection.as_ref())
+                    .await;
+                let Some(lost_changes) = abandoned else {
+                    upload.marking = true;
+                    upload.end = self.clock.now() + ABANDONED_RETRY;
+                    self.final_uploads.insert(id, upload);
+                    return;
+                };
+                lost_changes
             }
         };
         let _ = upload.reply.send(lost_changes);
         self.sync_points_progress().await;
     }
 
-    /// On a Mac, refuses the WRITEs to `drives` that the NFS server holds
-    /// unanswered ([`crate::nfs::Server::refuse_unanswered`]); the paths
-    /// they write.
     fn refuse_held_writes(&self, drives: &BTreeSet<String>) -> Vec<Key> {
         #[cfg(target_os = "macos")]
         if let crate::mount::Mounting::Nfs(server) = &self.mounting {
@@ -399,50 +354,132 @@ impl Owner {
         Vec::new()
     }
 
-    /// Abandons every pending change of the covered drives, one recorded
-    /// after the start included, and on a Mac every WRITE to them the NFS
-    /// server holds, once the Connection owner has kept their entries.
+    pub(crate) fn is_abandoned(&self, drive: &str) -> bool {
+        self.state
+            .tables()
+            .abandoned_changes
+            .values()
+            .any(|mark| mark.covers && mark.entry.drive_id.as_str() == drive)
+    }
+
+    pub(crate) fn held_back(&self, drive: &str) -> bool {
+        self.closed.contains(drive) || self.is_abandoned(drive)
+    }
+
     async fn abandon(
         &mut self,
-        upload: &Final,
+        upload: &mut Final,
         request_message_id: &Id,
         connection: &dyn ConnectionPort,
-    ) -> Vec<LostChange> {
+    ) -> Option<Vec<LostChange>> {
         self.closed.extend(upload.drives.iter().cloned());
-        let mut abandoned: Vec<Key> = self
+        let refused = self.refuse_held_writes(&upload.drives);
+        upload.refused.extend(refused);
+        let abandoned = self
             .state
             .tables()
             .pending_changes
             .keys()
             .filter(|(drive, _)| upload.drives.contains(drive))
-            .cloned()
-            .collect();
-        abandoned.sort();
-        let held = self.refuse_held_writes(&upload.drives);
-        if abandoned.is_empty() && held.is_empty() {
-            return Vec::new();
+            .cloned();
+        let entries = crate::lost_changes::entries(
+            request_message_id,
+            abandoned.chain(upload.refused.iter().cloned()),
+        );
+        if entries.is_empty() {
+            return Some(Vec::new());
         }
-        let entries =
-            crate::lost_changes::entries(request_message_id, abandoned.iter().cloned().chain(held));
+        let before = self.state.tables().clone();
+        let mut after = before.clone();
+        for entry in &entries {
+            let mark = AbandonedChange {
+                entry: entry.clone(),
+                covers: true,
+                report: true,
+            };
+            after.abandoned_changes.insert(mark.key(), mark);
+        }
+        state::seams::barrier("drive.abandon_marking").await;
+        if self
+            .write(crate::state::diff(&before, &after))
+            .await
+            .is_err()
+        {
+            return None;
+        }
+        state::seams::barrier("drive.abandon_marked").await;
         let (kept, written) = oneshot::channel();
         connection.keep_lost_changes(
             entries.clone(),
-            Box::new(move || {
-                let _ = kept.send(());
+            Box::new(move |saved| {
+                let _ = kept.send(saved);
             }),
         );
-        let _ = written.await;
+        if written.await.unwrap_or(false) {
+            self.reported.extend(entries.iter().map(loss_key));
+        }
+        self.settle_abandoned().await;
+        Some(entries)
+    }
 
+    pub(crate) async fn settle_abandoned(&mut self) {
+        let recorded = self.record_reported().await;
+        let dropped = self.drop_covered().await;
+        self.abandoned_retry = (!(recorded && dropped)).then(|| self.clock.now() + ABANDONED_RETRY);
+    }
+
+    async fn record_reported(&mut self) -> bool {
+        if self.reported.is_empty() {
+            return true;
+        }
         let before = self.state.tables().clone();
         let mut after = before.clone();
+        after.abandoned_changes.retain(|key, mark| {
+            if self.reported.contains(key) {
+                mark.report = false;
+            }
+            mark.covers || mark.report
+        });
+        if after != before
+            && self
+                .write(crate::state::diff(&before, &after))
+                .await
+                .is_err()
+        {
+            return false;
+        }
+        self.reported.clear();
+        true
+    }
+
+    async fn drop_covered(&mut self) -> bool {
+        let drives: BTreeSet<String> = self
+            .state
+            .tables()
+            .abandoned_changes
+            .values()
+            .filter(|mark| mark.covers)
+            .map(|mark| mark.entry.drive_id.as_str().to_owned())
+            .collect();
+        if drives.is_empty() {
+            return true;
+        }
+        let drives = &drives;
+        let before = self.state.tables().clone();
+        let mut after = before.clone();
+        let abandoned: Vec<Key> = before
+            .pending_changes
+            .keys()
+            .filter(|(drive, _)| drives.contains(drive))
+            .cloned()
+            .collect();
         for key in &abandoned {
             after.pending_changes.remove(key);
         }
         after
             .inflight_commits
-            .retain(|(drive, _), _| !upload.drives.contains(drive));
-        let mut removed = Vec::new();
-        for drive in &upload.drives {
+            .retain(|(drive, _), _| !drives.contains(drive));
+        for drive in drives {
             let paths: Vec<String> = abandoned
                 .iter()
                 .filter(|(each, _)| each == drive)
@@ -453,7 +490,12 @@ impl Owner {
                 after.apply(restored);
             }
         }
-        for drive in &upload.drives {
+        after.abandoned_changes.retain(|_, mark| {
+            mark.covers = false;
+            mark.report
+        });
+        let mut removed = Vec::new();
+        for drive in drives {
             for file_id in crate::commit::removed_content(drive, &before, &after) {
                 removed.push((drive.clone(), file_id));
             }
@@ -463,7 +505,7 @@ impl Owner {
             .await
             .is_err()
         {
-            return entries;
+            return false;
         }
         for (drive, file_id) in removed {
             self.remove_content(&drive, file_id);
@@ -477,6 +519,18 @@ impl Owner {
             self.uploads.last_write.remove(&Owner::key(drive, path));
         }
         self.forget_settled();
-        entries
+        true
     }
+
+    pub(crate) async fn losses_acknowledged(&mut self, acked: Vec<LostChange>) {
+        self.reported.extend(acked.iter().map(loss_key));
+        self.settle_abandoned().await;
+    }
+}
+
+fn loss_key(loss: &LostChange) -> Key {
+    (
+        loss.request_message_id.as_str().to_owned(),
+        loss.drive_id.as_str().to_owned(),
+    )
 }

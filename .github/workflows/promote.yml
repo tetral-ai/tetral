@@ -1,0 +1,110 @@
+name: promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: The environment whose server is changed
+        type: choice
+        options: [dev, prod]
+        required: true
+      action:
+        description: Promote a published release, or swap back to the release before it
+        type: choice
+        options: [promote, rollback]
+        required: true
+      version:
+        description: The release tag to promote
+        type: string
+        required: false
+      sha256:
+        description: The archive's SHA-256 as staging recorded it
+        type: string
+        required: false
+
+concurrency:
+  group: promote-${{ inputs.target }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: ${{ inputs.action }} on ${{ inputs.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ inputs.target }}
+    env:
+      TARGET: ${{ inputs.target }}
+      ACTION: ${{ inputs.action }}
+      VERSION: ${{ inputs.version }}
+      SHA256: ${{ inputs.sha256 }}
+      HOST: ${{ secrets.TETRAL_HOST }}
+      SSH: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20
+    steps:
+      - name: Refuse a promotion that names no release or no SHA-256
+        if: inputs.action == 'promote'
+        run: |
+          [[ "$VERSION" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]] || { echo "a promotion names the release tag" >&2; exit 1; }
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "a promotion names the archive's SHA-256" >&2; exit 1; }
+      - name: Refuse to start without the secrets of the server and of its route
+        env:
+          KNOWN_HOSTS: ${{ secrets.TETRAL_HOST_KNOWN_HOSTS }}
+          SSH_KEY: ${{ secrets.TETRAL_HOST_SSH_KEY }}
+          TAILNET_CLIENT_ID: ${{ secrets.TETRAL_TAILNET_OAUTH_CLIENT_ID }}
+          TAILNET_SECRET: ${{ secrets.TETRAL_TAILNET_OAUTH_SECRET }}
+        run: |
+          missing=()
+          [ -n "$HOST" ] || missing+=(TETRAL_HOST)
+          [ -n "$KNOWN_HOSTS" ] || missing+=(TETRAL_HOST_KNOWN_HOSTS)
+          [ -n "$SSH_KEY" ] || missing+=(TETRAL_HOST_SSH_KEY)
+          if [ "$TARGET" = dev ]; then
+            [ -n "$TAILNET_CLIENT_ID" ] || missing+=(TETRAL_TAILNET_OAUTH_CLIENT_ID)
+            [ -n "$TAILNET_SECRET" ] || missing+=(TETRAL_TAILNET_OAUTH_SECRET)
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "the environment $TARGET lacks the secrets ${missing[*]}; nothing was changed" >&2
+            exit 1
+          fi
+      - name: Join the tailnet of the dev server as the CI's own tagged node
+        if: inputs.target == 'dev'
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TETRAL_TAILNET_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TETRAL_TAILNET_OAUTH_SECRET }}
+          tags: tag:ci
+      - name: Fetch the archive and refuse it unless it has the SHA-256
+        if: inputs.action == 'promote'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="tetral-engine-$VERSION-linux-amd64.tar.gz"
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/release"
+          (cd "$RUNNER_TEMP/release" && printf '%s  %s\n' "$SHA256" "$name" | sha256sum --strict -c -)
+      - name: Trust the server, reach it and run sudo there without a password
+        env:
+          KNOWN_HOSTS: ${{ secrets.TETRAL_HOST_KNOWN_HOSTS }}
+          SSH_KEY: ${{ secrets.TETRAL_HOST_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          install -m 600 /dev/null ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          $SSH "$HOST" sudo -n true || {
+            echo "the server of $TARGET cannot be reached over SSH with its pinned host key, or its account cannot run sudo without a password; nothing was changed" >&2
+            exit 1
+          }
+      - name: Promote with the promote.sh of the archive that has the SHA-256
+        if: inputs.action == 'promote'
+        run: |
+          name="tetral-engine-$VERSION-linux-amd64"
+          place=$($SSH "$HOST" mktemp -d)
+          trap '$SSH "$HOST" rm -rf "$place"' EXIT
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes "$RUNNER_TEMP/release/$name.tar.gz" "$HOST:$place/"
+          $SSH "$HOST" "cd '$place' && printf '%s  %s\n' '$SHA256' '$name.tar.gz' | sha256sum --strict -c - && tar -xzf '$name.tar.gz' '$name/deploy/promote.sh' && sudo -n bash '$name/deploy/promote.sh' '$place/$name.tar.gz' '$SHA256'"
+      - name: Swap back to the release before the current one
+        if: inputs.action == 'rollback'
+        run: $SSH "$HOST" sudo -n /opt/tetral/current/deploy/rollback.sh
+      - if: always()
+        run: rm -f ~/.ssh/id_ed25519

@@ -10,25 +10,22 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// blobDeletePage is how many due blob cleanup entries one read takes.
 const blobDeletePage = 100
 
-// Cleaner runs the daily drive cleanup: it deletes what retention has
-// removed and records each drive's stored_bytes.
 type Cleaner struct {
-	db    *dbconnect.Client
+	db    CleanerDatabase
 	blobs blob.BlobStore
 }
 
-func NewCleaner(db *dbconnect.Client, blobs blob.BlobStore) *Cleaner {
+type CleanerDatabase interface {
+	WithWorkspaceTx(ctx context.Context, workspaceID, operation string, body func(*dbconnect.Tx) error) error
+	WithWorkspaceReadOnlyTx(ctx context.Context, workspaceID, operation string, body func(*dbconnect.Tx) error) error
+}
+
+func NewCleaner(db CleanerDatabase, blobs blob.BlobStore) *Cleaner {
 	return &Cleaner{db: db, blobs: blobs}
 }
 
-// CleanDrive runs one drive's steps in one transaction under its drive lock.
-// An active drive loses the versions and change records retention excludes
-// and the content no version names that was uploaded more than 24 hours ago,
-// then gets its stored_bytes. A deleted drive loses all its content, then its
-// row. Removed content leaves its blob key in drive_blob_cleanup, due now.
 func (c *Cleaner) CleanDrive(ctx context.Context, ws workspace.ID, driveID string) error {
 	return c.db.WithWorkspaceTx(ctx, string(ws), "drive.cleanup", func(tx *dbconnect.Tx) error {
 		var deleted bool
@@ -46,7 +43,6 @@ func (c *Cleaner) CleanDrive(ctx context.Context, ws workspace.ID, driveID strin
 			_, err := tx.ExecContext(ctx, `DELETE FROM drives WHERE workspace_id=$1 AND drive_id=$2`, string(ws), driveID)
 			return err
 		}
-		// The kept predicate is NULL, not false, for a current deletion.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM drive_versions v WHERE workspace_id=$1 AND drive_id=$2 AND (`+keptVersion("v")+`) IS NOT TRUE`, string(ws), driveID); err != nil {
 			return err
 		}
@@ -59,8 +55,6 @@ func (c *Cleaner) CleanDrive(ctx context.Context, ws workspace.ID, driveID strin
 		case err != nil:
 			return err
 		default:
-			// Records age in seq order, so the newest one deleted now is the
-			// newest one ever deleted.
 			if _, err := tx.ExecContext(ctx, `UPDATE drives SET removed_change_seq=$3,removed_change_index=$4 WHERE workspace_id=$1 AND drive_id=$2`,
 				string(ws), driveID, seq.Int64, index.Int32); err != nil {
 				return err
@@ -78,8 +72,6 @@ func (c *Cleaner) CleanDrive(ctx context.Context, ws workspace.ID, driveID strin
 	})
 }
 
-// releaseContents deletes the drive's content rows matching predicate, over
-// alias c, and makes each blob due for deletion now.
 func releaseContents(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveID, predicate string) error {
 	_, err := tx.ExecContext(ctx, `WITH gone AS (DELETE FROM drive_contents c WHERE workspace_id=$1 AND drive_id=$2 AND `+predicate+` RETURNING blob_key)
 		INSERT INTO drive_blob_cleanup(workspace_id,blob_key,delete_after) SELECT $1,blob_key,clock_timestamp() FROM gone
@@ -87,9 +79,6 @@ func releaseContents(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, dri
 	return err
 }
 
-// DeleteDueBlobs deletes the blob of every cleanup entry of the Workspace
-// whose delete_after has passed, then the entry. A blob already missing
-// counts as deleted; a failed delete keeps the entry for the next run.
 func (c *Cleaner) DeleteDueBlobs(ctx context.Context, ws workspace.ID) error {
 	var errs []error
 	for after := ""; ; {

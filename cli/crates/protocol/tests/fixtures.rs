@@ -1,7 +1,3 @@
-//! Every fixture of the protocol's three fixture files against the protocol
-//! types: a valid fixture decodes, re-encodes to its own value and still
-//! passes its schema; an invalid one is refused.
-
 mod common;
 
 use std::collections::HashMap;
@@ -11,7 +7,6 @@ use jsonschema::Validator;
 use protocol::errors::DriveTransferEndpoint;
 use serde_json::{Map, Value};
 
-/// Members of valid fixtures that no type knows, which decoding drops.
 const UNKNOWN_MEMBERS: [(&str, &[&str]); 2] = [
     (
         "connected_with_unknown_optional_field",
@@ -23,7 +18,6 @@ const UNKNOWN_MEMBERS: [(&str, &[&str]); 2] = [
     ),
 ];
 
-/// The fixture's value without the members that decoding drops.
 fn expected_encoding(fixture: &Fixture<'_>) -> Value {
     let mut expected = fixture.value.clone();
     let dropped = UNKNOWN_MEMBERS

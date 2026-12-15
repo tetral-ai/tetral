@@ -9,13 +9,13 @@ import (
 )
 
 func TestCanonicalizeProducesDeterministicBytesForEqualConfigs(t *testing.T) {
-	a := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}
+	t.Parallel()
+	a := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}
 	b := AgentConfig{
 		Name:       "x",
-		Model:      "anthropic/claude-opus-4-8",
+		Model:      "anthropic/claude-opus-5-5",
 		Tools:      RawArray{},
 		MCPServers: RawArray{},
-		Skills:     RawArray{},
 		Metadata:   StringMap{},
 	}
 	bytesA, hashA, err := Canonicalize(a)
@@ -35,7 +35,8 @@ func TestCanonicalizeProducesDeterministicBytesForEqualConfigs(t *testing.T) {
 }
 
 func TestCanonicalizeHashIsLowercaseHexSHA256(t *testing.T) {
-	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	t.Parallel()
+	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	bytes, hash, err := Canonicalize(cfg)
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)
@@ -47,9 +48,10 @@ func TestCanonicalizeHashIsLowercaseHexSHA256(t *testing.T) {
 }
 
 func TestCanonicalizeOutputIsValidJSONAndRoundTripsContent(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{
 		Name:     "x",
-		Model:    "anthropic/claude-opus-4-8",
+		Model:    "anthropic/claude-opus-5-5",
 		Metadata: StringMap{"team": "core"},
 	}.Normalize()
 	bytes, _, err := Canonicalize(cfg)
@@ -66,11 +68,12 @@ func TestCanonicalizeOutputIsValidJSONAndRoundTripsContent(t *testing.T) {
 }
 
 func TestCanonicalizeNullsAndEmptyContainers(t *testing.T) {
-	bytes, _, err := Canonicalize(AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"})
+	t.Parallel()
+	bytes, _, err := Canonicalize(AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)
 	}
-	for _, fragment := range []string{`"system":null`, `"description":null`, `"tools":[]`, `"mcp_servers":[]`, `"skills":[]`, `"metadata":{}`} {
+	for _, fragment := range []string{`"system":null`, `"description":null`, `"tools":[]`, `"mcp_servers":[]`, `"metadata":{}`} {
 		if !strings.Contains(string(bytes), fragment) {
 			t.Errorf("canonical bytes missing %q: %s", fragment, string(bytes))
 		}

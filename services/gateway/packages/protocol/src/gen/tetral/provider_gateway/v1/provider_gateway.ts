@@ -79,9 +79,9 @@ export enum SystemSegmentKind {
   SYSTEM_SEGMENT_KIND_BASE = 1,
   SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE = 2,
   SYSTEM_SEGMENT_KIND_AGENT = 3,
-  SYSTEM_SEGMENT_KIND_SKILL = 4,
   SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY = 5,
-  SYSTEM_SEGMENT_KIND_MEMORY = 6,
+  SYSTEM_SEGMENT_KIND_DRIVES = 7,
+  SYSTEM_SEGMENT_KIND_COMPUTERS = 8,
   UNRECOGNIZED = -1,
 }
 
@@ -99,15 +99,15 @@ export function systemSegmentKindFromJSON(object: any): SystemSegmentKind {
     case 3:
     case "SYSTEM_SEGMENT_KIND_AGENT":
       return SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT;
-    case 4:
-    case "SYSTEM_SEGMENT_KIND_SKILL":
-      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL;
     case 5:
     case "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY":
       return SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY;
-    case 6:
-    case "SYSTEM_SEGMENT_KIND_MEMORY":
-      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_MEMORY;
+    case 7:
+    case "SYSTEM_SEGMENT_KIND_DRIVES":
+      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_DRIVES;
+    case 8:
+    case "SYSTEM_SEGMENT_KIND_COMPUTERS":
+      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_COMPUTERS;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -125,12 +125,12 @@ export function systemSegmentKindToJSON(object: SystemSegmentKind): string {
       return "SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE";
     case SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT:
       return "SYSTEM_SEGMENT_KIND_AGENT";
-    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_SKILL:
-      return "SYSTEM_SEGMENT_KIND_SKILL";
     case SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY:
       return "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY";
-    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_MEMORY:
-      return "SYSTEM_SEGMENT_KIND_MEMORY";
+    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_DRIVES:
+      return "SYSTEM_SEGMENT_KIND_DRIVES";
+    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_COMPUTERS:
+      return "SYSTEM_SEGMENT_KIND_COMPUTERS";
     case SystemSegmentKind.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -225,7 +225,6 @@ export enum ProviderStreamEventType {
   PROVIDER_STREAM_EVENT_TYPE_UNSPECIFIED = 0,
   PROVIDER_STREAM_EVENT_TYPE_FINISH = 11,
   PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR = 12,
-  PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS = 13,
   PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED = 14,
   PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE = 15,
   PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE = 16,
@@ -244,9 +243,6 @@ export function providerStreamEventTypeFromJSON(object: any): ProviderStreamEven
     case 12:
     case "PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR":
       return ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR;
-    case 13:
-    case "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS":
-      return ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS;
     case 14:
     case "PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED":
       return ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED;
@@ -274,8 +270,6 @@ export function providerStreamEventTypeToJSON(object: ProviderStreamEventType): 
       return "PROVIDER_STREAM_EVENT_TYPE_FINISH";
     case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR:
       return "PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR";
-    case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS:
-      return "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS";
     case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED:
       return "PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED";
     case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE:
@@ -290,7 +284,6 @@ export function providerStreamEventTypeToJSON(object: ProviderStreamEventType): 
   }
 }
 
-/** Loaded thread identity; unspecified values never authorize previews. */
 export enum ProviderThreadRole {
   PROVIDER_THREAD_ROLE_UNSPECIFIED = 0,
   PROVIDER_THREAD_ROLE_MAIN = 1,
@@ -375,45 +368,6 @@ export function providerThreadVisibilityToJSON(object: ProviderThreadVisibility)
   }
 }
 
-export enum ProviderAttachmentRejectionReason {
-  PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED = 0,
-  PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED = 1,
-  PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE = 2,
-  UNRECOGNIZED = -1,
-}
-
-export function providerAttachmentRejectionReasonFromJSON(object: any): ProviderAttachmentRejectionReason {
-  switch (object) {
-    case 0:
-    case "PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED":
-      return ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED;
-    case 1:
-    case "PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED":
-      return ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED;
-    case 2:
-    case "PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE":
-      return ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE;
-    case -1:
-    case "UNRECOGNIZED":
-    default:
-      return ProviderAttachmentRejectionReason.UNRECOGNIZED;
-  }
-}
-
-export function providerAttachmentRejectionReasonToJSON(object: ProviderAttachmentRejectionReason): string {
-  switch (object) {
-    case ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED:
-      return "PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED";
-    case ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED:
-      return "PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED";
-    case ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE:
-      return "PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE";
-    case ProviderAttachmentRejectionReason.UNRECOGNIZED:
-    default:
-      return "UNRECOGNIZED";
-  }
-}
-
 export enum ProviderFinishReason {
   PROVIDER_FINISH_REASON_UNSPECIFIED = 0,
   PROVIDER_FINISH_REASON_STOP = 1,
@@ -483,55 +437,9 @@ export function providerFinishReasonToJSON(object: ProviderFinishReason): string
   }
 }
 
-export enum RunWebStatus {
-  RUN_WEB_STATUS_UNSPECIFIED = 0,
-  RUN_WEB_STATUS_COMPLETED = 1,
-  RUN_WEB_STATUS_TOOL_ERROR = 2,
-  RUN_WEB_STATUS_RUNTIME_ERROR = 3,
-  UNRECOGNIZED = -1,
-}
-
-export function runWebStatusFromJSON(object: any): RunWebStatus {
-  switch (object) {
-    case 0:
-    case "RUN_WEB_STATUS_UNSPECIFIED":
-      return RunWebStatus.RUN_WEB_STATUS_UNSPECIFIED;
-    case 1:
-    case "RUN_WEB_STATUS_COMPLETED":
-      return RunWebStatus.RUN_WEB_STATUS_COMPLETED;
-    case 2:
-    case "RUN_WEB_STATUS_TOOL_ERROR":
-      return RunWebStatus.RUN_WEB_STATUS_TOOL_ERROR;
-    case 3:
-    case "RUN_WEB_STATUS_RUNTIME_ERROR":
-      return RunWebStatus.RUN_WEB_STATUS_RUNTIME_ERROR;
-    case -1:
-    case "UNRECOGNIZED":
-    default:
-      return RunWebStatus.UNRECOGNIZED;
-  }
-}
-
-export function runWebStatusToJSON(object: RunWebStatus): string {
-  switch (object) {
-    case RunWebStatus.RUN_WEB_STATUS_UNSPECIFIED:
-      return "RUN_WEB_STATUS_UNSPECIFIED";
-    case RunWebStatus.RUN_WEB_STATUS_COMPLETED:
-      return "RUN_WEB_STATUS_COMPLETED";
-    case RunWebStatus.RUN_WEB_STATUS_TOOL_ERROR:
-      return "RUN_WEB_STATUS_TOOL_ERROR";
-    case RunWebStatus.RUN_WEB_STATUS_RUNTIME_ERROR:
-      return "RUN_WEB_STATUS_RUNTIME_ERROR";
-    case RunWebStatus.UNRECOGNIZED:
-    default:
-      return "UNRECOGNIZED";
-  }
-}
-
 export enum RunMcpToolStatus {
   RUN_MCP_TOOL_STATUS_UNSPECIFIED = 0,
   RUN_MCP_TOOL_STATUS_COMPLETED = 1,
-  RUN_MCP_TOOL_STATUS_TOOL_ERROR = 2,
   RUN_MCP_TOOL_STATUS_RUNTIME_ERROR = 3,
   UNRECOGNIZED = -1,
 }
@@ -544,9 +452,6 @@ export function runMcpToolStatusFromJSON(object: any): RunMcpToolStatus {
     case 1:
     case "RUN_MCP_TOOL_STATUS_COMPLETED":
       return RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED;
-    case 2:
-    case "RUN_MCP_TOOL_STATUS_TOOL_ERROR":
-      return RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR;
     case 3:
     case "RUN_MCP_TOOL_STATUS_RUNTIME_ERROR":
       return RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR;
@@ -563,8 +468,6 @@ export function runMcpToolStatusToJSON(object: RunMcpToolStatus): string {
       return "RUN_MCP_TOOL_STATUS_UNSPECIFIED";
     case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED:
       return "RUN_MCP_TOOL_STATUS_COMPLETED";
-    case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR:
-      return "RUN_MCP_TOOL_STATUS_TOOL_ERROR";
     case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR:
       return "RUN_MCP_TOOL_STATUS_RUNTIME_ERROR";
     case RunMcpToolStatus.UNRECOGNIZED:
@@ -575,7 +478,6 @@ export function runMcpToolStatusToJSON(object: RunMcpToolStatus): string {
 
 export enum McpErrorKind {
   MCP_ERROR_KIND_UNSPECIFIED = 0,
-  MCP_ERROR_KIND_TOOL_ERROR = 1,
   MCP_ERROR_KIND_INVALID_INPUT = 2,
   MCP_ERROR_KIND_CONNECTION_FAILED = 3,
   MCP_ERROR_KIND_AUTHENTICATION_FAILED = 4,
@@ -586,6 +488,7 @@ export enum McpErrorKind {
   MCP_ERROR_KIND_CREDENTIAL_REQUIRED = 9,
   MCP_ERROR_KIND_INTERNAL = 10,
   MCP_ERROR_KIND_CUSTODY_LOST = 11,
+  MCP_ERROR_KIND_RESULT_TOO_LARGE = 12,
   UNRECOGNIZED = -1,
 }
 
@@ -594,9 +497,6 @@ export function mcpErrorKindFromJSON(object: any): McpErrorKind {
     case 0:
     case "MCP_ERROR_KIND_UNSPECIFIED":
       return McpErrorKind.MCP_ERROR_KIND_UNSPECIFIED;
-    case 1:
-    case "MCP_ERROR_KIND_TOOL_ERROR":
-      return McpErrorKind.MCP_ERROR_KIND_TOOL_ERROR;
     case 2:
     case "MCP_ERROR_KIND_INVALID_INPUT":
       return McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT;
@@ -627,6 +527,9 @@ export function mcpErrorKindFromJSON(object: any): McpErrorKind {
     case 11:
     case "MCP_ERROR_KIND_CUSTODY_LOST":
       return McpErrorKind.MCP_ERROR_KIND_CUSTODY_LOST;
+    case 12:
+    case "MCP_ERROR_KIND_RESULT_TOO_LARGE":
+      return McpErrorKind.MCP_ERROR_KIND_RESULT_TOO_LARGE;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -638,8 +541,6 @@ export function mcpErrorKindToJSON(object: McpErrorKind): string {
   switch (object) {
     case McpErrorKind.MCP_ERROR_KIND_UNSPECIFIED:
       return "MCP_ERROR_KIND_UNSPECIFIED";
-    case McpErrorKind.MCP_ERROR_KIND_TOOL_ERROR:
-      return "MCP_ERROR_KIND_TOOL_ERROR";
     case McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT:
       return "MCP_ERROR_KIND_INVALID_INPUT";
     case McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED:
@@ -660,52 +561,9 @@ export function mcpErrorKindToJSON(object: McpErrorKind): string {
       return "MCP_ERROR_KIND_INTERNAL";
     case McpErrorKind.MCP_ERROR_KIND_CUSTODY_LOST:
       return "MCP_ERROR_KIND_CUSTODY_LOST";
+    case McpErrorKind.MCP_ERROR_KIND_RESULT_TOO_LARGE:
+      return "MCP_ERROR_KIND_RESULT_TOO_LARGE";
     case McpErrorKind.UNRECOGNIZED:
-    default:
-      return "UNRECOGNIZED";
-  }
-}
-
-export enum McpRetryStatus {
-  MCP_RETRY_STATUS_UNSPECIFIED = 0,
-  MCP_RETRY_STATUS_RETRYING = 1,
-  MCP_RETRY_STATUS_EXHAUSTED = 2,
-  MCP_RETRY_STATUS_TERMINAL = 3,
-  UNRECOGNIZED = -1,
-}
-
-export function mcpRetryStatusFromJSON(object: any): McpRetryStatus {
-  switch (object) {
-    case 0:
-    case "MCP_RETRY_STATUS_UNSPECIFIED":
-      return McpRetryStatus.MCP_RETRY_STATUS_UNSPECIFIED;
-    case 1:
-    case "MCP_RETRY_STATUS_RETRYING":
-      return McpRetryStatus.MCP_RETRY_STATUS_RETRYING;
-    case 2:
-    case "MCP_RETRY_STATUS_EXHAUSTED":
-      return McpRetryStatus.MCP_RETRY_STATUS_EXHAUSTED;
-    case 3:
-    case "MCP_RETRY_STATUS_TERMINAL":
-      return McpRetryStatus.MCP_RETRY_STATUS_TERMINAL;
-    case -1:
-    case "UNRECOGNIZED":
-    default:
-      return McpRetryStatus.UNRECOGNIZED;
-  }
-}
-
-export function mcpRetryStatusToJSON(object: McpRetryStatus): string {
-  switch (object) {
-    case McpRetryStatus.MCP_RETRY_STATUS_UNSPECIFIED:
-      return "MCP_RETRY_STATUS_UNSPECIFIED";
-    case McpRetryStatus.MCP_RETRY_STATUS_RETRYING:
-      return "MCP_RETRY_STATUS_RETRYING";
-    case McpRetryStatus.MCP_RETRY_STATUS_EXHAUSTED:
-      return "MCP_RETRY_STATUS_EXHAUSTED";
-    case McpRetryStatus.MCP_RETRY_STATUS_TERMINAL:
-      return "MCP_RETRY_STATUS_TERMINAL";
-    case McpRetryStatus.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
   }
@@ -725,15 +583,32 @@ export interface ProviderRequest {
   system: SystemSegment[];
   context: ProviderContextEntry[];
   tools: RuntimeToolDefinition[];
-  attachments: ProviderRequestAttachment[];
   limits: ProviderRequestLimits | undefined;
   outputSchemaJson?: string | undefined;
   runtimeProcessId: string;
-  /** Version 2 is mandatory; there is no fragment-wire fallback. */
   outputContractVersion: number;
   modelRequestStartEventId: string;
   threadRole: ProviderThreadRole;
   threadVisibility: ProviderThreadVisibility;
+}
+
+export interface DescribeModelLimitsRequest {
+  workspaceId: string;
+  sessionId: string;
+  sessionThreadId: string;
+  bindingId: string;
+  bindingGeneration: number;
+  runtimeBindingToken: string;
+  runtimeProcessId: string;
+  requestKind: ProviderRequestKind;
+  model: ModelRef | undefined;
+}
+
+export interface DescribeModelLimitsResponse {
+  contextWindowTokens: number;
+  inputLimitTokens?: number | undefined;
+  outputTokenLimit: number;
+  nativeContextWindowTokens: number;
 }
 
 export interface ModelRef {
@@ -758,6 +633,12 @@ export interface ProviderContextItem {
   reasoning?: ProviderContextReasoning | undefined;
   toolCall?: ProviderToolCall | undefined;
   toolResult?: ProviderToolResult | undefined;
+  media?: ProviderMediaRef | undefined;
+}
+
+export interface ProviderMediaRef {
+  attachmentRef: string;
+  mime: string;
 }
 
 export interface ProviderContextText {
@@ -777,55 +658,25 @@ export interface ProviderToolCall {
 
 export interface ProviderToolResult {
   modelToolCallId: string;
-  completed?: ProviderCompletedToolResult | undefined;
-  error?: ProviderErrorToolResult | undefined;
-  cancelled?: ProviderCancelledToolResult | undefined;
+  isError: boolean;
+  text?: string | undefined;
+  parts: ProviderToolResultPart[];
 }
 
-export interface ProviderCompletedToolResult {
-  outputJson: string;
-}
-
-export interface ProviderErrorToolResult {
-  errorJson: string;
-}
-
-export interface ProviderCancelledToolResult {
+export interface ProviderToolResultPart {
+  text?: string | undefined;
+  media?: ProviderMediaRef | undefined;
 }
 
 export interface RuntimeToolDefinition {
   name: string;
   description: string;
-  function?: RuntimeFunctionToolDefinition | undefined;
-  freeform?: RuntimeFreeformToolDefinition | undefined;
+  function: RuntimeFunctionToolDefinition | undefined;
 }
 
 export interface RuntimeFunctionToolDefinition {
   inputSchemaJson: string;
   outputSchemaJson?: string | undefined;
-}
-
-export interface RuntimeFreeformToolDefinition {
-  larkGrammar: string;
-}
-
-export interface ProviderRequestAttachment {
-  transient?: ProviderRequestTransientAttachment | undefined;
-  fileBacked?: ProviderRequestFileAttachment | undefined;
-  mime: string;
-  filename: string;
-}
-
-export interface ProviderRequestTransientAttachment {
-  attachmentRef: string;
-  sourcePath: string;
-  pageRange: string;
-  detail: string;
-}
-
-export interface ProviderRequestFileAttachment {
-  sourceEventId: string;
-  fileId: string;
 }
 
 export interface ProviderRequestLimits {
@@ -835,7 +686,6 @@ export interface ProviderRequestLimits {
 
 export interface ProviderStreamEvent {
   type: ProviderStreamEventType;
-  /** Consecutive from one across every frame of this RPC, including controls. */
   frameSequence: number;
   thinkingStarted?: ProviderThinkingStartedPayload | undefined;
   textComplete?: ProviderTextCompletePayload | undefined;
@@ -843,20 +693,8 @@ export interface ProviderStreamEvent {
   toolCallComplete?: ProviderToolCallCompletePayload | undefined;
   finish?: ProviderFinishPayload | undefined;
   providerError?: ProviderErrorPayload | undefined;
-  attachmentRejections?: ProviderAttachmentRejectionsPayload | undefined;
 }
 
-export interface ProviderAttachmentRejection {
-  transientAttachmentRef?: string | undefined;
-  fileBacked?: ProviderRequestFileAttachment | undefined;
-  reason: ProviderAttachmentRejectionReason;
-}
-
-export interface ProviderAttachmentRejectionsPayload {
-  rejections: ProviderAttachmentRejection[];
-}
-
-/** Public progress control: no reasoning body or provider metadata. */
 export interface ProviderThinkingStartedPayload {
   providerPartId: string;
   eventId: string;
@@ -916,69 +754,6 @@ export interface ProviderErrorPayload {
   metadataJson: string;
 }
 
-export interface RunWebRequest {
-  workspaceId: string;
-  sessionId: string;
-  sessionThreadId: string;
-  toolUseEventId: string;
-  input: WebToolInput | undefined;
-  bindingId: string;
-  bindingGeneration: number;
-  runtimeBindingToken: string;
-  runtimeProcessId: string;
-}
-
-export interface RunWebResponse {
-  status: RunWebStatus;
-  resultText: string;
-  refs: WebRef[];
-  nextLineno?: number | undefined;
-  windowTruncated: boolean;
-  sourceIncomplete: boolean;
-  usage?: WebUsage | undefined;
-}
-
-export interface WebUsage {
-  operation: string;
-  backendTokens: number;
-  targetHttpStatus?: number | undefined;
-  storedBytes: number;
-  durationMs: number;
-  webSearchRequests: number;
-  webFetchRequests: number;
-}
-
-export interface WebToolInput {
-  searchQuery: WebSearchQuery[];
-  open: WebOpenRequest[];
-  find: WebFindRequest[];
-}
-
-export interface WebSearchQuery {
-  q: string;
-  domains: string[];
-}
-
-export interface WebOpenRequest {
-  url?: string | undefined;
-  refId?: string | undefined;
-  lineno?: number | undefined;
-}
-
-export interface WebFindRequest {
-  refId: string;
-  pattern: string;
-}
-
-export interface WebRef {
-  refId: string;
-  url: string;
-  title?: string | undefined;
-  lineStart?: number | undefined;
-  lineEnd?: number | undefined;
-  totalLines?: number | undefined;
-}
-
 export interface RunMcpToolRequest {
   workspaceId: string;
   sessionId: string;
@@ -988,39 +763,41 @@ export interface RunMcpToolRequest {
   bindingGeneration: number;
   runtimeBindingToken: string;
   runtimeProcessId: string;
+  agentName: string;
 }
 
 export interface RunMcpToolResponse {
   status: RunMcpToolStatus;
-  resultText: string;
-  attachments: McpAttachmentRef[];
   errorKind?: McpErrorKind | undefined;
-  retryStatus?: McpRetryStatus | undefined;
-}
-
-export interface McpAttachmentRef {
-  attachmentRef: string;
-  mime: string;
-  sizeBytes: number;
-  suggestedFilename: string;
+  resultJson?: string | undefined;
+  errorMessage: string;
+  callSent: boolean;
 }
 
 export interface ListMcpToolsRequest {
   workspaceId: string;
   sessionId: string;
   mcpServerName: string;
+  agentName: string;
+  refresh: boolean;
 }
 
 export interface ListMcpToolsResponse {
   tools: McpToolDefinition[];
-  manifestEtag: string;
   omittedTools: McpOmittedTool[];
+  serverTitle: string;
 }
 
 export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchemaJson: string;
+  title: string;
+  outputSchemaJson?: string | undefined;
+  readOnlyHint?: boolean | undefined;
+  destructiveHint?: boolean | undefined;
+  idempotentHint?: boolean | undefined;
+  openWorldHint?: boolean | undefined;
 }
 
 export interface McpOmittedTool {
@@ -1043,7 +820,6 @@ function createBaseProviderRequest(): ProviderRequest {
     system: [],
     context: [],
     tools: [],
-    attachments: [],
     limits: undefined,
     outputSchemaJson: undefined,
     runtimeProcessId: "",
@@ -1094,9 +870,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     }
     for (const v of message.tools) {
       RuntimeToolDefinition.encode(v!, writer.uint32(114).fork()).join();
-    }
-    for (const v of message.attachments) {
-      ProviderRequestAttachment.encode(v!, writer.uint32(122).fork()).join();
     }
     if (message.limits !== undefined) {
       ProviderRequestLimits.encode(message.limits, writer.uint32(130).fork()).join();
@@ -1233,14 +1006,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
           message.tools.push(RuntimeToolDefinition.decode(reader, reader.uint32()));
           continue;
         }
-        case 15: {
-          if (tag !== 122) {
-            break;
-          }
-
-          message.attachments.push(ProviderRequestAttachment.decode(reader, reader.uint32()));
-          continue;
-        }
         case 16: {
           if (tag !== 130) {
             break;
@@ -1363,9 +1128,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
       tools: globalThis.Array.isArray(object?.tools)
         ? object.tools.map((e: any) => RuntimeToolDefinition.fromJSON(e))
         : [],
-      attachments: globalThis.Array.isArray(object?.attachments)
-        ? object.attachments.map((e: any) => ProviderRequestAttachment.fromJSON(e))
-        : [],
       limits: isSet(object.limits) ? ProviderRequestLimits.fromJSON(object.limits) : undefined,
       outputSchemaJson: isSet(object.outputSchemaJson)
         ? globalThis.String(object.outputSchemaJson)
@@ -1441,9 +1203,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     if (message.tools?.length) {
       obj.tools = message.tools.map((e) => RuntimeToolDefinition.toJSON(e));
     }
-    if (message.attachments?.length) {
-      obj.attachments = message.attachments.map((e) => ProviderRequestAttachment.toJSON(e));
-    }
     if (message.limits !== undefined) {
       obj.limits = ProviderRequestLimits.toJSON(message.limits);
     }
@@ -1488,7 +1247,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     message.system = object.system?.map((e) => SystemSegment.fromPartial(e)) || [];
     message.context = object.context?.map((e) => ProviderContextEntry.fromPartial(e)) || [];
     message.tools = object.tools?.map((e) => RuntimeToolDefinition.fromPartial(e)) || [];
-    message.attachments = object.attachments?.map((e) => ProviderRequestAttachment.fromPartial(e)) || [];
     message.limits = (object.limits !== undefined && object.limits !== null)
       ? ProviderRequestLimits.fromPartial(object.limits)
       : undefined;
@@ -1498,6 +1256,362 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     message.modelRequestStartEventId = object.modelRequestStartEventId ?? "";
     message.threadRole = object.threadRole ?? 0;
     message.threadVisibility = object.threadVisibility ?? 0;
+    return message;
+  },
+};
+
+function createBaseDescribeModelLimitsRequest(): DescribeModelLimitsRequest {
+  return {
+    workspaceId: "",
+    sessionId: "",
+    sessionThreadId: "",
+    bindingId: "",
+    bindingGeneration: 0,
+    runtimeBindingToken: "",
+    runtimeProcessId: "",
+    requestKind: 0,
+    model: undefined,
+  };
+}
+
+export const DescribeModelLimitsRequest: MessageFns<DescribeModelLimitsRequest> = {
+  encode(message: DescribeModelLimitsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspaceId !== "") {
+      writer.uint32(10).string(message.workspaceId);
+    }
+    if (message.sessionId !== "") {
+      writer.uint32(18).string(message.sessionId);
+    }
+    if (message.sessionThreadId !== "") {
+      writer.uint32(26).string(message.sessionThreadId);
+    }
+    if (message.bindingId !== "") {
+      writer.uint32(34).string(message.bindingId);
+    }
+    if (message.bindingGeneration !== 0) {
+      writer.uint32(40).int64(message.bindingGeneration);
+    }
+    if (message.runtimeBindingToken !== "") {
+      writer.uint32(50).string(message.runtimeBindingToken);
+    }
+    if (message.runtimeProcessId !== "") {
+      writer.uint32(58).string(message.runtimeProcessId);
+    }
+    if (message.requestKind !== 0) {
+      writer.uint32(64).int32(message.requestKind);
+    }
+    if (message.model !== undefined) {
+      ModelRef.encode(message.model, writer.uint32(74).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DescribeModelLimitsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDescribeModelLimitsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.workspaceId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.sessionId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.sessionThreadId = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.bindingId = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.bindingGeneration = longToNumber(reader.int64());
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.runtimeBindingToken = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.runtimeProcessId = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.requestKind = reader.int32() as any;
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.model = ModelRef.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DescribeModelLimitsRequest {
+    return {
+      workspaceId: isSet(object.workspaceId)
+        ? globalThis.String(object.workspaceId)
+        : isSet(object.workspace_id)
+        ? globalThis.String(object.workspace_id)
+        : "",
+      sessionId: isSet(object.sessionId)
+        ? globalThis.String(object.sessionId)
+        : isSet(object.session_id)
+        ? globalThis.String(object.session_id)
+        : "",
+      sessionThreadId: isSet(object.sessionThreadId)
+        ? globalThis.String(object.sessionThreadId)
+        : isSet(object.session_thread_id)
+        ? globalThis.String(object.session_thread_id)
+        : "",
+      bindingId: isSet(object.bindingId)
+        ? globalThis.String(object.bindingId)
+        : isSet(object.binding_id)
+        ? globalThis.String(object.binding_id)
+        : "",
+      bindingGeneration: isSet(object.bindingGeneration)
+        ? globalThis.Number(object.bindingGeneration)
+        : isSet(object.binding_generation)
+        ? globalThis.Number(object.binding_generation)
+        : 0,
+      runtimeBindingToken: isSet(object.runtimeBindingToken)
+        ? globalThis.String(object.runtimeBindingToken)
+        : isSet(object.runtime_binding_token)
+        ? globalThis.String(object.runtime_binding_token)
+        : "",
+      runtimeProcessId: isSet(object.runtimeProcessId)
+        ? globalThis.String(object.runtimeProcessId)
+        : isSet(object.runtime_process_id)
+        ? globalThis.String(object.runtime_process_id)
+        : "",
+      requestKind: isSet(object.requestKind)
+        ? providerRequestKindFromJSON(object.requestKind)
+        : isSet(object.request_kind)
+        ? providerRequestKindFromJSON(object.request_kind)
+        : 0,
+      model: isSet(object.model) ? ModelRef.fromJSON(object.model) : undefined,
+    };
+  },
+
+  toJSON(message: DescribeModelLimitsRequest): unknown {
+    const obj: any = {};
+    if (message.workspaceId !== "") {
+      obj.workspaceId = message.workspaceId;
+    }
+    if (message.sessionId !== "") {
+      obj.sessionId = message.sessionId;
+    }
+    if (message.sessionThreadId !== "") {
+      obj.sessionThreadId = message.sessionThreadId;
+    }
+    if (message.bindingId !== "") {
+      obj.bindingId = message.bindingId;
+    }
+    if (message.bindingGeneration !== 0) {
+      obj.bindingGeneration = Math.round(message.bindingGeneration);
+    }
+    if (message.runtimeBindingToken !== "") {
+      obj.runtimeBindingToken = message.runtimeBindingToken;
+    }
+    if (message.runtimeProcessId !== "") {
+      obj.runtimeProcessId = message.runtimeProcessId;
+    }
+    if (message.requestKind !== 0) {
+      obj.requestKind = providerRequestKindToJSON(message.requestKind);
+    }
+    if (message.model !== undefined) {
+      obj.model = ModelRef.toJSON(message.model);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DescribeModelLimitsRequest>, I>>(base?: I): DescribeModelLimitsRequest {
+    return DescribeModelLimitsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DescribeModelLimitsRequest>, I>>(object: I): DescribeModelLimitsRequest {
+    const message = createBaseDescribeModelLimitsRequest();
+    message.workspaceId = object.workspaceId ?? "";
+    message.sessionId = object.sessionId ?? "";
+    message.sessionThreadId = object.sessionThreadId ?? "";
+    message.bindingId = object.bindingId ?? "";
+    message.bindingGeneration = object.bindingGeneration ?? 0;
+    message.runtimeBindingToken = object.runtimeBindingToken ?? "";
+    message.runtimeProcessId = object.runtimeProcessId ?? "";
+    message.requestKind = object.requestKind ?? 0;
+    message.model = (object.model !== undefined && object.model !== null)
+      ? ModelRef.fromPartial(object.model)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDescribeModelLimitsResponse(): DescribeModelLimitsResponse {
+  return { contextWindowTokens: 0, inputLimitTokens: undefined, outputTokenLimit: 0, nativeContextWindowTokens: 0 };
+}
+
+export const DescribeModelLimitsResponse: MessageFns<DescribeModelLimitsResponse> = {
+  encode(message: DescribeModelLimitsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.contextWindowTokens !== 0) {
+      writer.uint32(8).int64(message.contextWindowTokens);
+    }
+    if (message.inputLimitTokens !== undefined) {
+      writer.uint32(16).int64(message.inputLimitTokens);
+    }
+    if (message.outputTokenLimit !== 0) {
+      writer.uint32(24).int64(message.outputTokenLimit);
+    }
+    if (message.nativeContextWindowTokens !== 0) {
+      writer.uint32(32).int64(message.nativeContextWindowTokens);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DescribeModelLimitsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDescribeModelLimitsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.contextWindowTokens = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.inputLimitTokens = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.outputTokenLimit = longToNumber(reader.int64());
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.nativeContextWindowTokens = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DescribeModelLimitsResponse {
+    return {
+      contextWindowTokens: isSet(object.contextWindowTokens)
+        ? globalThis.Number(object.contextWindowTokens)
+        : isSet(object.context_window_tokens)
+        ? globalThis.Number(object.context_window_tokens)
+        : 0,
+      inputLimitTokens: isSet(object.inputLimitTokens)
+        ? globalThis.Number(object.inputLimitTokens)
+        : isSet(object.input_limit_tokens)
+        ? globalThis.Number(object.input_limit_tokens)
+        : undefined,
+      outputTokenLimit: isSet(object.outputTokenLimit)
+        ? globalThis.Number(object.outputTokenLimit)
+        : isSet(object.output_token_limit)
+        ? globalThis.Number(object.output_token_limit)
+        : 0,
+      nativeContextWindowTokens: isSet(object.nativeContextWindowTokens)
+        ? globalThis.Number(object.nativeContextWindowTokens)
+        : isSet(object.native_context_window_tokens)
+        ? globalThis.Number(object.native_context_window_tokens)
+        : 0,
+    };
+  },
+
+  toJSON(message: DescribeModelLimitsResponse): unknown {
+    const obj: any = {};
+    if (message.contextWindowTokens !== 0) {
+      obj.contextWindowTokens = Math.round(message.contextWindowTokens);
+    }
+    if (message.inputLimitTokens !== undefined) {
+      obj.inputLimitTokens = Math.round(message.inputLimitTokens);
+    }
+    if (message.outputTokenLimit !== 0) {
+      obj.outputTokenLimit = Math.round(message.outputTokenLimit);
+    }
+    if (message.nativeContextWindowTokens !== 0) {
+      obj.nativeContextWindowTokens = Math.round(message.nativeContextWindowTokens);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DescribeModelLimitsResponse>, I>>(base?: I): DescribeModelLimitsResponse {
+    return DescribeModelLimitsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DescribeModelLimitsResponse>, I>>(object: I): DescribeModelLimitsResponse {
+    const message = createBaseDescribeModelLimitsResponse();
+    message.contextWindowTokens = object.contextWindowTokens ?? 0;
+    message.inputLimitTokens = object.inputLimitTokens ?? undefined;
+    message.outputTokenLimit = object.outputTokenLimit ?? 0;
+    message.nativeContextWindowTokens = object.nativeContextWindowTokens ?? 0;
     return message;
   },
 };
@@ -1777,7 +1891,7 @@ export const ProviderContextEntry: MessageFns<ProviderContextEntry> = {
 };
 
 function createBaseProviderContextItem(): ProviderContextItem {
-  return { text: undefined, reasoning: undefined, toolCall: undefined, toolResult: undefined };
+  return { text: undefined, reasoning: undefined, toolCall: undefined, toolResult: undefined, media: undefined };
 }
 
 export const ProviderContextItem: MessageFns<ProviderContextItem> = {
@@ -1793,6 +1907,9 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
     }
     if (message.toolResult !== undefined) {
       ProviderToolResult.encode(message.toolResult, writer.uint32(34).fork()).join();
+    }
+    if (message.media !== undefined) {
+      ProviderMediaRef.encode(message.media, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -1836,6 +1953,14 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
           message.toolResult = ProviderToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.media = ProviderMediaRef.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1859,6 +1984,7 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
         : isSet(object.tool_result)
         ? ProviderToolResult.fromJSON(object.tool_result)
         : undefined,
+      media: isSet(object.media) ? ProviderMediaRef.fromJSON(object.media) : undefined,
     };
   },
 
@@ -1875,6 +2001,9 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
     }
     if (message.toolResult !== undefined) {
       obj.toolResult = ProviderToolResult.toJSON(message.toolResult);
+    }
+    if (message.media !== undefined) {
+      obj.media = ProviderMediaRef.toJSON(message.media);
     }
     return obj;
   },
@@ -1896,6 +2025,89 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
     message.toolResult = (object.toolResult !== undefined && object.toolResult !== null)
       ? ProviderToolResult.fromPartial(object.toolResult)
       : undefined;
+    message.media = (object.media !== undefined && object.media !== null)
+      ? ProviderMediaRef.fromPartial(object.media)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseProviderMediaRef(): ProviderMediaRef {
+  return { attachmentRef: "", mime: "" };
+}
+
+export const ProviderMediaRef: MessageFns<ProviderMediaRef> = {
+  encode(message: ProviderMediaRef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.attachmentRef !== "") {
+      writer.uint32(10).string(message.attachmentRef);
+    }
+    if (message.mime !== "") {
+      writer.uint32(18).string(message.mime);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderMediaRef {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseProviderMediaRef();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.attachmentRef = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.mime = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ProviderMediaRef {
+    return {
+      attachmentRef: isSet(object.attachmentRef)
+        ? globalThis.String(object.attachmentRef)
+        : isSet(object.attachment_ref)
+        ? globalThis.String(object.attachment_ref)
+        : "",
+      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
+    };
+  },
+
+  toJSON(message: ProviderMediaRef): unknown {
+    const obj: any = {};
+    if (message.attachmentRef !== "") {
+      obj.attachmentRef = message.attachmentRef;
+    }
+    if (message.mime !== "") {
+      obj.mime = message.mime;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ProviderMediaRef>, I>>(base?: I): ProviderMediaRef {
+    return ProviderMediaRef.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ProviderMediaRef>, I>>(object: I): ProviderMediaRef {
+    const message = createBaseProviderMediaRef();
+    message.attachmentRef = object.attachmentRef ?? "";
+    message.mime = object.mime ?? "";
     return message;
   },
 };
@@ -2139,7 +2351,7 @@ export const ProviderToolCall: MessageFns<ProviderToolCall> = {
 };
 
 function createBaseProviderToolResult(): ProviderToolResult {
-  return { modelToolCallId: "", completed: undefined, error: undefined, cancelled: undefined };
+  return { modelToolCallId: "", isError: false, text: undefined, parts: [] };
 }
 
 export const ProviderToolResult: MessageFns<ProviderToolResult> = {
@@ -2147,14 +2359,14 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
     if (message.modelToolCallId !== "") {
       writer.uint32(10).string(message.modelToolCallId);
     }
-    if (message.completed !== undefined) {
-      ProviderCompletedToolResult.encode(message.completed, writer.uint32(18).fork()).join();
+    if (message.isError !== false) {
+      writer.uint32(40).bool(message.isError);
     }
-    if (message.error !== undefined) {
-      ProviderErrorToolResult.encode(message.error, writer.uint32(26).fork()).join();
+    if (message.text !== undefined) {
+      writer.uint32(50).string(message.text);
     }
-    if (message.cancelled !== undefined) {
-      ProviderCancelledToolResult.encode(message.cancelled, writer.uint32(34).fork()).join();
+    for (const v of message.parts) {
+      ProviderToolResultPart.encode(v!, writer.uint32(58).fork()).join();
     }
     return writer;
   },
@@ -2174,28 +2386,28 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
           message.modelToolCallId = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
+        case 5: {
+          if (tag !== 40) {
             break;
           }
 
-          message.completed = ProviderCompletedToolResult.decode(reader, reader.uint32());
+          message.isError = reader.bool();
           continue;
         }
-        case 3: {
-          if (tag !== 26) {
+        case 6: {
+          if (tag !== 50) {
             break;
           }
 
-          message.error = ProviderErrorToolResult.decode(reader, reader.uint32());
+          message.text = reader.string();
           continue;
         }
-        case 4: {
-          if (tag !== 34) {
+        case 7: {
+          if (tag !== 58) {
             break;
           }
 
-          message.cancelled = ProviderCancelledToolResult.decode(reader, reader.uint32());
+          message.parts.push(ProviderToolResultPart.decode(reader, reader.uint32()));
           continue;
         }
       }
@@ -2214,9 +2426,15 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
         : isSet(object.model_tool_call_id)
         ? globalThis.String(object.model_tool_call_id)
         : "",
-      completed: isSet(object.completed) ? ProviderCompletedToolResult.fromJSON(object.completed) : undefined,
-      error: isSet(object.error) ? ProviderErrorToolResult.fromJSON(object.error) : undefined,
-      cancelled: isSet(object.cancelled) ? ProviderCancelledToolResult.fromJSON(object.cancelled) : undefined,
+      isError: isSet(object.isError)
+        ? globalThis.Boolean(object.isError)
+        : isSet(object.is_error)
+        ? globalThis.Boolean(object.is_error)
+        : false,
+      text: isSet(object.text) ? globalThis.String(object.text) : undefined,
+      parts: globalThis.Array.isArray(object?.parts)
+        ? object.parts.map((e: any) => ProviderToolResultPart.fromJSON(e))
+        : [],
     };
   },
 
@@ -2225,14 +2443,14 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
     if (message.modelToolCallId !== "") {
       obj.modelToolCallId = message.modelToolCallId;
     }
-    if (message.completed !== undefined) {
-      obj.completed = ProviderCompletedToolResult.toJSON(message.completed);
+    if (message.isError !== false) {
+      obj.isError = message.isError;
     }
-    if (message.error !== undefined) {
-      obj.error = ProviderErrorToolResult.toJSON(message.error);
+    if (message.text !== undefined) {
+      obj.text = message.text;
     }
-    if (message.cancelled !== undefined) {
-      obj.cancelled = ProviderCancelledToolResult.toJSON(message.cancelled);
+    if (message.parts?.length) {
+      obj.parts = message.parts.map((e) => ProviderToolResultPart.toJSON(e));
     }
     return obj;
   },
@@ -2243,35 +2461,32 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
   fromPartial<I extends Exact<DeepPartial<ProviderToolResult>, I>>(object: I): ProviderToolResult {
     const message = createBaseProviderToolResult();
     message.modelToolCallId = object.modelToolCallId ?? "";
-    message.completed = (object.completed !== undefined && object.completed !== null)
-      ? ProviderCompletedToolResult.fromPartial(object.completed)
-      : undefined;
-    message.error = (object.error !== undefined && object.error !== null)
-      ? ProviderErrorToolResult.fromPartial(object.error)
-      : undefined;
-    message.cancelled = (object.cancelled !== undefined && object.cancelled !== null)
-      ? ProviderCancelledToolResult.fromPartial(object.cancelled)
-      : undefined;
+    message.isError = object.isError ?? false;
+    message.text = object.text ?? undefined;
+    message.parts = object.parts?.map((e) => ProviderToolResultPart.fromPartial(e)) || [];
     return message;
   },
 };
 
-function createBaseProviderCompletedToolResult(): ProviderCompletedToolResult {
-  return { outputJson: "" };
+function createBaseProviderToolResultPart(): ProviderToolResultPart {
+  return { text: undefined, media: undefined };
 }
 
-export const ProviderCompletedToolResult: MessageFns<ProviderCompletedToolResult> = {
-  encode(message: ProviderCompletedToolResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.outputJson !== "") {
-      writer.uint32(10).string(message.outputJson);
+export const ProviderToolResultPart: MessageFns<ProviderToolResultPart> = {
+  encode(message: ProviderToolResultPart, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.text !== undefined) {
+      writer.uint32(10).string(message.text);
+    }
+    if (message.media !== undefined) {
+      ProviderMediaRef.encode(message.media, writer.uint32(18).fork()).join();
     }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderCompletedToolResult {
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderToolResultPart {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderCompletedToolResult();
+    const message = createBaseProviderToolResultPart();
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
@@ -2280,7 +2495,15 @@ export const ProviderCompletedToolResult: MessageFns<ProviderCompletedToolResult
             break;
           }
 
-          message.outputJson = reader.string();
+          message.text = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.media = ProviderMediaRef.decode(reader, reader.uint32());
           continue;
         }
       }
@@ -2292,143 +2515,39 @@ export const ProviderCompletedToolResult: MessageFns<ProviderCompletedToolResult
     return message;
   },
 
-  fromJSON(object: any): ProviderCompletedToolResult {
+  fromJSON(object: any): ProviderToolResultPart {
     return {
-      outputJson: isSet(object.outputJson)
-        ? globalThis.String(object.outputJson)
-        : isSet(object.output_json)
-        ? globalThis.String(object.output_json)
-        : "",
+      text: isSet(object.text) ? globalThis.String(object.text) : undefined,
+      media: isSet(object.media) ? ProviderMediaRef.fromJSON(object.media) : undefined,
     };
   },
 
-  toJSON(message: ProviderCompletedToolResult): unknown {
+  toJSON(message: ProviderToolResultPart): unknown {
     const obj: any = {};
-    if (message.outputJson !== "") {
-      obj.outputJson = message.outputJson;
+    if (message.text !== undefined) {
+      obj.text = message.text;
+    }
+    if (message.media !== undefined) {
+      obj.media = ProviderMediaRef.toJSON(message.media);
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<ProviderCompletedToolResult>, I>>(base?: I): ProviderCompletedToolResult {
-    return ProviderCompletedToolResult.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<ProviderToolResultPart>, I>>(base?: I): ProviderToolResultPart {
+    return ProviderToolResultPart.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ProviderCompletedToolResult>, I>>(object: I): ProviderCompletedToolResult {
-    const message = createBaseProviderCompletedToolResult();
-    message.outputJson = object.outputJson ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderErrorToolResult(): ProviderErrorToolResult {
-  return { errorJson: "" };
-}
-
-export const ProviderErrorToolResult: MessageFns<ProviderErrorToolResult> = {
-  encode(message: ProviderErrorToolResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.errorJson !== "") {
-      writer.uint32(10).string(message.errorJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderErrorToolResult {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderErrorToolResult();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.errorJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderErrorToolResult {
-    return {
-      errorJson: isSet(object.errorJson)
-        ? globalThis.String(object.errorJson)
-        : isSet(object.error_json)
-        ? globalThis.String(object.error_json)
-        : "",
-    };
-  },
-
-  toJSON(message: ProviderErrorToolResult): unknown {
-    const obj: any = {};
-    if (message.errorJson !== "") {
-      obj.errorJson = message.errorJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderErrorToolResult>, I>>(base?: I): ProviderErrorToolResult {
-    return ProviderErrorToolResult.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderErrorToolResult>, I>>(object: I): ProviderErrorToolResult {
-    const message = createBaseProviderErrorToolResult();
-    message.errorJson = object.errorJson ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderCancelledToolResult(): ProviderCancelledToolResult {
-  return {};
-}
-
-export const ProviderCancelledToolResult: MessageFns<ProviderCancelledToolResult> = {
-  encode(_: ProviderCancelledToolResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderCancelledToolResult {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderCancelledToolResult();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(_: any): ProviderCancelledToolResult {
-    return {};
-  },
-
-  toJSON(_: ProviderCancelledToolResult): unknown {
-    const obj: any = {};
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderCancelledToolResult>, I>>(base?: I): ProviderCancelledToolResult {
-    return ProviderCancelledToolResult.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderCancelledToolResult>, I>>(_: I): ProviderCancelledToolResult {
-    const message = createBaseProviderCancelledToolResult();
+  fromPartial<I extends Exact<DeepPartial<ProviderToolResultPart>, I>>(object: I): ProviderToolResultPart {
+    const message = createBaseProviderToolResultPart();
+    message.text = object.text ?? undefined;
+    message.media = (object.media !== undefined && object.media !== null)
+      ? ProviderMediaRef.fromPartial(object.media)
+      : undefined;
     return message;
   },
 };
 
 function createBaseRuntimeToolDefinition(): RuntimeToolDefinition {
-  return { name: "", description: "", function: undefined, freeform: undefined };
+  return { name: "", description: "", function: undefined };
 }
 
 export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
@@ -2441,9 +2560,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
     }
     if (message.function !== undefined) {
       RuntimeFunctionToolDefinition.encode(message.function, writer.uint32(26).fork()).join();
-    }
-    if (message.freeform !== undefined) {
-      RuntimeFreeformToolDefinition.encode(message.freeform, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -2479,14 +2595,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
           message.function = RuntimeFunctionToolDefinition.decode(reader, reader.uint32());
           continue;
         }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.freeform = RuntimeFreeformToolDefinition.decode(reader, reader.uint32());
-          continue;
-        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2501,7 +2609,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
       name: isSet(object.name) ? globalThis.String(object.name) : "",
       description: isSet(object.description) ? globalThis.String(object.description) : "",
       function: isSet(object.function) ? RuntimeFunctionToolDefinition.fromJSON(object.function) : undefined,
-      freeform: isSet(object.freeform) ? RuntimeFreeformToolDefinition.fromJSON(object.freeform) : undefined,
     };
   },
 
@@ -2516,9 +2623,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
     if (message.function !== undefined) {
       obj.function = RuntimeFunctionToolDefinition.toJSON(message.function);
     }
-    if (message.freeform !== undefined) {
-      obj.freeform = RuntimeFreeformToolDefinition.toJSON(message.freeform);
-    }
     return obj;
   },
 
@@ -2531,9 +2635,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
     message.description = object.description ?? "";
     message.function = (object.function !== undefined && object.function !== null)
       ? RuntimeFunctionToolDefinition.fromPartial(object.function)
-      : undefined;
-    message.freeform = (object.freeform !== undefined && object.freeform !== null)
-      ? RuntimeFreeformToolDefinition.fromPartial(object.freeform)
       : undefined;
     return message;
   },
@@ -2621,398 +2722,6 @@ export const RuntimeFunctionToolDefinition: MessageFns<RuntimeFunctionToolDefini
     const message = createBaseRuntimeFunctionToolDefinition();
     message.inputSchemaJson = object.inputSchemaJson ?? "";
     message.outputSchemaJson = object.outputSchemaJson ?? undefined;
-    return message;
-  },
-};
-
-function createBaseRuntimeFreeformToolDefinition(): RuntimeFreeformToolDefinition {
-  return { larkGrammar: "" };
-}
-
-export const RuntimeFreeformToolDefinition: MessageFns<RuntimeFreeformToolDefinition> = {
-  encode(message: RuntimeFreeformToolDefinition, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.larkGrammar !== "") {
-      writer.uint32(10).string(message.larkGrammar);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeFreeformToolDefinition {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeFreeformToolDefinition();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.larkGrammar = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeFreeformToolDefinition {
-    return {
-      larkGrammar: isSet(object.larkGrammar)
-        ? globalThis.String(object.larkGrammar)
-        : isSet(object.lark_grammar)
-        ? globalThis.String(object.lark_grammar)
-        : "",
-    };
-  },
-
-  toJSON(message: RuntimeFreeformToolDefinition): unknown {
-    const obj: any = {};
-    if (message.larkGrammar !== "") {
-      obj.larkGrammar = message.larkGrammar;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeFreeformToolDefinition>, I>>(base?: I): RuntimeFreeformToolDefinition {
-    return RuntimeFreeformToolDefinition.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeFreeformToolDefinition>, I>>(
-    object: I,
-  ): RuntimeFreeformToolDefinition {
-    const message = createBaseRuntimeFreeformToolDefinition();
-    message.larkGrammar = object.larkGrammar ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderRequestAttachment(): ProviderRequestAttachment {
-  return { transient: undefined, fileBacked: undefined, mime: "", filename: "" };
-}
-
-export const ProviderRequestAttachment: MessageFns<ProviderRequestAttachment> = {
-  encode(message: ProviderRequestAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.transient !== undefined) {
-      ProviderRequestTransientAttachment.encode(message.transient, writer.uint32(10).fork()).join();
-    }
-    if (message.fileBacked !== undefined) {
-      ProviderRequestFileAttachment.encode(message.fileBacked, writer.uint32(18).fork()).join();
-    }
-    if (message.mime !== "") {
-      writer.uint32(26).string(message.mime);
-    }
-    if (message.filename !== "") {
-      writer.uint32(34).string(message.filename);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderRequestAttachment {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderRequestAttachment();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.transient = ProviderRequestTransientAttachment.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.fileBacked = ProviderRequestFileAttachment.decode(reader, reader.uint32());
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.mime = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.filename = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderRequestAttachment {
-    return {
-      transient: isSet(object.transient) ? ProviderRequestTransientAttachment.fromJSON(object.transient) : undefined,
-      fileBacked: isSet(object.fileBacked)
-        ? ProviderRequestFileAttachment.fromJSON(object.fileBacked)
-        : isSet(object.file_backed)
-        ? ProviderRequestFileAttachment.fromJSON(object.file_backed)
-        : undefined,
-      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
-      filename: isSet(object.filename) ? globalThis.String(object.filename) : "",
-    };
-  },
-
-  toJSON(message: ProviderRequestAttachment): unknown {
-    const obj: any = {};
-    if (message.transient !== undefined) {
-      obj.transient = ProviderRequestTransientAttachment.toJSON(message.transient);
-    }
-    if (message.fileBacked !== undefined) {
-      obj.fileBacked = ProviderRequestFileAttachment.toJSON(message.fileBacked);
-    }
-    if (message.mime !== "") {
-      obj.mime = message.mime;
-    }
-    if (message.filename !== "") {
-      obj.filename = message.filename;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderRequestAttachment>, I>>(base?: I): ProviderRequestAttachment {
-    return ProviderRequestAttachment.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderRequestAttachment>, I>>(object: I): ProviderRequestAttachment {
-    const message = createBaseProviderRequestAttachment();
-    message.transient = (object.transient !== undefined && object.transient !== null)
-      ? ProviderRequestTransientAttachment.fromPartial(object.transient)
-      : undefined;
-    message.fileBacked = (object.fileBacked !== undefined && object.fileBacked !== null)
-      ? ProviderRequestFileAttachment.fromPartial(object.fileBacked)
-      : undefined;
-    message.mime = object.mime ?? "";
-    message.filename = object.filename ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderRequestTransientAttachment(): ProviderRequestTransientAttachment {
-  return { attachmentRef: "", sourcePath: "", pageRange: "", detail: "" };
-}
-
-export const ProviderRequestTransientAttachment: MessageFns<ProviderRequestTransientAttachment> = {
-  encode(message: ProviderRequestTransientAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
-    }
-    if (message.sourcePath !== "") {
-      writer.uint32(18).string(message.sourcePath);
-    }
-    if (message.pageRange !== "") {
-      writer.uint32(26).string(message.pageRange);
-    }
-    if (message.detail !== "") {
-      writer.uint32(34).string(message.detail);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderRequestTransientAttachment {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderRequestTransientAttachment();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.attachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.sourcePath = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.pageRange = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.detail = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderRequestTransientAttachment {
-    return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
-        : "",
-      sourcePath: isSet(object.sourcePath)
-        ? globalThis.String(object.sourcePath)
-        : isSet(object.source_path)
-        ? globalThis.String(object.source_path)
-        : "",
-      pageRange: isSet(object.pageRange)
-        ? globalThis.String(object.pageRange)
-        : isSet(object.page_range)
-        ? globalThis.String(object.page_range)
-        : "",
-      detail: isSet(object.detail) ? globalThis.String(object.detail) : "",
-    };
-  },
-
-  toJSON(message: ProviderRequestTransientAttachment): unknown {
-    const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
-    }
-    if (message.sourcePath !== "") {
-      obj.sourcePath = message.sourcePath;
-    }
-    if (message.pageRange !== "") {
-      obj.pageRange = message.pageRange;
-    }
-    if (message.detail !== "") {
-      obj.detail = message.detail;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderRequestTransientAttachment>, I>>(
-    base?: I,
-  ): ProviderRequestTransientAttachment {
-    return ProviderRequestTransientAttachment.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderRequestTransientAttachment>, I>>(
-    object: I,
-  ): ProviderRequestTransientAttachment {
-    const message = createBaseProviderRequestTransientAttachment();
-    message.attachmentRef = object.attachmentRef ?? "";
-    message.sourcePath = object.sourcePath ?? "";
-    message.pageRange = object.pageRange ?? "";
-    message.detail = object.detail ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderRequestFileAttachment(): ProviderRequestFileAttachment {
-  return { sourceEventId: "", fileId: "" };
-}
-
-export const ProviderRequestFileAttachment: MessageFns<ProviderRequestFileAttachment> = {
-  encode(message: ProviderRequestFileAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.sourceEventId !== "") {
-      writer.uint32(10).string(message.sourceEventId);
-    }
-    if (message.fileId !== "") {
-      writer.uint32(18).string(message.fileId);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderRequestFileAttachment {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderRequestFileAttachment();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.sourceEventId = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.fileId = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderRequestFileAttachment {
-    return {
-      sourceEventId: isSet(object.sourceEventId)
-        ? globalThis.String(object.sourceEventId)
-        : isSet(object.source_event_id)
-        ? globalThis.String(object.source_event_id)
-        : "",
-      fileId: isSet(object.fileId)
-        ? globalThis.String(object.fileId)
-        : isSet(object.file_id)
-        ? globalThis.String(object.file_id)
-        : "",
-    };
-  },
-
-  toJSON(message: ProviderRequestFileAttachment): unknown {
-    const obj: any = {};
-    if (message.sourceEventId !== "") {
-      obj.sourceEventId = message.sourceEventId;
-    }
-    if (message.fileId !== "") {
-      obj.fileId = message.fileId;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderRequestFileAttachment>, I>>(base?: I): ProviderRequestFileAttachment {
-    return ProviderRequestFileAttachment.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderRequestFileAttachment>, I>>(
-    object: I,
-  ): ProviderRequestFileAttachment {
-    const message = createBaseProviderRequestFileAttachment();
-    message.sourceEventId = object.sourceEventId ?? "";
-    message.fileId = object.fileId ?? "";
     return message;
   },
 };
@@ -3111,7 +2820,6 @@ function createBaseProviderStreamEvent(): ProviderStreamEvent {
     toolCallComplete: undefined,
     finish: undefined,
     providerError: undefined,
-    attachmentRejections: undefined,
   };
 }
 
@@ -3140,9 +2848,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
     }
     if (message.providerError !== undefined) {
       ProviderErrorPayload.encode(message.providerError, writer.uint32(74).fork()).join();
-    }
-    if (message.attachmentRejections !== undefined) {
-      ProviderAttachmentRejectionsPayload.encode(message.attachmentRejections, writer.uint32(82).fork()).join();
     }
     return writer;
   },
@@ -3218,14 +2923,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
           message.providerError = ProviderErrorPayload.decode(reader, reader.uint32());
           continue;
         }
-        case 10: {
-          if (tag !== 82) {
-            break;
-          }
-
-          message.attachmentRejections = ProviderAttachmentRejectionsPayload.decode(reader, reader.uint32());
-          continue;
-        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3269,11 +2966,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
         : isSet(object.provider_error)
         ? ProviderErrorPayload.fromJSON(object.provider_error)
         : undefined,
-      attachmentRejections: isSet(object.attachmentRejections)
-        ? ProviderAttachmentRejectionsPayload.fromJSON(object.attachmentRejections)
-        : isSet(object.attachment_rejections)
-        ? ProviderAttachmentRejectionsPayload.fromJSON(object.attachment_rejections)
-        : undefined,
     };
   },
 
@@ -3303,9 +2995,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
     if (message.providerError !== undefined) {
       obj.providerError = ProviderErrorPayload.toJSON(message.providerError);
     }
-    if (message.attachmentRejections !== undefined) {
-      obj.attachmentRejections = ProviderAttachmentRejectionsPayload.toJSON(message.attachmentRejections);
-    }
     return obj;
   },
 
@@ -3334,177 +3023,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
     message.providerError = (object.providerError !== undefined && object.providerError !== null)
       ? ProviderErrorPayload.fromPartial(object.providerError)
       : undefined;
-    message.attachmentRejections = (object.attachmentRejections !== undefined && object.attachmentRejections !== null)
-      ? ProviderAttachmentRejectionsPayload.fromPartial(object.attachmentRejections)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseProviderAttachmentRejection(): ProviderAttachmentRejection {
-  return { transientAttachmentRef: undefined, fileBacked: undefined, reason: 0 };
-}
-
-export const ProviderAttachmentRejection: MessageFns<ProviderAttachmentRejection> = {
-  encode(message: ProviderAttachmentRejection, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.transientAttachmentRef !== undefined) {
-      writer.uint32(10).string(message.transientAttachmentRef);
-    }
-    if (message.fileBacked !== undefined) {
-      ProviderRequestFileAttachment.encode(message.fileBacked, writer.uint32(18).fork()).join();
-    }
-    if (message.reason !== 0) {
-      writer.uint32(24).int32(message.reason);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderAttachmentRejection {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderAttachmentRejection();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.transientAttachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.fileBacked = ProviderRequestFileAttachment.decode(reader, reader.uint32());
-          continue;
-        }
-        case 3: {
-          if (tag !== 24) {
-            break;
-          }
-
-          message.reason = reader.int32() as any;
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderAttachmentRejection {
-    return {
-      transientAttachmentRef: isSet(object.transientAttachmentRef)
-        ? globalThis.String(object.transientAttachmentRef)
-        : isSet(object.transient_attachment_ref)
-        ? globalThis.String(object.transient_attachment_ref)
-        : undefined,
-      fileBacked: isSet(object.fileBacked)
-        ? ProviderRequestFileAttachment.fromJSON(object.fileBacked)
-        : isSet(object.file_backed)
-        ? ProviderRequestFileAttachment.fromJSON(object.file_backed)
-        : undefined,
-      reason: isSet(object.reason) ? providerAttachmentRejectionReasonFromJSON(object.reason) : 0,
-    };
-  },
-
-  toJSON(message: ProviderAttachmentRejection): unknown {
-    const obj: any = {};
-    if (message.transientAttachmentRef !== undefined) {
-      obj.transientAttachmentRef = message.transientAttachmentRef;
-    }
-    if (message.fileBacked !== undefined) {
-      obj.fileBacked = ProviderRequestFileAttachment.toJSON(message.fileBacked);
-    }
-    if (message.reason !== 0) {
-      obj.reason = providerAttachmentRejectionReasonToJSON(message.reason);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderAttachmentRejection>, I>>(base?: I): ProviderAttachmentRejection {
-    return ProviderAttachmentRejection.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderAttachmentRejection>, I>>(object: I): ProviderAttachmentRejection {
-    const message = createBaseProviderAttachmentRejection();
-    message.transientAttachmentRef = object.transientAttachmentRef ?? undefined;
-    message.fileBacked = (object.fileBacked !== undefined && object.fileBacked !== null)
-      ? ProviderRequestFileAttachment.fromPartial(object.fileBacked)
-      : undefined;
-    message.reason = object.reason ?? 0;
-    return message;
-  },
-};
-
-function createBaseProviderAttachmentRejectionsPayload(): ProviderAttachmentRejectionsPayload {
-  return { rejections: [] };
-}
-
-export const ProviderAttachmentRejectionsPayload: MessageFns<ProviderAttachmentRejectionsPayload> = {
-  encode(message: ProviderAttachmentRejectionsPayload, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    for (const v of message.rejections) {
-      ProviderAttachmentRejection.encode(v!, writer.uint32(10).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderAttachmentRejectionsPayload {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderAttachmentRejectionsPayload();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.rejections.push(ProviderAttachmentRejection.decode(reader, reader.uint32()));
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderAttachmentRejectionsPayload {
-    return {
-      rejections: globalThis.Array.isArray(object?.rejections)
-        ? object.rejections.map((e: any) => ProviderAttachmentRejection.fromJSON(e))
-        : [],
-    };
-  },
-
-  toJSON(message: ProviderAttachmentRejectionsPayload): unknown {
-    const obj: any = {};
-    if (message.rejections?.length) {
-      obj.rejections = message.rejections.map((e) => ProviderAttachmentRejection.toJSON(e));
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderAttachmentRejectionsPayload>, I>>(
-    base?: I,
-  ): ProviderAttachmentRejectionsPayload {
-    return ProviderAttachmentRejectionsPayload.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderAttachmentRejectionsPayload>, I>>(
-    object: I,
-  ): ProviderAttachmentRejectionsPayload {
-    const message = createBaseProviderAttachmentRejectionsPayload();
-    message.rejections = object.rejections?.map((e) => ProviderAttachmentRejection.fromPartial(e)) || [];
     return message;
   },
 };
@@ -4549,1112 +4067,6 @@ export const ProviderErrorPayload: MessageFns<ProviderErrorPayload> = {
   },
 };
 
-function createBaseRunWebRequest(): RunWebRequest {
-  return {
-    workspaceId: "",
-    sessionId: "",
-    sessionThreadId: "",
-    toolUseEventId: "",
-    input: undefined,
-    bindingId: "",
-    bindingGeneration: 0,
-    runtimeBindingToken: "",
-    runtimeProcessId: "",
-  };
-}
-
-export const RunWebRequest: MessageFns<RunWebRequest> = {
-  encode(message: RunWebRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.workspaceId !== "") {
-      writer.uint32(10).string(message.workspaceId);
-    }
-    if (message.sessionId !== "") {
-      writer.uint32(18).string(message.sessionId);
-    }
-    if (message.sessionThreadId !== "") {
-      writer.uint32(26).string(message.sessionThreadId);
-    }
-    if (message.toolUseEventId !== "") {
-      writer.uint32(34).string(message.toolUseEventId);
-    }
-    if (message.input !== undefined) {
-      WebToolInput.encode(message.input, writer.uint32(42).fork()).join();
-    }
-    if (message.bindingId !== "") {
-      writer.uint32(50).string(message.bindingId);
-    }
-    if (message.bindingGeneration !== 0) {
-      writer.uint32(56).int64(message.bindingGeneration);
-    }
-    if (message.runtimeBindingToken !== "") {
-      writer.uint32(66).string(message.runtimeBindingToken);
-    }
-    if (message.runtimeProcessId !== "") {
-      writer.uint32(74).string(message.runtimeProcessId);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RunWebRequest {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRunWebRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.workspaceId = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.sessionId = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.sessionThreadId = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.toolUseEventId = reader.string();
-          continue;
-        }
-        case 5: {
-          if (tag !== 42) {
-            break;
-          }
-
-          message.input = WebToolInput.decode(reader, reader.uint32());
-          continue;
-        }
-        case 6: {
-          if (tag !== 50) {
-            break;
-          }
-
-          message.bindingId = reader.string();
-          continue;
-        }
-        case 7: {
-          if (tag !== 56) {
-            break;
-          }
-
-          message.bindingGeneration = longToNumber(reader.int64());
-          continue;
-        }
-        case 8: {
-          if (tag !== 66) {
-            break;
-          }
-
-          message.runtimeBindingToken = reader.string();
-          continue;
-        }
-        case 9: {
-          if (tag !== 74) {
-            break;
-          }
-
-          message.runtimeProcessId = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RunWebRequest {
-    return {
-      workspaceId: isSet(object.workspaceId)
-        ? globalThis.String(object.workspaceId)
-        : isSet(object.workspace_id)
-        ? globalThis.String(object.workspace_id)
-        : "",
-      sessionId: isSet(object.sessionId)
-        ? globalThis.String(object.sessionId)
-        : isSet(object.session_id)
-        ? globalThis.String(object.session_id)
-        : "",
-      sessionThreadId: isSet(object.sessionThreadId)
-        ? globalThis.String(object.sessionThreadId)
-        : isSet(object.session_thread_id)
-        ? globalThis.String(object.session_thread_id)
-        : "",
-      toolUseEventId: isSet(object.toolUseEventId)
-        ? globalThis.String(object.toolUseEventId)
-        : isSet(object.tool_use_event_id)
-        ? globalThis.String(object.tool_use_event_id)
-        : "",
-      input: isSet(object.input) ? WebToolInput.fromJSON(object.input) : undefined,
-      bindingId: isSet(object.bindingId)
-        ? globalThis.String(object.bindingId)
-        : isSet(object.binding_id)
-        ? globalThis.String(object.binding_id)
-        : "",
-      bindingGeneration: isSet(object.bindingGeneration)
-        ? globalThis.Number(object.bindingGeneration)
-        : isSet(object.binding_generation)
-        ? globalThis.Number(object.binding_generation)
-        : 0,
-      runtimeBindingToken: isSet(object.runtimeBindingToken)
-        ? globalThis.String(object.runtimeBindingToken)
-        : isSet(object.runtime_binding_token)
-        ? globalThis.String(object.runtime_binding_token)
-        : "",
-      runtimeProcessId: isSet(object.runtimeProcessId)
-        ? globalThis.String(object.runtimeProcessId)
-        : isSet(object.runtime_process_id)
-        ? globalThis.String(object.runtime_process_id)
-        : "",
-    };
-  },
-
-  toJSON(message: RunWebRequest): unknown {
-    const obj: any = {};
-    if (message.workspaceId !== "") {
-      obj.workspaceId = message.workspaceId;
-    }
-    if (message.sessionId !== "") {
-      obj.sessionId = message.sessionId;
-    }
-    if (message.sessionThreadId !== "") {
-      obj.sessionThreadId = message.sessionThreadId;
-    }
-    if (message.toolUseEventId !== "") {
-      obj.toolUseEventId = message.toolUseEventId;
-    }
-    if (message.input !== undefined) {
-      obj.input = WebToolInput.toJSON(message.input);
-    }
-    if (message.bindingId !== "") {
-      obj.bindingId = message.bindingId;
-    }
-    if (message.bindingGeneration !== 0) {
-      obj.bindingGeneration = Math.round(message.bindingGeneration);
-    }
-    if (message.runtimeBindingToken !== "") {
-      obj.runtimeBindingToken = message.runtimeBindingToken;
-    }
-    if (message.runtimeProcessId !== "") {
-      obj.runtimeProcessId = message.runtimeProcessId;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RunWebRequest>, I>>(base?: I): RunWebRequest {
-    return RunWebRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RunWebRequest>, I>>(object: I): RunWebRequest {
-    const message = createBaseRunWebRequest();
-    message.workspaceId = object.workspaceId ?? "";
-    message.sessionId = object.sessionId ?? "";
-    message.sessionThreadId = object.sessionThreadId ?? "";
-    message.toolUseEventId = object.toolUseEventId ?? "";
-    message.input = (object.input !== undefined && object.input !== null)
-      ? WebToolInput.fromPartial(object.input)
-      : undefined;
-    message.bindingId = object.bindingId ?? "";
-    message.bindingGeneration = object.bindingGeneration ?? 0;
-    message.runtimeBindingToken = object.runtimeBindingToken ?? "";
-    message.runtimeProcessId = object.runtimeProcessId ?? "";
-    return message;
-  },
-};
-
-function createBaseRunWebResponse(): RunWebResponse {
-  return {
-    status: 0,
-    resultText: "",
-    refs: [],
-    nextLineno: undefined,
-    windowTruncated: false,
-    sourceIncomplete: false,
-    usage: undefined,
-  };
-}
-
-export const RunWebResponse: MessageFns<RunWebResponse> = {
-  encode(message: RunWebResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.status !== 0) {
-      writer.uint32(8).int32(message.status);
-    }
-    if (message.resultText !== "") {
-      writer.uint32(18).string(message.resultText);
-    }
-    for (const v of message.refs) {
-      WebRef.encode(v!, writer.uint32(26).fork()).join();
-    }
-    if (message.nextLineno !== undefined) {
-      writer.uint32(32).int32(message.nextLineno);
-    }
-    if (message.windowTruncated !== false) {
-      writer.uint32(40).bool(message.windowTruncated);
-    }
-    if (message.sourceIncomplete !== false) {
-      writer.uint32(48).bool(message.sourceIncomplete);
-    }
-    if (message.usage !== undefined) {
-      WebUsage.encode(message.usage, writer.uint32(58).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RunWebResponse {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRunWebResponse();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 8) {
-            break;
-          }
-
-          message.status = reader.int32() as any;
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.resultText = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.refs.push(WebRef.decode(reader, reader.uint32()));
-          continue;
-        }
-        case 4: {
-          if (tag !== 32) {
-            break;
-          }
-
-          message.nextLineno = reader.int32();
-          continue;
-        }
-        case 5: {
-          if (tag !== 40) {
-            break;
-          }
-
-          message.windowTruncated = reader.bool();
-          continue;
-        }
-        case 6: {
-          if (tag !== 48) {
-            break;
-          }
-
-          message.sourceIncomplete = reader.bool();
-          continue;
-        }
-        case 7: {
-          if (tag !== 58) {
-            break;
-          }
-
-          message.usage = WebUsage.decode(reader, reader.uint32());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RunWebResponse {
-    return {
-      status: isSet(object.status) ? runWebStatusFromJSON(object.status) : 0,
-      resultText: isSet(object.resultText)
-        ? globalThis.String(object.resultText)
-        : isSet(object.result_text)
-        ? globalThis.String(object.result_text)
-        : "",
-      refs: globalThis.Array.isArray(object?.refs) ? object.refs.map((e: any) => WebRef.fromJSON(e)) : [],
-      nextLineno: isSet(object.nextLineno)
-        ? globalThis.Number(object.nextLineno)
-        : isSet(object.next_lineno)
-        ? globalThis.Number(object.next_lineno)
-        : undefined,
-      windowTruncated: isSet(object.windowTruncated)
-        ? globalThis.Boolean(object.windowTruncated)
-        : isSet(object.window_truncated)
-        ? globalThis.Boolean(object.window_truncated)
-        : false,
-      sourceIncomplete: isSet(object.sourceIncomplete)
-        ? globalThis.Boolean(object.sourceIncomplete)
-        : isSet(object.source_incomplete)
-        ? globalThis.Boolean(object.source_incomplete)
-        : false,
-      usage: isSet(object.usage) ? WebUsage.fromJSON(object.usage) : undefined,
-    };
-  },
-
-  toJSON(message: RunWebResponse): unknown {
-    const obj: any = {};
-    if (message.status !== 0) {
-      obj.status = runWebStatusToJSON(message.status);
-    }
-    if (message.resultText !== "") {
-      obj.resultText = message.resultText;
-    }
-    if (message.refs?.length) {
-      obj.refs = message.refs.map((e) => WebRef.toJSON(e));
-    }
-    if (message.nextLineno !== undefined) {
-      obj.nextLineno = Math.round(message.nextLineno);
-    }
-    if (message.windowTruncated !== false) {
-      obj.windowTruncated = message.windowTruncated;
-    }
-    if (message.sourceIncomplete !== false) {
-      obj.sourceIncomplete = message.sourceIncomplete;
-    }
-    if (message.usage !== undefined) {
-      obj.usage = WebUsage.toJSON(message.usage);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RunWebResponse>, I>>(base?: I): RunWebResponse {
-    return RunWebResponse.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RunWebResponse>, I>>(object: I): RunWebResponse {
-    const message = createBaseRunWebResponse();
-    message.status = object.status ?? 0;
-    message.resultText = object.resultText ?? "";
-    message.refs = object.refs?.map((e) => WebRef.fromPartial(e)) || [];
-    message.nextLineno = object.nextLineno ?? undefined;
-    message.windowTruncated = object.windowTruncated ?? false;
-    message.sourceIncomplete = object.sourceIncomplete ?? false;
-    message.usage = (object.usage !== undefined && object.usage !== null)
-      ? WebUsage.fromPartial(object.usage)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseWebUsage(): WebUsage {
-  return {
-    operation: "",
-    backendTokens: 0,
-    targetHttpStatus: undefined,
-    storedBytes: 0,
-    durationMs: 0,
-    webSearchRequests: 0,
-    webFetchRequests: 0,
-  };
-}
-
-export const WebUsage: MessageFns<WebUsage> = {
-  encode(message: WebUsage, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.operation !== "") {
-      writer.uint32(10).string(message.operation);
-    }
-    if (message.backendTokens !== 0) {
-      writer.uint32(16).int64(message.backendTokens);
-    }
-    if (message.targetHttpStatus !== undefined) {
-      writer.uint32(24).int32(message.targetHttpStatus);
-    }
-    if (message.storedBytes !== 0) {
-      writer.uint32(32).int64(message.storedBytes);
-    }
-    if (message.durationMs !== 0) {
-      writer.uint32(40).int64(message.durationMs);
-    }
-    if (message.webSearchRequests !== 0) {
-      writer.uint32(48).int64(message.webSearchRequests);
-    }
-    if (message.webFetchRequests !== 0) {
-      writer.uint32(56).int64(message.webFetchRequests);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebUsage {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebUsage();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.operation = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 16) {
-            break;
-          }
-
-          message.backendTokens = longToNumber(reader.int64());
-          continue;
-        }
-        case 3: {
-          if (tag !== 24) {
-            break;
-          }
-
-          message.targetHttpStatus = reader.int32();
-          continue;
-        }
-        case 4: {
-          if (tag !== 32) {
-            break;
-          }
-
-          message.storedBytes = longToNumber(reader.int64());
-          continue;
-        }
-        case 5: {
-          if (tag !== 40) {
-            break;
-          }
-
-          message.durationMs = longToNumber(reader.int64());
-          continue;
-        }
-        case 6: {
-          if (tag !== 48) {
-            break;
-          }
-
-          message.webSearchRequests = longToNumber(reader.int64());
-          continue;
-        }
-        case 7: {
-          if (tag !== 56) {
-            break;
-          }
-
-          message.webFetchRequests = longToNumber(reader.int64());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): WebUsage {
-    return {
-      operation: isSet(object.operation) ? globalThis.String(object.operation) : "",
-      backendTokens: isSet(object.backendTokens)
-        ? globalThis.Number(object.backendTokens)
-        : isSet(object.backend_tokens)
-        ? globalThis.Number(object.backend_tokens)
-        : 0,
-      targetHttpStatus: isSet(object.targetHttpStatus)
-        ? globalThis.Number(object.targetHttpStatus)
-        : isSet(object.target_http_status)
-        ? globalThis.Number(object.target_http_status)
-        : undefined,
-      storedBytes: isSet(object.storedBytes)
-        ? globalThis.Number(object.storedBytes)
-        : isSet(object.stored_bytes)
-        ? globalThis.Number(object.stored_bytes)
-        : 0,
-      durationMs: isSet(object.durationMs)
-        ? globalThis.Number(object.durationMs)
-        : isSet(object.duration_ms)
-        ? globalThis.Number(object.duration_ms)
-        : 0,
-      webSearchRequests: isSet(object.webSearchRequests)
-        ? globalThis.Number(object.webSearchRequests)
-        : isSet(object.web_search_requests)
-        ? globalThis.Number(object.web_search_requests)
-        : 0,
-      webFetchRequests: isSet(object.webFetchRequests)
-        ? globalThis.Number(object.webFetchRequests)
-        : isSet(object.web_fetch_requests)
-        ? globalThis.Number(object.web_fetch_requests)
-        : 0,
-    };
-  },
-
-  toJSON(message: WebUsage): unknown {
-    const obj: any = {};
-    if (message.operation !== "") {
-      obj.operation = message.operation;
-    }
-    if (message.backendTokens !== 0) {
-      obj.backendTokens = Math.round(message.backendTokens);
-    }
-    if (message.targetHttpStatus !== undefined) {
-      obj.targetHttpStatus = Math.round(message.targetHttpStatus);
-    }
-    if (message.storedBytes !== 0) {
-      obj.storedBytes = Math.round(message.storedBytes);
-    }
-    if (message.durationMs !== 0) {
-      obj.durationMs = Math.round(message.durationMs);
-    }
-    if (message.webSearchRequests !== 0) {
-      obj.webSearchRequests = Math.round(message.webSearchRequests);
-    }
-    if (message.webFetchRequests !== 0) {
-      obj.webFetchRequests = Math.round(message.webFetchRequests);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebUsage>, I>>(base?: I): WebUsage {
-    return WebUsage.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebUsage>, I>>(object: I): WebUsage {
-    const message = createBaseWebUsage();
-    message.operation = object.operation ?? "";
-    message.backendTokens = object.backendTokens ?? 0;
-    message.targetHttpStatus = object.targetHttpStatus ?? undefined;
-    message.storedBytes = object.storedBytes ?? 0;
-    message.durationMs = object.durationMs ?? 0;
-    message.webSearchRequests = object.webSearchRequests ?? 0;
-    message.webFetchRequests = object.webFetchRequests ?? 0;
-    return message;
-  },
-};
-
-function createBaseWebToolInput(): WebToolInput {
-  return { searchQuery: [], open: [], find: [] };
-}
-
-export const WebToolInput: MessageFns<WebToolInput> = {
-  encode(message: WebToolInput, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    for (const v of message.searchQuery) {
-      WebSearchQuery.encode(v!, writer.uint32(10).fork()).join();
-    }
-    for (const v of message.open) {
-      WebOpenRequest.encode(v!, writer.uint32(18).fork()).join();
-    }
-    for (const v of message.find) {
-      WebFindRequest.encode(v!, writer.uint32(26).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebToolInput {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebToolInput();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.searchQuery.push(WebSearchQuery.decode(reader, reader.uint32()));
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.open.push(WebOpenRequest.decode(reader, reader.uint32()));
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.find.push(WebFindRequest.decode(reader, reader.uint32()));
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): WebToolInput {
-    return {
-      searchQuery: globalThis.Array.isArray(object?.searchQuery)
-        ? object.searchQuery.map((e: any) => WebSearchQuery.fromJSON(e))
-        : globalThis.Array.isArray(object?.search_query)
-        ? object.search_query.map((e: any) => WebSearchQuery.fromJSON(e))
-        : [],
-      open: globalThis.Array.isArray(object?.open) ? object.open.map((e: any) => WebOpenRequest.fromJSON(e)) : [],
-      find: globalThis.Array.isArray(object?.find) ? object.find.map((e: any) => WebFindRequest.fromJSON(e)) : [],
-    };
-  },
-
-  toJSON(message: WebToolInput): unknown {
-    const obj: any = {};
-    if (message.searchQuery?.length) {
-      obj.searchQuery = message.searchQuery.map((e) => WebSearchQuery.toJSON(e));
-    }
-    if (message.open?.length) {
-      obj.open = message.open.map((e) => WebOpenRequest.toJSON(e));
-    }
-    if (message.find?.length) {
-      obj.find = message.find.map((e) => WebFindRequest.toJSON(e));
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebToolInput>, I>>(base?: I): WebToolInput {
-    return WebToolInput.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebToolInput>, I>>(object: I): WebToolInput {
-    const message = createBaseWebToolInput();
-    message.searchQuery = object.searchQuery?.map((e) => WebSearchQuery.fromPartial(e)) || [];
-    message.open = object.open?.map((e) => WebOpenRequest.fromPartial(e)) || [];
-    message.find = object.find?.map((e) => WebFindRequest.fromPartial(e)) || [];
-    return message;
-  },
-};
-
-function createBaseWebSearchQuery(): WebSearchQuery {
-  return { q: "", domains: [] };
-}
-
-export const WebSearchQuery: MessageFns<WebSearchQuery> = {
-  encode(message: WebSearchQuery, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.q !== "") {
-      writer.uint32(10).string(message.q);
-    }
-    for (const v of message.domains) {
-      writer.uint32(18).string(v!);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebSearchQuery {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebSearchQuery();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.q = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.domains.push(reader.string());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): WebSearchQuery {
-    return {
-      q: isSet(object.q) ? globalThis.String(object.q) : "",
-      domains: globalThis.Array.isArray(object?.domains) ? object.domains.map((e: any) => globalThis.String(e)) : [],
-    };
-  },
-
-  toJSON(message: WebSearchQuery): unknown {
-    const obj: any = {};
-    if (message.q !== "") {
-      obj.q = message.q;
-    }
-    if (message.domains?.length) {
-      obj.domains = message.domains;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebSearchQuery>, I>>(base?: I): WebSearchQuery {
-    return WebSearchQuery.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebSearchQuery>, I>>(object: I): WebSearchQuery {
-    const message = createBaseWebSearchQuery();
-    message.q = object.q ?? "";
-    message.domains = object.domains?.map((e) => e) || [];
-    return message;
-  },
-};
-
-function createBaseWebOpenRequest(): WebOpenRequest {
-  return { url: undefined, refId: undefined, lineno: undefined };
-}
-
-export const WebOpenRequest: MessageFns<WebOpenRequest> = {
-  encode(message: WebOpenRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.url !== undefined) {
-      writer.uint32(10).string(message.url);
-    }
-    if (message.refId !== undefined) {
-      writer.uint32(18).string(message.refId);
-    }
-    if (message.lineno !== undefined) {
-      writer.uint32(24).int32(message.lineno);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebOpenRequest {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebOpenRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.url = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.refId = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 24) {
-            break;
-          }
-
-          message.lineno = reader.int32();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): WebOpenRequest {
-    return {
-      url: isSet(object.url) ? globalThis.String(object.url) : undefined,
-      refId: isSet(object.refId)
-        ? globalThis.String(object.refId)
-        : isSet(object.ref_id)
-        ? globalThis.String(object.ref_id)
-        : undefined,
-      lineno: isSet(object.lineno) ? globalThis.Number(object.lineno) : undefined,
-    };
-  },
-
-  toJSON(message: WebOpenRequest): unknown {
-    const obj: any = {};
-    if (message.url !== undefined) {
-      obj.url = message.url;
-    }
-    if (message.refId !== undefined) {
-      obj.refId = message.refId;
-    }
-    if (message.lineno !== undefined) {
-      obj.lineno = Math.round(message.lineno);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebOpenRequest>, I>>(base?: I): WebOpenRequest {
-    return WebOpenRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebOpenRequest>, I>>(object: I): WebOpenRequest {
-    const message = createBaseWebOpenRequest();
-    message.url = object.url ?? undefined;
-    message.refId = object.refId ?? undefined;
-    message.lineno = object.lineno ?? undefined;
-    return message;
-  },
-};
-
-function createBaseWebFindRequest(): WebFindRequest {
-  return { refId: "", pattern: "" };
-}
-
-export const WebFindRequest: MessageFns<WebFindRequest> = {
-  encode(message: WebFindRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.refId !== "") {
-      writer.uint32(10).string(message.refId);
-    }
-    if (message.pattern !== "") {
-      writer.uint32(18).string(message.pattern);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebFindRequest {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebFindRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.refId = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.pattern = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): WebFindRequest {
-    return {
-      refId: isSet(object.refId)
-        ? globalThis.String(object.refId)
-        : isSet(object.ref_id)
-        ? globalThis.String(object.ref_id)
-        : "",
-      pattern: isSet(object.pattern) ? globalThis.String(object.pattern) : "",
-    };
-  },
-
-  toJSON(message: WebFindRequest): unknown {
-    const obj: any = {};
-    if (message.refId !== "") {
-      obj.refId = message.refId;
-    }
-    if (message.pattern !== "") {
-      obj.pattern = message.pattern;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebFindRequest>, I>>(base?: I): WebFindRequest {
-    return WebFindRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebFindRequest>, I>>(object: I): WebFindRequest {
-    const message = createBaseWebFindRequest();
-    message.refId = object.refId ?? "";
-    message.pattern = object.pattern ?? "";
-    return message;
-  },
-};
-
-function createBaseWebRef(): WebRef {
-  return { refId: "", url: "", title: undefined, lineStart: undefined, lineEnd: undefined, totalLines: undefined };
-}
-
-export const WebRef: MessageFns<WebRef> = {
-  encode(message: WebRef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.refId !== "") {
-      writer.uint32(10).string(message.refId);
-    }
-    if (message.url !== "") {
-      writer.uint32(18).string(message.url);
-    }
-    if (message.title !== undefined) {
-      writer.uint32(26).string(message.title);
-    }
-    if (message.lineStart !== undefined) {
-      writer.uint32(32).int32(message.lineStart);
-    }
-    if (message.lineEnd !== undefined) {
-      writer.uint32(40).int32(message.lineEnd);
-    }
-    if (message.totalLines !== undefined) {
-      writer.uint32(48).int32(message.totalLines);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): WebRef {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseWebRef();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.refId = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.url = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.title = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 32) {
-            break;
-          }
-
-          message.lineStart = reader.int32();
-          continue;
-        }
-        case 5: {
-          if (tag !== 40) {
-            break;
-          }
-
-          message.lineEnd = reader.int32();
-          continue;
-        }
-        case 6: {
-          if (tag !== 48) {
-            break;
-          }
-
-          message.totalLines = reader.int32();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): WebRef {
-    return {
-      refId: isSet(object.refId)
-        ? globalThis.String(object.refId)
-        : isSet(object.ref_id)
-        ? globalThis.String(object.ref_id)
-        : "",
-      url: isSet(object.url) ? globalThis.String(object.url) : "",
-      title: isSet(object.title) ? globalThis.String(object.title) : undefined,
-      lineStart: isSet(object.lineStart)
-        ? globalThis.Number(object.lineStart)
-        : isSet(object.line_start)
-        ? globalThis.Number(object.line_start)
-        : undefined,
-      lineEnd: isSet(object.lineEnd)
-        ? globalThis.Number(object.lineEnd)
-        : isSet(object.line_end)
-        ? globalThis.Number(object.line_end)
-        : undefined,
-      totalLines: isSet(object.totalLines)
-        ? globalThis.Number(object.totalLines)
-        : isSet(object.total_lines)
-        ? globalThis.Number(object.total_lines)
-        : undefined,
-    };
-  },
-
-  toJSON(message: WebRef): unknown {
-    const obj: any = {};
-    if (message.refId !== "") {
-      obj.refId = message.refId;
-    }
-    if (message.url !== "") {
-      obj.url = message.url;
-    }
-    if (message.title !== undefined) {
-      obj.title = message.title;
-    }
-    if (message.lineStart !== undefined) {
-      obj.lineStart = Math.round(message.lineStart);
-    }
-    if (message.lineEnd !== undefined) {
-      obj.lineEnd = Math.round(message.lineEnd);
-    }
-    if (message.totalLines !== undefined) {
-      obj.totalLines = Math.round(message.totalLines);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<WebRef>, I>>(base?: I): WebRef {
-    return WebRef.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<WebRef>, I>>(object: I): WebRef {
-    const message = createBaseWebRef();
-    message.refId = object.refId ?? "";
-    message.url = object.url ?? "";
-    message.title = object.title ?? undefined;
-    message.lineStart = object.lineStart ?? undefined;
-    message.lineEnd = object.lineEnd ?? undefined;
-    message.totalLines = object.totalLines ?? undefined;
-    return message;
-  },
-};
-
 function createBaseRunMcpToolRequest(): RunMcpToolRequest {
   return {
     workspaceId: "",
@@ -5665,6 +4077,7 @@ function createBaseRunMcpToolRequest(): RunMcpToolRequest {
     bindingGeneration: 0,
     runtimeBindingToken: "",
     runtimeProcessId: "",
+    agentName: "",
   };
 }
 
@@ -5693,6 +4106,9 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
     }
     if (message.runtimeProcessId !== "") {
       writer.uint32(98).string(message.runtimeProcessId);
+    }
+    if (message.agentName !== "") {
+      writer.uint32(106).string(message.agentName);
     }
     return writer;
   },
@@ -5768,6 +4184,14 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
           message.runtimeProcessId = reader.string();
           continue;
         }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.agentName = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5819,6 +4243,11 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
         : isSet(object.runtime_process_id)
         ? globalThis.String(object.runtime_process_id)
         : "",
+      agentName: isSet(object.agentName)
+        ? globalThis.String(object.agentName)
+        : isSet(object.agent_name)
+        ? globalThis.String(object.agent_name)
+        : "",
     };
   },
 
@@ -5848,6 +4277,9 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
     if (message.runtimeProcessId !== "") {
       obj.runtimeProcessId = message.runtimeProcessId;
     }
+    if (message.agentName !== "") {
+      obj.agentName = message.agentName;
+    }
     return obj;
   },
 
@@ -5864,12 +4296,13 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
     message.bindingGeneration = object.bindingGeneration ?? 0;
     message.runtimeBindingToken = object.runtimeBindingToken ?? "";
     message.runtimeProcessId = object.runtimeProcessId ?? "";
+    message.agentName = object.agentName ?? "";
     return message;
   },
 };
 
 function createBaseRunMcpToolResponse(): RunMcpToolResponse {
-  return { status: 0, resultText: "", attachments: [], errorKind: undefined, retryStatus: undefined };
+  return { status: 0, errorKind: undefined, resultJson: undefined, errorMessage: "", callSent: false };
 }
 
 export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
@@ -5877,17 +4310,17 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
     if (message.status !== 0) {
       writer.uint32(8).int32(message.status);
     }
-    if (message.resultText !== "") {
-      writer.uint32(18).string(message.resultText);
-    }
-    for (const v of message.attachments) {
-      McpAttachmentRef.encode(v!, writer.uint32(26).fork()).join();
-    }
     if (message.errorKind !== undefined) {
       writer.uint32(32).int32(message.errorKind);
     }
-    if (message.retryStatus !== undefined) {
-      writer.uint32(40).int32(message.retryStatus);
+    if (message.resultJson !== undefined) {
+      writer.uint32(58).string(message.resultJson);
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(66).string(message.errorMessage);
+    }
+    if (message.callSent !== false) {
+      writer.uint32(72).bool(message.callSent);
     }
     return writer;
   },
@@ -5907,22 +4340,6 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
           message.status = reader.int32() as any;
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.resultText = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.attachments.push(McpAttachmentRef.decode(reader, reader.uint32()));
-          continue;
-        }
         case 4: {
           if (tag !== 32) {
             break;
@@ -5931,12 +4348,28 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
           message.errorKind = reader.int32() as any;
           continue;
         }
-        case 5: {
-          if (tag !== 40) {
+        case 7: {
+          if (tag !== 58) {
             break;
           }
 
-          message.retryStatus = reader.int32() as any;
+          message.resultJson = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.callSent = reader.bool();
           continue;
         }
       }
@@ -5951,24 +4384,26 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
   fromJSON(object: any): RunMcpToolResponse {
     return {
       status: isSet(object.status) ? runMcpToolStatusFromJSON(object.status) : 0,
-      resultText: isSet(object.resultText)
-        ? globalThis.String(object.resultText)
-        : isSet(object.result_text)
-        ? globalThis.String(object.result_text)
-        : "",
-      attachments: globalThis.Array.isArray(object?.attachments)
-        ? object.attachments.map((e: any) => McpAttachmentRef.fromJSON(e))
-        : [],
       errorKind: isSet(object.errorKind)
         ? mcpErrorKindFromJSON(object.errorKind)
         : isSet(object.error_kind)
         ? mcpErrorKindFromJSON(object.error_kind)
         : undefined,
-      retryStatus: isSet(object.retryStatus)
-        ? mcpRetryStatusFromJSON(object.retryStatus)
-        : isSet(object.retry_status)
-        ? mcpRetryStatusFromJSON(object.retry_status)
+      resultJson: isSet(object.resultJson)
+        ? globalThis.String(object.resultJson)
+        : isSet(object.result_json)
+        ? globalThis.String(object.result_json)
         : undefined,
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+      callSent: isSet(object.callSent)
+        ? globalThis.Boolean(object.callSent)
+        : isSet(object.call_sent)
+        ? globalThis.Boolean(object.call_sent)
+        : false,
     };
   },
 
@@ -5977,17 +4412,17 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
     if (message.status !== 0) {
       obj.status = runMcpToolStatusToJSON(message.status);
     }
-    if (message.resultText !== "") {
-      obj.resultText = message.resultText;
-    }
-    if (message.attachments?.length) {
-      obj.attachments = message.attachments.map((e) => McpAttachmentRef.toJSON(e));
-    }
     if (message.errorKind !== undefined) {
       obj.errorKind = mcpErrorKindToJSON(message.errorKind);
     }
-    if (message.retryStatus !== undefined) {
-      obj.retryStatus = mcpRetryStatusToJSON(message.retryStatus);
+    if (message.resultJson !== undefined) {
+      obj.resultJson = message.resultJson;
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    if (message.callSent !== false) {
+      obj.callSent = message.callSent;
     }
     return obj;
   },
@@ -5998,136 +4433,16 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
   fromPartial<I extends Exact<DeepPartial<RunMcpToolResponse>, I>>(object: I): RunMcpToolResponse {
     const message = createBaseRunMcpToolResponse();
     message.status = object.status ?? 0;
-    message.resultText = object.resultText ?? "";
-    message.attachments = object.attachments?.map((e) => McpAttachmentRef.fromPartial(e)) || [];
     message.errorKind = object.errorKind ?? undefined;
-    message.retryStatus = object.retryStatus ?? undefined;
-    return message;
-  },
-};
-
-function createBaseMcpAttachmentRef(): McpAttachmentRef {
-  return { attachmentRef: "", mime: "", sizeBytes: 0, suggestedFilename: "" };
-}
-
-export const McpAttachmentRef: MessageFns<McpAttachmentRef> = {
-  encode(message: McpAttachmentRef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
-    }
-    if (message.mime !== "") {
-      writer.uint32(18).string(message.mime);
-    }
-    if (message.sizeBytes !== 0) {
-      writer.uint32(24).int64(message.sizeBytes);
-    }
-    if (message.suggestedFilename !== "") {
-      writer.uint32(34).string(message.suggestedFilename);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): McpAttachmentRef {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseMcpAttachmentRef();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.attachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.mime = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 24) {
-            break;
-          }
-
-          message.sizeBytes = longToNumber(reader.int64());
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.suggestedFilename = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): McpAttachmentRef {
-    return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
-        : "",
-      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
-      sizeBytes: isSet(object.sizeBytes)
-        ? globalThis.Number(object.sizeBytes)
-        : isSet(object.size_bytes)
-        ? globalThis.Number(object.size_bytes)
-        : 0,
-      suggestedFilename: isSet(object.suggestedFilename)
-        ? globalThis.String(object.suggestedFilename)
-        : isSet(object.suggested_filename)
-        ? globalThis.String(object.suggested_filename)
-        : "",
-    };
-  },
-
-  toJSON(message: McpAttachmentRef): unknown {
-    const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
-    }
-    if (message.mime !== "") {
-      obj.mime = message.mime;
-    }
-    if (message.sizeBytes !== 0) {
-      obj.sizeBytes = Math.round(message.sizeBytes);
-    }
-    if (message.suggestedFilename !== "") {
-      obj.suggestedFilename = message.suggestedFilename;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<McpAttachmentRef>, I>>(base?: I): McpAttachmentRef {
-    return McpAttachmentRef.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<McpAttachmentRef>, I>>(object: I): McpAttachmentRef {
-    const message = createBaseMcpAttachmentRef();
-    message.attachmentRef = object.attachmentRef ?? "";
-    message.mime = object.mime ?? "";
-    message.sizeBytes = object.sizeBytes ?? 0;
-    message.suggestedFilename = object.suggestedFilename ?? "";
+    message.resultJson = object.resultJson ?? undefined;
+    message.errorMessage = object.errorMessage ?? "";
+    message.callSent = object.callSent ?? false;
     return message;
   },
 };
 
 function createBaseListMcpToolsRequest(): ListMcpToolsRequest {
-  return { workspaceId: "", sessionId: "", mcpServerName: "" };
+  return { workspaceId: "", sessionId: "", mcpServerName: "", agentName: "", refresh: false };
 }
 
 export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
@@ -6140,6 +4455,12 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
     }
     if (message.mcpServerName !== "") {
       writer.uint32(26).string(message.mcpServerName);
+    }
+    if (message.agentName !== "") {
+      writer.uint32(34).string(message.agentName);
+    }
+    if (message.refresh !== false) {
+      writer.uint32(40).bool(message.refresh);
     }
     return writer;
   },
@@ -6175,6 +4496,22 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
           message.mcpServerName = reader.string();
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.agentName = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.refresh = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -6201,6 +4538,12 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
         : isSet(object.mcp_server_name)
         ? globalThis.String(object.mcp_server_name)
         : "",
+      agentName: isSet(object.agentName)
+        ? globalThis.String(object.agentName)
+        : isSet(object.agent_name)
+        ? globalThis.String(object.agent_name)
+        : "",
+      refresh: isSet(object.refresh) ? globalThis.Boolean(object.refresh) : false,
     };
   },
 
@@ -6215,6 +4558,12 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
     if (message.mcpServerName !== "") {
       obj.mcpServerName = message.mcpServerName;
     }
+    if (message.agentName !== "") {
+      obj.agentName = message.agentName;
+    }
+    if (message.refresh !== false) {
+      obj.refresh = message.refresh;
+    }
     return obj;
   },
 
@@ -6226,12 +4575,14 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
     message.workspaceId = object.workspaceId ?? "";
     message.sessionId = object.sessionId ?? "";
     message.mcpServerName = object.mcpServerName ?? "";
+    message.agentName = object.agentName ?? "";
+    message.refresh = object.refresh ?? false;
     return message;
   },
 };
 
 function createBaseListMcpToolsResponse(): ListMcpToolsResponse {
-  return { tools: [], manifestEtag: "", omittedTools: [] };
+  return { tools: [], omittedTools: [], serverTitle: "" };
 }
 
 export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
@@ -6239,11 +4590,11 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
     for (const v of message.tools) {
       McpToolDefinition.encode(v!, writer.uint32(10).fork()).join();
     }
-    if (message.manifestEtag !== "") {
-      writer.uint32(18).string(message.manifestEtag);
-    }
     for (const v of message.omittedTools) {
       McpOmittedTool.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.serverTitle !== "") {
+      writer.uint32(34).string(message.serverTitle);
     }
     return writer;
   },
@@ -6263,20 +4614,20 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
           message.tools.push(McpToolDefinition.decode(reader, reader.uint32()));
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.manifestEtag = reader.string();
-          continue;
-        }
         case 3: {
           if (tag !== 26) {
             break;
           }
 
           message.omittedTools.push(McpOmittedTool.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.serverTitle = reader.string();
           continue;
         }
       }
@@ -6291,16 +4642,16 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
   fromJSON(object: any): ListMcpToolsResponse {
     return {
       tools: globalThis.Array.isArray(object?.tools) ? object.tools.map((e: any) => McpToolDefinition.fromJSON(e)) : [],
-      manifestEtag: isSet(object.manifestEtag)
-        ? globalThis.String(object.manifestEtag)
-        : isSet(object.manifest_etag)
-        ? globalThis.String(object.manifest_etag)
-        : "",
       omittedTools: globalThis.Array.isArray(object?.omittedTools)
         ? object.omittedTools.map((e: any) => McpOmittedTool.fromJSON(e))
         : globalThis.Array.isArray(object?.omitted_tools)
         ? object.omitted_tools.map((e: any) => McpOmittedTool.fromJSON(e))
         : [],
+      serverTitle: isSet(object.serverTitle)
+        ? globalThis.String(object.serverTitle)
+        : isSet(object.server_title)
+        ? globalThis.String(object.server_title)
+        : "",
     };
   },
 
@@ -6309,11 +4660,11 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
     if (message.tools?.length) {
       obj.tools = message.tools.map((e) => McpToolDefinition.toJSON(e));
     }
-    if (message.manifestEtag !== "") {
-      obj.manifestEtag = message.manifestEtag;
-    }
     if (message.omittedTools?.length) {
       obj.omittedTools = message.omittedTools.map((e) => McpOmittedTool.toJSON(e));
+    }
+    if (message.serverTitle !== "") {
+      obj.serverTitle = message.serverTitle;
     }
     return obj;
   },
@@ -6324,14 +4675,24 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
   fromPartial<I extends Exact<DeepPartial<ListMcpToolsResponse>, I>>(object: I): ListMcpToolsResponse {
     const message = createBaseListMcpToolsResponse();
     message.tools = object.tools?.map((e) => McpToolDefinition.fromPartial(e)) || [];
-    message.manifestEtag = object.manifestEtag ?? "";
     message.omittedTools = object.omittedTools?.map((e) => McpOmittedTool.fromPartial(e)) || [];
+    message.serverTitle = object.serverTitle ?? "";
     return message;
   },
 };
 
 function createBaseMcpToolDefinition(): McpToolDefinition {
-  return { name: "", description: "", inputSchemaJson: "" };
+  return {
+    name: "",
+    description: "",
+    inputSchemaJson: "",
+    title: "",
+    outputSchemaJson: undefined,
+    readOnlyHint: undefined,
+    destructiveHint: undefined,
+    idempotentHint: undefined,
+    openWorldHint: undefined,
+  };
 }
 
 export const McpToolDefinition: MessageFns<McpToolDefinition> = {
@@ -6344,6 +4705,24 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
     }
     if (message.inputSchemaJson !== "") {
       writer.uint32(26).string(message.inputSchemaJson);
+    }
+    if (message.title !== "") {
+      writer.uint32(34).string(message.title);
+    }
+    if (message.outputSchemaJson !== undefined) {
+      writer.uint32(42).string(message.outputSchemaJson);
+    }
+    if (message.readOnlyHint !== undefined) {
+      writer.uint32(48).bool(message.readOnlyHint);
+    }
+    if (message.destructiveHint !== undefined) {
+      writer.uint32(56).bool(message.destructiveHint);
+    }
+    if (message.idempotentHint !== undefined) {
+      writer.uint32(64).bool(message.idempotentHint);
+    }
+    if (message.openWorldHint !== undefined) {
+      writer.uint32(72).bool(message.openWorldHint);
     }
     return writer;
   },
@@ -6379,6 +4758,54 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
           message.inputSchemaJson = reader.string();
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.title = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.outputSchemaJson = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.readOnlyHint = reader.bool();
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.destructiveHint = reader.bool();
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.idempotentHint = reader.bool();
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.openWorldHint = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -6397,6 +4824,32 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
         : isSet(object.input_schema_json)
         ? globalThis.String(object.input_schema_json)
         : "",
+      title: isSet(object.title) ? globalThis.String(object.title) : "",
+      outputSchemaJson: isSet(object.outputSchemaJson)
+        ? globalThis.String(object.outputSchemaJson)
+        : isSet(object.output_schema_json)
+        ? globalThis.String(object.output_schema_json)
+        : undefined,
+      readOnlyHint: isSet(object.readOnlyHint)
+        ? globalThis.Boolean(object.readOnlyHint)
+        : isSet(object.read_only_hint)
+        ? globalThis.Boolean(object.read_only_hint)
+        : undefined,
+      destructiveHint: isSet(object.destructiveHint)
+        ? globalThis.Boolean(object.destructiveHint)
+        : isSet(object.destructive_hint)
+        ? globalThis.Boolean(object.destructive_hint)
+        : undefined,
+      idempotentHint: isSet(object.idempotentHint)
+        ? globalThis.Boolean(object.idempotentHint)
+        : isSet(object.idempotent_hint)
+        ? globalThis.Boolean(object.idempotent_hint)
+        : undefined,
+      openWorldHint: isSet(object.openWorldHint)
+        ? globalThis.Boolean(object.openWorldHint)
+        : isSet(object.open_world_hint)
+        ? globalThis.Boolean(object.open_world_hint)
+        : undefined,
     };
   },
 
@@ -6411,6 +4864,24 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
     if (message.inputSchemaJson !== "") {
       obj.inputSchemaJson = message.inputSchemaJson;
     }
+    if (message.title !== "") {
+      obj.title = message.title;
+    }
+    if (message.outputSchemaJson !== undefined) {
+      obj.outputSchemaJson = message.outputSchemaJson;
+    }
+    if (message.readOnlyHint !== undefined) {
+      obj.readOnlyHint = message.readOnlyHint;
+    }
+    if (message.destructiveHint !== undefined) {
+      obj.destructiveHint = message.destructiveHint;
+    }
+    if (message.idempotentHint !== undefined) {
+      obj.idempotentHint = message.idempotentHint;
+    }
+    if (message.openWorldHint !== undefined) {
+      obj.openWorldHint = message.openWorldHint;
+    }
     return obj;
   },
 
@@ -6422,6 +4893,12 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
     message.name = object.name ?? "";
     message.description = object.description ?? "";
     message.inputSchemaJson = object.inputSchemaJson ?? "";
+    message.title = object.title ?? "";
+    message.outputSchemaJson = object.outputSchemaJson ?? undefined;
+    message.readOnlyHint = object.readOnlyHint ?? undefined;
+    message.destructiveHint = object.destructiveHint ?? undefined;
+    message.idempotentHint = object.idempotentHint ?? undefined;
+    message.openWorldHint = object.openWorldHint ?? undefined;
     return message;
   },
 };
@@ -6513,20 +4990,22 @@ export const ProviderGatewayServiceService = {
     responseSerialize: (value: ProviderStreamEvent): Buffer => Buffer.from(ProviderStreamEvent.encode(value).finish()),
     responseDeserialize: (value: Buffer): ProviderStreamEvent => ProviderStreamEvent.decode(value),
   },
-  runWeb: {
-    path: "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb" as const,
+  describeModelLimits: {
+    path: "/tetral.provider_gateway.v1.ProviderGatewayService/DescribeModelLimits" as const,
     requestStream: false as const,
     responseStream: false as const,
-    requestSerialize: (value: RunWebRequest): Buffer => Buffer.from(RunWebRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer): RunWebRequest => RunWebRequest.decode(value),
-    responseSerialize: (value: RunWebResponse): Buffer => Buffer.from(RunWebResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer): RunWebResponse => RunWebResponse.decode(value),
+    requestSerialize: (value: DescribeModelLimitsRequest): Buffer =>
+      Buffer.from(DescribeModelLimitsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): DescribeModelLimitsRequest => DescribeModelLimitsRequest.decode(value),
+    responseSerialize: (value: DescribeModelLimitsResponse): Buffer =>
+      Buffer.from(DescribeModelLimitsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): DescribeModelLimitsResponse => DescribeModelLimitsResponse.decode(value),
   },
 } as const;
 
 export interface ProviderGatewayServiceServer extends UntypedServiceImplementation {
   streamProviderRequest: handleServerStreamingCall<ProviderRequest, ProviderStreamEvent>;
-  runWeb: handleUnaryCall<RunWebRequest, RunWebResponse>;
+  describeModelLimits: handleUnaryCall<DescribeModelLimitsRequest, DescribeModelLimitsResponse>;
 }
 
 export interface ProviderGatewayServiceClient extends Client {
@@ -6539,20 +5018,20 @@ export interface ProviderGatewayServiceClient extends Client {
     metadata?: Metadata,
     options?: Partial<CallOptions>,
   ): ClientReadableStream<ProviderStreamEvent>;
-  runWeb(
-    request: RunWebRequest,
-    callback: (error: ServiceError | null, response: RunWebResponse) => void,
+  describeModelLimits(
+    request: DescribeModelLimitsRequest,
+    callback: (error: ServiceError | null, response: DescribeModelLimitsResponse) => void,
   ): ClientUnaryCall;
-  runWeb(
-    request: RunWebRequest,
+  describeModelLimits(
+    request: DescribeModelLimitsRequest,
     metadata: Metadata,
-    callback: (error: ServiceError | null, response: RunWebResponse) => void,
+    callback: (error: ServiceError | null, response: DescribeModelLimitsResponse) => void,
   ): ClientUnaryCall;
-  runWeb(
-    request: RunWebRequest,
+  describeModelLimits(
+    request: DescribeModelLimitsRequest,
     metadata: Metadata,
     options: Partial<CallOptions>,
-    callback: (error: ServiceError | null, response: RunWebResponse) => void,
+    callback: (error: ServiceError | null, response: DescribeModelLimitsResponse) => void,
   ): ClientUnaryCall;
 }
 

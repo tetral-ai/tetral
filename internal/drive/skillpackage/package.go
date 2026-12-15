@@ -1,6 +1,3 @@
-// Package skillpackage checks a Skill archive published to a drive: a zip
-// with one root folder holding SKILL.md. It is the only checker of a drive
-// Skill's SKILL.md; every failed rule is a *ValidationError naming the rule.
 package skillpackage
 
 import (
@@ -40,21 +37,17 @@ const (
 	zipMSDOSDir = 0x10
 )
 
-// ValidationError is a broken archive rule.
 type ValidationError struct {
 	Message string
 }
 
 func (e *ValidationError) Error() string { return e.Message }
 
-// Package is a checked archive: its SKILL.md frontmatter and its regular
-// files, by path below the root folder.
 type Package struct {
 	Frontmatter
 	Files []File
 }
 
-// File is a regular entry of a checked archive.
 type File struct {
 	Path       string
 	Executable bool
@@ -62,14 +55,9 @@ type File struct {
 	entry      *zip.File
 }
 
-// Open returns the entry's content, SizeBytes long.
 func (f File) Open() (io.ReadCloser, error) { return f.entry.Open() }
 
-// Read checks the archive of the given size. It reads every entry once to
-// measure what it expands to, so a declared size never counts.
 func Read(ctx context.Context, archive io.ReaderAt, size int64) (*Package, error) {
-	// An insecure entry name comes with a usable reader; checkPath gives its
-	// reason.
 	reader, err := zip.NewReader(archive, size)
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		return nil, &ValidationError{Message: "the archive is not a valid zip archive"}
@@ -126,7 +114,6 @@ func Read(ctx context.Context, archive io.ReaderAt, size int64) (*Package, error
 	return pkg, nil
 }
 
-// measure reads an entry to its end, refusing it past MaxEntryBytes.
 func measure(entry *zip.File) (int64, error) {
 	body, err := entry.Open()
 	if err != nil {
@@ -143,17 +130,11 @@ func measure(entry *zip.File) (int64, error) {
 	return written, nil
 }
 
-// ownerExecutable reports the owner execute bit of an entry's Unix mode; an
-// entry without a Unix mode is not executable.
 func ownerExecutable(entry *zip.File) bool {
 	creator := entry.CreatorVersion >> 8
 	return (creator == zipCreatorUnix || creator == zipCreatorMacOSX) && (entry.ExternalAttrs>>16)&zipUnixOwnerExec != 0
 }
 
-// ZIP comments, timestamp/owner extra fields and DOS flags are not published.
-// The parser still owns size/offset interpretation (including ZIP64), and
-// raw filename bytes must be UTF-8 regardless of the UTF-8 flag.
-// checkEntry returns the entry's clean path and whether it is a directory.
 func checkEntry(entry *zip.File) (string, bool, error) {
 	if !utf8.ValidString(entry.Name) {
 		return "", false, &ValidationError{Message: "archive entry names must be UTF-8"}
@@ -232,8 +213,6 @@ func checkMSDOSAttrs(attrs uint32, isDir bool) error {
 
 var errPath = &ValidationError{Message: "archive entry paths must be relative paths inside the root folder, without empty, ., .. or \\ segments or a drive letter"}
 
-// checkPath returns an entry name without a directory's trailing slash. A
-// regular file must lie inside a folder.
 func checkPath(name string, isDir bool) (string, error) {
 	if isDir {
 		name = strings.TrimSuffix(name, "/")
@@ -257,8 +236,6 @@ func hasDriveLetter(name string) bool {
 	return len(name) >= 2 && name[1] == ':' && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z'))
 }
 
-// packageTree holds the paths seen so far, to refuse duplicates, a file where
-// a folder is needed and a second root folder.
 type packageTree struct {
 	root         string
 	files        map[string]bool

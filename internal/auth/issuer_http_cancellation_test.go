@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// This test-owned decoder cancels only after the real HTTPS response was read
-// and the strict JSON scanner accepted it. It controls the cancellation boundary;
-// it does not claim to reconstruct the response bytes from a historical failure.
 type cancellationDecodeTarget struct {
 	cancel  func()
 	wait    context.Context
@@ -39,6 +36,7 @@ func cancellationIssuerRule(server *httptest.Server) FederationRule {
 }
 
 func TestIssuerHTTPContextCancellationAtDecode(t *testing.T) {
+	t.Parallel()
 	const body = `{"keys":[]}`
 	var requests atomic.Int64
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +73,7 @@ func TestIssuerHTTPContextCancellationAtDecode(t *testing.T) {
 }
 
 func TestIssuerHTTPContextCancellationAfterHeaders(t *testing.T) {
+	t.Parallel()
 	headers := make(chan struct{}, 1)
 	exited := make(chan struct{}, 1)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +118,7 @@ func TestIssuerHTTPContextCancellationAfterHeaders(t *testing.T) {
 }
 
 func TestAssertionVerifierMalformedLiveIssuerResponse(t *testing.T) {
+	t.Parallel()
 	issuer := newControlledIssuer(t)
 	for _, tc := range []struct{ name, body string }{
 		{"empty", ""}, {"truncated", `{"keys":`}, {"duplicate", `{"keys":[],"keys":[]}`},

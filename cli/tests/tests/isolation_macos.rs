@@ -1,13 +1,3 @@
-//! Real restricted processes on macOS, under `sandbox-exec` with the
-//! Seatbelt profile of Codex's sandbox manager and the CLI's connection
-//! rules. Each case runs commands through the isolation's availability
-//! check and launch, by starting `tetral` as its isolation harness, or as
-//! tool calls of a running App Server, which meet its own state root,
-//! control socket, task directories and configuration, and observes from
-//! outside every sandbox what the commands could reach. The drive server's
-//! case mounts a drive through a real NFS server, served by an in-process
-//! drive sync whose transfer lists the drive empty.
-
 #![cfg(target_os = "macos")]
 
 use std::fs;
@@ -94,7 +84,6 @@ fn a_missing_deny_path_stays_uncreatable_as_an_exec_command_call() {
     case.pass();
 }
 
-/// A Python command that connects to the Unix socket at `path`.
 fn connect(path: &str) -> String {
     format!(
         "python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' {path}"
@@ -111,8 +100,6 @@ fn under_direct_a_command_reaches_unix_sockets_only_in_its_own_temporary_directo
     let tasks = TaskMachine::start(&mut case, directory.path());
     let direct = policy(&tasks.project, "direct");
 
-    // The listener names its socket in `listening` once it listens, and
-    // runs until `stop` exists.
     let listen = r#"python3 -c 'import os, socket, time
 path = os.path.join(os.environ["TMPDIR"], "s")
 listener = socket.socket(socket.AF_UNIX)
@@ -179,8 +166,6 @@ socket.socket(socket.AF_UNIX).connect(path)'"#
     case.pass();
 }
 
-/// A drive transfer that lists every drive empty and never answers an
-/// upload, a commit or a download.
 struct EmptyDrives;
 
 impl DriveTransfer for EmptyDrives {
@@ -238,7 +223,6 @@ impl ReportSink for NoReports {
     fn add_final(&self, _: ReportId, _: Id) {}
 }
 
-/// Force-unmounts what the test left in the Session's drive directory.
 struct Unmount(PathBuf);
 
 impl Drop for Unmount {

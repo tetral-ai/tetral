@@ -10,8 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/pathvalidation"
 )
 
-// The path rule messages, in the order a write checks them. Rules 7 to 9
-// compare fold keys against the drive's current files (commit.go).
 const (
 	ruleRelative       = "path must be relative, without a leading /"
 	ruleLength         = "path must be at most 1024 bytes"
@@ -24,8 +22,6 @@ const (
 	ruleFilesBelowPath = "files exist below this path"
 )
 
-// CheckPath returns the message of the first of rules 1 to 6 the path breaks,
-// and "" when it follows them. These rules need no drive state.
 func CheckPath(path string) string {
 	switch {
 	case strings.HasPrefix(path, "/"):
@@ -53,20 +49,14 @@ func CheckPath(path string) string {
 	return ""
 }
 
-// storable reports whether Postgres text can hold path: valid UTF-8 without
-// NUL. Every other path breaks a lexical rule, so no version is ever stored at
-// it and a lookup can answer without a query.
 func storable(path string) bool {
 	return utf8.ValidString(path) && !strings.ContainsRune(path, 0)
 }
 
-// FoldKey is the path under full Unicode case folding, so `Straße.md` and
-// `STRASSE.md` share one key.
 func FoldKey(path string) string {
 	return pathvalidation.NormalizeNFC(cases.Fold().String(path))
 }
 
-// folderFoldKeys are the fold keys of every folder above path.
 func folderFoldKeys(path string) []string {
 	var keys []string
 	for i := strings.IndexByte(path, '/'); i >= 0; {
@@ -80,7 +70,6 @@ func folderFoldKeys(path string) []string {
 	return keys
 }
 
-// likePrefix escapes value for a LIKE pattern that matches it as a prefix.
 func likePrefix(value string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value) + "%"
 }

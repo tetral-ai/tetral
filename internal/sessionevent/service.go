@@ -6,10 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/eventwire"
+	"github.com/tetral-ai/tetral/internal/imagestore"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage"
 
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -46,14 +50,6 @@ type Service struct {
 
 type Option func(*Service)
 
-func WithClock(clock func() time.Time) Option {
-	return func(s *Service) {
-		if clock != nil {
-			s.clock = clock
-		}
-	}
-}
-
 func WithLimits(limits Limits) Option {
 	return func(s *Service) {
 		s.limits = limits
@@ -73,14 +69,8 @@ func NewService(store Store, options ...Option) *Service {
 	return service
 }
 
-// NoIdempotencyKey is the idempotencyKey argument of AppendClientEvents for a
-// request that carried no Idempotency-Key header. Such an admission reads and
-// writes no idempotency receipt, so a retry is a new admission.
 const NoIdempotencyKey = ""
 
-// AppendClientEvents admits one public event batch. idempotencyKey is the
-// client's Idempotency-Key header value, or NoIdempotencyKey when the request
-// carried none.
 func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, idempotencyKey string, request AppendRequest) (*AppendResult, error) {
 	if workspaceID == "" {
 		return nil, &ValidationError{Message: "workspace_id is required"}
@@ -99,6 +89,11 @@ func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.
 	if err != nil {
 		return nil, err
 	}
+	for _, event := range prepared {
+		if err := refuseUndeliverable(workspaceID, sessionID, event); err != nil {
+			return nil, err
+		}
+	}
 	now := s.clock().UTC()
 	for index := range prepared {
 		prepared[index].id = s.eventIDStrategy()
@@ -112,31 +107,26 @@ func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.
 	if outcome == nil {
 		return &AppendResult{}, nil
 	}
-	return &AppendResult{Data: outcome.events}, nil
+	return &AppendResult{Data: outcome.events, Replayed: outcome.replayed, Admitted: outcome.admitted}, nil
 }
 
 type preparedEvent struct {
 	id             string
 	eventType      string
 	payload        json.RawMessage
+	content        []ContentBlock
+	attachments    []preparedAttachment
 	targetThreadID string
 	toolUseEventID string
 	toolResult     string
 	denyMessage    string
-	fileReferences []fileAttachmentReference
-}
-
-type fileAttachmentReference struct {
-	blockType string
-	fileID    string
+	isError        bool
 }
 
 type appendSettings struct {
 	now time.Time
 }
 
-// appendIdempotency is the admission's idempotency input. supplied is false
-// when the client sent no Idempotency-Key header; keyDigest is then nil.
 type appendIdempotency struct {
 	supplied  bool
 	keyDigest []byte
@@ -145,6 +135,7 @@ type appendIdempotency struct {
 type appendOutcome struct {
 	events   []*Event
 	replayed bool
+	admitted map[string]eventwire.ResolvedAttachment
 }
 
 type messagePayload struct {
@@ -168,34 +159,34 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 		return nil, &ValidationError{Message: "events exceeds the per-request limit"}
 	}
 	prepared := make([]preparedEvent, 0, len(request.Events))
-	fileReferenceCount := 0
 	for _, event := range request.Events {
 		switch event.Type {
 		case EventTypeUserMessage:
 			if len(event.Content) == 0 {
 				return nil, &ValidationError{Message: "user.message content must be a non-empty array"}
 			}
-			fileReferences := make([]fileAttachmentReference, 0)
-			for _, block := range event.Content {
-				if err := validateContentBlock(block); err != nil {
+			var attachments []preparedAttachment
+			textBytes := 0
+			for index, block := range event.Content {
+				if block.Type == ContentBlockTypeText {
+					textBytes += len(block.Text)
+					continue
+				}
+				admitted, err := admitSourcedBlock(block)
+				if err != nil {
 					return nil, err
 				}
-				if block.Source != nil {
-					fileReferences = append(fileReferences, fileAttachmentReference{
-						blockType: block.Type,
-						fileID:    block.Source.FileID,
-					})
-				}
+				textBytes += admitted.textBytes
+				attachments = append(attachments, preparedAttachment{block: index, mediaType: block.Source.MediaType, data: admitted.data, pdfPageCount: admitted.pdfPageCount})
 			}
-			fileReferenceCount += len(fileReferences)
-			if fileReferenceCount > MaxProviderRequestAttachments {
-				return nil, &ValidationError{Message: "events request exceeds the file attachment limit"}
+			if textBytes > EventTextByteLimit {
+				return nil, &ValidationError{Message: fmt.Sprintf("the text of a user.message is %d bytes; the limit is %d bytes", textBytes, EventTextByteLimit)}
 			}
 			payload, err := json.Marshal(messagePayload{Content: event.Content})
 			if err != nil {
 				return nil, err
 			}
-			prepared = append(prepared, preparedEvent{eventType: EventTypeUserMessage, payload: payload, fileReferences: fileReferences})
+			prepared = append(prepared, preparedEvent{eventType: EventTypeUserMessage, payload: payload, content: event.Content, attachments: attachments})
 		case EventTypeUserInterrupt:
 			if len(event.Content) != 0 {
 				return nil, &ValidationError{Message: "user.interrupt must not include content"}
@@ -215,6 +206,9 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 			if event.Result == ToolConfirmationResultAllow && event.DenyMessage != "" {
 				return nil, &ValidationError{Message: "deny_message is only valid with deny"}
 			}
+			if event.Result == ToolConfirmationResultDeny && !runtimecontrol.DenyMessageWithinBound(event.DenyMessage) {
+				return nil, &ValidationError{Message: "deny_message is too long; shorten the denial reason"}
+			}
 			payload, err := json.Marshal(toolConfirmationPayload{
 				ToolUseID:   strings.TrimSpace(event.ToolUseID),
 				Result:      event.Result,
@@ -230,39 +224,122 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 				toolResult:     event.Result,
 				denyMessage:    event.DenyMessage,
 			})
-		case "user.custom_tool_result":
-			return nil, &ValidationError{Message: "custom tools are not supported in this stage"}
+		case EventTypeUserCustomToolResult:
+			customResult, err := prepareCustomToolResult(event)
+			if err != nil {
+				return nil, err
+			}
+			prepared = append(prepared, customResult)
 		default:
-			return nil, &ValidationError{Message: "event type must be user.message, user.interrupt, or user.tool_confirmation"}
+			return nil, &ValidationError{Message: "event type must be user.message, user.interrupt, user.tool_confirmation, or user.custom_tool_result"}
 		}
 	}
 	return prepared, nil
 }
 
-func validateContentBlock(block ContentBlock) error {
-	switch block.Type {
-	case ContentBlockTypeText:
-		if block.Source != nil {
-			return &ValidationError{Message: "unknown content block field"}
-		}
-		return nil
-	case ContentBlockTypeImage, ContentBlockTypeDocument:
-		if block.Source == nil {
-			return &ValidationError{Message: "content block source is required"}
-		}
-		if block.Text != "" {
-			return &ValidationError{Message: "unknown content block field"}
-		}
-		if block.Source.Type != ContentSourceTypeFile {
-			return &ValidationError{Message: block.Source.Type + " source is not supported; upload the bytes via /v1/files and reference the file_id"}
-		}
-		if strings.TrimSpace(block.Source.FileID) == "" {
-			return &ValidationError{Message: "content block source file_id must be a non-empty string"}
-		}
-		return nil
-	default:
-		return &ValidationError{Message: "content block type must be text, image, or document"}
+type customToolResultPayload struct {
+	CustomToolUseID string         `json:"custom_tool_use_id"`
+	Content         []ContentBlock `json:"content"`
+	IsError         bool           `json:"is_error"`
+}
+
+func prepareCustomToolResult(event IncomingEvent) (preparedEvent, error) {
+	customToolUseID := strings.TrimSpace(event.CustomToolUseID)
+	if customToolUseID == "" {
+		return preparedEvent{}, &ValidationError{Message: "user.custom_tool_result custom_tool_use_id is required"}
 	}
+	content := event.Content
+	if content == nil {
+		content = []ContentBlock{}
+	}
+	var attachments []preparedAttachment
+	textBytes := 0
+	for index, block := range content {
+		switch block.Type {
+		case ContentBlockTypeText:
+			if block.Text == "" {
+				return preparedEvent{}, &ValidationError{Message: "content block text must not be empty"}
+			}
+			textBytes += len(block.Text)
+			continue
+		case ContentBlockTypeSearchResult:
+			if err := block.SearchResult.validate(); err != nil {
+				return preparedEvent{}, err
+			}
+			textBytes += block.SearchResult.textBytes()
+			continue
+		case ContentBlockTypeDocument:
+			if block.Source == nil || block.Source.Type != SourceTypeBase64 || block.Source.MediaType != MediaTypePDF {
+				return preparedEvent{}, &ValidationError{Message: "user.custom_tool_result document block source must be base64 of application/pdf"}
+			}
+		case ContentBlockTypeImage:
+		default:
+			return preparedEvent{}, &ValidationError{Message: "user.custom_tool_result content block type must be text, image, document or search_result"}
+		}
+		admitted, err := admitSourcedBlock(block)
+		if err != nil {
+			return preparedEvent{}, err
+		}
+		attachments = append(attachments, preparedAttachment{block: index, mediaType: block.Source.MediaType, data: admitted.data, pdfPageCount: admitted.pdfPageCount})
+	}
+	if textBytes > EventTextByteLimit {
+		return preparedEvent{}, &ValidationError{Message: fmt.Sprintf("the text of a user.custom_tool_result is %d bytes; the limit is %d bytes", textBytes, EventTextByteLimit)}
+	}
+	payload, err := json.Marshal(customToolResultPayload{CustomToolUseID: customToolUseID, Content: content, IsError: event.IsError})
+	if err != nil {
+		return preparedEvent{}, err
+	}
+	return preparedEvent{
+		eventType:      EventTypeUserCustomToolResult,
+		payload:        payload,
+		content:        content,
+		attachments:    attachments,
+		toolUseEventID: customToolUseID,
+		isError:        event.IsError,
+	}, nil
+}
+
+func refuseUndeliverable(workspaceID workspace.ID, sessionID string, event preparedEvent) error {
+	references := make([]imagestore.Reference, len(event.attachments))
+	for index, attachment := range event.attachments {
+		references[index] = imagestore.Reference{AttachmentID: imagestore.NewAttachmentID(), MediaType: attachment.mediaType, SizeBytes: int64(len(attachment.data))}
+	}
+	content := storedContent(event.content, event.attachments, references)
+	fits := true
+	switch event.eventType {
+	case EventTypeUserMessage:
+		item, err := json.Marshal(messagePayload{Content: content})
+		if err != nil {
+			return err
+		}
+		if fits, err = runtimecontrol.AdmittedMessageFitsOneDelivery(string(workspaceID), sessionID, item); err != nil {
+			return err
+		}
+	case EventTypeUserCustomToolResult:
+		payload, err := json.Marshal(customToolResultPayload{CustomToolUseID: event.toolUseEventID, Content: content, IsError: event.isError})
+		if err != nil {
+			return err
+		}
+		script, err := scriptContentOfCustomToolResult(payload)
+		if err != nil {
+			return err
+		}
+		var delivered struct {
+			Content json.RawMessage `json:"content"`
+		}
+		if err := json.Unmarshal(script, &delivered); err != nil {
+			return err
+		}
+		contentJSON, err := json.Marshal(delivered.Content)
+		if err != nil {
+			return err
+		}
+		fits = runtimecontrol.AdmittedCustomToolResultFitsOneDelivery(string(workspaceID), sessionID, event.toolUseEventID, len(contentJSON), event.isError)
+	}
+	if !fits {
+		return &ValidationError{Message: fmt.Sprintf("the content of a %s is too large once encoded as JSON; shorten its text", event.eventType)}
+	}
+	return nil
 }
 
 func prepareAppendIdempotency(rawKey string, request AppendRequest) (appendIdempotency, error) {
@@ -281,10 +358,6 @@ func prepareAppendIdempotency(rawKey string, request AppendRequest) (appendIdemp
 		supplied:  true,
 		keyDigest: keyDigest[:],
 	}, nil
-}
-
-func DecodeAppendRequest(body []byte) (AppendRequest, error) {
-	return DecodeAppendRequestWithLimits(body, DefaultLimits())
 }
 
 func DecodeAppendRequestWithLimits(body []byte, limits Limits) (AppendRequest, error) {
@@ -427,11 +500,125 @@ func decodeIncomingEvent(raw json.RawMessage) (IncomingEvent, error) {
 			return IncomingEvent{}, &ValidationError{Message: "deny_message is only valid with deny"}
 		}
 		return IncomingEvent{Type: eventType, ToolUseID: toolUseID, Result: result, DenyMessage: denyMessage}, nil
-	case "user.custom_tool_result":
-		return IncomingEvent{}, &ValidationError{Message: "custom tools are not supported in this stage"}
+	case EventTypeUserCustomToolResult:
+		return decodeCustomToolResult(fields)
 	default:
-		return IncomingEvent{}, &ValidationError{Message: "event type must be user.message, user.interrupt, or user.tool_confirmation"}
+		return IncomingEvent{}, &ValidationError{Message: "event type must be user.message, user.interrupt, user.tool_confirmation, or user.custom_tool_result"}
 	}
+}
+
+func decodeCustomToolResult(fields map[string]json.RawMessage) (IncomingEvent, error) {
+	for field := range fields {
+		if field != "type" && field != "custom_tool_use_id" && field != "content" && field != "is_error" {
+			return IncomingEvent{}, &ValidationError{Message: "unknown event field"}
+		}
+	}
+	rawID, ok := fields["custom_tool_use_id"]
+	if !ok {
+		return IncomingEvent{}, &ValidationError{Message: "user.custom_tool_result custom_tool_use_id is required"}
+	}
+	var customToolUseID string
+	if err := json.Unmarshal(rawID, &customToolUseID); err != nil || isJSONNull(rawID) {
+		return IncomingEvent{}, &ValidationError{Message: "user.custom_tool_result custom_tool_use_id must be a string"}
+	}
+	event := IncomingEvent{Type: EventTypeUserCustomToolResult, CustomToolUseID: customToolUseID, Content: []ContentBlock{}}
+	if rawContent, ok := fields["content"]; ok && !isJSONNull(rawContent) {
+		content, err := decodeCustomToolResultContent(rawContent)
+		if err != nil {
+			return IncomingEvent{}, err
+		}
+		event.Content = content
+	}
+	if rawIsError, ok := fields["is_error"]; ok && !isJSONNull(rawIsError) {
+		if err := json.Unmarshal(rawIsError, &event.IsError); err != nil {
+			return IncomingEvent{}, &ValidationError{Message: "user.custom_tool_result is_error must be a boolean"}
+		}
+	}
+	return event, nil
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func decodeCustomToolResultContent(raw json.RawMessage) ([]ContentBlock, error) {
+	var bodies []json.RawMessage
+	if err := json.Unmarshal(raw, &bodies); err != nil {
+		return nil, &ValidationError{Message: "user.custom_tool_result content must be an array"}
+	}
+	blocks := make([]ContentBlock, 0, len(bodies))
+	for _, body := range bodies {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+			return nil, &ValidationError{Message: "content block must be an object"}
+		}
+		var blockType string
+		rawType, typed := fields["type"]
+		if typed && json.Unmarshal(rawType, &blockType) == nil && blockType != ContentBlockTypeText && blockType != ContentBlockTypeImage && blockType != ContentBlockTypeDocument {
+			if blockType != ContentBlockTypeSearchResult {
+				return nil, &ValidationError{Message: "user.custom_tool_result content block type must be text, image, document or search_result"}
+			}
+			block, err := decodeSearchResultBlock(fields)
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, block)
+			continue
+		}
+		block, err := decodeContentBlock(body)
+		if err != nil {
+			return nil, err
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks, nil
+}
+
+func decodeSearchResultBlock(fields map[string]json.RawMessage) (ContentBlock, error) {
+	for field := range fields {
+		if field != "type" && field != "source" && field != "title" && field != "content" && field != "citations" {
+			return ContentBlock{}, &ValidationError{Message: "unknown search_result block field " + field}
+		}
+	}
+	result := &SearchResult{}
+	for _, field := range []struct {
+		name   string
+		target *string
+	}{{"source", &result.Source}, {"title", &result.Title}} {
+		raw, ok := fields[field.name]
+		if !ok {
+			return ContentBlock{}, &ValidationError{Message: "search_result block " + field.name + " is required"}
+		}
+		if err := json.Unmarshal(raw, field.target); err != nil || isJSONNull(raw) {
+			return ContentBlock{}, &ValidationError{Message: "search_result block " + field.name + " must be a string"}
+		}
+	}
+	rawContent, ok := fields["content"]
+	if !ok {
+		return ContentBlock{}, &ValidationError{Message: "search_result block content is required"}
+	}
+	var texts []map[string]json.RawMessage
+	if err := json.Unmarshal(rawContent, &texts); err != nil || texts == nil {
+		return ContentBlock{}, &ValidationError{Message: "search_result block content must be an array of text blocks"}
+	}
+	for _, text := range texts {
+		var textType, value string
+		if text == nil || len(text) != 2 || json.Unmarshal(text["type"], &textType) != nil || textType != ContentBlockTypeText ||
+			json.Unmarshal(text["text"], &value) != nil || isJSONNull(text["text"]) {
+			return ContentBlock{}, &ValidationError{Message: "search_result block content must be an array of text blocks"}
+		}
+		result.Texts = append(result.Texts, value)
+	}
+	if rawCitations, ok := fields["citations"]; ok {
+		var citations map[string]json.RawMessage
+		var enabled bool
+		if err := json.Unmarshal(rawCitations, &citations); err != nil || citations == nil || len(citations) != 1 ||
+			json.Unmarshal(citations["enabled"], &enabled) != nil || isJSONNull(citations["enabled"]) {
+			return ContentBlock{}, &ValidationError{Message: "search_result block citations must be an object with a boolean enabled"}
+		}
+		result.Citations = &enabled
+	}
+	return ContentBlock{Type: ContentBlockTypeSearchResult, SearchResult: result}, nil
 }
 
 func decodeContentBlocks(raw json.RawMessage) ([]ContentBlock, error) {
@@ -481,58 +668,16 @@ func decodeContentBlock(raw json.RawMessage) (ContentBlock, error) {
 			return ContentBlock{}, &ValidationError{Message: "content block text is required"}
 		}
 		var text string
-		if err := json.Unmarshal(rawText, &text); err != nil {
+		if err := json.Unmarshal(rawText, &text); err != nil || bytes.Equal(bytes.TrimSpace(rawText), []byte("null")) {
 			return ContentBlock{}, &ValidationError{Message: "content block text must be a string"}
+		}
+		if len(text) == 0 {
+			return ContentBlock{}, &ValidationError{Message: "content block text must not be empty"}
 		}
 		return ContentBlock{Type: blockType, Text: text}, nil
 	case ContentBlockTypeImage, ContentBlockTypeDocument:
-		for field := range fields {
-			if field != "type" && field != "source" {
-				return ContentBlock{}, &ValidationError{Message: "unknown content block field"}
-			}
-		}
-		rawSource, ok := fields["source"]
-		if !ok {
-			return ContentBlock{}, &ValidationError{Message: "content block source is required"}
-		}
-		source, err := decodeFileContentSource(rawSource)
-		if err != nil {
-			return ContentBlock{}, err
-		}
-		return ContentBlock{Type: blockType, Source: source}, nil
+		return decodeSourcedBlock(blockType, fields)
 	default:
-		return ContentBlock{}, &ValidationError{Message: "content block type must be text, image, or document"}
+		return ContentBlock{}, &ValidationError{Message: "content block type must be text, image or document"}
 	}
-}
-
-func decodeFileContentSource(raw json.RawMessage) (*ContentSource, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return nil, &ValidationError{Message: "content block source must be an object"}
-	}
-	rawType, ok := fields["type"]
-	if !ok {
-		return nil, &ValidationError{Message: "content block source type is required"}
-	}
-	var sourceType string
-	if err := json.Unmarshal(rawType, &sourceType); err != nil {
-		return nil, &ValidationError{Message: "content block source type must be a string"}
-	}
-	if sourceType != ContentSourceTypeFile {
-		return nil, &ValidationError{Message: sourceType + " source is not supported; upload the bytes via /v1/files and reference the file_id"}
-	}
-	for field := range fields {
-		if field != "type" && field != "file_id" {
-			return nil, &ValidationError{Message: "unknown content block source field"}
-		}
-	}
-	rawFileID, ok := fields["file_id"]
-	if !ok {
-		return nil, &ValidationError{Message: "content block source file_id is required"}
-	}
-	var fileID string
-	if err := json.Unmarshal(rawFileID, &fileID); err != nil || strings.TrimSpace(fileID) == "" {
-		return nil, &ValidationError{Message: "content block source file_id must be a non-empty string"}
-	}
-	return &ContentSource{Type: sourceType, FileID: fileID}, nil
 }

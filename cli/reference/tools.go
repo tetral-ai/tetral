@@ -10,14 +10,8 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference/wire"
 )
 
-// toolInstructionTypes are the tool instructions a control issues.
 var toolInstructionTypes = []string{"tool.execute", "tool.stdin", "tool.cancel", "mcp.call"}
 
-// toolStatus accepts a tool-status report that answers a tool instruction
-// issued on its connection, within the byte limits that the issued tool
-// sets, and marks a final one (a terminal or rejected execution report, a
-// control's reply) as reported, so that a resume does not write its
-// instruction again.
 func (server *Server) toolStatus(w http.ResponseWriter, request *http.Request) {
 	server.serve(w, request, endpoint{
 		name: "tool-status", maxBytes: wire.MediaToolStatusJSONBytes, replayable: true,
@@ -43,9 +37,6 @@ func (server *Server) toolStatus(w http.ResponseWriter, request *http.Request) {
 	})
 }
 
-// answersInstruction is whether report carries the identities of the tool
-// instruction it names and has the kind that answers it, an execution
-// result of the tool that was issued (`mcp` for an `mcp.call`).
 func answersInstruction(report *wire.ToolStatus, instruction *issuedInstruction) bool {
 	execution := instruction.kind == "tool.execute" || instruction.kind == "mcp.call"
 	kind := execution && report.Kind == "execution" ||
@@ -57,14 +48,6 @@ func answersInstruction(report *wire.ToolStatus, instruction *issuedInstruction)
 		instruction.taskID == string(report.TaskID)
 }
 
-// reportSizes checks the byte limits of a tool-status body within the media
-// limit, which only a report of an issued `view_image` or `mcp.call` may use:
-// a complete ordinary report over its limit is `413 request_too_large`; a
-// result envelope (with its media strings emptied: `data_base64` of
-// `view_image`, [mcpMedia] of `mcp`), metadata (the report with its result
-// replaced by `{}`), an image ([imageRefusal]) or MCP media
-// ([mcpMediaRefusal]) over its own limit is `400 invalid_message`. Each size
-// is of the compact JSON as written.
 func reportSizes(report *wire.ToolStatus, tool string, body []byte) *refusal {
 	complete := compactLen(body)
 	var members map[string]json.RawMessage
@@ -104,10 +87,6 @@ func reportSizes(report *wire.ToolStatus, tool string, body []byte) *refusal {
 	return nil
 }
 
-// imageRefusal checks a view_image result's image, whose declared size is
-// never trusted alone: `data_base64` in the standard alphabet without line
-// breaks, at most `ViewImageDecodedBytes` decoded, and as many bytes as
-// `size_bytes`.
 func imageRefusal(image *wire.MediaResult) *refusal {
 	decoded, err := base64.StdEncoding.Strict().DecodeString(image.DataBase64)
 	switch {
@@ -121,8 +100,6 @@ func imageRefusal(image *wire.MediaResult) *refusal {
 	return nil
 }
 
-// imageData is the compact `data_base64` member of a view_image result
-// envelope, quotes included.
 func imageData(envelope json.RawMessage) []byte {
 	var members struct {
 		Result struct {
@@ -135,8 +112,6 @@ func imageData(envelope json.RawMessage) []byte {
 	return compact.Bytes()
 }
 
-// compactLen is the length of JSON text without insignificant whitespace,
-// every token as written.
 func compactLen(text []byte) int {
 	var compact bytes.Buffer
 	if json.Compact(&compact, text) != nil {

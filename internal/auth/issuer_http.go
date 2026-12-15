@@ -27,8 +27,6 @@ func secureURL(raw string) (*url.URL, error) {
 }
 func urlOrigin(u *url.URL) string { return u.Scheme + "://" + u.Host }
 
-// ValidateFederationRule rejects invalid transport policy before an import can
-// mutate durable authority. Private issuers require explicit CIDR and CA trust.
 func ValidateFederationRule(rule FederationRule) error {
 	if !boundedIdentity(rule.ID) || !boundedIdentity(rule.OrganizationID) || rule.Audience == "" || len(rule.Audience) > 512 || rule.Algorithm != "RS256" {
 		return &ValidationError{Message: "invalid federation rule"}
@@ -94,7 +92,6 @@ var deniedPublicRanges = []netip.Prefix{
 
 func permittedAddress(rule FederationRule, address netip.Addr) bool {
 	address = address.Unmap()
-	// Explicit ranges permit self-hosted issuers; there is no hostname bypass.
 	for _, raw := range rule.AllowedCIDRs {
 		prefix, err := netip.ParsePrefix(raw)
 		if err == nil && prefix.Contains(address) {
@@ -112,11 +109,7 @@ func permittedAddress(rule FederationRule, address netip.Addr) bool {
 	return true
 }
 
-// fetchIssuerJSON performs native TLS validation and resolves/dials only an
-// allowed destination. Proxy environment and redirects cannot widen the policy.
 func fetchIssuerJSON(ctx context.Context, rule FederationRule, endpoint string, target any) (resultErr error) {
-	// A response can finish while cancellation races body reading or decoding.
-	// Preserve the same caller-context result across every HTTP response phase.
 	defer func() {
 		if err := ctx.Err(); err != nil {
 			resultErr = err
@@ -153,8 +146,6 @@ func fetchIssuerJSON(ctx context.Context, rule FederationRule, endpoint string, 
 			if len(addresses) == 0 || len(addresses) > 32 {
 				return nil, Unavailable(fmt.Errorf("the issuer's host resolves to %d addresses", len(addresses)))
 			}
-			// Reject a mixed safe/unsafe DNS answer rather than opportunistically using
-			// one safe address. Refreshes repeat this check and dial a verified IP.
 			for _, ip := range addresses {
 				if !permittedAddress(rule, ip) {
 					return nil, &AuthenticationError{Message: "issuer destination denied"}
@@ -187,12 +178,10 @@ func fetchIssuerJSON(ctx context.Context, rule FederationRule, endpoint string, 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// The dial's own failure names its cause; the client's wrapping of it does not.
 		var dial *UnavailableError
 		if errors.As(err, &dial) {
 			return dial
 		}
-		// The client's error repeats the endpoint; the transport's error is the cause.
 		var request *url.Error
 		if errors.As(err, &request) {
 			err = request.Err
@@ -213,8 +202,6 @@ func fetchIssuerJSON(ctx context.Context, rule FederationRule, endpoint string, 
 	if len(body) > maxIssuerResponseBytes {
 		return Unavailable(errors.New("the issuer's answer exceeds its size limit"))
 	}
-	// Discovery/JWKS have extensible standards fields. Duplicate fields remain
-	// rejected; the caller's schema selectively reads the fields it owns.
 	if err := decodeIssuerJSON(body, target); err != nil {
 		return &AuthenticationError{Message: "invalid issuer response"}
 	}

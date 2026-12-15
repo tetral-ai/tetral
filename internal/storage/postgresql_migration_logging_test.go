@@ -18,6 +18,7 @@ import (
 )
 
 func TestMigrationLogsObserveRollbackAndRetryWithTheDriverErrorAsCause(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	_, err := db.Exec(`CREATE SCHEMA schema_fault; CREATE FUNCTION schema_fault.reject_migration() RETURNS event_trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -30,7 +31,7 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "db-prepare", "../../cmd/tetral-db-prepare/observability.json"))
+	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "tetral-server", "../launcher/observability.json"))
 	if err := storage.MigrateSchema(ctx, db); err == nil {
 		t.Fatal("expected rejected DDL")
 	}
@@ -47,7 +48,7 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 	if err := db.QueryRow(`SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND relname='tetral_schema_migrations'`).Scan(&stamps); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_name='environment_artifacts' AND column_name LIKE 'build_%'`).Scan(&columns); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_name='sessions' AND column_name LIKE 'agent_%'`).Scan(&columns); err != nil {
 		t.Fatal(err)
 	}
 	if stamps != 0 || columns != 0 {
@@ -74,9 +75,8 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 	}
 }
 
-// The database really commits; only the driver acknowledgement is replaced.
-// This distinguishes an unknown outcome from falsely reporting a rollback.
 func TestMigrationCommitAcknowledgementLossLogsUnknown(t *testing.T) {
+	t.Parallel()
 	admin := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	config, err := pgx.ParseConfig(storagetest.AdminDatabaseURL(t, admin))
 	if err != nil {
@@ -85,7 +85,7 @@ func TestMigrationCommitAcknowledgementLossLogsUnknown(t *testing.T) {
 	db := sql.OpenDB(lostCommitConnector{stdlib.GetConnector(*config)})
 	defer func() { _ = db.Close() }()
 	var logs bytes.Buffer
-	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "db-prepare", "../../cmd/tetral-db-prepare/observability.json"))
+	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "tetral-server", "../launcher/observability.json"))
 	if err := storage.MigrateSchema(ctx, db); err == nil {
 		t.Fatal("expected lost acknowledgement")
 	}

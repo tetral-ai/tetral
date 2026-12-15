@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -38,7 +40,7 @@ func decodeCreateAgentWithClaudeToolsetForTest(body []byte) (CreateAgentRequest,
 		}
 	}
 	if !found {
-		tools = append(tools, json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`))
+		tools = append(tools, json.RawMessage(`{"type":"tetral_agent_toolset"}`))
 		request["tools"], _ = json.Marshal(tools)
 	}
 	canonical, err := json.Marshal(request)
@@ -49,11 +51,12 @@ func decodeCreateAgentWithClaudeToolsetForTest(body []byte) (CreateAgentRequest,
 }
 
 func TestDecodeCreateAgentAcceptsMinimalBody(t *testing.T) {
-	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"demo","model":"anthropic/claude-opus-4-8"}`))
+	t.Parallel()
+	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"demo","model":"anthropic/claude-opus-5-5"}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateAgentRequest(minimal): %v", err)
 	}
-	if request.Name != "demo" || request.Model != "anthropic/claude-opus-4-8" {
+	if request.Name != "demo" || request.Model != "anthropic/claude-opus-5-5" {
 		t.Fatalf("decoded request = %+v", request)
 	}
 	if request.ModelVariant != "" {
@@ -62,20 +65,20 @@ func TestDecodeCreateAgentAcceptsMinimalBody(t *testing.T) {
 	if request.System != nil || request.Description != nil {
 		t.Fatalf("omitted nullable strings should be nil: %+v", request)
 	}
-	if request.Tools == nil || request.MCPServers == nil || request.Skills == nil || request.Metadata == nil {
+	if request.Tools == nil || request.MCPServers == nil || request.Metadata == nil {
 		t.Fatalf("containers must normalize to non-nil: %+v", request)
 	}
 }
 
 func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
+	t.Parallel()
 	body := `{
 		"name":"full",
-		"model":"anthropic/claude-opus-4-8",
+		"model":"anthropic/claude-opus-5-5",
 		"system":"sys",
 		"description":"desc",
-		"tools":[{"type":"tetral_agent_toolset","family":"claude"}],
+		"tools":[{"type":"tetral_agent_toolset"}],
 		"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],
-		"skills":[{"type":"custom","skill_id":"skill_1"}],
 		"metadata":{"team":"core"}
 	}`
 	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
@@ -85,7 +88,7 @@ func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
 	if request.System == nil || *request.System != "sys" || request.Description == nil || *request.Description != "desc" {
 		t.Fatalf("nullable strings not decoded: %+v", request)
 	}
-	if len(request.Tools) != 1 || len(request.MCPServers) != 1 || len(request.Skills) != 1 {
+	if len(request.Tools) != 1 || len(request.MCPServers) != 1 {
 		t.Fatalf("arrays not decoded: %+v", request)
 	}
 	if request.Metadata["team"] != "core" {
@@ -93,20 +96,14 @@ func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
 	}
 }
 
-func TestDecodeCreateAgentAcceptsStandardSpeedAsOmitted(t *testing.T) {
-	omitted, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"omitted","model":{"id":"openai/gpt-5.5"}}`))
+func TestDecodeCreateAgentKeepsTheModelOfAModelObjectAndNoVariant(t *testing.T) {
+	t.Parallel()
+	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"object","model":{"id":"openai/gpt-6.2-astra"}}`))
 	if err != nil {
-		t.Fatalf("DecodeCreateAgentRequest(model object omitted speed): %v", err)
+		t.Fatalf("DecodeCreateAgentRequest(model object): %v", err)
 	}
-	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"standard","model":{"id":"openai/gpt-5.5","speed":"standard"}}`))
-	if err != nil {
-		t.Fatalf("DecodeCreateAgentRequest(model object standard speed): %v", err)
-	}
-	if request.Model != omitted.Model || request.Model != "openai/gpt-5.5" {
-		t.Fatalf("model = %q omitted=%q; want same canonical provider/model id", request.Model, omitted.Model)
-	}
-	if request.ModelVariant != "" || omitted.ModelVariant != "" {
-		t.Fatalf("ModelVariant standard=%q omitted=%q; want both empty", request.ModelVariant, omitted.ModelVariant)
+	if request.Model != "openai/gpt-6.2-astra" || request.ModelVariant != "" {
+		t.Fatalf("model = %q with the variant %q; want the canonical provider/model id and no variant", request.Model, request.ModelVariant)
 	}
 	data, err := json.Marshal(request.AgentConfig)
 	if err != nil {
@@ -118,9 +115,10 @@ func TestDecodeCreateAgentAcceptsStandardSpeedAsOmitted(t *testing.T) {
 }
 
 func TestDecodeCreateAgentTreatsNullAndEmptyOptionalStringsAsNil(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
-		`{"name":"x","model":"anthropic/claude-opus-4-8","system":null,"description":null}`,
-		`{"name":"x","model":"anthropic/claude-opus-4-8","system":"","description":""}`,
+		`{"name":"x","model":"anthropic/claude-opus-5-5","system":null,"description":null}`,
+		`{"name":"x","model":"anthropic/claude-opus-5-5","system":"","description":""}`,
 	} {
 		request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 		if err != nil {
@@ -133,15 +131,16 @@ func TestDecodeCreateAgentTreatsNullAndEmptyOptionalStringsAsNil(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsRequiredFieldShapes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
 		want string
 	}{
-		{"missing name", `{"model":"anthropic/claude-opus-4-8"}`, "name"},
-		{"null name", `{"name":null,"model":"anthropic/claude-opus-4-8"}`, "name"},
-		{"non-string name", `{"name":1,"model":"anthropic/claude-opus-4-8"}`, "name"},
-		{"empty name", `{"name":"","model":"anthropic/claude-opus-4-8"}`, "name"},
+		{"missing name", `{"model":"anthropic/claude-opus-5-5"}`, "name"},
+		{"null name", `{"name":null,"model":"anthropic/claude-opus-5-5"}`, "name"},
+		{"non-string name", `{"name":1,"model":"anthropic/claude-opus-5-5"}`, "name"},
+		{"empty name", `{"name":"","model":"anthropic/claude-opus-5-5"}`, "name"},
 		{"missing model", `{"name":"x"}`, "model"},
 		{"null model", `{"name":"x","model":null}`, "model"},
 		{"non-string model", `{"name":"x","model":1}`, "model"},
@@ -169,17 +168,18 @@ func TestDecodeCreateAgentRejectsRequiredFieldShapes(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsUnapprovedModelIDs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
 	}{
-		{"providerless", `{"name":"x","model":"claude-opus-4-8"}`},
+		{"providerless", `{"name":"x","model":"claude-opus-5-5"}`},
 		{"malformed", `{"name":"x","model":"anthropic/claude/opus"}`},
 		{"unapproved", `{"name":"x","model":"anthropic/claude-opus-4-7"}`},
 		{"object unapproved", `{"name":"x","model":{"id":"openai/gpt-5.4"}}`},
-		{"object unknown field", `{"name":"x","model":{"id":"openai/gpt-5.5","provider_id":"openai"}}`},
-		{"object fast speed", `{"name":"x","model":{"id":"openai/gpt-5.5","speed":"fast"}}`},
-		{"object invalid speed", `{"name":"x","model":{"id":"openai/gpt-5.5","speed":"turbo"}}`},
+		{"object unknown field", `{"name":"x","model":{"id":"openai/gpt-6.2-astra","provider_id":"openai"}}`},
+		{"object standard speed", `{"name":"x","model":{"id":"openai/gpt-6.2-astra","speed":"standard"}}`},
+		{"object fast speed", `{"name":"x","model":{"id":"openai/gpt-6.2-astra","speed":"fast"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(tc.body))
@@ -194,7 +194,8 @@ func TestDecodeCreateAgentRejectsUnapprovedModelIDs(t *testing.T) {
 }
 
 func TestValidateAndCanonicalizeConfigRejectsInternalModelVariant(t *testing.T) {
-	_, err := ValidateAndCanonicalizeConfig(AgentConfig{Name: "x", Model: "openai/gpt-5.5", ModelVariant: "fast"})
+	t.Parallel()
+	_, err := ValidateAndCanonicalizeConfig(AgentConfig{Name: "x", Model: "openai/gpt-6.2-astra", ModelVariant: "fast"})
 	if err == nil {
 		t.Fatal("expected internal model variant to reject")
 	}
@@ -204,8 +205,9 @@ func TestValidateAndCanonicalizeConfigRejectsInternalModelVariant(t *testing.T) 
 }
 
 func TestDecodeCreateAgentRejectsUnsupportedTopLevelFields(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"speed", "effort", "reasoning_effort", "callable_agents", "unknown"} {
-		body := `{"name":"x","model":"anthropic/claude-opus-4-8","` + field + `":1}`
+		body := `{"name":"x","model":"anthropic/claude-opus-5-5","` + field + `":1}`
 		_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 		if err == nil {
 			t.Fatalf("field %s must reject", field)
@@ -217,17 +219,17 @@ func TestDecodeCreateAgentRejectsUnsupportedTopLevelFields(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsInvalidContainers(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
 		want string
 	}{
-		{"tools null", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":null}`, "tools"},
-		{"tools object", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":{}}`, "tools"},
-		{"mcp null", `{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":null}`, "mcp_servers"},
-		{"skills null", `{"name":"x","model":"anthropic/claude-opus-4-8","skills":null}`, "skills"},
-		{"metadata null", `{"name":"x","model":"anthropic/claude-opus-4-8","metadata":null}`, "metadata"},
-		{"metadata value non-string", `{"name":"x","model":"anthropic/claude-opus-4-8","metadata":{"k":1}}`, "metadata"},
+		{"tools null", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":null}`, "tools"},
+		{"tools object", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":{}}`, "tools"},
+		{"mcp null", `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":null}`, "mcp_servers"},
+		{"metadata null", `{"name":"x","model":"anthropic/claude-opus-5-5","metadata":null}`, "metadata"},
+		{"metadata value non-string", `{"name":"x","model":"anthropic/claude-opus-5-5","metadata":{"k":1}}`, "metadata"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,20 +250,17 @@ func TestDecodeCreateAgentRejectsInvalidContainers(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsUnsupportedToolAndSkillShapes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
 		want string
 	}{
-		{"custom tool", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"custom","name":"run"}]}`, "custom tools are not supported in this stage"},
-		{"unknown tool", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"future"}]}`, "tools[0].type"},
-		{"old Tetral toolset spelling", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_toolset_20260508"}]}`, "tools[0].type"},
-		{"missing Tetral tool family", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset"}]}`, "tools[0].family"},
-		{"unsupported Tetral tool family", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"future"}]}`, "tools[0].family"},
-		{"per built-in config", `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"tetral_agent_toolset","family":"claude","configs":[{"name":"bash"}]}]}`, "configs"},
-		{"anthropic skill", `{"name":"x","model":"anthropic/claude-opus-4-8","skills":[{"type":"anthropic","skill_id":"xlsx"}]}`, "skills[0].type"},
-		{"missing custom skill id", `{"name":"x","model":"anthropic/claude-opus-4-8","skills":[{"type":"custom"}]}`, "skill_id"},
-		{"empty skill version", `{"name":"x","model":"anthropic/claude-opus-4-8","skills":[{"type":"custom","skill_id":"skill_1","version":""}]}`, "version"},
+		{"custom tool without description", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"custom","name":"run","input_schema":{"type":"object"}}]}`, "tools[0].description is required"},
+		{"unknown tool", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"future"}]}`, "tools[0].type"},
+		{"old Tetral toolset spelling", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_toolset_20260508"}]}`, "tools[0].type"},
+		{"Tetral tool family", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`, "tools[0].family is an unknown field"},
+		{"per built-in config", `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","configs":[{"name":"bash"}]}]}`, "configs"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -277,7 +276,8 @@ func TestDecodeCreateAgentRejectsUnsupportedToolAndSkillShapes(t *testing.T) {
 }
 
 func TestDecodeCreateAgentValidatesMCPToolConfigNames(t *testing.T) {
-	body := `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
+	t.Parallel()
+	body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
 		strings.Repeat("a", 129) + `"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 	_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 	if err == nil {
@@ -289,7 +289,8 @@ func TestDecodeCreateAgentValidatesMCPToolConfigNames(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsDuplicateMCPToolConfigNames(t *testing.T) {
-	body := `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"},{"name":"issues"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
+	t.Parallel()
+	body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"},{"name":"issues"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 	_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 	if err == nil {
 		t.Fatal("duplicate configs[].name must reject")
@@ -300,9 +301,10 @@ func TestDecodeCreateAgentRejectsDuplicateMCPToolConfigNames(t *testing.T) {
 }
 
 func TestAgentPatchMaterializeRejectsDuplicateMCPToolConfigNames(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:       "x",
-		Model:      "anthropic/claude-opus-4-8",
+		Model:      "anthropic/claude-opus-5-5",
 		MCPServers: RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
 	}.Normalize()
 	patch := decodePatchForTest(t, `{"version":1,"tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"},{"name":"issues"}]}]}`)
@@ -316,14 +318,15 @@ func TestAgentPatchMaterializeRejectsDuplicateMCPToolConfigNames(t *testing.T) {
 }
 
 func TestDecodeCreateAgentValidatesMCPToolConfigNameUnicodeBoundaries(t *testing.T) {
+	t.Parallel()
 	exactConfigName := strings.Repeat("界", maxMCPToolConfigNameCodePoints)
-	body := `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
+	body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
 		exactConfigName + `"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 	if _, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body)); err != nil {
 		t.Fatalf("DecodeCreateAgentRequest(exact unicode config name): %v", err)
 	}
 
-	body = `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
+	body = `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
 		strings.Repeat("界", maxMCPToolConfigNameCodePoints+1) + `"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 	_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 	if err == nil {
@@ -335,6 +338,7 @@ func TestDecodeCreateAgentValidatesMCPToolConfigNameUnicodeBoundaries(t *testing
 }
 
 func TestDecodeCreateAgentRejectsInvalidMCPToolConfigNameLowerBound(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		configJSON string
@@ -345,7 +349,7 @@ func TestDecodeCreateAgentRejectsInvalidMCPToolConfigNameLowerBound(t *testing.T
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[` +
+			body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[` +
 				tc.configJSON + `]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 			if err == nil {
@@ -359,7 +363,8 @@ func TestDecodeCreateAgentRejectsInvalidMCPToolConfigNameLowerBound(t *testing.T
 }
 
 func TestAgentPatchMaterializeRejectsEmptyMCPToolConfigName(t *testing.T) {
-	current := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	t.Parallel()
+	current := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	patch := decodePatchForTest(t, `{
 		"version":1,
 		"tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":""}]}],
@@ -374,25 +379,15 @@ func TestAgentPatchMaterializeRejectsEmptyMCPToolConfigName(t *testing.T) {
 	}
 }
 
-func TestDecodeCreateAgentRejectsDuplicateSkillIDs(t *testing.T) {
-	body := `{"name":"x","model":"anthropic/claude-opus-4-8","skills":[{"type":"custom","skill_id":"skill_dup"},{"type":"custom","skill_id":"skill_dup","version":"latest"}]}`
-	_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
-	if err == nil {
-		t.Fatal("duplicate skill_id must reject")
-	}
-	if !strings.Contains(err.Error(), "skill_dup") {
-		t.Fatalf("error %q must name duplicated skill_id", err.Error())
-	}
-}
-
 func TestValidateConfigRequiresNameAndModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		cfg  AgentConfig
 		want string
 	}{
-		{"valid", AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}, ""},
-		{"missing name", AgentConfig{Model: "anthropic/claude-opus-4-8"}, "name"},
+		{"valid", AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}, ""},
+		{"missing name", AgentConfig{Model: "anthropic/claude-opus-5-5"}, "name"},
 		{"missing model", AgentConfig{Name: "x"}, "model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -413,7 +408,8 @@ func TestValidateConfigRequiresNameAndModel(t *testing.T) {
 }
 
 func TestValidateGenericLimits(t *testing.T) {
-	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	t.Parallel()
+	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	cases := []struct {
 		name string
 		mut  func(*AgentConfig)
@@ -425,7 +421,6 @@ func TestValidateGenericLimits(t *testing.T) {
 		{"description over", func(cfg *AgentConfig) { cfg.Description = stringPointerForTest(strings.Repeat("a", 2049)) }, "description"},
 		{"too many tools", func(cfg *AgentConfig) { cfg.Tools = make(RawArray, 129) }, "tools"},
 		{"too many mcp servers", func(cfg *AgentConfig) { cfg.MCPServers = make(RawArray, 21) }, "mcp_servers"},
-		{"too many skills", func(cfg *AgentConfig) { cfg.Skills = make(RawArray, 21) }, "skills"},
 		{"too many metadata keys", func(cfg *AgentConfig) {
 			cfg.Metadata = StringMap{}
 			for i := 0; i < 17; i++ {
@@ -451,7 +446,8 @@ func TestValidateGenericLimits(t *testing.T) {
 }
 
 func TestValidateGenericLimitsCountsUnicodeCodePoints(t *testing.T) {
-	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	t.Parallel()
+	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	cases := []struct {
 		name    string
 		mut     func(*AgentConfig)
@@ -498,7 +494,8 @@ func TestValidateGenericLimitsCountsUnicodeCodePoints(t *testing.T) {
 }
 
 func TestValidateGenericLimitsBoundsSystemByUTF8Bytes(t *testing.T) {
-	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	t.Parallel()
+	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	for _, test := range []struct {
 		name    string
 		value   string
@@ -524,8 +521,9 @@ func TestValidateGenericLimitsBoundsSystemByUTF8Bytes(t *testing.T) {
 }
 
 func TestDecodeCreateAgentValidatesMCPServerNameUnicodeBoundaries(t *testing.T) {
+	t.Parallel()
 	exactName := strings.Repeat("界", maxMCPServerNameCodePoints)
-	body := `{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":[{"type":"url","name":"` + exactName + `","url":"https://api.githubcopilot.com/mcp/"}]}`
+	body := `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"` + exactName + `","url":"https://api.githubcopilot.com/mcp/"}]}`
 	if _, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body)); err != nil {
 		t.Fatalf("DecodeCreateAgentRequest(exact unicode MCP server name): %v", err)
 	}
@@ -539,7 +537,7 @@ func TestDecodeCreateAgentValidatesMCPServerNameUnicodeBoundaries(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":[{"type":"url","name":"` + tc.serverName + `","url":"https://api.githubcopilot.com/mcp/"}]}`
+			body := `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"` + tc.serverName + `","url":"https://api.githubcopilot.com/mcp/"}]}`
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 			if err == nil {
 				t.Fatal("expected validation error")
@@ -552,6 +550,7 @@ func TestDecodeCreateAgentValidatesMCPServerNameUnicodeBoundaries(t *testing.T) 
 }
 
 func TestAgentPatchRequiresVersion(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{`{"name":"x"}`, `{"version":null}`, `{"version":"abc"}`} {
 		var patch AgentPatch
 		err := json.Unmarshal([]byte(body), &patch)
@@ -562,6 +561,7 @@ func TestAgentPatchRequiresVersion(t *testing.T) {
 }
 
 func TestAgentPatchPrevalidateRejectsUnsupportedFields(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"speed", "effort", "reasoning_effort", "callable_agents", "unknown"} {
 		patch := decodePatchForTest(t, `{"version":1,"`+field+`":1}`)
 		err := patch.Prevalidate()
@@ -575,6 +575,7 @@ func TestAgentPatchPrevalidateRejectsUnsupportedFields(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsUnsupportedNestedToolConfigFields(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		tool string
@@ -589,7 +590,7 @@ func TestDecodeCreateAgentRejectsUnsupportedNestedToolConfigFields(t *testing.T)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"name":"x","model":"anthropic/claude-opus-4-8","tools":[` + tc.tool + `],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
+			body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[` + tc.tool + `],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 			if err == nil {
 				t.Fatal("expected validation error")
@@ -602,9 +603,10 @@ func TestDecodeCreateAgentRejectsUnsupportedNestedToolConfigFields(t *testing.T)
 }
 
 func TestDecodeCreateAgentRejectsMCPServerCredentialAndAuthFields(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"unknown", "authorization", "headers", "credential", "credentials", "vault_id"} {
 		t.Run(field, func(t *testing.T) {
-			body := `{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/","` + field + `":"secret"}]}`
+			body := `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/","` + field + `":"secret"}]}`
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 			if err == nil {
 				t.Fatal("expected validation error")
@@ -620,7 +622,8 @@ func TestDecodeCreateAgentRejectsMCPServerCredentialAndAuthFields(t *testing.T) 
 }
 
 func TestDecodeCreateAgentCanonicalizesMCPServerURL(t *testing.T) {
-	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":[{"type":"url","name":"github","url":"https://API.GITHUBCOPILOT.COM/mcp"}]}`))
+	t.Parallel()
+	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"https://API.GITHUBCOPILOT.COM/mcp"}]}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateAgentRequest: %v", err)
 	}
@@ -636,13 +639,14 @@ func TestDecodeCreateAgentCanonicalizesMCPServerURL(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsNonCatalogMCPServerURLWithoutEchoingRawInput(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		"https://not-github.example.com/mcp",
 		"https://api.githubcopilot.com/mcp/extra-secret",
 	}
 	for _, rawURL := range cases {
 		t.Run(rawURL, func(t *testing.T) {
-			body := `{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":[{"type":"url","name":"github","url":"` + rawURL + `"}]}`
+			body := `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"` + rawURL + `"}]}`
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 			if err == nil {
 				t.Fatal("expected validation error")
@@ -658,6 +662,7 @@ func TestDecodeCreateAgentRejectsNonCatalogMCPServerURLWithoutEchoingRawInput(t 
 }
 
 func TestDecodeCreateAgentRejectsUnsafeMCPServerURLsWithoutEchoingRawInput(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		raw         string
@@ -681,7 +686,7 @@ func TestDecodeCreateAgentRejectsUnsafeMCPServerURLsWithoutEchoingRawInput(t *te
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":[{"type":"url","name":"github","url":"` + tc.raw + `"}]}`
+			body := `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"` + tc.raw + `"}]}`
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 			if err == nil {
 				t.Fatal("expected validation error")
@@ -702,7 +707,8 @@ func TestDecodeCreateAgentRejectsUnsafeMCPServerURLsWithoutEchoingRawInput(t *te
 }
 
 func TestCanonicalAgentSnapshotDoesNotPersistRejectedMCPServerCredentialFields(t *testing.T) {
-	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":"anthropic/claude-opus-4-8","mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`))
+	t.Parallel()
+	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateAgentRequest: %v", err)
 	}
@@ -718,12 +724,12 @@ func TestCanonicalAgentSnapshotDoesNotPersistRejectedMCPServerCredentialFields(t
 }
 
 func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:       "current",
-		Model:      "anthropic/claude-opus-4-8",
-		Tools:      RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Model:      "anthropic/claude-opus-5-5",
+		Tools:      RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers: RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
-		Skills:     RawArray{json.RawMessage(`{"type":"custom","skill_id":"skill_a","version":"latest"}`)},
 	}.Normalize()
 	cases := []struct {
 		name      string
@@ -733,15 +739,12 @@ func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
 		wantError string
 		contains  string
 	}{
-		{"tools replacement", "tools", `[{"type":"tetral_agent_toolset","family":"claude"},{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"}]}]`, false, "", `"mcp_toolset"`},
-		{"tools null clears then rejects", "tools", `null`, false, "tools must contain exactly one tetral_agent_toolset entry", ""},
-		{"tools empty clears then rejects", "tools", `[]`, false, "tools must contain exactly one tetral_agent_toolset entry", ""},
+		{"tools replacement", "tools", `[{"type":"tetral_agent_toolset"},{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"}]}]`, false, "", `"mcp_toolset"`},
+		{"tools null clears", "tools", `null`, true, "", ""},
+		{"tools empty clears", "tools", `[]`, true, "", ""},
 		{"mcp servers replacement", "mcp_servers", `[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp"}]`, false, "", `"github"`},
 		{"mcp servers null clears", "mcp_servers", `null`, true, "", ""},
 		{"mcp servers empty clears", "mcp_servers", `[]`, true, "", ""},
-		{"skills replacement", "skills", `[{"type":"custom","skill_id":"skill_b"}]`, false, "", `"skill_b"`},
-		{"skills null clears", "skills", `null`, true, "", ""},
-		{"skills empty clears", "skills", `[]`, true, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -762,8 +765,6 @@ func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
 				got = materialized.Tools
 			case "mcp_servers":
 				got = materialized.MCPServers
-			case "skills":
-				got = materialized.Skills
 			default:
 				t.Fatalf("unknown test field %q", tc.field)
 			}
@@ -788,9 +789,10 @@ func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
 }
 
 func TestAgentPatchMaterializeRejectsNonCatalogMCPServerURL(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:       "current",
-		Model:      "anthropic/claude-opus-4-8",
+		Model:      "anthropic/claude-opus-5-5",
 		MCPServers: RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
 	}.Normalize()
 	patch := decodePatchForTest(t, `{"version":1,"mcp_servers":[{"type":"url","name":"github","url":"https://not-github.example.com/mcp"}]}`)
@@ -813,14 +815,14 @@ func mustMarshalJSONForTest(t *testing.T, value any) []byte {
 }
 
 func TestAgentPatchMaterializePreservesOmittedFields(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:        "current",
-		Model:       "anthropic/claude-opus-4-8",
+		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("system"),
 		Description: stringPointerForTest("description"),
-		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers:  RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
-		Skills:      RawArray{json.RawMessage(`{"type":"custom","skill_id":"skill_a","version":"latest"}`)},
 		Metadata:    StringMap{"team": "core"},
 	}.Normalize()
 	patch := decodePatchForTest(t, `{"version":1}`)
@@ -834,38 +836,37 @@ func TestAgentPatchMaterializePreservesOmittedFields(t *testing.T) {
 }
 
 func TestAgentPatchMaterializeAppliesAnthropicPatchSemantics(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:        "current",
-		Model:       "anthropic/claude-opus-4-8",
+		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("system"),
 		Description: stringPointerForTest("description"),
-		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers:  RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
-		Skills:      RawArray{json.RawMessage(`{"type":"custom","skill_id":"skill_a","version":"latest"}`)},
 		Metadata:    StringMap{"team": "core", "delete": "yes"},
 	}.Normalize()
 	patch := decodePatchForTest(t, `{
 		"version":1,
 		"name":"next",
-		"model":"openai/gpt-5.5",
+		"model":"openai/gpt-6.2-astra",
 		"system":null,
 		"description":"",
-		"tools":[{"type":"tetral_agent_toolset","family":"claude"}],
+		"tools":[{"type":"tetral_agent_toolset"}],
 		"mcp_servers":null,
-		"skills":[],
 		"metadata":{"team":"infra","delete":null,"new":"value"}
 	}`)
 	materialized, err := patch.Materialize(current)
 	if err != nil {
 		t.Fatalf("Materialize: %v", err)
 	}
-	if materialized.Name != "next" || materialized.Model != "openai/gpt-5.5" {
+	if materialized.Name != "next" || materialized.Model != "openai/gpt-6.2-astra" {
 		t.Fatalf("required scalars not replaced: %+v", materialized)
 	}
 	if materialized.System != nil || materialized.Description != nil {
 		t.Fatalf("nullable strings should clear to nil: %+v", materialized)
 	}
-	if len(materialized.Tools) != 1 || len(materialized.MCPServers) != 0 || len(materialized.Skills) != 0 {
+	if len(materialized.Tools) != 1 || len(materialized.MCPServers) != 0 {
 		t.Fatalf("replaceable arrays should update and clear: %+v", materialized)
 	}
 	if materialized.Metadata["team"] != "infra" || materialized.Metadata["new"] != "value" {
@@ -873,5 +874,108 @@ func TestAgentPatchMaterializeAppliesAnthropicPatchSemantics(t *testing.T) {
 	}
 	if _, ok := materialized.Metadata["delete"]; ok {
 		t.Fatalf("metadata delete failed: %+v", materialized.Metadata)
+	}
+}
+
+func TestAModelsContextWindowIsAnIntegerFromTheLeastWindowToTheModelsOwn(t *testing.T) {
+	t.Parallel()
+	create := func(model string) (CreateAgentRequest, error) {
+		return decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":` + model + `}`))
+	}
+	for model, window := range map[string]*int64{
+		`"openai/gpt-6.2-astra"`:                                              nil,
+		`{"id":"openai/gpt-6.2-astra"}`:                                       nil,
+		`{"id":"openai/gpt-6.2-astra","context_window_tokens":32000}`:         new(int64(32_000)),
+		`{"id":"openai/gpt-6.2-astra","context_window_tokens":1050000}`:       new(int64(1_050_000)),
+		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000000}`:  new(int64(1_000_000)),
+		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens": 1048576 }`: new(int64(1_048_576)),
+		`{"id":"anthropic/claude-haiku-5-5","context_window_tokens":200000}`:  new(int64(200_000)),
+	} {
+		request, err := create(model)
+		if err != nil || (window == nil) != (request.ContextWindowTokens == nil) || (window != nil && *request.ContextWindowTokens != *window) {
+			t.Fatalf("the model %s was decoded with the context window %v, %v; want %v", model, request.ContextWindowTokens, err, window)
+		}
+		stored, _, err := Canonicalize(request.AgentConfig)
+		if err != nil {
+			t.Fatalf("the stored form of the model %s: %v", model, err)
+		}
+		var again AgentConfig
+		if err := json.Unmarshal(stored, &again); err != nil || (window == nil) != (again.ContextWindowTokens == nil) || (window != nil && *again.ContextWindowTokens != *window) ||
+			strings.Contains(string(stored), "context_window_tokens") != (window != nil) {
+			t.Fatalf("the model %s is stored as %s and read back with the context window %v, %v; want %v", model, stored, again.ContextWindowTokens, err, window)
+		}
+		shown, err := json.Marshal(Agent{ID: "agent_1", Type: "agent", Version: 1, AgentConfig: request.AgentConfig})
+		want := `"model":{"id":"` + request.Model + `"}`
+		if window != nil {
+			want = fmt.Sprintf(`"model":{"id":%q,"context_window_tokens":%d}`, request.Model, *window)
+		}
+		if err != nil || !strings.Contains(string(shown), want) || strings.Count(string(shown), "context_window_tokens") != strings.Count(want, "context_window_tokens") {
+			t.Fatalf("the agent of the model %s is shown as %s, %v; want it to hold %s and its context window nowhere else", model, shown, err, want)
+		}
+	}
+
+	const ofTheModel = "model.context_window_tokens must be between 32000 and 1050000 for openai/gpt-6.2-astra"
+	const notAnInteger = "model.context_window_tokens must be an integer"
+	for window, want := range map[string]string{
+		"0": ofTheModel, "-1": ofTheModel, "31999": ofTheModel, "1050001": ofTheModel, "-32000": ofTheModel,
+		"200000.0": notAnInteger, "200000.5": notAnInteger, "2e5": notAnInteger, `"200000"`: notAnInteger, "null": notAnInteger, "true": notAnInteger,
+		"[200000]": notAnInteger, "{}": notAnInteger, "99999999999999999999": notAnInteger, "-99999999999999999999": notAnInteger,
+	} {
+		_, err := create(`{"id":"openai/gpt-6.2-astra","context_window_tokens":` + window + `}`)
+		var refused *ValidationError
+		if !errors.As(err, &refused) || refused.Message != want {
+			t.Fatalf("the context window %s was answered %v; want the validation error %q", window, err, want)
+		}
+	}
+	for model, want := range map[string]string{
+		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000001}`: "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5",
+		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens":1048577}`:  "model.context_window_tokens must be between 32000 and 1048576 for moonshotai/kimi-k3.1-pro",
+		`{"id":"openai/gpt-6.2-astra","context_window":200000}`:              "model.context_window is an unknown field",
+	} {
+		_, err := create(model)
+		var refused *ValidationError
+		if !errors.As(err, &refused) || refused.Message != want {
+			t.Fatalf("the model %s was answered %v; want the validation error %q", model, err, want)
+		}
+	}
+}
+
+func TestAPatchOfTheModelReplacesItsContextWindowAndAnyOtherPatchKeepsIt(t *testing.T) {
+	t.Parallel()
+	current := AgentConfig{Name: "current", Model: "anthropic/claude-opus-5-5", ContextWindowTokens: new(int64(200_000)),
+		Tools: RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)}}.Normalize()
+	for patch, window := range map[string]*int64{
+		`{"version":1,"name":"renamed"}`: new(int64(200_000)),
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":64000}}`: new(int64(64_000)),
+		`{"version":1,"model":{"id":"openai/gpt-6.2-astra","context_window_tokens":1050000}}`:    new(int64(1_050_000)),
+		`{"version":1,"model":"anthropic/claude-opus-5-5"}`:                                      nil,
+		`{"version":1,"model":{"id":"openai/gpt-6.2-astra"}}`:                                    nil,
+	} {
+		decoded := decodePatchForTest(t, patch)
+		if err := decoded.Prevalidate(); err != nil {
+			t.Fatalf("the patch %s was refused: %v", patch, err)
+		}
+		materialized, err := decoded.Materialize(current)
+		if err != nil || (window == nil) != (materialized.ContextWindowTokens == nil) || (window != nil && *materialized.ContextWindowTokens != *window) {
+			t.Fatalf("the patch %s left the context window %v, %v; want %v", patch, materialized.ContextWindowTokens, err, window)
+		}
+	}
+	for patch, want := range map[string]string{
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":1050000}}`: "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5",
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":31999}}`:   "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5",
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":"64000"}}`: "model.context_window_tokens must be an integer",
+	} {
+		err := decodePatchForTest(t, patch).Prevalidate()
+		var refused *ValidationError
+		if !errors.As(err, &refused) || refused.Message != want {
+			t.Fatalf("the patch %s was answered %v; want the validation error %q", patch, err, want)
+		}
+	}
+	stored := current
+	stored.ContextWindowTokens = new(int64(1_000_001))
+	_, err := ValidateAndCanonicalizeConfig(stored)
+	var refused *ValidationError
+	if want := "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5"; !errors.As(err, &refused) || refused.Message != want {
+		t.Fatalf("a configuration with a context window above its model's was answered %v; want the validation error %q", err, want)
 	}
 }

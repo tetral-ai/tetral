@@ -1,41 +1,37 @@
-# Dependencies
 node_modules/
 .bun/
 
-# Build output
 dist/
 cli/target/
+services/agent-runtime/target/
+services/script-host/target/
 out/
 coverage/
 coverage.out
 *.tsbuildinfo
 __pycache__/
 
-# Environment
 .env
 .env.*
 !.env.example
 !.env.*.example
 
-# Claude Code (local settings only)
 .claude/settings.local.json
 .claude/checkpoints/
 .claude/tmp/
 
-# IDE
 .idea/
 .vscode/
 *.swp
 *.swo
 
-# OS
 .DS_Store
 Thumbs.db
 
-# Logs
 *.log
 .test-results/
 npm-debug.log*
 
-# Database
 postgres_data/
+/bin/
+.tetral-server/

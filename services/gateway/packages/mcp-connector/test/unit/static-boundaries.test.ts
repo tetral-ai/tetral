@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as ts from "typescript";
-import { MCP_BLOB_MAX_BYTES } from "../../src/formatter.js";
+import { MCP_RESULT_MEDIA_MAX_BYTES } from "../../src/formatter.js";
 import { MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES } from "../../src/server.js";
 import {
   MCP_CLAIM_LEASE_SECONDS,
@@ -12,7 +12,7 @@ import {
   MCP_REFRESH_HTTP_TIMEOUT_MS,
 } from "../../src/phase-budgets.js";
 import { MCP_CALL_TIMEOUT_SECONDS } from "../../src/client.js";
-import { MCP_COMMIT_RPC_TIMEOUT_MS, bridgeMcpCommitGrpcChannelOptions } from "../../src/bridge-client.js";
+import { AgentControllerMcpCommitGrpcMessageBytes, MCP_COMMIT_RPC_TIMEOUT_MS, agentControllerMcpCommitGrpcChannelOptions } from "../../src/agent-controller-client.js";
 import {
   McpGrpcKeepaliveTimeMs,
   McpGrpcKeepaliveTimeoutMs,
@@ -45,8 +45,9 @@ describe("mcp-connector static boundaries", () => {
     ]);
   });
 
-  test("grpc rail can carry the largest inline MCP attachment plus overhead", () => {
-    expect(MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES).toBeGreaterThan(MCP_BLOB_MAX_BYTES);
+  test("grpc rails can carry the largest MCP result media plus overhead", () => {
+    expect(MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES).toBeGreaterThan(MCP_RESULT_MEDIA_MAX_BYTES);
+    expect(AgentControllerMcpCommitGrpcMessageBytes).toBeGreaterThanOrEqual(MCP_RESULT_MEDIA_MAX_BYTES + 512 * 1024);
     expect(MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES).toBeGreaterThanOrEqual(11 * 1024 * 1024);
     expect(McpGrpcKeepaliveTimeMs).toBe(30 * 1000);
     expect(McpGrpcKeepaliveTimeoutMs).toBe(10 * 1000);
@@ -59,7 +60,7 @@ describe("mcp-connector static boundaries", () => {
       "grpc.keepalive_time_ms": McpGrpcKeepaliveTimeMs,
       "grpc.keepalive_timeout_ms": McpGrpcKeepaliveTimeoutMs,
     });
-    expect(bridgeMcpCommitGrpcChannelOptions()).toMatchObject(mcpGrpcClientKeepaliveOptions());
+    expect(agentControllerMcpCommitGrpcChannelOptions()).toMatchObject(mcpGrpcClientKeepaliveOptions());
   });
 
   test("pins every individual claim-to-commit phase budget", () => {

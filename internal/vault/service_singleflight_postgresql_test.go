@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -65,6 +66,7 @@ func (v *rotatingValidationIssuer) Validate(ctx context.Context, input MCPOAuthV
 }
 
 func TestPostgreSQLVaultValidationRefreshIsDurableSingleFlightAcrossServices(t *testing.T) {
+	t.Parallel()
 	runtimeDB, adminDB, encryptor := newSingleFlightVaultEnvironment(t)
 	ctx := context.Background()
 	vaults := NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtimeDB))
@@ -119,6 +121,7 @@ func TestPostgreSQLVaultValidationRefreshIsDurableSingleFlightAcrossServices(t *
 }
 
 func TestPostgreSQLVaultValidationBlockedWaiterCancellationMakesNoIssuerCall(t *testing.T) {
+	t.Parallel()
 	runtimeDB, _, encryptor := newSingleFlightVaultEnvironment(t)
 	ctx := context.Background()
 	vaults := NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtimeDB))
@@ -149,6 +152,7 @@ func TestPostgreSQLVaultValidationBlockedWaiterCancellationMakesNoIssuerCall(t *
 }
 
 func TestPostgreSQLVaultValidationRefreshFailureAndInactiveRowsWriteNothing(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		makeInactive func(context.Context, *sql.DB, string) error
@@ -196,12 +200,12 @@ func TestPostgreSQLVaultValidationRefreshFailureAndInactiveRowsWriteNothing(t *t
 	}
 }
 
-func newSingleFlightVaultEnvironment(t *testing.T) (*sql.DB, *sql.DB, *Encryptor) {
+func newSingleFlightVaultEnvironment(t *testing.T) (*sql.DB, *sql.DB, *encryption.AES256GCMEncryptor) {
 	t.Helper()
 	runtimeDB, adminDB := storagetest.NewPostgreSQLDBWithAdmin(t)
-	encryptor, err := NewEncryptor(singleFlightTestEncryptionKey)
+	encryptor, err := encryption.NewAES256GCMEncryptor(singleFlightTestEncryptionKey)
 	if err != nil {
-		t.Fatalf("NewEncryptor: %v", err)
+		t.Fatalf("NewAES256GCMEncryptor: %v", err)
 	}
 	return runtimeDB, adminDB, encryptor
 }

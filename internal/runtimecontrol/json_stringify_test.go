@@ -8,8 +8,7 @@ import (
 )
 
 func TestRuntimeJSONBytesPreservesLiteralAndUnicodeSeparators(t *testing.T) {
-	// Expected wire bytes are literal JSON.stringify output, independently
-	// checked with Bun. Literal backslash-u text must not become a separator.
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		value any
@@ -47,8 +46,7 @@ func TestRuntimeJSONBytesPreservesLiteralAndUnicodeSeparators(t *testing.T) {
 }
 
 func TestStoredRuntimeContextSeparatorByteBounds(t *testing.T) {
-	// A literal backslash-u escape encodes to seven bytes; the actual separator
-	// encodes to three. The wire oracle is assembled without the Go encoder.
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		limit          int
@@ -63,9 +61,6 @@ func TestStoredRuntimeContextSeparatorByteBounds(t *testing.T) {
 		}},
 		{"metadata", RuntimeProviderMetadataMaxBytes, `{"x":"`, `"}`, func(text string) map[string]any {
 			return map[string]any{"type": "reasoning", "text": "reason", "providerMetadata": map[string]any{"x": text}}
-		}},
-		{"output", RuntimeToolOutputJSONMaxBytes, `{"text":"`, `"}`, func(text string) map[string]any {
-			return map[string]any{"type": "tool_result", "modelToolCallId": "call", "result": map[string]any{"type": "completed", "output": map[string]any{"text": text}}}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

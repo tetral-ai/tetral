@@ -1,8 +1,3 @@
-//! One connection attempt: `GET /v1/client/events` with the query of its
-//! kind, and its stream read until it ends. The task posts each event's data
-//! and the stream's end to the Connection owner, which bounds the attempt's
-//! time and judges its first valid `connected`.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,16 +11,11 @@ use crate::http::Transport;
 use crate::owner::Message;
 use crate::stream::{Chunks, EventLimit, Events};
 
-/// The time from an attempt's start to its first valid `connected`.
 pub const ATTEMPT_TOTAL: Duration = Duration::from_secs(10);
 
-/// What an attempt asks Engine for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttemptKind {
-    /// A new connection; `previous` is the last connection held, none on the
-    /// first attempt after App Server start.
     Fresh { previous: Option<Id> },
-    /// The held connection on a new stream.
     Resume { connection: Id },
 }
 
@@ -55,9 +45,6 @@ impl AttemptKind {
         query
     }
 
-    /// The connection and whether it resumed, when `data` is a valid
-    /// `connected` for this attempt: `resumed` is `true` only for a resume
-    /// of the same connection.
     pub fn connected(&self, data: &str) -> Option<(Id, bool)> {
         let downstream: Downstream = decode(data.as_bytes()).ok()?;
         let DownstreamPayload::Connected(connected) = downstream.payload else {
@@ -71,7 +58,6 @@ impl AttemptKind {
     }
 }
 
-/// Runs one attempt's request and stream as the task tagged `stream`.
 pub(crate) async fn run(
     transport: Arc<Transport>,
     key: BootstrapKey,

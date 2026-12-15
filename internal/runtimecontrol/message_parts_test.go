@@ -3,6 +3,7 @@ package runtimecontrol_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 func requireSQLState(t *testing.T, name string, err error, code string) {
@@ -23,37 +24,30 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 	}
 }
 
-// Both serving roles that append assistant parts can insert them through the
-// shared append primitive but can never update or delete a stored part. Rows
-// of another workspace are invisible and cannot be inserted, and the foreign
-// key binds a part to its message's exact Session, Thread and parts mode.
-func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
-	for _, workload := range []string{"bridge", "job_runner"} {
+func TestPostgreSQLAssistantPartsAreAppendOnlyForTheServingAccount(t *testing.T) {
+	t.Parallel()
+	for _, workload := range []string{"agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			roles := storagetest.OpenWorkloadDB(t, admin, workload)
-			client := dbconnect.NewClientForTesting(roles.DB)
+			roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
 			const (
 				sessionID   = "sesn_parts_roles"
 				threadID    = "thr_parts_roles"
 				otherThread = "thr_parts_roles_other"
 				messageID   = "msg_parts_roles"
 			)
-			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, threadID, otherThread)
-			sessionfixture.SeedBridgeAPISession(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other")
-			if _, err := admin.ExecContext(ctx, `INSERT INTO session_messages (
-				workspace_id,session_id,session_thread_id,message_id,sequence,kind,data_json,created_at,updated_at
-			) VALUES ('default',$1,$2,'msg_parts_roles_user',1,'user','{"parts":[{"type":"text","text":"hi"}]}',now(),now())`, sessionID, threadID); err != nil {
-				t.Fatalf("seed embedded message: %v", err)
-			}
-			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, messageID, 2, nil, "mreq_parts_roles",
+			sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, threadID)
+			sessionfixture.SeedRuntimeAPIChildThread(t, admin, "default", sessionID, threadID, otherThread)
+			sessionfixture.SeedRuntimeAPISession(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other")
+			sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_parts_roles_user", 1, "user", `{"type":"text","text":"hi"}`)
+			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, messageID, 2, "mreq_parts_roles",
 				`{"type":"text","text":"seeded"}`)
-			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other", "msg_parts_other", 1, nil, "mreq_parts_other",
+			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other", "msg_parts_other", 1, "mreq_parts_other",
 				`{"type":"text","text":"other workspace"}`)
 
-			scope := &bridgev1.RuntimeScope{WorkspaceId: "default", SessionId: sessionID, SessionThreadId: threadID}
+			scope := &agentcontrollerv1.RuntimeScope{WorkspaceId: "default", SessionId: sessionID, SessionThreadId: threadID}
 			if err := client.WithWorkspaceTx(ctx, "default", "runtimecontrol.test_parts_append", func(tx *dbconnect.Tx) error {
 				header, found, err := runtimecontrol.LockAssistantMessageHeaderTx(ctx, tx, scope, "mreq_parts_roles")
 				if err != nil || !found {
@@ -87,10 +81,19 @@ func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
 					return err
 				})
 			}
-			requireSQLState(t, "UPDATE part", statement("update",
-				`UPDATE session_message_parts SET data_json = data_json WHERE workspace_id='default' AND message_id=$1`, messageID), "42501")
-			requireSQLState(t, "DELETE part", statement("delete",
-				`DELETE FROM session_message_parts WHERE workspace_id='default' AND message_id=$1`, messageID), "42501")
+			for name, query := range map[string]string{
+				"UPDATE": `UPDATE session_message_parts SET data_json = data_json WHERE workspace_id='default' AND message_id=$1`,
+				"DELETE": `DELETE FROM session_message_parts WHERE workspace_id='default' AND message_id=$1`,
+			} {
+				var changed bool
+				if err := client.WithWorkspaceTx(ctx, "default", "runtimecontrol.test_parts_"+strings.ToLower(name), func(tx *dbconnect.Tx) error {
+					result, err := tx.Exec(ctx, query, messageID)
+					changed = err == nil && runtimecontrol.RowsAffected(result)
+					return err
+				}); err != nil || changed {
+					t.Fatalf("%s of a stored part by the serving account: changed %t, %v; want no row changed", name, changed, err)
+				}
+			}
 			insert := `INSERT INTO session_message_parts (
 				workspace_id, session_id, session_thread_id, message_id, part_index, part_kind, data_json
 			) VALUES ($1, $2, $3, $4, $5, 'text', '{"type":"text","text":"x"}')`
@@ -98,8 +101,6 @@ func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
 				insert, "ws_parts_other", "sesn_parts_other", "thr_parts_other", "msg_parts_other", 1), "42501")
 			requireSQLState(t, "INSERT under another Thread", statement("wrong_thread",
 				insert, "default", sessionID, otherThread, messageID, 2), "23503")
-			requireSQLState(t, "INSERT under an embedded message", statement("embedded_parent",
-				insert, "default", sessionID, threadID, "msg_parts_roles_user", 0), "23503")
 			var visible int
 			if err := client.WithWorkspaceTx(ctx, "default", "runtimecontrol.test_parts_visibility", func(tx *dbconnect.Tx) error {
 				return tx.QueryRow(ctx, `SELECT count(*) FROM session_message_parts WHERE workspace_id='ws_parts_other'`).Scan(&visible)

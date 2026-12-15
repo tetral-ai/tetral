@@ -1,12 +1,3 @@
-//! Drive syncs of one or more Sessions over a stub `DriveTransfer` whose
-//! upload and commit answers the test holds and releases, a Content cache
-//! they share, and a clock the test moves.
-//!
-//! A test that fails leaves the harness's timeline (`timeline`, shared with
-//! the cross-process tests) beside nothing else: each mount operation the
-//! kernel asked and its reply, each notice to drop cached pages
-//! (`drive::watch`), each request the stub took and its answer, each step of
-//! the clock, and the mounts under the test's root at the failure.
 #![allow(dead_code)]
 
 #[path = "../../../../tests/src/timeline.rs"]
@@ -40,9 +31,7 @@ use state::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 
 pub const DRIVE: &str = "drive_a";
-/// Fixture-selected wait; the production caller owns its own deadline.
 pub const RESULT_WAIT: Duration = Duration::from_secs(30);
-/// Process `n` belongs to task `task_<n>`; process 0 to no task.
 pub const NO_TASK: u32 = 0;
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -60,15 +49,12 @@ pub fn task(pid: u32) -> String {
     format!("task_{pid}")
 }
 
-/// A request the stub holds until the test answers it.
 pub enum Call {
     Upload {
         session: String,
         sha256: String,
-        /// The bytes the stub read from the upload's content.
         size: u64,
         traceparent: Option<String>,
-        /// What the transfer client calls at a `429 rate_limited`.
         rate_limited: Option<Arc<dyn Fn() + Send + Sync>>,
         answer: oneshot::Sender<Result<UploadContentResponse, Ended>>,
     },
@@ -109,7 +95,6 @@ impl Call {
         }
     }
 
-    /// Answers an upload `200`.
     pub fn uploaded(self) {
         timeline::note(
             "test",
@@ -141,8 +126,6 @@ impl Call {
         let _ = answer.send(Err(ended));
     }
 
-    /// Answers a commit with `results`, one JSON result per change, under
-    /// seq 2 when any is accepted and under none otherwise.
     pub fn answer(self, results: Vec<Value>) {
         timeline::note(
             "test",
@@ -161,7 +144,6 @@ impl Call {
         .unwrap()));
     }
 
-    /// Accepts every change of a commit.
     pub fn accepted(self) {
         let results = self
             .changes()
@@ -180,18 +162,14 @@ impl Call {
     }
 }
 
-/// The drive the stub lists, its content, and the held requests.
 pub struct Stub {
     pub files: Mutex<Vec<Value>>,
     pub listing_gate: Mutex<Option<tokio::sync::watch::Receiver<bool>>>,
     pub records: Mutex<Vec<Value>>,
     pub contents: Mutex<HashMap<String, Vec<u8>>>,
-    /// Hashes whose downloads stop after their first byte until the test
-    /// removes them.
     pub held_downloads: Mutex<std::collections::HashSet<String>>,
     pub downloads_started: AtomicU64,
     calls: mpsc::UnboundedSender<Call>,
-    /// The upload-content calls in progress, and the most at once.
     pub puts_open: AtomicU64,
     pub puts_most: AtomicU64,
 }
@@ -218,8 +196,6 @@ impl Stub {
     }
 }
 
-/// Lowers the count of PUTs in progress when the request ends or is
-/// cancelled.
 struct Open<'a>(&'a AtomicU64);
 
 impl Drop for Open<'_> {
@@ -228,7 +204,6 @@ impl Drop for Open<'_> {
     }
 }
 
-/// A stub per Session that names it in its calls.
 pub struct SessionStub {
     pub stub: Arc<Stub>,
     pub session: String,
@@ -364,9 +339,14 @@ impl DriveTransfer for SessionStub {
                 traceparent: request.traceparent,
                 answer,
             });
-            // A dropped answer is one that never arrives.
             match answered.await {
-                Ok(answer) => answer,
+                Ok(answer) => {
+                    timeline::note(
+                        "stub",
+                        format!("{} received the commit answer", self.session),
+                    );
+                    answer
+                }
                 Err(_) => std::future::pending().await,
             }
         })
@@ -421,7 +401,6 @@ impl TaskOwnership for Tasks {
     }
 }
 
-/// The time of the test's clock, which only the test moves.
 #[derive(Clone, Default)]
 pub struct TestClock(Arc<AtomicU64>);
 
@@ -446,8 +425,6 @@ impl TestClock {
     }
 }
 
-/// The drive sync reports handed to the outbox, each validated; with
-/// `full`, the ordinary budget refuses them and only the reserve has room.
 #[derive(Default)]
 pub struct Reports {
     pub sent: Mutex<Vec<Value>>,
@@ -504,20 +481,16 @@ impl Reports {
     }
 }
 
-/// What the Sessions of one test share.
 pub struct Env {
     pub reports: Arc<Reports>,
     pub root: tempfile::TempDir,
     pub stub: Arc<Stub>,
     pub cache: ContentCache,
     pub clock: TestClock,
-    /// How the Sessions' drives are mounted: not at all unless a test asks
-    /// for real FUSE mounts.
     pub mounting: Mounting,
     calls: mpsc::UnboundedReceiver<Call>,
     pub commit_batch_size: usize,
     _mounts_at_failure: timeline::Registered,
-    /// Starts each Session's drive sync.
     pub spawn: Arc<dyn Fn(SyncConfig) -> DriveSync + Send + Sync>,
 }
 
@@ -527,11 +500,17 @@ impl Env {
     }
 
     pub fn with_free_space(free_space: drive::cache::FreeSpace) -> Env {
-        // Canonical, as an App Server's root is; on macOS the temporary
-        // directory lies behind the `/var` link.
+        Self::with_cache(
+            free_space,
+            Limits {
+                kept_after_read: Duration::ZERO,
+                ..Limits::default()
+            },
+        )
+    }
+
+    pub fn with_cache(free_space: drive::cache::FreeSpace, limits: Limits) -> Env {
         let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        // The watch exists under `test-seams`, which the workspace's run
-        // turns on and a run of this package alone does not.
         #[cfg(feature = "test-seams")]
         drive::watch::watch(|line| timeline::note("drive", line));
         let mounts_at_failure = {
@@ -557,7 +536,6 @@ impl Env {
             puts_most: AtomicU64::new(0),
         });
         let clock = TestClock::default();
-        // Low free space evicts a blob at the first listing after its read ends.
         let cache = ContentCache::spawn_with_limits(
             CacheConfig {
                 root: root.path().to_path_buf(),
@@ -568,10 +546,7 @@ impl Env {
                 clock: clock.clock(),
                 free_space,
             },
-            Limits {
-                kept_after_read: Duration::ZERO,
-                ..Limits::default()
-            },
+            limits,
         )
         .unwrap();
         Env {
@@ -592,8 +567,6 @@ impl Env {
         self.root.path().join("sessions").join(session)
     }
 
-    /// A Session with `seed` written into its new sync state, its binding
-    /// current and, when `mount` is set, `DRIVE` mounted and caught up.
     pub async fn session(&self, session: &str, seed: Write, mount: bool) -> Session {
         let directory = self.session_dir(session);
         std::fs::create_dir_all(&directory).unwrap();
@@ -604,7 +577,6 @@ impl Env {
         self.run(session, state, mount).await
     }
 
-    /// The Session's drive sync started again from its `sync-state.db`.
     pub async fn reopen(&self, session: &str, mount: bool) -> Session {
         let path = self.session_dir(session).join("sync-state.db");
         let state = SyncState::open(&path).await.unwrap();
@@ -644,7 +616,6 @@ impl Env {
         session
     }
 
-    /// The next request the stub holds.
     pub async fn call(&mut self) -> Call {
         tokio::time::timeout(Duration::from_secs(10), self.calls.recv())
             .await
@@ -652,7 +623,6 @@ impl Env {
             .expect("the stub is alive")
     }
 
-    /// No request arrives within `wait` of real time.
     pub async fn no_call(&mut self, wait: Duration) {
         if let Ok(Some(call)) = tokio::time::timeout(wait, self.calls.recv()).await {
             match call {
@@ -662,7 +632,6 @@ impl Env {
         }
     }
 
-    /// The clock moved by `by`, and the owners given time to act on it.
     pub async fn advance(&self, by: Duration) {
         self.clock.advance(by);
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -686,7 +655,6 @@ impl Session {
         self.sync.tables().await
     }
 
-    /// Waits until the tables meet `done`.
     pub async fn until(&self, done: impl Fn(&Tables) -> bool) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while !done(&self.tables().await) {
@@ -715,13 +683,10 @@ impl Session {
         Ok(attr.ino)
     }
 
-    /// Writes `content` as the whole of the top-level file `path`, made by
-    /// process `pid`.
     pub async fn write(&self, path: &str, content: &str, pid: u32) {
         self.write_in(&self.drive.clone(), path, content, pid).await;
     }
 
-    /// [`Session::write`] in the drive `drive`.
     pub async fn write_in(&self, drive: &Id, path: &str, content: &str, pid: u32) {
         let ino = match self
             .sync
@@ -764,7 +729,6 @@ impl Session {
         Ok(String::from_utf8(bytes).unwrap())
     }
 
-    /// Starts a sync point; its outcome arrives through the handle.
     pub fn sync_point(
         &self,
         task_id: Option<String>,
@@ -789,7 +753,6 @@ impl Session {
     }
 }
 
-/// Waits until `done` holds.
 pub async fn eventually(done: impl Fn() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !done() {
@@ -798,7 +761,6 @@ pub async fn eventually(done: impl Fn() -> bool) {
     }
 }
 
-/// The outcome of a sync point started with [`Session::sync_point`].
 pub async fn outcome(point: tokio::task::JoinHandle<SyncOutcome>) -> SyncOutcome {
     tokio::time::timeout(Duration::from_secs(10), point)
         .await
@@ -806,8 +768,6 @@ pub async fn outcome(point: tokio::task::JoinHandle<SyncOutcome>) -> SyncOutcome
         .unwrap()
 }
 
-/// The WARN and ERROR records written while the guard lives, on this
-/// thread and the tasks of a current-thread runtime.
 pub struct Records {
     bytes: Arc<Mutex<Vec<u8>>>,
     sinks: Arc<observe::Sinks>,
@@ -828,15 +788,6 @@ impl std::io::Write for Bytes {
     }
 }
 
-/// The global subscriber of the test binary: it keeps nothing.
-///
-/// While one subscriber is registered, `tracing` decides a callsite's
-/// interest on the thread that first reaches it; a test thread without a
-/// subscriber would then turn the callsite off for the others, so this one
-/// enables every callsite. It also ignores spans it never opened: a span
-/// opened under a test's subscriber can drop its last reference on another
-/// thread (a SQLite worker), and that subscriber then closes the span's
-/// parent through the dropping thread's default, which is this one.
 struct Discard;
 
 impl tracing::Subscriber for Discard {
@@ -892,7 +843,6 @@ impl Records {
         }
     }
 
-    /// The records written so far, one JSON object each.
     pub fn lines(&self) -> Vec<Value> {
         self.sinks.flush(Duration::from_secs(2));
         String::from_utf8(self.bytes.lock().unwrap().clone())
@@ -903,8 +853,6 @@ impl Records {
     }
 }
 
-/// An error body of `code` with `message`, and `missing` for
-/// `content_missing`.
 pub fn error_body(code: &str, message: &str, missing: &[&str]) -> ErrorBody {
     let mut body = json!({ "code": code, "message": message });
     if !missing.is_empty() {
@@ -913,7 +861,6 @@ pub fn error_body(code: &str, message: &str, missing: &[&str]) -> ErrorBody {
     serde_json::from_value(body).unwrap()
 }
 
-/// `(path, change, base)` of each change of a commit.
 pub fn summary(changes: &[CommitChange]) -> Vec<(String, &'static str, Option<String>)> {
     changes
         .iter()
@@ -934,8 +881,6 @@ pub fn summary(changes: &[CommitChange]) -> Vec<(String, &'static str, Option<St
         .collect()
 }
 
-/// An uploaded write of a new file at `path`, pending since before the
-/// start.
 pub fn uploaded_write(path: &str) -> (FileRow, PendingChange) {
     let hash = sha256(path.as_bytes());
     let row = FileRow {
@@ -973,8 +918,6 @@ pub fn uploaded_write(path: &str) -> (FileRow, PendingChange) {
     (row, change)
 }
 
-/// Uploaded writes at `writes` and deletions at `deletes`, each with a
-/// distinct `file_id`.
 pub fn seed(writes: &[String], deletes: &[String]) -> Write {
     let mut seed = Write::default();
     for (index, path) in writes.iter().enumerate() {
@@ -995,8 +938,6 @@ pub fn seed(writes: &[String], deletes: &[String]) -> Write {
     seed
 }
 
-/// Unmounts what a test left mounted under `root`: lazily on Linux, by
-/// force on macOS.
 pub struct Unmount(pub PathBuf);
 
 impl Drop for Unmount {
@@ -1026,8 +967,6 @@ impl Drop for Unmount {
     }
 }
 
-/// The Connection owner's side: keeps the entries it is given, and replies
-/// at once or, while `held` is set, once the test takes the replies.
 #[derive(Default)]
 pub struct Keeper(
     pub Mutex<Vec<protocol::connection::LostChange>>,
@@ -1038,15 +977,6 @@ impl protocol::ports::ConnectionPort for Keeper {
     fn probe_slot(&self, _: &SafeId, _: protocol::ports::ProbeRequest) {}
     fn probe_slot_withdraw(&self, _: &SafeId, _: protocol::ports::ProbeRequest) {}
     fn probe_slot_free(&self) {}
-    fn fetch_git_ticket(
-        &self,
-        _: &SafeId,
-        _: protocol::ports::TicketRequest,
-        _: &Id,
-        _: &Id,
-        _: Option<String>,
-    ) {
-    }
     fn record_gone(&self, _: &SafeId) {}
     fn tasks_gone(&self, _: &SafeId) {}
     fn task_staged(&self, _: Duration) {}
@@ -1062,22 +992,18 @@ impl protocol::ports::ConnectionPort for Keeper {
         self.0.lock().unwrap().extend(entries);
         match self.1.lock().unwrap().as_mut() {
             Some(held) => held.push(kept),
-            None => kept(),
+            None => kept(true),
         }
     }
     fn owner_idle(&self, _: &SafeId, _: u64) {}
 }
 
 pub mod cache;
-// The stand-in check, as the crate's unit tests have it. Those tests include
-// this module too and so load the file a second time.
 #[allow(clippy::duplicate_mod)]
 #[path = "../../src/transfer/checked.rs"]
 mod checked;
 pub use checked::Checked;
 
-/// The system's mounts under `root`, as its mount table lists them, or why
-/// they cannot be read.
 fn mounts_under(root: &std::path::Path) -> Vec<String> {
     let root = root.to_string_lossy().into_owned();
     #[cfg(target_os = "linux")]

@@ -1,4 +1,3 @@
-//! Shared cache owner fixture with controlled downloads and clock.
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -31,12 +30,9 @@ pub fn sha256(bytes: &[u8]) -> Sha256 {
     .unwrap()
 }
 
-/// A stub that serves `contents` by hash, each download held until the test
-/// releases a permit, and counts the downloads in progress.
 #[derive(Default)]
 pub struct Stub {
     pub contents: Mutex<HashMap<Sha256, Vec<u8>>>,
-    /// The hashes in the order their downloads started.
     pub started: Mutex<Vec<Sha256>>,
     pub in_progress: AtomicU64,
     pub most_in_progress: AtomicU64,
@@ -107,7 +103,6 @@ impl DriveTransfer for Stub {
     }
 }
 
-/// A clock the test moves.
 #[derive(Clone, Default)]
 pub struct TestClock(Arc<AtomicU64>);
 

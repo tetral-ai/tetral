@@ -13,16 +13,12 @@ import (
 	"testing"
 )
 
-// fixtureFiles are the contract's files: each names a schema file and a
-// fixture file.
 var fixtureFiles = []struct{ name string }{
 	{"tool-execution-v1"},
 	{"connection-v1"},
 	{"drive-transfer-v1"},
 }
 
-// unknownMembers are the members of valid fixtures that no type knows, which
-// decoding drops.
 var unknownMembers = map[string][]string{
 	"connected_with_unknown_optional_field": {"/payload/hub", "/trace"},
 	"ready_with_unknown_optional_field":     {"/hostname", "/capabilities/gpu"},
@@ -48,7 +44,6 @@ func readProtocolFile(t *testing.T, name string) []byte {
 	return data
 }
 
-// compact is a fixture value as the bytes a peer would send.
 func compact(t *testing.T, value json.RawMessage) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
@@ -80,7 +75,6 @@ func answerTrip[R any, M any, P interface {
 	return Encode(message)
 }
 
-// paired decodes the fixture that the fixture's pair names for role.
 func paired[M any, P interface {
 	*M
 	Message
@@ -98,8 +92,6 @@ func paired[M any, P interface {
 	return message, true
 }
 
-// decodeFixture decodes a fixture as the type of its schema, with the
-// context the fixture gives, and returns the type's encoding.
 func decodeFixture(t *testing.T, file string, item fixture, byName map[string]fixture) ([]byte, error) {
 	t.Helper()
 	input := compact(t, item.Value)
@@ -138,10 +130,6 @@ func decodeFixture(t *testing.T, file string, item fixture, byName map[string]fi
 		return roundTrip[DisconnectRequest](input)
 	case item.Schema == "CredentialResponse":
 		return roundTrip[CredentialResponse](input)
-	case item.Schema == "GitTicketRequest":
-		return roundTrip[GitTicketRequest](input)
-	case item.Schema == "GitTicketResponse":
-		return roundTrip[GitTicketResponse](input)
 	case item.Schema == "ErrorBody":
 		body, err := DecodeClientError(item.HTTP, input)
 		if err != nil {
@@ -209,7 +197,6 @@ func decodeFixture(t *testing.T, file string, item fixture, byName map[string]fi
 	return nil, nil
 }
 
-// readTree reads JSON as the strict pass does, numbers kept as written.
 func readTree(t *testing.T, data []byte) any {
 	t.Helper()
 	tree, err := readStrict(data, math.MaxInt)
@@ -219,7 +206,6 @@ func readTree(t *testing.T, data []byte) any {
 	return tree
 }
 
-// expectedEncoding is a fixture's value without the members decoding drops.
 func expectedEncoding(t *testing.T, item fixture) any {
 	t.Helper()
 	tree := readTree(t, compact(t, item.Value))

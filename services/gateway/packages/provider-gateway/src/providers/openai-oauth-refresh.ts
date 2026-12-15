@@ -1,24 +1,7 @@
 import { asSQLSource } from "@tetral/ts-dbconnect";
 import type { SQLSource } from "@tetral/ts-dbconnect";
-/**
- * @packageDocumentation
- * Rotates due OpenAI subscription OAuth credentials through a SQL-backed,
- * fail-closed credential update path.
- *
- * The writer holds a row lock from credential re-read through the issuer call
- * and encrypted write-back, so only one replica refreshes a credential at a
- * time. The update also compares the previously read encrypted bytes; a missed
- * comparison permits one committed-state re-read and never a refresh retry.
- * Redirects, malformed issuer responses, unusable rows, stale refresh material
- * on a still-due row, and persistence failures all require re-authorization.
- *
- * `command.ts` constructs the writer and `clients.ts` invokes it before a
- * due credential reaches the provider. The implementation calls the
- * credential SQL boundary, the shared AES-GCM codec, and the OpenAI token
- * endpoint constants, and returns usable plaintext OAuth material only to the
- * provider client.
- */
 import type { FetchFunction } from "@ai-sdk/provider-utils";
+import { readBoundedJSON } from "@tetral/gateway-protocol/src/bounded-body.js";
 import { decryptAES256GCM, encryptAES256GCM } from "./crypto.js";
 import { OpenAICodexOAuthClientId, OpenAICodexOAuthTokenEndpoint } from "./openai-oauth.js";
 import type { ResolvedSessionOAuthCredential } from "./credentials.js";
@@ -26,20 +9,14 @@ import { setWorkspaceRLS } from "./credentials.js";
 import type { GatewayCredentialSQL } from "./credentials.js";
 import { normalizeOpenAIOAuthExpiry, parseCanonicalOpenAIOAuthExpiry } from "./openai-oauth-expiry.js";
 
-/** Time before expiry at which a credential is treated as due for refresh. */
 export const OpenAIOAuthRefreshSkewMs = 60_000;
-/**
- * Accepted redirect count for token refreshes; every redirect response fails
- * closed instead of being followed.
- */
 export const MAX_FOLLOWED_REDIRECTS = 0;
+export const OPENAI_OAUTH_RESPONSE_MAX_BYTES = 64 * 1024;
 
-/** Outcome returned to the provider client after checking or rotating OAuth material. */
 export type OpenAIOAuthCredentialRefreshResult =
   | { readonly ok: true; readonly credential: ResolvedSessionOAuthCredential }
   | { readonly ok: false; readonly error: "credential_required"; readonly cause?: unknown };
 
-/** Refresh boundary consumed by the provider client registry. */
 export interface OpenAIOAuthCredentialRefreshWriter {
   readonly refreshOpenAIOAuthCredential: (input: {
     readonly workspaceId: string;
@@ -79,7 +56,6 @@ interface TokenEndpointResponse {
   readonly expires_at?: unknown;
 }
 
-/** Persistence, encryption, transport, and clock dependencies for OAuth rotation. */
 export interface SQLOpenAIOAuthCredentialRefreshWriterOptions {
   readonly sql: GatewayCredentialSQL | SQLSource<GatewayCredentialSQL>;
   readonly masterKeyHex: string;
@@ -87,31 +63,6 @@ export interface SQLOpenAIOAuthCredentialRefreshWriterOptions {
   readonly now?: () => number;
 }
 
-// OpenAI OAuth credential rotation — the ONE durable-write path in this package.
-// A `SELECT ... FOR UPDATE` row lock is held across BOTH the issuer refresh HTTP
-// call and the write-back, so at most one refresh per credential row is in flight
-// across all replicas: a replica that blocks on the lock re-reads afterward and,
-// if the row is now fresh, uses it without issuing its own refresh (provider
-// refresh tokens rotate on use, so two concurrent refreshes would invalidate each
-// other). The write-back CAS is byte-equality on the encrypted_auth read under
-// the lock; because AES-GCM uses a random nonce, byte-equality is strictly
-// stronger than token-value equality (any intervening write changes the bytes).
-//
-//   | state                | meaning                          | next                                    |
-//   | -------------------- | -------------------------------- | --------------------------------------- |
-//   | load-for-update      | row locked, decrypted, verified  | not-due -> return current               |
-//   |                      | against the caller credential    | due -> refresh-with-issuer              |
-//   | refresh-with-issuer  | POST to the token endpoint        | success -> write-back-CAS               |
-//   |                      |                                  | failure -> credential_required          |
-//   | write-back-CAS       | UPDATE guarded by previous        | 1 row -> return rotated                 |
-//   |                      | encrypted_auth byte-equality      | 0 rows (miss) -> reread-committed        |
-//   | reread-committed     | one bounded re-read of the        | fresh -> return that credential         |
-//   |                      | committed row after a CAS miss    | still due -> fail closed (credential_   |
-//   |                      |                                  | required); no refresh-retry loop        |
-/**
- * PostgreSQL OAuth rotation writer with cross-replica row-lock serialization
- * and encrypted-byte compare-and-swap protection.
- */
 export class SQLOpenAIOAuthCredentialRefreshWriter implements OpenAIOAuthCredentialRefreshWriter {
   private readonly sqlSource: SQLSource<GatewayCredentialSQL>;
   private readonly fetchImpl: FetchFunction;
@@ -123,7 +74,6 @@ export class SQLOpenAIOAuthCredentialRefreshWriter implements OpenAIOAuthCredent
     this.now = options.now ?? Date.now;
   }
 
-  /** Returns current material or rotates a due credential under its row lock. */
   async refreshOpenAIOAuthCredential(input: {
     readonly workspaceId: string;
     readonly credential: ResolvedSessionOAuthCredential;
@@ -226,7 +176,6 @@ export class SQLOpenAIOAuthCredentialRefreshWriter implements OpenAIOAuthCredent
     try {
       return JSON.parse(new TextDecoder().decode(plaintext)) as StoredProviderOAuthAuth;
     } catch {
-      // The parser's text can quote the credential.
       throw new Error("the decrypted credential is not JSON");
     }
   }
@@ -244,7 +193,6 @@ export class SQLOpenAIOAuthCredentialRefreshWriter implements OpenAIOAuthCredent
       grant_type: "refresh_token",
       refresh_token: refreshToken,
     });
-    // A request that fails throws its transport error to the refresh's record.
     const response = await this.fetchImpl(OpenAICodexOAuthTokenEndpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -256,21 +204,20 @@ export class SQLOpenAIOAuthCredentialRefreshWriter implements OpenAIOAuthCredent
       try {
         await response.body?.cancel();
       } catch {
-        // The response is untrusted and is discarded regardless of cancel outcome.
       }
       return undefined;
     }
     if (!response.ok) {
-      try {await response.body?.cancel();} catch { /* Rejected issuer response remains authoritative. */ }
+      try {await response.body?.cancel();} catch {  }
       return undefined;
     }
     let payload: TokenEndpointResponse;
     try {
-      payload = await response.json() as TokenEndpointResponse;
+      payload = await readBoundedJSON(response, OPENAI_OAUTH_RESPONSE_MAX_BYTES) as TokenEndpointResponse;
     } catch {
       return undefined;
     }
-    if (typeof payload.access_token !== "string" || payload.access_token.length === 0 || typeof payload.refresh_token !== "string" || payload.refresh_token.length === 0) {
+    if (typeof payload !== "object" || payload === null || typeof payload.access_token !== "string" || payload.access_token.length === 0 || typeof payload.refresh_token !== "string" || payload.refresh_token.length === 0) {
       return undefined;
     }
     const expiresAt = tokenExpiresAt(payload, this.now());
@@ -316,11 +263,6 @@ export class SQLOpenAIOAuthCredentialRefreshWriter implements OpenAIOAuthCredent
   }
 }
 
-/**
- * Reports whether a parseable expiry falls within the refresh-skew window.
- * Missing or malformed expiries are not considered due by this predicate and
- * are rejected earlier when stored credential material is validated.
- */
 export function openAIOAuthCredentialRefreshDue(expiresAt: string | undefined, nowMs: number = Date.now()): boolean {
   if (expiresAt === undefined || expiresAt.length === 0) {
     return false;

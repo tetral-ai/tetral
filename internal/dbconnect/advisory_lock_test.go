@@ -13,6 +13,7 @@ import (
 )
 
 func TestWithAdvisoryLockUnlockIgnoresRequestCancellationAfterSuccessfulCallback(t *testing.T) {
+	t.Parallel()
 	state := newAdvisoryLockFakeState()
 	db := openAdvisoryLockFakeDB(t, state)
 	client := NewClientForTesting(db)
@@ -34,6 +35,7 @@ func TestWithAdvisoryLockUnlockIgnoresRequestCancellationAfterSuccessfulCallback
 }
 
 func TestWithAdvisoryLockReturnsUnlockDatabaseFailure(t *testing.T) {
+	t.Parallel()
 	state := newAdvisoryLockFakeState()
 	state.unlockErr = errors.New("unlock failed")
 	db := openAdvisoryLockFakeDB(t, state)
@@ -51,6 +53,7 @@ func TestWithAdvisoryLockReturnsUnlockDatabaseFailure(t *testing.T) {
 }
 
 func TestTryWithAdvisoryLockSkipsCallbackWhenUnavailable(t *testing.T) {
+	t.Parallel()
 	state := newAdvisoryLockFakeState()
 	state.tryLockResult = false
 	db := openAdvisoryLockFakeDB(t, state)
@@ -73,6 +76,7 @@ func TestTryWithAdvisoryLockSkipsCallbackWhenUnavailable(t *testing.T) {
 }
 
 func TestTryWithAdvisoryLockUnlockIgnoresRequestCancellationAfterSuccessfulCallback(t *testing.T) {
+	t.Parallel()
 	state := newAdvisoryLockFakeState()
 	state.tryLockResult = true
 	db := openAdvisoryLockFakeDB(t, state)
@@ -98,6 +102,7 @@ func TestTryWithAdvisoryLockUnlockIgnoresRequestCancellationAfterSuccessfulCallb
 }
 
 func TestTryWithSessionLockClosesConnectionWhenUnlockFails(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		unlockErr error

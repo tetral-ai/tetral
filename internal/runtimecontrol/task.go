@@ -21,7 +21,7 @@ func nullableSafeIntegerRaw(raw json.RawMessage, field string, nonNegative bool)
 
 func TaskNotificationRejectionCode(errorCode string) bool {
 	switch errorCode {
-	case "task_notification_result_invalid", "task_notification_message_invalid", "task_notification_payload_mismatch", "task_notification_stale":
+	case "task_notification_result_invalid", "task_notification_message_invalid", "task_notification_payload_mismatch":
 		return true
 	default:
 		return false
@@ -71,6 +71,14 @@ func canonicalTaskNotificationPayloadValue(taskID string, sourceToolUseEventID s
 	}
 	if canonical["status"] == "" {
 		return nil, errors.New("task notification result status is invalid")
+	}
+	if terminalStatus == "unknown_outcome" {
+		var message string
+		if err := json.Unmarshal(object["message"], &message); err != nil {
+			return nil, errors.New("task notification unknown outcome holds no message")
+		}
+		canonical["message"] = message
+		return canonical, nil
 	}
 	if raw, ok := factObject["exit_code"]; ok {
 		value, err := nullableSafeIntegerRaw(raw, "task notification result exit_code", false)

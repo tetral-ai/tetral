@@ -1,4 +1,3 @@
-//! Cache integrity, sharing, eviction and FIFO capacity through real files.
 mod support;
 use drive::cache::{KEPT_AFTER_READ, LISTING_SPACING, Limits};
 use protocol::field::Sha256;
@@ -50,8 +49,6 @@ async fn low_free_space_evicts_the_blobs_read_longest_ago_until_the_constructed_
     let blobs = root.path().join("cache/blobs");
     let stub = Arc::new(Stub::default());
     let minimum = 10_000;
-    // Below the threshold by two blobs' worth once the test lowers it, rising by
-    // one step with each blob deleted.
     let step = 1_000;
     let lowered = Arc::new(AtomicU64::new(0));
     let reading = {
@@ -93,7 +90,6 @@ async fn low_free_space_evicts_the_blobs_read_longest_ago_until_the_constructed_
             .unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // Reading the first blob again makes the second the one read longest ago.
     cache
         .read(needed("sess_a", &hashes[0], contents[0].len()))
         .await
@@ -130,8 +126,6 @@ async fn low_free_space_keeps_a_blob_read_within_the_last_minute() {
     );
     let read = || cache.read(needed("sess_a", &hash, content.len()));
     let session = SafeId::new("sess_a").unwrap();
-    // The owner lists at its start; a second later the download's store
-    // lists again, while the blob is recent, before the second read.
     cache.downloading(&session).await;
     clock.advance(LISTING_SPACING);
     read().await.unwrap();
@@ -178,11 +172,9 @@ async fn low_free_space_lists_the_blobs_at_most_once_a_second() {
             .read(needed("sess_a", &hash, content.len()))
             .await
             .unwrap();
-        // An owner barrier after the download's store and its listing.
         cache.downloading(&session).await;
         hash.as_str().to_owned()
     };
-    // The owner lists at its start, before it answers this query.
     cache.downloading(&session).await;
     clock.advance(LISTING_SPACING);
     read("first").await;
@@ -210,7 +202,6 @@ async fn low_free_space_lists_the_blobs_at_most_once_a_second() {
     assert!(names(&blobs).is_empty(), "the next second's store lists");
 }
 
-// Multi-threaded, so an owner that keeps reading cannot starve the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_free_space_reading_ends_the_due_listing() {
     let root = tempfile::tempdir().unwrap();
@@ -240,12 +231,10 @@ async fn a_failed_free_space_reading_ends_the_due_listing() {
         },
     );
     let session = SafeId::new("sess_a").unwrap();
-    // The owner lists at its start, before it answers this query.
     cache.downloading(&session).await;
     let hash = sha256(b"stored");
     stub.serve(&hash, b"stored");
     cache.read(needed("sess_a", &hash, 6)).await.unwrap();
-    // Stored within the second of the listing: the next one is due.
     cache.downloading(&session).await;
     failing.store(true, Ordering::SeqCst);
     clock.advance(LISTING_SPACING);
@@ -282,8 +271,6 @@ async fn downloads_run_at_the_constructed_capacity_in_fifo_order() {
         let bytes = format!("content {index}").into_bytes();
         let hash = sha256(&bytes);
         stub.serve(&hash, &bytes);
-        // Turns between Sessions would grant sess_b's first read before
-        // sess_a's last four.
         let session = if index < 12 { "sess_a" } else { "sess_b" };
         reads.push(tokio::spawn(cache.read(needed(
             session,
@@ -349,7 +336,6 @@ async fn concurrent_readers_open_verified_content_before_low_space_eviction() {
         file.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"shared bytes");
     }
-    // The query is an owner barrier after download publication.
     assert!(
         cache
             .downloading(&SafeId::new("sess_0").unwrap())

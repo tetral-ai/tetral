@@ -1,4 +1,3 @@
-/** Compare complete Gateway semantics and native requests against the pinned high-level baseline. */
 import {expect,test} from "bun:test";
 import {streamText} from "ai";
 import type {FetchFunction} from "@ai-sdk/provider-utils";
@@ -14,7 +13,7 @@ const event=(part:unknown,anthropic=false)=>`${anthropic?`event: ${(part as {typ
 function wire(family:"anthropic"|"openai"|"deepseek"):string {
  const e=(part:unknown)=>event(part,family==="anthropic");
  if(family==="anthropic")return [
-  {type:"message_start",message:{id:"msg_test",type:"message",role:"assistant",model:"claude-opus-4-8",content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:3,cache_creation_input_tokens:2}}},
+  {type:"message_start",message:{id:"msg_test",type:"message",role:"assistant",model:"claude-opus-5-5",content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:3,cache_creation_input_tokens:2}}},
   {type:"content_block_start",index:0,content_block:{type:"thinking",thinking:"",signature:""}},
   {type:"content_block_delta",index:0,delta:{type:"thinking_delta",thinking:"reason"}},
   {type:"content_block_delta",index:0,delta:{type:"signature_delta",signature:"signed"}},
@@ -29,7 +28,7 @@ function wire(family:"anthropic"|"openai"|"deepseek"):string {
   {type:"message_stop"},
  ].map(e).join("");
  if(family==="openai")return [
-  {type:"response.created",response:{id:"resp_test",created_at:1,model:"gpt-5.5"}},
+  {type:"response.created",response:{id:"resp_test",created_at:1,model:"gpt-6.2-astra"}},
   {type:"response.output_item.added",output_index:0,item:{type:"message",id:"msg_test"}},
   {type:"response.output_text.delta",item_id:"msg_test",delta:"hello"},
   {type:"response.output_item.done",output_index:0,item:{type:"message",id:"msg_test"}},
@@ -50,7 +49,7 @@ for(const family of ["anthropic","openai","deepseek"] as const)test(`official ${
   const request=new Request(input,init);requests.push(JSON.parse(await request.text()));
   return new Response(wire(family),{headers:{"content-type":"text/event-stream"}});
  },{preconnect:()=>{}}) as FetchFunction;
- const request=validProviderRequest({model:{providerId:family,modelId:family==="anthropic"?"claude-opus-4-8":family==="openai"?"gpt-5.5":"deepseek-v4-pro",variant:""}});
+ const request=validProviderRequest({model:{providerId:family,modelId:family==="anthropic"?"claude-opus-5-5":family==="openai"?"gpt-6.2-astra":"deepseek-flash",variant:""}});
  const credential:ResolvedProviderCredential={source:"session",authType:"provider_api_key",providerId:family,supplyMode:family==="anthropic"?"anthropic-api-key":family==="openai"?"openai-api-key":"deepseek-api-key",vaultId:"test",credentialId:"test",accessMode:"api_key",apiKey:"fixture"};
  const outputs:ProviderStreamEvent[][]=[];
  for(const baseline of [true,false]){

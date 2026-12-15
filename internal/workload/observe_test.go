@@ -136,8 +136,6 @@ func TestObservationEndHandledWritesOneFailureRecordAndEndWritesNone(t *testing.
 	}
 }
 
-// The TypeScript library's test reads the same list, so a handled failure has
-// the same field names in both languages.
 func TestHandledFailureRecordHasTheSharedFieldNames(t *testing.T) {
 	RegisterDeclarations("record-shape-test", []byte(`{"service": "record-shape-test",
 	  "events": {"lookup.failed": {"level": "ERROR", "log_type": "app", "audience": "operators", "fields": {},
@@ -210,9 +208,6 @@ func TestUndeclaredOperationFailsTestsAndRecordsInvalidEventInProduction(t *test
 	}
 }
 
-// The registry takes a family's type, labels and buckets from its
-// declaration: a name declared with another type or other labels is as
-// undeclared as a missing one.
 func TestRegistryCreatesOnlyDeclaredFamiliesWithTheirDeclaredShape(t *testing.T) {
 	RegisterDeclarations("observe-test", []byte(observeTestTable))
 	registry := NewRegistry("observe-test")
@@ -251,7 +246,6 @@ func TestRegistryCreatesOnlyDeclaredFamiliesWithTheirDeclaredShape(t *testing.T)
 	}
 }
 
-// An unsampled root (ratio 0) still gives its records a trace ID.
 func TestRecordsWithoutExporterStillCarryATraceID(t *testing.T) {
 	for _, ratio := range []float64{1, 0} {
 		lines := &recordedLines{}
@@ -284,9 +278,6 @@ func TestRecordsWithoutExporterStillCarryATraceID(t *testing.T) {
 	}
 }
 
-// blockingExporter holds the export worker inside ExportSpans until release
-// closes or the export's context ends; entered receives once the worker is
-// inside, and spans, when set, counts the spans handed over.
 type blockingExporter struct {
 	entered, release chan struct{}
 	spans            *atomic.Int64
@@ -316,9 +307,7 @@ func TestFullSpanQueueDropsTheNextSpanWithoutBlocking(t *testing.T) {
 		close(exporter.release)
 		telemetry.Shutdown(context.Background())
 	})
-	// Once the export worker holds the first span inside ExportSpans, it takes
-	// no further span from the queue, so the queue's capacity alone decides
-	// which later span is dropped.
+
 	_, first := StartSpan(context.Background(), "queued")
 	first.End()
 	select {
@@ -381,7 +370,7 @@ func TestServiceColdStartRecordsPhasesAndObservesTotalAndEngine(t *testing.T) {
 	if !maps.Equal(counts, want) {
 		t.Fatalf("cold start records = %v; want one started and one completed per phase and one completed start", counts)
 	}
-	if completed["cold_start.kind"] != "service_pod" || completed["cold_start.start_kind"] != "new" || completed["outcome"] != "ok" {
+	if completed["cold_start.kind"] != "service" || completed["cold_start.start_kind"] != "new" || completed["outcome"] != "ok" {
 		t.Fatalf("cold_start.completed = %v", completed)
 	}
 	if ms, _ := completed["dependencies_ms"].(float64); ms < 2000 {
@@ -397,7 +386,7 @@ func TestServiceColdStartRecordsPhasesAndObservesTotalAndEngine(t *testing.T) {
 		for _, label := range metric.Labels {
 			labels[label.Name] = label.Value
 		}
-		if labels["service"] == "cold-start-test" && labels["kind"] == "service_pod" {
+		if labels["service"] == "cold-start-test" && labels["kind"] == "service" {
 			scopes[labels["scope"]] = metric.Value
 		}
 	}
@@ -432,9 +421,6 @@ func TestStartupFailureEndsTheServiceColdStartWithItsCodeAndObservesNoSample(t *
 	}
 }
 
-// TestPressurePointRecordsOneEpisodePerQuietGap rejects three times, one
-// second apart: an admission 59 seconds after the last rejection keeps the
-// episode, and one 60 seconds after it ends the episode with its count.
 func TestPressurePointRecordsOneEpisodePerQuietGap(t *testing.T) {
 	RegisterDeclarations("observe-test", []byte(observeTestTable))
 	lines := &recordedLines{}

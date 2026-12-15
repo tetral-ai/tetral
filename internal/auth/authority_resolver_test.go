@@ -20,13 +20,10 @@ func authorityFixture(t *testing.T) (*sql.DB, *AuthorityResolver, *APIKeyStore, 
 	if _, err := NewPolicyStore(db).Apply(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
-	runtime := storagetest.OpenWorkloadDB(t, db, "auth").DB
-	return db, NewAuthorityResolver(runtime, workspace.DefaultID, nil), NewAPIKeyStore(runtime), VerifiedAssertion{ruleID: d.FederationRules[0].ID, ruleRevision: 1, issuer: d.FederationRules[0].Issuer, subject: d.Identities[0].Subject, expiresAt: time.Now().Add(30 * time.Minute)}
+	runtime := storagetest.OpenRuntimeRoleDBWithTracer(t, db, nil)
+	return db, NewAuthorityResolver(runtime, nil), NewAPIKeyStore(runtime), VerifiedAssertion{ruleID: d.FederationRules[0].ID, ruleRevision: 1, issuer: d.FederationRules[0].Issuer, subject: d.Identities[0].Subject, expiresAt: time.Now().Add(30 * time.Minute)}
 }
 
-// seedIndependentKeyForTest inserts the standard independent key row that
-// CreateForPrincipal issues for an independent principal. Package auth tests
-// cannot import authtest, which imports this package.
 func seedIndependentKeyForTest(ctx context.Context, db *sql.DB, ws workspace.ID, name string) (*CreateAPIKeyResult, error) {
 	raw, err := GenerateAPIKey()
 	if err != nil {
@@ -52,6 +49,7 @@ func requireCredentialRejection(t *testing.T, err error) {
 }
 
 func TestAuthorityResolverDerivedKeysPreserveCeilingAndDurableLineage(t *testing.T) {
+	t.Parallel()
 	db, resolver, store, proof := authorityFixture(t)
 	ctx := context.Background()
 	issued, err := resolver.Issue(ctx, proof, ExchangeSelectors{})
@@ -100,7 +98,7 @@ func TestAuthorityResolverDerivedKeysPreserveCeilingAndDurableLineage(t *testing
 			t.Fatal("durable lineage diverged")
 		}
 	}
-	// Individual issuer deletion does not recursively revoke another issued key.
+
 	if err := store.RevokeForWorkspace(ctx, workspace.DefaultID, first.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +108,7 @@ func TestAuthorityResolverDerivedKeysPreserveCeilingAndDurableLineage(t *testing
 	if _, err := resolver.AuthenticateKey(ctx, second.APIKey); err != nil {
 		t.Fatal("individual revoke recursively revoked child")
 	}
-	// Physically removing an expired parent token leaves durable key authority.
+
 	if _, err := db.Exec(`UPDATE auth_access_tokens SET created_at=clock_timestamp()-interval '26 hours',expires_at=clock_timestamp()-interval '25 hours' WHERE id=$1`, principal.Credential.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +127,7 @@ func TestAuthorityResolverDerivedKeysPreserveCeilingAndDurableLineage(t *testing
 }
 
 func TestAuthorityResolverRestrictedKeyAndImmutableProvenance(t *testing.T) {
+	t.Parallel()
 	db, resolver, store, proof := authorityFixture(t)
 	ctx := context.Background()
 	issued, err := resolver.Issue(ctx, proof, ExchangeSelectors{})
@@ -144,8 +143,7 @@ func TestAuthorityResolverRestrictedKeyAndImmutableProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := &CreateAPIKeyResult{APIKey: rawFixture, APIKeyMetadata: APIKeyMetadata{ID: "ak_restricted_fixture"}}
-	// Provision only the restricted fixture ceiling. Authentication and every
-	// subsequent public gate/key issuance use unchanged production code.
+
 	if _, err := db.Exec(`INSERT INTO api_keys(id,workspace_id,name,key_prefix,key_digest,key_kind,authority_kind,federation_rule_id,identity_id,grant_id,rule_revision,identity_revision,grant_revision,role_version,issuance_operations,parent_credential_id,created_at) VALUES($1,'default','restricted fixture','fixture',$2,'standard','identity_grant',$3,$4,$5,1,1,1,1,'["api_keys.create","sessions.read"]'::jsonb,$6,clock_timestamp())`, key.ID, DigestAPIKey(rawFixture), p.Authority.RuleID, p.Authority.IdentityID, p.Authority.GrantID, p.Credential.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +181,7 @@ func TestAuthorityResolverRestrictedKeyAndImmutableProvenance(t *testing.T) {
 }
 
 func TestAuthorityResolverExactProofRevisionAndIntegerExpiry(t *testing.T) {
+	t.Parallel()
 	db, resolver, _, proof := authorityFixture(t)
 	ctx := context.Background()
 	for _, remaining := range []time.Duration{120 * time.Second, 120*time.Second + 500*time.Millisecond} {

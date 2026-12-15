@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
 
@@ -26,13 +27,10 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-// newTestLogger captures the records the boundary writes, DEBUG included.
 func newTestLogger(t *testing.T, buffer *bytes.Buffer) *slog.Logger {
 	return workloadtest.Logger(t, buffer, "test-service", "")
 }
 
-// assertNothingAboveDebug checks that the boundary left a failed call's
-// record to the component that handles it.
 func assertNothingAboveDebug(t *testing.T, output string) {
 	t.Helper()
 	for _, level := range []string{`"level":"INFO"`, `"level":"WARN"`, `"level":"ERROR"`} {
@@ -53,8 +51,8 @@ func TestInternalGRPCRegistersCallbackAndHealthService(t *testing.T) {
 	var called bool
 	server, err := NewServer(Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Listener:      listener,
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Listener: listener,
 		Register: func(server *grpc.Server) {
 			called = true
 			registerTestService(server, func(context.Context) error { return nil })
@@ -71,14 +69,12 @@ func TestInternalGRPCRegistersCallbackAndHealthService(t *testing.T) {
 	}
 }
 
-// Only Run binds: the constructors return a server for a caller-owned listener
-// and never open one that nothing serves or closes.
-func TestInternalGRPCConstructorsNeverBind(t *testing.T) {
+func TestOnlyRunBindsAListener(t *testing.T) {
 	binds := 0
 	cfg := Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Register:      func(*grpc.Server) {},
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Register: func(*grpc.Server) {},
 		Listen: func(network, address string) (net.Listener, error) {
 			binds++
 			return net.Listen(network, "127.0.0.1:0")
@@ -87,11 +83,8 @@ func TestInternalGRPCConstructorsNeverBind(t *testing.T) {
 	if _, err := NewServer(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := NewServerWithHealth(cfg); err != nil {
-		t.Fatal(err)
-	}
 	if binds != 0 {
-		t.Fatalf("constructors bound %d listeners", binds)
+		t.Fatalf("NewServer bound %d listeners", binds)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -104,16 +97,14 @@ func TestInternalGRPCConstructorsNeverBind(t *testing.T) {
 	}
 }
 
-// A handler's own failure is recorded by the component that handles it, so
-// the boundary keeps even Internal and ResourceExhausted at DEBUG.
 func TestInternalGRPCRecordsHandlerFailuresOnlyAtDebug(t *testing.T) {
 	for _, code := range []codes.Code{codes.Internal, codes.ResourceExhausted} {
 		var buffer bytes.Buffer
 		client, cleanup := newInternalGRPCClient(t, Config{
 			ServiceName:   "test-service",
-			Authenticator: &allowingAuthenticator{},
-			Logger:        newTestLogger(t, &buffer),
-			Metrics:       workload.NewGRPCMetrics("queue"),
+			Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+			Logger:  newTestLogger(t, &buffer),
+			Metrics: workload.NewGRPCMetrics("agent-controller"),
 			Register: func(server *grpc.Server) {
 				registerTestService(server, func(context.Context) error { return status.Error(code, "handler failed") })
 			},
@@ -135,18 +126,18 @@ func TestInternalGRPCRecordsHandlerFailuresOnlyAtDebug(t *testing.T) {
 
 func TestInternalGRPCAuthenticatesBeforeDispatchAndLogsSafely(t *testing.T) {
 	var buffer bytes.Buffer
-	metrics := workload.NewGRPCMetrics("queue")
+	metrics := workload.NewGRPCMetrics("agent-controller")
 	dispatches := 0
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Logger:        newTestLogger(t, &buffer),
-		Metrics:       metrics,
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Logger:  newTestLogger(t, &buffer),
+		Metrics: metrics,
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(ctx context.Context) error {
 				dispatches++
 				identity, ok := auth.IdentityFromContext(ctx)
-				if !ok || identity.ServiceAccount.String() != "runtime/agent" {
+				if !ok || string(identity.Role) != "runtime" {
 					t.Fatalf("identity = %#v ok=%v; want runtime/agent", identity, ok)
 				}
 				return status.Error(codes.Unimplemented, "not implemented")
@@ -182,7 +173,7 @@ func TestInternalGRPCAuthenticatesBeforeDispatchAndLogsSafely(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"Unimplemented"`,
-		`"caller.service_account":"runtime/agent"`,
+		`"caller.role":"runtime"`,
 		`"retryable":false`,
 		`"terminal":true`,
 		`"error.class":"grpc_error"`,
@@ -204,8 +195,8 @@ func TestInternalGRPCOKBoundaryLogOmitsFailureClassification(t *testing.T) {
 	var buffer bytes.Buffer
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
-		Logger:        newTestLogger(t, &buffer),
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Logger: newTestLogger(t, &buffer),
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(context.Context) error { return nil })
 		},
@@ -224,7 +215,7 @@ func TestInternalGRPCOKBoundaryLogOmitsFailureClassification(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"OK"`,
-		`"caller.service_account":"runtime/agent"`,
+		`"caller.role":"runtime"`,
 		`"duration.ms":`,
 	} {
 		if !strings.Contains(logOutput, want) {
@@ -246,8 +237,8 @@ func TestInternalGRPCAuthorizesMethodBeforeDispatchAndLogsSafely(t *testing.T) {
 		Authenticator: &allowingAuthenticator{},
 		Logger:        newTestLogger(t, &buffer),
 		MethodAuthorizer: func(identity auth.Identity, method string) error {
-			if identity.ServiceAccount.String() != "runtime/agent" {
-				t.Fatalf("identity = %s; want runtime/agent", identity.ServiceAccount.String())
+			if string(identity.Role) != "runtime" {
+				t.Fatalf("identity = %s; want runtime/agent", string(identity.Role))
 			}
 			if method != testMethod {
 				t.Fatalf("method = %s; want %s", method, testMethod)
@@ -282,7 +273,7 @@ func TestInternalGRPCAuthorizesMethodBeforeDispatchAndLogsSafely(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"PermissionDenied"`,
-		`"caller.service_account":"runtime/agent"`,
+		`"caller.role":"runtime"`,
 		`"retryable":false`,
 		`"terminal":true`,
 		`"error.class":"grpc_error"`,
@@ -300,7 +291,7 @@ func TestInternalGRPCAuthorizesMethodBeforeDispatchAndLogsSafely(t *testing.T) {
 func TestInternalGRPCAuthenticatesStreamingHealthWatch(t *testing.T) {
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: &allowingAuthenticator{},
+		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(context.Context) error { return nil })
 		},
@@ -334,8 +325,8 @@ func TestInternalGRPCRecoveryCoversAuthenticatorPanics(t *testing.T) {
 	var buffer bytes.Buffer
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
-		Authenticator: panicAuthenticator{},
-		Logger:        newTestLogger(t, &buffer),
+		Authenticator: panicAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+		Logger: newTestLogger(t, &buffer),
 		Register: func(server *grpc.Server) {
 			registerTestService(server, func(context.Context) error { return nil })
 		},
@@ -382,8 +373,8 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 	go func() {
 		runDone <- Run(runCtx, Config{
 			ServiceName:   "test-service",
-			Authenticator: &allowingAuthenticator{},
-			Listener:      listener,
+			Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+			Listener: listener,
 			Register: func(server *grpc.Server) {
 				registerTestService(server, func(ctx context.Context) error {
 					startedOnce.Do(func() { close(handlerStarted) })
@@ -407,8 +398,7 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 	defer func() { _ = conn.Close() }()
 
 	authCtx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer health-token"))
-	// A health Watch opened before shutdown stays open through GracefulStop and
-	// receives status transitions, so it can observe NOT_SERVING during the drain.
+
 	watchStream, err := healthv1.NewHealthClient(conn).Watch(authCtx, &healthv1.HealthCheckRequest{})
 	if err != nil {
 		t.Fatalf("health Watch: %v", err)
@@ -418,7 +408,6 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 		t.Fatalf("initial health status = %v err=%v; want SERVING", first.GetStatus(), err)
 	}
 
-	// Keep one unary RPC in flight so GracefulStop cannot complete until released.
 	callDone := make(chan error, 1)
 	go func() {
 		callDone <- conn.Invoke(authCtx, testMethod, &emptypb.Empty{}, &emptypb.Empty{})
@@ -429,7 +418,6 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 		t.Fatal("in-flight handler did not start")
 	}
 
-	// Begin shutdown: Run must flip health NOT_SERVING before GracefulStop blocks on the drain.
 	cancelRun()
 	for {
 		next, recvErr := watchStream.Recv()
@@ -441,7 +429,6 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 		}
 	}
 
-	// GracefulStop is still draining: the in-flight call has not completed yet.
 	select {
 	case err := <-callDone:
 		t.Fatalf("in-flight call completed before release; GracefulStop already finished: %v", err)
@@ -452,8 +439,7 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 	if err := <-callDone; err != nil {
 		t.Fatalf("in-flight call error after release: %v", err)
 	}
-	// Close the client so the long-lived health Watch stream ends; GracefulStop
-	// also waits on open streams, so leaving it open would pin the drain open.
+
 	_ = conn.Close()
 	select {
 	case err := <-runDone:
@@ -462,6 +448,65 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("Run did not return after drain completed")
+	}
+}
+
+func TestALongWaitEndsUnavailableWhenTheDrainBeginsAndDoesNotHoldTheDrain(t *testing.T) {
+	t.Parallel()
+	listener := bufconn.Listen(1024 * 1024)
+	waiting := make(chan struct{})
+	var once sync.Once
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- Run(runCtx, Config{
+			ServiceName:   "test-service",
+			Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+			Listener:        listener,
+			ShutdownTimeout: time.Minute,
+			LongWaits:       []string{testMethod},
+			Register: func(server *grpc.Server) {
+				registerTestService(server, func(ctx context.Context) error {
+					once.Do(func() { close(waiting) })
+					<-ctx.Done()
+					return status.FromContextError(ctx.Err()).Err()
+				})
+			},
+		})
+	}()
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	authCtx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer wait-token"))
+	callDone := make(chan error, 1)
+	go func() { callDone <- conn.Invoke(authCtx, testMethod, &emptypb.Empty{}, &emptypb.Empty{}) }()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the long wait did not start within 5 seconds")
+	}
+	cancelRun()
+	select {
+	case err := <-callDone:
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("the long wait ended with %v; want UNAVAILABLE", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the long wait was still open 10 seconds after the drain began; want it ended when the drain begins")
+	}
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the drain was still open 10 seconds after the long wait ended")
 	}
 }
 
@@ -497,7 +542,7 @@ func newInternalGRPCClient(t *testing.T, cfg Config) (*grpc.ClientConn, func()) 
 type allowingAuthenticator struct{}
 
 func (a *allowingAuthenticator) Authenticate(context.Context, string) (auth.Identity, error) {
-	return auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "runtime", Name: "agent"}}, nil
+	return auth.Identity{Role: roletoken.RoleRuntime}, nil
 }
 
 type panicAuthenticator struct{}
@@ -561,7 +606,7 @@ var _ io.Writer = (*bytes.Buffer)(nil)
 
 func TestHealthyAuthenticatedRPCsAreQuietAtDefaultLevel(t *testing.T) {
 	var buffer bytes.Buffer
-	client, cleanup := newInternalGRPCClient(t, Config{ServiceName: "test-service", Authenticator: &allowingAuthenticator{}, Logger: workload.NewLogger(&buffer, "test-service", "test", "unit"), Register: func(server *grpc.Server) { registerTestService(server, func(context.Context) error { return nil }) }})
+	client, cleanup := newInternalGRPCClient(t, Config{ServiceName: "test-service", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Logger: workload.NewLogger(&buffer, "test-service", "test", "unit"), Register: func(server *grpc.Server) { registerTestService(server, func(context.Context) error { return nil }) }})
 	defer cleanup()
 	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer ok-token"))
 	for n := 0; n < 1000; n++ {
@@ -598,7 +643,7 @@ func TestInternalGRPCForcedStopJoinsAfterCancellationBudget(t *testing.T) {
 			}
 			go func() {
 				runErr = Run(ctx, Config{
-					ServiceName: "test-forced-join", Authenticator: &allowingAuthenticator{}, Listener: listener,
+					ServiceName: "test-forced-join", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Listener: listener,
 					ShutdownTimeout: 5 * time.Millisecond, CancelJoinTimeout: joinBudget,
 					Logger: workload.NewLogger(observation, "test-forced-join", "test", "unit"),
 					Register: func(server *grpc.Server) {
@@ -675,3 +720,5 @@ func (w *joinBudgetLogWriter) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+func allowEveryMethod(auth.Identity, string) error { return nil }

@@ -1,0 +1,179 @@
+{
+  "description": "One field written under each key and value, and the field the record then carries: the value, [REDACTED], [TRUNCATED] or, for want null, no field. The TypeScript and the Rust library tests both read these rows.",
+  "rows": [
+    {
+      "name": "a credential key is redacted whatever its value",
+      "key": "authorization",
+      "value": "anything",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a credential key is redacted in any letter case",
+      "key": "Authorization",
+      "value": "anything",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a credential word between separators redacts the key",
+      "key": "provider.api_key",
+      "value": "anything",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a camel-case credential key is redacted",
+      "key": "secretAccessKey",
+      "value": "anything",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a content key is redacted",
+      "key": "tool_result",
+      "value": "the tool's output",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "an allowed count named after content keeps its number",
+      "key": "mcp.result.content_count",
+      "value": 3,
+      "want": 3
+    },
+    {
+      "name": "an allowed count named after content is redacted when it is text",
+      "key": "mcp.result.content_count",
+      "value": "3",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a bearer token is redacted",
+      "key": "session.id",
+      "value": "Bearer abc.def",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a bearer token is redacted in any letter case and after any space",
+      "key": "session.id",
+      "value": "bearer\tabc",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "the word bearer alone is kept",
+      "key": "reason",
+      "value": "Bearer",
+      "want": "Bearer"
+    },
+    {
+      "name": "an sk- key is redacted",
+      "key": "session.id",
+      "value": "sk-private-secret",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a key after a space is redacted",
+      "key": "session.id",
+      "value": "key sk_live_0123456789",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a key after an underscore is redacted",
+      "key": "session.id",
+      "value": "x_sk_live_0123456789",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a GitHub token is redacted",
+      "key": "session.id",
+      "value": "ghp_0123456789abcdef",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a GitHub personal token is redacted",
+      "key": "session.id",
+      "value": "github_pat_0123456789",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "an Anthropic key is redacted",
+      "key": "session.id",
+      "value": "ant-api03-0123456789",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "an identifier that contains sk_ inside a word is kept",
+      "key": "session.id",
+      "value": "task_0123456789abcdef",
+      "want": "task_0123456789abcdef"
+    },
+    {
+      "name": "an identifier that contains ant_ inside a word is kept",
+      "key": "session.id",
+      "value": "grant_0123456789abcdef",
+      "want": "grant_0123456789abcdef"
+    },
+    {
+      "name": "an identifier that ends a word in sk is kept",
+      "key": "session.id",
+      "value": "desk_0123456789abcdef",
+      "want": "desk_0123456789abcdef"
+    },
+    {
+      "name": "a URL is redacted",
+      "key": "reason",
+      "value": "see https://example.com/a",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a URL is redacted in any letter case",
+      "key": "reason",
+      "value": "HTTP://example.com",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a token assignment is redacted",
+      "key": "reason",
+      "value": "refresh_token=abc",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a field outside the allowlist is dropped",
+      "key": "unknown_scalar",
+      "value": "plain",
+      "want": null
+    },
+    {
+      "name": "a token-shaped value is redacted even under a field outside the allowlist",
+      "key": "unknown_scalar",
+      "value": "sk-private-secret",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "control characters become spaces",
+      "key": "message",
+      "value": "first\r\nsecond",
+      "want": "first  second"
+    },
+    {
+      "name": "a value of 1,024 bytes is checked against the patterns",
+      "key": "reason",
+      "value": "https://xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "want": "[REDACTED]"
+    },
+    {
+      "name": "a value over 1,024 bytes is truncated",
+      "key": "reason",
+      "value": "https://xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "want": "[TRUNCATED]"
+    },
+    {
+      "name": "the bound counts UTF-8 bytes, not characters",
+      "key": "reason",
+      "value": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€",
+      "want": "[TRUNCATED]"
+    },
+    {
+      "name": "a value within the bound in UTF-8 bytes is kept",
+      "key": "reason",
+      "value": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€",
+      "want": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€"
+    }
+  ]
+}

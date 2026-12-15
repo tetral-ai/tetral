@@ -1,5 +1,3 @@
-//! A real HTTP DriveTransfer and DriveSync publish pressure through the
-//! App Server's actual metrics route. The peer is an HTTP fixture, not Engine.
 use super::*;
 use crate::test_support::{CONTENT, Fixture, HASH, id, within};
 use axum::extract::{Request, State as HttpState};
@@ -133,12 +131,7 @@ async fn repeated_rate_limited_http_uploads_share_one_episode_and_count_every_re
                     instance_id: id("inst_idle"),
                     cli_version: env!("CARGO_PKG_VERSION").into(),
                 },
-                mcp: mcp::spawn(mcp::ManagerConfig {
-                    root: state::paths::StateRoot::new(fixture.root.path().as_os_str()).unwrap(),
-                    cli_version: env!("CARGO_PKG_VERSION").into(),
-                    limits: Default::default(),
-                    activity: std::sync::Arc::new(protocol::ports::NoActivity),
-                }),
+                cache: fixture.cache.clone(),
             }),
         )
         .into_future(),
@@ -183,8 +176,6 @@ async fn repeated_rate_limited_http_uploads_share_one_episode_and_count_every_re
     assert_eq!(records[0]["event"], "pressure.rejecting_started");
     assert_eq!(records[0]["pressure.cause"], "rate_limited");
 
-    // A real upload admission after the quiet interval closes the episode.
-    // The HTTP retry above retained its grant and did not itself end it.
     fixture.now.store(62, Ordering::SeqCst);
     let next = fixture.session("sess_after_quiet").await;
     let mut upload = next.final_upload(drive::FinalUploadRequest {

@@ -1,15 +1,3 @@
-//! A Session's sync state, `sessions/<session_id>/sync-state.db`: SQLite
-//! through `sqlx`, WAL journaling and `synchronous=FULL`, its schema version
-//! in `user_version`. The drive sync is its only reader and writer. Every
-//! write is one [`Write`] committed in one SQLite transaction, so a process
-//! killed at any instant leaves the state from before or after it; the
-//! in-memory copy that the mounts are answered from changes only after the
-//! commit.
-//!
-//! A database that SQLite cannot open or read, or whose `user_version` is
-//! unsupported, is left untouched and gives [`OpenError`]. Version 1 is
-//! migrated transactionally to version 2 when opened.
-
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -19,10 +7,8 @@ use sqlx::{Connection, Row, SqliteConnection};
 
 use protocol::field::Sha256;
 
-/// The schema version this CLI reads and writes.
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 
-/// The database's name under the Session's directory.
 pub const FILE_NAME: &str = "sync-state.db";
 
 const SCHEMA: &str = "
@@ -95,16 +81,24 @@ CREATE TABLE failure_notices (
     task_id TEXT,
     rejection TEXT NOT NULL
 );
-PRAGMA user_version = 2;
+CREATE TABLE abandoned_changes (
+    request_message_id TEXT NOT NULL,
+    drive_id TEXT NOT NULL,
+    entry TEXT NOT NULL,
+    covers INTEGER NOT NULL,
+    report INTEGER NOT NULL,
+    PRIMARY KEY (request_message_id, drive_id)
+);
+PRAGMA user_version = 3;
 ";
 
-/// Why a sync state could not be opened; the mount checks fail each of the
-/// Session's drives with its text.
+const FAILURE_NOTICES: &str = "CREATE TABLE failure_notices (id INTEGER NOT NULL PRIMARY KEY, task_id TEXT, rejection TEXT NOT NULL);";
+
+const ABANDONED_CHANGES: &str = "CREATE TABLE abandoned_changes (request_message_id TEXT NOT NULL, drive_id TEXT NOT NULL, entry TEXT NOT NULL, covers INTEGER NOT NULL, report INTEGER NOT NULL, PRIMARY KEY (request_message_id, drive_id));";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
-    /// SQLite's message, such as `file is not a database`.
     Unreadable(String),
-    /// A `user_version` other than [`VERSION`].
     Version(i64),
 }
 
@@ -119,7 +113,6 @@ impl fmt::Display for OpenError {
     }
 }
 
-/// SQLite's own message of `error`.
 fn message(error: &sqlx::Error) -> String {
     match error {
         sqlx::Error::Database(database) => database.message().to_owned(),
@@ -127,9 +120,6 @@ fn message(error: &sqlx::Error) -> String {
     }
 }
 
-/// Reads every durable content reference without opening a DriveSync or
-/// changing the database's journaling settings. Session removal uses this
-/// for unopened Sessions too; an error means their references are unknown.
 pub async fn content_references(path: &Path) -> Result<HashSet<Sha256>, OpenError> {
     let options = SqliteConnectOptions::new().filename(path).read_only(true);
     let mut connection = SqliteConnection::connect_with(&options)
@@ -140,7 +130,7 @@ pub async fn content_references(path: &Path) -> Result<HashSet<Sha256>, OpenErro
             .fetch_one(&mut connection)
             .await
             .map_err(|error| OpenError::Unreadable(message(&error)))?;
-        if version != 1 && version != VERSION {
+        if !(1..=VERSION).contains(&version) {
             return Err(OpenError::Version(version));
         }
         let hashes: Vec<Option<String>> = sqlx::query_scalar(
@@ -167,54 +157,44 @@ pub async fn content_references(path: &Path) -> Result<HashSet<Sha256>, OpenErro
     result
 }
 
-/// A key of a row of one drive: `(drive_id, path)`.
 pub type Key = (String, String);
 
-/// A row of `files`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRow {
     pub drive_id: String,
     pub path: String,
     pub file_id: i64,
-    /// `file`, `folder`, `symlink` or `special`.
     pub kind: String,
     pub present: bool,
     pub version_id: Option<String>,
     pub synced_sha256: Option<String>,
     pub synced_size: Option<i64>,
     pub synced_executable: Option<bool>,
-    /// `cache` or `session` for a present file.
     pub content: Option<String>,
     pub local_sha256: Option<String>,
     pub size: Option<i64>,
     pub executable: Option<bool>,
     pub mtime_ns: Option<i64>,
     pub ctime_ns: Option<i64>,
-    /// `drive` or `local` for a folder.
     pub origin: Option<String>,
     pub link_target: Option<String>,
-    /// `ignored`, `git_repository`, `symlink` or `special_file`.
     pub local_only: Option<String>,
 }
 
-/// A row of `pending_changes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingChange {
     pub drive_id: String,
     pub path: String,
-    /// `write` or `delete`.
     pub change: String,
     pub base_sha256: Option<String>,
     pub content_sha256: Option<String>,
     pub executable: Option<bool>,
     pub uploaded: bool,
-    /// Unix milliseconds.
     pub last_write_at: i64,
     pub task_id: Option<String>,
     pub fault_code: Option<String>,
 }
 
-/// A row of `drive_cursor`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cursor {
     pub drive_id: String,
@@ -223,7 +203,6 @@ pub struct Cursor {
     pub next_file_id: i64,
 }
 
-/// A row of `inflight_commits`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InflightChange {
     pub drive_id: String,
@@ -235,7 +214,6 @@ pub struct InflightChange {
     pub changed_during_flight: bool,
 }
 
-/// A row of `listing`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListingRow {
     pub drive_id: String,
@@ -246,8 +224,6 @@ pub struct ListingRow {
     pub executable: bool,
 }
 
-/// An asynchronous rejection, retained until its report is acknowledged.
-/// Its ID orders notices within this Session's persisted state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailureNotice {
     pub id: i64,
@@ -255,34 +231,25 @@ pub struct FailureNotice {
     pub rejection: protocol::tool::DriveRejection,
 }
 
-/// Every table, in memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbandonedChange {
+    pub entry: protocol::connection::LostChange,
+    pub covers: bool,
+    pub report: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tables {
     pub files: BTreeMap<Key, FileRow>,
     pub pending_changes: BTreeMap<Key, PendingChange>,
     pub drive_cursor: BTreeMap<String, Cursor>,
     pub inflight_commits: BTreeMap<Key, InflightChange>,
-    /// The error text of each drive.
     pub mount_errors: BTreeMap<String, String>,
     pub listing: BTreeMap<Key, ListingRow>,
     pub failure_notices: BTreeMap<i64, FailureNotice>,
+    pub abandoned_changes: BTreeMap<Key, AbandonedChange>,
 }
 
-/// What one transaction writes, applied in the order of its fields: each
-/// removal before the rows of its table are put. The writes of the drive
-/// sync are these:
-///
-/// 1. a pending change with the `files` rows it changes and, when a commit
-///    carrying the path is in flight, its `changed_during_flight`;
-/// 2. a finished first listing or relisting with the `drive_cursor` row,
-///    emptying that drive's `listing`;
-/// 3. one page of change records with the new `applied_seq`;
-/// 4. a commit's changes in `inflight_commits` before its first sending;
-/// 5. one commit answer, removing or replacing the mount's in-flight rows;
-/// 6. abandoned changes, or the removal of a drive's rows;
-/// 7. a `mount_errors` row written or deleted;
-/// 8. one page of a first listing or relisting into `listing`, the first
-///    page's write removing the drive's earlier `listing` rows.
 #[derive(Debug, Clone, Default)]
 pub struct Write {
     pub files_removed: Vec<Key>,
@@ -291,30 +258,25 @@ pub struct Write {
     pub pending: Vec<PendingChange>,
     pub cursor_removed: Vec<String>,
     pub cursor: Vec<Cursor>,
-    /// Every in-flight row of these drives.
     pub inflight_removed_drives: Vec<String>,
     pub inflight: Vec<InflightChange>,
-    /// The in-flight rows whose path changed after the commit was recorded.
     pub changed_during_flight: Vec<Key>,
     pub mount_errors_removed: Vec<String>,
-    /// `(drive_id, error)`.
     pub mount_errors: Vec<(String, String)>,
-    /// Every listing row of these drives.
     pub listing_removed_drives: Vec<String>,
     pub listing: Vec<ListingRow>,
     pub notices_removed: Vec<i64>,
     pub notices: Vec<FailureNotice>,
+    pub abandoned_removed: Vec<Key>,
+    pub abandoned: Vec<AbandonedChange>,
 }
 
-/// An open sync state and its in-memory copy.
 pub struct SyncState {
     connection: SqliteConnection,
     tables: Tables,
 }
 
 impl SyncState {
-    /// Opens the existing database at `path`: its `user_version` is read
-    /// before anything else, then every table is loaded.
     pub async fn open(path: &Path) -> Result<SyncState, OpenError> {
         let options = SqliteConnectOptions::new()
             .filename(path)
@@ -326,7 +288,7 @@ impl SyncState {
             .fetch_one(&mut connection)
             .await
             .map_err(|error| OpenError::Unreadable(message(&error)))?;
-        if version != 1 && version != VERSION {
+        if !(1..=VERSION).contains(&version) {
             let _ = connection.close().await;
             return Err(OpenError::Version(version));
         }
@@ -340,19 +302,23 @@ impl SyncState {
             .await
             .map_err(unreadable)?;
         let tables = load(&mut connection, version).await.map_err(unreadable)?;
-        if version == 1 {
+        if version < VERSION {
+            let mut migration = String::new();
+            if version < 2 {
+                migration.push_str(FAILURE_NOTICES);
+            }
+            migration.push_str(ABANDONED_CHANGES);
+            migration.push_str("PRAGMA user_version = 3;");
             let mut transaction = connection.begin().await.map_err(unreadable)?;
-            sqlx::raw_sql("CREATE TABLE failure_notices (id INTEGER NOT NULL PRIMARY KEY, task_id TEXT, rejection TEXT NOT NULL); PRAGMA user_version = 2;")
-                .execute(&mut *transaction).await.map_err(unreadable)?;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(migration))
+                .execute(&mut *transaction)
+                .await
+                .map_err(unreadable)?;
             transaction.commit().await.map_err(unreadable)?;
         }
         Ok(SyncState { connection, tables })
     }
 
-    /// Creates the database at `path`, which must not exist, then opens it.
-    /// The tables and `user_version` are made under another name and the
-    /// file is renamed into place, so that a process killed meanwhile
-    /// leaves no database at `path`.
     pub async fn create(path: &Path) -> Result<SyncState, OpenError> {
         let unreadable = |error: sqlx::Error| OpenError::Unreadable(message(&error));
         let new = new_path(path);
@@ -376,14 +342,10 @@ impl SyncState {
         Self::open(path).await
     }
 
-    /// The tables as the last committed write left them.
     pub fn tables(&self) -> &Tables {
         &self.tables
     }
 
-    /// Commits `write` in one SQLite transaction, then applies it to the
-    /// in-memory copy; on an error neither changes. Each attempt counts the
-    /// seam counter `sync_state.write`.
     pub async fn apply(&mut self, write: Write) -> Result<(), sqlx::Error> {
         state::seams::count("sync_state.write");
         let mut transaction = self.connection.begin().await?;
@@ -548,6 +510,30 @@ impl SyncState {
             .execute(&mut *transaction)
             .await?;
         }
+        for (request_message_id, drive) in &write.abandoned_removed {
+            sqlx::query(
+                "DELETE FROM abandoned_changes WHERE request_message_id = ? AND drive_id = ?",
+            )
+            .bind(request_message_id)
+            .bind(drive)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        for abandoned in &write.abandoned {
+            let entry = serde_json::to_string(&abandoned.entry)
+                .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+            sqlx::query(
+                "INSERT OR REPLACE INTO abandoned_changes (request_message_id, drive_id, entry, \
+                 covers, report) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(abandoned.entry.request_message_id.as_str())
+            .bind(abandoned.entry.drive_id.as_str())
+            .bind(entry)
+            .bind(abandoned.covers)
+            .bind(abandoned.report)
+            .execute(&mut *transaction)
+            .await?;
+        }
         transaction.commit().await?;
         self.tables.apply(write);
         Ok(())
@@ -565,6 +551,12 @@ impl Tables {
         }
         for notice in write.notices {
             self.failure_notices.insert(notice.id, notice);
+        }
+        for key in write.abandoned_removed {
+            self.abandoned_changes.remove(&key);
+        }
+        for abandoned in write.abandoned {
+            self.abandoned_changes.insert(abandoned.key(), abandoned);
         }
         for key in write.files_removed {
             self.files.remove(&key);
@@ -614,9 +606,6 @@ impl Tables {
     }
 }
 
-/// The write that turns `before` into `after` for the rows of `files`,
-/// `pending_changes`, `drive_cursor` and `inflight_commits`; a drive whose
-/// in-flight rows differ has them all replaced.
 pub(crate) fn diff(before: &Tables, after: &Tables) -> Write {
     let mut write = Write::default();
     for id in before.failure_notices.keys() {
@@ -627,6 +616,16 @@ pub(crate) fn diff(before: &Tables, after: &Tables) -> Write {
     for (id, notice) in &after.failure_notices {
         if before.failure_notices.get(id) != Some(notice) {
             write.notices.push(notice.clone());
+        }
+    }
+    for key in before.abandoned_changes.keys() {
+        if !after.abandoned_changes.contains_key(key) {
+            write.abandoned_removed.push(key.clone());
+        }
+    }
+    for (key, abandoned) in &after.abandoned_changes {
+        if before.abandoned_changes.get(key) != Some(abandoned) {
+            write.abandoned.push(abandoned.clone());
         }
     }
     for key in before.files.keys() {
@@ -789,7 +788,93 @@ async fn load(connection: &mut SqliteConnection, version: i64) -> Result<Tables,
             tables.failure_notices.insert(notice.id, notice);
         }
     }
+    if version >= 3 {
+        for abandoned in abandoned_rows(connection).await? {
+            tables.abandoned_changes.insert(abandoned.key(), abandoned);
+        }
+    }
     Ok(tables)
+}
+
+async fn abandoned_rows(
+    connection: &mut SqliteConnection,
+) -> Result<Vec<AbandonedChange>, sqlx::Error> {
+    sqlx::query("SELECT * FROM abandoned_changes")
+        .fetch_all(&mut *connection)
+        .await?
+        .iter()
+        .map(|row| {
+            let entry: String = row.try_get("entry")?;
+            Ok(AbandonedChange {
+                entry: serde_json::from_str(&entry)
+                    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
+                covers: row.try_get("covers")?,
+                report: row.try_get("report")?,
+            })
+        })
+        .collect()
+}
+
+impl AbandonedChange {
+    pub fn key(&self) -> Key {
+        (
+            self.entry.request_message_id.as_str().to_owned(),
+            self.entry.drive_id.as_str().to_owned(),
+        )
+    }
+}
+
+pub async fn unreported_losses(
+    path: &Path,
+) -> Result<Vec<protocol::connection::LostChange>, OpenError> {
+    let unreadable = |error: sqlx::Error| OpenError::Unreadable(message(&error));
+    let options = SqliteConnectOptions::new().filename(path).read_only(true);
+    let mut connection = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(unreadable)?;
+    let result = async {
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&mut connection)
+            .await
+            .map_err(unreadable)?;
+        if version != VERSION {
+            return Ok(Vec::new());
+        }
+        Ok(abandoned_rows(&mut connection)
+            .await
+            .map_err(unreadable)?
+            .into_iter()
+            .filter(|abandoned| abandoned.report)
+            .map(|abandoned| abandoned.entry)
+            .collect())
+    }
+    .await;
+    let _ = connection.close().await;
+    result
+}
+
+pub async fn losses_reported(path: &Path) -> Result<(), OpenError> {
+    let unreadable = |error: sqlx::Error| OpenError::Unreadable(message(&error));
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(false);
+    let mut connection = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(unreadable)?;
+    let result = async {
+        let mut transaction = connection.begin().await.map_err(unreadable)?;
+        sqlx::raw_sql(
+            "UPDATE abandoned_changes SET report = 0; \
+             DELETE FROM abandoned_changes WHERE covers = 0;",
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(unreadable)?;
+        transaction.commit().await.map_err(unreadable)
+    }
+    .await;
+    let _ = connection.close().await;
+    result
 }
 
 fn file_row(row: &SqliteRow) -> Result<FileRow, sqlx::Error> {

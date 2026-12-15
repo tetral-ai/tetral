@@ -1,4 +1,3 @@
-/** Fixed external provider output. IDs are allocated by the real Gateway. */
 import vectors from "./public-streaming.json";
 export type PublicStreamingScenario = "public-text" | "public-load" | "public-cycle" | "public-error" | "public-incomplete" | "public-approval" | "public-unicode-single" | "public-unicode-interleaved" | "public-unicode-healthy";
 const event = (value: Record<string, unknown>): string => `event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`;
@@ -6,7 +5,7 @@ const start = (index: number) => event({ type: "content_block_start", index, con
 const delta = (index: number, text: string) => event({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
 const stop = (index: number) => event({ type: "content_block_stop", index });
 export function* publicStreamingScript(scenario: PublicStreamingScenario): Generator<string> {
-  yield event({ type: "message_start", message: { id: "msg_public_fixture", type: "message", role: "assistant", model: "claude-opus-4-8", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+  yield event({ type: "message_start", message: { id: "msg_public_fixture", type: "message", role: "assistant", model: "claude-opus-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
   if (scenario === "public-load" || scenario === "public-cycle") {
     yield start(0);
     for (let index=0; index<32; index++) yield delta(0,scenario === "public-load" ? "x".repeat(96*1024) : "cycle ");
@@ -41,7 +40,7 @@ export function* publicStreamingScript(scenario: PublicStreamingScenario): Gener
       yield start(2);
       for (const text of vectors.content.second_fragments) yield delta(2, text);
       yield stop(2);
-      yield start(3); // Empty blocks must not invent a durable message.
+      yield start(3);
       yield stop(3);
       if (scenario === "public-error" || scenario === "public-incomplete") {
         yield start(4);

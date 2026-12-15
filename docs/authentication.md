@@ -39,9 +39,7 @@ already provisioned authority; they do not create authority or change the actor.
 
 `workspace_id` is optional when the identity has exactly one eligible workspace
 grant. No eligible grant denies the exchange; multiple eligible grants require
-an explicit selection. The selector `default` means the deployment's configured
-Engine default workspace and requires a grant for that exact workspace. Engine
-does not infer an organization default from external SDK or provider semantics.
+an explicit selection. Engine does not infer an organization default from external SDK or provider semantics.
 
 A successful response contains an opaque `access_token`, `token_type: "Bearer"`,
 and integer `expires_in`. It sets `Cache-Control: no-store` and `Pragma: no-cache`.
@@ -49,13 +47,13 @@ Use the token as `Authorization: Bearer <token>` on workspace API requests. Keep
 assertions and tokens out of URLs and logs. The exchange endpoint authenticates
 the assertion itself and requires no existing Engine API key or bearer token.
 
-The public edge routes only `POST` on the exact `/v1/oauth/token` path to Auth
+The public entry (`services/entry`) routes only `POST` on the exact `/v1/oauth/token` path to Auth
 without a credential check. For every other API route it sends the Bearer token
 or API key to Auth's gRPC Check, then removes `Authorization`, `X-Api-Key` and
 untrusted `X-Tetral-*` and `X-Original-*` headers before forwarding. API, Auth
 API-key and Event Stream handlers receive only the signed
 `X-Tetral-Internal-Principal`, never the public credential. The
-[edge contract](../deploy/envoy-gateway/README.md) owns these routes and header
+[entry's contract](../services/entry/README.md) owns these routes and header
 rules. Issuer connectivity and trust must be installed before enabling
 federation.
 
@@ -88,8 +86,6 @@ const client = new Tetral({
   },
   maxRetries: 1,
 });
-
-const sessions = await client.beta.sessions.list();
 ```
 
 The explicit `null` credential options avoid selecting an ambient API key or
@@ -109,14 +105,21 @@ credential. Missing or invalid credentials return 401; a valid principal denied
 by an operation policy returns 403. Workspace-isolated resource lookups retain
 their existing not-found behavior.
 
-Memory history records the actor that made each direct write or redaction:
+Drive history records the actor that made each version a route creates or redacts:
 
 | Credential | Actor JSON |
 |---|---|
 | Independent or identity-derived API key | `{"type":"api_actor","api_key_id":"<actual key ID>"}` |
 | Direct human bearer | `{"type":"user_actor","user_id":"<stable Engine identity ID>"}` |
 | Direct service bearer | `{"type":"service_account_actor","service_account_id":"<stable Engine identity ID>"}` |
+| Operator key | `{"type":"service_account_actor","service_account_id":"operator"}` |
 | Session runtime write | Existing `session_actor` attribution |
+
+The operator key (`TETRAL_OPERATOR_API_KEY`, sent as `X-Tetral-Operator-Key`)
+is the deployment's own credential: it alone manages `/v1/workspaces`, and on
+any other route it acts in the workspace that `X-Tetral-Workspace-Id` names,
+which the request must send. Its rules are in
+[Auth](../services/entry/auth/README.md#operator-key).
 
 Connection keys, which a CLI uses for its instance, are a separate credential
 class. A `/v1/client/*` route accepts only a connection key sent as
@@ -139,32 +142,9 @@ recursively revoke other keys issued from the same grant.
 
 ## Verification
 
-Run the repository's native profile from its root:
-
-```sh
-make test-full
-```
-
-The runner provisions private PostgreSQL and HTTPS Keycloak dependencies.
-`TestOIDCKeycloakDeveloper` composes real human and service assertions, the
-actual Auth command and API services, and sends a developer's requests held
-to Engine's OpenAPI file: one exchange, a refused write under a revoked
-bearer, a second exchange and the write, with their durable effects. Memory
-retrieve and redact answers name the actor: human `user_id` and service
-`service_account_id` equal the applied stable Engine identity ID, which
-independent wire and database assertions verify.
-
-`TestOIDCReplicaAuthority` starts two actual Auth processes against the same
-database and replays frozen bearer bytes through committed authority changes.
-Its controlled HTTPS issuer counts requests before responses, so normal bearer
-checks prove they do not contact the identity provider.
-
-`TestOIDCKeycloakAuthRotation` uses real realm signing-key controls and sends
-old and fresh assertions through the production Auth verifier. It checks signing
-overlap, passive old keys, and retired-key rejection after the configured cache
-lifetime at the same federation-rule revision. A retired upstream signer does
-not itself revoke already issued, otherwise valid Engine tokens. Exact cache
-expiry boundaries and request-count limits have separate deterministic verifier
-tests. `TestOIDCEdgePreservesExchangeAndBearerBoundary` checks the integration
-edge's exact exchange bypass and trusted credential forwarding; it does not
-claim deployed edge configuration is installed.
+The whole-system test
+`TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry` starts the five
+processes and sends an API key, an exchanged bearer and a connection key each
+on its own routes and on the others' ([integration](../integration/README.md)).
+No test against a real identity provider, with its key rotation, is in the
+repository at present.

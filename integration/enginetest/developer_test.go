@@ -1,4 +1,3 @@
-// Layer 1: the developer client against in-process stand-ins for the API.
 package enginetest
 
 import (
@@ -20,7 +19,6 @@ const (
 	driveChange  = "event: drive.changed\ndata: {\"drive_id\":\"drive_1\",\"seq\":1}\n\n"
 )
 
-// stub answers every request with one scripted answer.
 func stub(status int, header map[string]string, body string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		for name, value := range header {
@@ -37,7 +35,6 @@ var (
 	exchangeAnswer = map[string]string{"Content-Type": "application/json", "request-id": "req_1", "Cache-Control": "no-store"}
 )
 
-// with is header with name set to value.
 func with(header map[string]string, name, value string) map[string]string {
 	changed := map[string]string{name: value}
 	for key, held := range header {
@@ -48,24 +45,19 @@ func with(header map[string]string, name, value string) map[string]string {
 	return changed
 }
 
-// A Developer reports each request, answer, header and stream event that
-// is outside Engine's OpenAPI file, and nothing that is within it.
 func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 	without := func(text, part string) string { return strings.Replace(text, part, "", 1) }
 	rows := []struct {
-		name           string
-		method, target string
-		body           string
-		// request is the request's header; nil, a body is sent as JSON.
+		name            string
+		method, target  string
+		body            string
 		request         http.Header
 		invalid, stream bool
 		status          int
 		header          map[string]string
 		answer          string
-		// want is part of the one report; empty, nothing is reported.
-		want string
-		// comments is how many comment lines a stream's answer carries.
-		comments int
+		want            string
+		comments        int
 	}{
 		{name: "an answer within the file", method: "GET", target: "/v1/drives/drive_1", status: 200, header: jsonAnswer, answer: drive},
 		{name: "an undeclared status", method: "GET", target: "/v1/drives/drive_1", status: 418, header: jsonAnswer, answer: refusal,
@@ -116,10 +108,10 @@ func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 			header: jsonAnswer, answer: drive, want: "marked invalid and was answered 201"},
 		{name: "an undeclared query name on a closed operation", method: "GET", target: "/v1/drives/drive_1?depth=2", status: 200, header: jsonAnswer,
 			answer: drive, want: "query parameter depth is not declared"},
-		{name: "an array query parameter sent once", method: "GET", target: "/v1/sessions/ses_1/events/stream?beta=true&event_deltas[]=agent.message",
+		{name: "an array query parameter sent once", method: "GET", target: "/v1/sessions/ses_1/events/stream?event_deltas[]=agent.message",
 			stream: true, status: 200, header: streamAnswer, answer: ": quiet\n\n", comments: 1},
 		{name: "an array query parameter with a value outside its items", method: "GET",
-			target: "/v1/sessions/ses_1/events/stream?beta=true&event_deltas[]=agent.message&event_deltas[]=agent.tool_use", stream: true, status: 200,
+			target: "/v1/sessions/ses_1/events/stream?event_deltas[]=agent.message&event_deltas[]=agent.tool_use", stream: true, status: 200,
 			header: streamAnswer, answer: ": quiet\n\n", want: "query parameter event_deltas[]: ", comments: 1},
 		{name: "a token exchange without its media type", method: "POST", target: "/v1/oauth/token", body: tokenRequest, request: http.Header{}, status: 400,
 			header: exchangeAnswer, answer: refusal, want: `request outside the file, answered 400: the body's type "" is not one of [application/json]`},
@@ -129,7 +121,9 @@ func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 		{name: "a path with an encoded unreserved character is the path it decodes to", method: "GET", target: "/v1/%64rives/drive_1", status: 200,
 			header: jsonAnswer, answer: drive},
 		{name: "a marked request to an undeclared path", method: "GET", target: "/v1/batches", invalid: true, status: 404,
-			header: map[string]string{"Content-Type": "text/plain"}, answer: "404 page not found"},
+			header: jsonAnswer, answer: strings.Replace(refusal, "invalid_request_error", "not_found_error", 1)},
+		{name: "an undeclared path answered as text", method: "GET", target: "/v1/batches", invalid: true, status: 404,
+			header: map[string]string{"Content-Type": "text/plain"}, answer: "404 page not found", want: "is no not_found_error that repeats its request-id"},
 		{name: "an undeclared path answered outside the file's rule", method: "GET", target: "/v1/batches", invalid: true, status: 400, header: jsonAnswer,
 			answer: refusal, want: "answer 400 to a path the file does not declare; its rule gives 404"},
 		{name: "an undeclared path without valid credentials", method: "GET", target: "/v1/batches", invalid: true, status: 401, header: jsonAnswer,
@@ -140,32 +134,33 @@ func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 			header: jsonAnswer, answer: refusal},
 		{name: "a surface Engine does not serve answered as unknown", method: "POST", target: "/v1/messages", invalid: true, status: 404,
 			header: map[string]string{"Content-Type": "text/plain"}, answer: "404 page not found", want: "its rule gives 400"},
-		{name: "a declared path with another method", method: "PUT", target: "/v1/drives/drive_1", invalid: true, status: 405, header: map[string]string{}},
+		{name: "a declared path with another method", method: "PUT", target: "/v1/drives/drive_1", invalid: true, status: 405,
+			header: map[string]string{"Content-Type": "application/json", "request-id": "req_1", "Allow": "GET, POST, DELETE"}, answer: refusal},
+		{name: "a declared path with another method answered without its methods", method: "PUT", target: "/v1/drives/drive_1", invalid: true, status: 405,
+			header: jsonAnswer, answer: refusal, want: "the answer lacks the header Allow"},
+		{name: "a declared path with another method answered without a body", method: "PUT", target: "/v1/drives/drive_1", invalid: true, status: 405,
+			header: map[string]string{"Allow": "GET, POST, DELETE"}, want: "is no invalid_request_error that repeats its request-id"},
+		{name: "a request met while Engine stops", method: "GET", target: "/v1/drives/drive_1", status: 503,
+			header: map[string]string{"Content-Type": "application/json", "request-id": "req_1", "Retry-After": "5"}, answer: strings.Replace(refusal, "invalid_request_error", "api_error", 1)},
+		{name: "a request met while Engine stops, answered without the wait", method: "GET", target: "/v1/drives/drive_1", status: 503,
+			header: jsonAnswer, answer: strings.Replace(refusal, "invalid_request_error", "api_error", 1), want: "the answer lacks the header Retry-After"},
+		{name: "a request met while Engine stops, answered as text", method: "GET", target: "/v1/drives/drive_1", status: 503,
+			header: map[string]string{"Content-Type": "text/plain", "Retry-After": "5"}, answer: "workload is draining", want: "not application/json"},
 		{name: "a declared path with another method answered as unknown", method: "PUT", target: "/v1/drives/drive_1", invalid: true, status: 404,
 			header: map[string]string{"Content-Type": "text/plain"}, answer: "404 page not found", want: "its rule gives 405"},
 
 		{name: "a path with repeated slashes is the path they merge into", method: "GET", target: "/v1//drives//drive_1", status: 200,
 			header: jsonAnswer, answer: drive},
-		{name: "a parameter that takes the rest of the path holds every segment", method: "GET", target: "/v1/models/openai/gpt-5.5", status: 404,
+		{name: "a parameter that takes the rest of the path holds every segment", method: "GET", target: "/v1/models/openai/gpt-6.2-astra", status: 404,
 			header: jsonAnswer, answer: strings.Replace(refusal, "invalid_request_error", "not_found_error", 1)},
-		{name: "a rest-of-path route with another method", method: "POST", target: "/v1/models/openai/gpt-5.5", invalid: true, status: 405,
-			header: map[string]string{}},
+		{name: "a rest-of-path route with another method", method: "POST", target: "/v1/models/openai/gpt-6.2-astra", invalid: true, status: 405,
+			header: map[string]string{"Content-Type": "application/json", "request-id": "req_1", "Allow": "GET"}, answer: refusal},
 		{name: "a path the file's path handling refuses, answered by the edge", method: "GET", target: "/v1/drives/a%2Fb", invalid: true, status: 400,
 			header: jsonAnswer, answer: refusal},
 		{name: "a refused path answered as an undeclared one", method: "GET", target: "/v1/drives/a%5cb", invalid: true, status: 404,
 			header: map[string]string{"Content-Type": "text/plain"}, answer: "404 page not found", want: "the edge answers it 400"},
 		{name: "a refused path answered by the edge without its ID", method: "GET", target: "/v1/drives/a%2Fb", invalid: true, status: 400,
 			header: map[string]string{"Content-Type": "application/json"}, answer: refusal, want: `repeats request "req_1" under request-id ""`},
-
-		{name: "the edge's answer while a service cannot be reached", method: "GET", target: "/v1/drives/drive_1", status: 503,
-			header: jsonAnswer, answer: strings.Replace(refusal, "invalid_request_error", "api_error", 1)},
-		{name: "an answer of that status that is no ErrorResponse", method: "GET", target: "/v1/drives/drive_1", status: 503,
-			header: map[string]string{"Content-Type": "text/plain"}, answer: "upstream connect error", want: "is no operation's and not the edge's"},
-		{name: "an answer of that status with another error type", method: "GET", target: "/v1/drives/drive_1", status: 503,
-			header: jsonAnswer, answer: refusal, want: "is invalid_request_error, not api_error"},
-		{name: "an answer of that status with the headers its operation declares is the operation's", method: "POST", target: "/v1/oauth/token",
-			body: tokenRequest, status: 503, header: with(exchangeAnswer, "Cache-Control", "public"),
-			answer: strings.Replace(refusal, "invalid_request_error", "api_error", 1), want: `has Cache-Control "public", not ^no-store$`},
 
 		{name: "metadata: a new key with a string", method: "POST", target: "/v1/drives/drive_1", body: `{"metadata":{"team":"ai"}}`, status: 200,
 			header: jsonAnswer, answer: drive},
@@ -176,7 +171,7 @@ func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 		{name: "metadata: an unnamed field beside it", method: "POST", target: "/v1/drives/drive_1", body: `{"metadata":{},"labels":{}}`, status: 200,
 			header: jsonAnswer, answer: drive, want: "additional properties 'labels' not allowed"},
 
-		{name: "free JSON: a tool call's input holding an array of objects", method: "GET", target: "/v1/sessions/ses_1/events?beta=true", status: 200,
+		{name: "free JSON: a tool call's input holding an array of objects", method: "GET", target: "/v1/sessions/ses_1/events", status: 200,
 			header: jsonAnswer, answer: `{"data":[{"type":"agent.tool_use","id":"evt_1","name":"bash","processed_at":"2026-01-01T00:00:00Z","evaluated_permission":"allow",` +
 				`"input":{"steps":[{"run":"ls"},{"run":["a",1,null]}]}}],"next_page":null}`},
 	}
@@ -216,9 +211,6 @@ func TestADeveloperReportsWhatIsOutsideTheFile(t *testing.T) {
 	}
 }
 
-// The requests a test builds itself are checked as Do's are: through a
-// router called in process, through an HTTP client's transport and as bytes
-// the test wrote to a socket itself.
 func TestAHandlerAndATransportCheckAsDoDoes(t *testing.T) {
 	undeclared := http.NewServeMux()
 	undeclared.Handle("/v1/drives/drive_1", stub(200, jsonAnswer, strings.Replace(drive, `{"id"`, `{"owner":"u","id"`, 1)))
@@ -279,8 +271,6 @@ func TestAHandlerAndATransportCheckAsDoDoes(t *testing.T) {
 	}
 }
 
-// A streamed request's body reaches the server while the test still
-// produces it, and its answer is held as any other.
 func TestATransportPassesAStreamedBodyOnAsItComes(t *testing.T) {
 	first := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -313,7 +303,6 @@ func TestATransportPassesAStreamedBodyOnAsItComes(t *testing.T) {
 	}
 }
 
-// An exchange whose answer the test never reads holds its request alone.
 func TestAnExchangeWithoutItsAnswerHoldsTheRequestAlone(t *testing.T) {
 	for _, row := range []struct {
 		name, target string
@@ -344,8 +333,6 @@ func TestAnExchangeWithoutItsAnswerHoldsTheRequestAlone(t *testing.T) {
 	}
 }
 
-// rawExchange writes raw to server's socket and returns the request those
-// bytes make and the answer read back.
 func rawExchange(t *testing.T, server *httptest.Server, raw string) (*http.Request, *http.Response) {
 	t.Helper()
 	request, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))

@@ -10,8 +10,8 @@ test("resolved prompt preserves metadata, signed reasoning and grouped Tool resu
  const prompt=languageModelPrompt([
   {role:"user",content:[{type:"text",text:""},{type:"image",image,mediaType:"image/jpeg",providerOptions:options}]},
   {role:"assistant",content:[{type:"reasoning",text:"private",providerOptions:{anthropic:{signature:"signed"}}},{type:"tool-call",toolCallId:"a",toolName:"Read",input:{}},{type:"tool-call",toolCallId:"b",toolName:"Read",input:{}}]},
-  {role:"tool",content:[{type:"tool-result",toolCallId:"a",toolName:"Read",output:{type:"json",value:{ok:true}}}]},
-  {role:"tool",content:[{type:"tool-result",toolCallId:"b",toolName:"Read",output:{type:"error-json",value:{error:"failed"}}}]},
+  {role:"tool",content:[{type:"tool-result",toolCallId:"a",toolName:"Read",output:{type:"text",value:"ok"}}]},
+  {role:"tool",content:[{type:"tool-result",toolCallId:"b",toolName:"Read",output:{type:"error-text",value:"failed"}}]},
  ]);
  expect(prompt).toHaveLength(3);expect(prompt[0]).toEqual({role:"user",content:[{type:"file",data:image,mediaType:"image/png",providerOptions:options}]});
  expect(prompt[1]).toMatchObject({role:"assistant",content:[{type:"reasoning",text:"private",providerOptions:{anthropic:{signature:"signed"}}},{type:"tool-call",toolCallId:"a"},{type:"tool-call",toolCallId:"b"}]});
@@ -42,12 +42,11 @@ for(const options of [
  } finally {client.close();await fixture.shutdown();}
 });
 
-// These are bridge ownership controls, not substitutes for the real-adapter parity tests.
 const terminalPart:Extract<import("@ai-sdk/provider").LanguageModelV3StreamPart,{type:"finish"}>={
  type:"finish",finishReason:{unified:"stop",raw:"end_turn"},
  usage:{inputTokens:{total:7,noCache:5,cacheRead:2,cacheWrite:undefined},outputTokens:{total:3,text:2,reasoning:1}},
 };
-function bridgeInput(stream:ReadableStream<import("@ai-sdk/provider").LanguageModelV3StreamPart>):import("../../src/providers/clients.js").GatewayModelStreamInput {
+function agentControllerInput(stream:ReadableStream<import("@ai-sdk/provider").LanguageModelV3StreamPart>):import("../../src/providers/clients.js").GatewayModelStreamInput {
  const model:import("@ai-sdk/provider").LanguageModelV3={specificationVersion:"v3",provider:"unit",modelId:"unit",supportedUrls:{},async doStream(){return {stream};},async doGenerate(){throw new Error("unused");}};
  return {model,messages:[{role:"user",content:"test"}],maxRetries:0};
 }
@@ -56,7 +55,7 @@ test("V3 Finish waits for clean EOF before ordered usage and public Finish",asyn
  let source!:ReadableStreamDefaultController<import("@ai-sdk/provider").LanguageModelV3StreamPart>;
  const stream=new ReadableStream<import("@ai-sdk/provider").LanguageModelV3StreamPart>({start(c){source=c;c.enqueue(terminalPart);}});
  const {streamLanguageModel}=await import("../../src/providers/model-stream.js");
- const iterator=streamLanguageModel(bridgeInput(stream)).fullStream[Symbol.asyncIterator]();
+ const iterator=streamLanguageModel(agentControllerInput(stream)).fullStream[Symbol.asyncIterator]();
  let delivered=false;const first=iterator.next().then(value=>{delivered=true;return value;});
  await Bun.sleep(0);expect(delivered).toBe(false);
  source.close();const step=await first;expect(step.value).toMatchObject({type:"finish-step",finishReason:"stop",rawFinishReason:"end_turn",usage:{inputTokens:7,outputTokens:3,totalTokens:10,cachedInputTokens:2,reasoningTokens:1}});
@@ -77,7 +76,7 @@ test("body rejection after V3 Finish preserves failure and joins cancellation wi
    const value=Reflect.get(target,key,target);return typeof value==="function"?value.bind(target):value;
   }});
  }});
- const {streamLanguageModel}=await import("../../src/providers/model-stream.js"),iterator=streamLanguageModel(bridgeInput(stream)).fullStream[Symbol.asyncIterator]();
+ const {streamLanguageModel}=await import("../../src/providers/model-stream.js"),iterator=streamLanguageModel(agentControllerInput(stream)).fullStream[Symbol.asyncIterator]();
  let settled=false;const first=iterator.next();void first.then(()=>{settled=true;},()=>{settled=true;});
  await Bun.sleep(0);expect(settled).toBe(false);
  const failure=new TypeError("fixture body read rejected");source.error(failure);await Bun.sleep(0);
@@ -96,7 +95,7 @@ test("stream-start warnings reach the observer as type and feature only without 
     c.enqueue(terminalPart);c.close();
    }});
    const observed:unknown[]=[],parts:unknown[]=[];
-   const input={...bridgeInput(stream),onWarnings:(warnings:readonly unknown[])=>{observed.push(warnings);if(throwing)throw new Error(sentinel);}};
+   const input={...agentControllerInput(stream),onWarnings:(warnings:readonly unknown[])=>{observed.push(warnings);if(throwing)throw new Error(sentinel);}};
    for await(const part of streamLanguageModel(input).fullStream)parts.push(part);
    expect(observed).toEqual([[{type:"unsupported",feature:"topK"},{type:"other"}]]);
    expect(parts.at(-1)).toMatchObject({type:"finish"});

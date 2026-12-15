@@ -3,7 +3,6 @@ import { createHash, X509Certificate } from "node:crypto";
 import { isIP } from "node:net";
 import type { DatabasePoolConfig } from "./index.js";
 
-/** Work stays inside the callback, including execution of lazy SQL queries and transaction commit. */
 export interface SQLSource<S> {
   withSQL<T>(operation: (sql: S) => Promise<T>): Promise<T>;
 }
@@ -14,21 +13,21 @@ export function asSQLSource<S>(input: S | SQLSource<S>): SQLSource<S> {
   return typeof input === "object" && input !== null && "withSQL" in input
     ? input as SQLSource<S> : fixedSQLSource(input as S);
 }
+export interface SQLOwnerStats {
+  readonly generations: number;
+  readonly operations: number;
+  readonly maxConnections: number;
+}
 export interface PostgresSQLOwner extends SQLSource<Bun.SQL> {
   close(options?: { readonly deadline?: Date }): Promise<void>;
+  stats(): SQLOwnerStats;
 }
-/**
- * Bounded reason carried by reload_failed: the mounted bundle was unusable, or
- * a complete candidate pool built from it failed verification. A failure to
- * close a replaced generation carries no reason.
- */
 export type SQLOwnerReloadFailure = "invalid_bundle" | "candidate_verification_failed";
 export interface SQLOwnerObservation {
   readonly kind: "opened" | "closed" | "activated" | "reload_failed" | "reload_recovered";
   readonly pools: number;
   readonly failedCount?: number;
   readonly reason?: SQLOwnerReloadFailure;
-  /** What a reload_failed failed with: the cause of its record. */
   readonly error?: unknown;
 }
 export interface PostgresSQLOwnerOptions {
@@ -38,22 +37,24 @@ export interface PostgresSQLOwnerOptions {
   readonly drainTimeoutSeconds?: number;
   readonly verify: (sql: Bun.SQL) => Promise<void>;
   readonly sqlFactory?: (options: Bun.SQL.PostgresOrMySQLOptions) => Bun.SQL;
-  /** Bounded lifecycle observations; a failed reload carries the error it failed with. */
   readonly observe?: (event: SQLOwnerObservation) => void;
 }
 interface Trust {
-  /** Currently valid anchors only; this is the CA material given to Bun. */
   readonly pem: string;
-  /** Identity of the whole mounted file, so any file change is observed. */
   readonly fingerprint: string;
-  /** Latest expiry among retained anchors. */
   readonly expires: number;
-  /** Retained anchors by DER SHA-256, with their expiry. */
   readonly anchors: ReadonlyMap<string, number>;
 }
 interface Generation { readonly sql: Bun.SQL; readonly trust?: Trust; users: number; idle: (() => void)[] }
 
 const candidateRetryInitialMs = 250;
+const renewSpacingMs = 5_000;
+
+function servedReadOnly(error: unknown): boolean {
+  const failure = typeof error === "object" && error !== null ? error as { errno?: unknown; message?: unknown } : {};
+  if (failure.errno === "25006" || failure.errno === "57P03") return true;
+  return failure.errno === "0A000" && typeof failure.message === "string" && failure.message.includes("during recovery");
+}
 const candidateRetryMaxMs = 5_000;
 const poolCloseGraceSeconds = 1;
 
@@ -64,8 +65,6 @@ async function readTrust(path: string): Promise<Trust> {
     pem = await readFile(resolved, "utf8");
     if (await realpath(path) !== resolved) throw new Error("database trust generation changed while reading");
   } catch (error) {
-    // The file system's error names the mounted path. This package has no
-    // dependencies, so it leaves the path out itself.
     const named = error instanceof Error ? (error as NodeJS.ErrnoException).path : undefined;
     throw typeof named === "string" ? new Error((error as Error).message.replaceAll(` '${named}'`, "")) : error;
   }
@@ -79,11 +78,6 @@ async function readTrust(path: string): Promise<Trust> {
     const cert = new X509Certificate(block);
     const from = Date.parse(cert.validFrom), until = Date.parse(cert.validTo);
     if (!cert.ca) throw new Error("database trust bundle contains an invalid CA");
-    // A not-yet-valid anchor keeps the update invalid, so the last-known-good
-    // generation stays active and a later poll activates the bundle once the
-    // anchor is valid. An expired anchor cannot validate any chain; leaving it
-    // out keeps an old CA that expires during a planned overlap from disabling
-    // the generation that still holds the current CA.
     if (now < from) throw new Error("database trust bundle contains a CA that is not yet valid");
     if (now >= until) continue;
     retained.push(block);
@@ -95,18 +89,12 @@ async function readTrust(path: string): Promise<Trust> {
   return { pem: retained.join("\n"), expires, anchors, fingerprint: createHash("sha256").update(pem).digest("hex") };
 }
 
-/** True when the update removes an anchor of the active trust that is still valid. */
 function narrows(active: Trust, next: Trust): boolean {
   const now = Date.now();
   for (const [anchor, until] of active.anchors) if (until > now && !next.anchors.has(anchor)) return true;
   return false;
 }
 
-/**
- * Process-owned Bun PostgreSQL pool generation owner. Owns at most two pools,
- * including candidate verification and old-pool drain; README.md states the
- * trust replacement, expiry and diagnostic contract.
- */
 export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Promise<PostgresSQLOwner> {
   const drain = options.drainTimeoutSeconds ?? 20;
   if (!Number.isFinite(drain) || drain <= 0) throw new Error("database drain bound is invalid");
@@ -119,12 +107,9 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
   let stopDrain!: () => void;
   const drainingStopped = new Promise<void>((resolve) => { stopDrain = resolve; });
   let reloadFailures = 0, lastFailureSummary = 0, degraded = false;
-  // A failing candidate is retried with exponential spacing; any new mounted
-  // fingerprint or an activation resets the spacing.
   let failedFingerprint: string | undefined, failedAttempts = 0, retryAt = 0;
   const event = (kind: SQLOwnerObservation["kind"], failedCount?: number, reason?: SQLOwnerReloadFailure, error?: unknown) => {
-    // Diagnostics cannot alter SQL admission, activation or joined cleanup.
-    try { options.observe?.({ kind, pools, ...(failedCount === undefined ? {} : { failedCount }), ...(reason === undefined ? {} : { reason }), ...(error === undefined ? {} : { error }) }); } catch { /* observer owns its sink */ }
+    try { options.observe?.({ kind, pools, ...(failedCount === undefined ? {} : { failedCount }), ...(reason === undefined ? {} : { reason }), ...(error === undefined ? {} : { error }) }); } catch {}
   };
   const reloadFailed = (error: unknown, reason?: SQLOwnerReloadFailure) => {
     reloadFailures++;
@@ -147,8 +132,6 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
       const timeout = remaining(seconds);
       let overdue: ReturnType<typeof setTimeout> | undefined;
       try {
-        // On Bun 1.3.14 the close of a pool that still has a connection in
-        // its handshake can fail to settle (oven-sh/bun#32095).
         await Promise.race([
           generation.sql.close({ timeout }),
           new Promise<void>((resolve) => { overdue = setTimeout(resolve, (timeout + poolCloseGraceSeconds) * 1000); }),
@@ -165,7 +148,6 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
     if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") throw new Error("PostgreSQL URL is required");
     if (trust !== undefined) {
       if (!url.hostname || decodeURIComponent(url.hostname).includes("/") || url.searchParams.has("host") || url.searchParams.has("hostaddr")) throw new Error("protected PostgreSQL requires one explicit TCP host");
-      // URL mode cannot override the explicit verified TLS construction.
       for (const key of ["ssl", "sslmode", "sslrootcert", "sslcert", "sslkey", "sslpassword"]) url.searchParams.delete(key);
       url.searchParams.set("sslmode", "verify-full");
     }
@@ -181,8 +163,6 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
     try { await options.verify(sql); return generation; }
     catch (error) { await closePool(generation, 1); throw new Error("database pool generation verification failed", { cause: error }); }
   };
-  // Undefined only while a narrowed trust update has retired admission and no
-  // candidate built from the mounted bundle has verified yet.
   let active: Generation | undefined = await create(options.tls === undefined ? undefined : await readTrust(options.tls.caPath));
   const drainOld = async (old: Generation) => {
     const deadline = Date.now() + drain * 1000;
@@ -200,14 +180,6 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
     }
     await closePool(old, stopped ? 5 : Math.max(0, (deadline - Date.now()) / 1000));
   };
-  // Every update is validated as a complete candidate pool before it receives
-  // new work. An update that only adds anchors, or keeps them, leaves the
-  // active generation admitting until its candidate verifies. An update that
-  // removes a still-valid anchor is authoritative trust removal: the active
-  // generation stops admitting at once and drains, and admission resumes only
-  // through a verified candidate built from the narrowed bundle. If the server
-  // does not yet present a chain to the remaining trust, the store stays
-  // unavailable until it does, rather than keeping the removed CA in use.
   const observe = async () => {
     if (stopped || options.tls === undefined) return;
     let trust: Trust;
@@ -222,9 +194,6 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
     if (rotation !== undefined) { pending = true; return; }
     rotation = (async () => {
       const previous = active;
-      // The rotation joins this drain, so a retry candidate never adds a third
-      // pool. The drain runs alongside the candidate and can settle first, so
-      // its failure handler is attached when it starts.
       let retiring: Promise<void> | undefined;
       if (previous?.trust !== undefined && narrows(previous.trust, trust)) {
         active = undefined;
@@ -252,7 +221,6 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
       }
     })().finally(() => {
       rotation = undefined;
-      // Re-read the mounted current generation; never retain queued credentials.
       if (pending && !stopped) { pending = false; void poll(); }
     });
   };
@@ -260,6 +228,22 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
     if (observation !== undefined || stopped) return;
     observation = observe().finally(() => { observation = undefined; });
     await observation;
+  };
+  let renewedAt = 0;
+  const renew = (stale: Generation) => {
+    if (stopped || rotation !== undefined || active !== stale || Date.now() - renewedAt < renewSpacingMs) return;
+    renewedAt = Date.now();
+    rotation = (async () => {
+      try {
+        const candidate = await create(stale.trust);
+        if (stopped) { await closePool(candidate, 5); return; }
+        active = candidate; event("activated");
+        await drainOld(stale);
+      } catch { return; }
+    })().finally(() => {
+      rotation = undefined;
+      if (pending && !stopped) { pending = false; void poll(); }
+    });
   };
   const timer = options.tls === undefined ? undefined : setInterval(() => { void poll(); }, 250);
   let closePromise: Promise<void> | undefined;
@@ -271,7 +255,13 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
       if (generation.trust !== undefined && Date.now() >= generation.trust.expires) throw new Error("database trust generation is expired");
       generation.users++;
       try { return await operation(generation.sql); }
+      catch (error) { if (servedReadOnly(error)) renew(generation); throw error; }
       finally { generation.users--; if (generation.users === 0) for (const resolve of generation.idle.splice(0)) resolve(); }
+    },
+    stats: () => {
+      let operations = 0;
+      for (const generation of generations) operations += generation.users;
+      return { generations: pools, operations, maxConnections: pools * options.pool.max };
     },
     close: (input) => {
       if (closePromise !== undefined) return closePromise;
@@ -280,8 +270,6 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
       closingDeadline = input?.deadline?.getTime() ?? Date.now() + 5000;
       if (timer !== undefined) clearInterval(timer);
       closePromise = (async () => {
-        // Closing a validating candidate interrupts its connection/query; do
-        // not wait for verification before asking that pool to stop.
         const results = await Promise.allSettled([...generations].map((generation) => closePool(generation, 5)));
         results.push(...await Promise.allSettled([observation, rotation]));
         results.push(...await Promise.allSettled([...generations].map((generation) => closePool(generation, 5))));

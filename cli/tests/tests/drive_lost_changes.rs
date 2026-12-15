@@ -1,7 +1,3 @@
-//! Layer 2. The changes of a Session's drives that the real App Server
-//! gives up, against the reference control server and through real mounts:
-//! what its reports list as lost, and what it does with the Session's data.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -20,7 +16,99 @@ const OTHER: &str = "drive_b";
 
 const SECOND: Duration = Duration::from_secs(1);
 
-/// Issues the close of the prepared binding and gives its `message_id`.
+const STATE_WRITE_FAILED: &str = "drive.state_write_failed";
+
+struct HeldWrites {
+    runtime: tokio::runtime::Runtime,
+    connection: sqlx::SqliteConnection,
+}
+
+fn sync_state(machine: &DriveMachine) -> sqlx::sqlite::SqliteConnectOptions {
+    sqlx::sqlite::SqliteConnectOptions::new().filename(
+        machine
+            .root
+            .join("sessions")
+            .join(SESSION)
+            .join("sync-state.db"),
+    )
+}
+
+fn hold_writes(machine: &DriveMachine) -> HeldWrites {
+    use sqlx::Connection;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let connection = runtime.block_on(async {
+        let mut connection = sqlx::SqliteConnection::connect_with(&sync_state(machine))
+            .await
+            .unwrap();
+        sqlx::raw_sql("BEGIN IMMEDIATE")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        connection
+    });
+    HeldWrites {
+        runtime,
+        connection,
+    }
+}
+
+impl HeldWrites {
+    fn abandoned(&mut self) -> (i64, i64) {
+        self.runtime
+            .block_on(abandoned_in(&mut self.connection, DRIVE))
+    }
+
+    fn release(mut self) {
+        use sqlx::Connection;
+        self.runtime.block_on(async {
+            sqlx::raw_sql("ROLLBACK")
+                .execute(&mut self.connection)
+                .await
+                .unwrap();
+            self.connection.close().await.unwrap();
+        });
+    }
+}
+
+async fn abandoned_in(connection: &mut sqlx::SqliteConnection, drive: &str) -> (i64, i64) {
+    let marks =
+        sqlx::query_scalar("SELECT count(*) FROM abandoned_changes WHERE covers AND drive_id = ?")
+            .bind(drive)
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+    let pending = sqlx::query_scalar("SELECT count(*) FROM pending_changes WHERE drive_id = ?")
+        .bind(drive)
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    (marks, pending)
+}
+
+fn abandoned(machine: &DriveMachine) -> (i64, i64) {
+    use sqlx::Connection;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut connection =
+                sqlx::SqliteConnection::connect_with(&sync_state(machine).read_only(true))
+                    .await
+                    .unwrap();
+            let stored = abandoned_in(&mut connection, DRIVE).await;
+            connection.close().await.unwrap();
+            stored
+        })
+}
+
+fn state_writes_refused(machine: &DriveMachine) -> usize {
+    machine.records(STATE_WRITE_FAILED).len()
+}
+
 fn close(machine: &DriveMachine) -> String {
     let issued = machine.engine.control(
         "close",
@@ -32,7 +120,6 @@ fn close(machine: &DriveMachine) -> String {
     issued["message_id"].as_str().unwrap().to_owned()
 }
 
-/// How many requests of `endpoint` the server holds.
 fn held(machine: &DriveMachine, endpoint: &str) -> usize {
     machine.engine.state()["held"].as_array().map_or(0, |held| {
         held.iter()
@@ -41,7 +128,6 @@ fn held(machine: &DriveMachine, endpoint: &str) -> usize {
     })
 }
 
-/// The `lost_changes` of the latest ready the server accepted.
 fn ready_lost_changes(machine: &DriveMachine) -> Value {
     let readies = machine.engine.received("ready");
     readies.last().expect("a ready")["body"]
@@ -50,10 +136,6 @@ fn ready_lost_changes(machine: &DriveMachine) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// A machine whose Session binds `drives`, the first with a file `f` that
-/// the machine has rewritten outside any command while the server holds the
-/// upload of the new content and, with `report_held`, the next Session
-/// report.
 fn with_a_held_change(
     case: &mut tetral_tests::record::Case,
     drives: &[&str],
@@ -80,11 +162,6 @@ fn with_a_held_change(
     machine
 }
 
-/// Lets the grant of a connection the App Server has given up end and moves
-/// the App Server's clock until its next connection is online. The delay
-/// before an attempt doubles from one second while no heartbeat is
-/// confirmed, and one that begins after a move of the clock counts from the
-/// moved clock: the clock moves by the first delay at a time.
 fn online_again(machine: &DriveMachine) {
     machine.engine.advance(Duration::from_secs(46));
     for _ in 0..10 {
@@ -101,8 +178,6 @@ fn online_again(machine: &DriveMachine) {
     panic!("no attempt within 12 seconds of the App Server's clock");
 }
 
-/// What a report or a ready lists for the lost change of `f` under
-/// `message_id`.
 fn lost_f(message_id: &str) -> Value {
     json!([{
         "request_message_id": message_id, "drive_id": DRIVE,
@@ -110,9 +185,6 @@ fn lost_f(message_id: &str) -> Value {
     }])
 }
 
-/// Sends the Session's close on the current connection, which holds no
-/// binding of it, and gives the `closed` report once the Session's data is
-/// deleted. The drive must still hold its one version of `f`.
 fn closed_late(machine: &DriveMachine) -> Value {
     let late = close(machine);
     let report = machine.session_report(&late);
@@ -132,15 +204,12 @@ fn closed_late(machine: &DriveMachine) -> Value {
     report
 }
 
-/// Moves the App Server's clock through the 30 seconds of a final upload
-/// that has begun, a second at a time.
 fn pass_the_final_upload(machine: &DriveMachine) {
     for _ in 0..30 {
         machine.step(SECOND);
     }
 }
 
-/// The Session reports the server accepted in answer to `message_id`.
 fn answers(machine: &DriveMachine, message_id: &str) -> Vec<Value> {
     machine
         .engine
@@ -151,11 +220,6 @@ fn answers(machine: &DriveMachine, message_id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Runs `write` on the mount of each of a Session's two drives, outside any
-/// command, so that the App Server, whose clock stands, uploads nothing;
-/// kills the App Server, starts it again and sends the Session's close on
-/// the new connection, which holds no binding of the Session. Gives the
-/// machine, the accepted `closed` report and the size of its request.
 fn late_closed(
     case: &mut tetral_tests::record::Case,
     write: impl Fn(&Path),
@@ -190,8 +254,6 @@ fn late_closed(
     (machine, report, bytes)
 }
 
-/// The report's `lost_changes` entry of `drive`, which must be its only one
-/// and name the close.
 fn lost<'a>(report: &'a Value, drive: &str) -> &'a Value {
     let entries: Vec<&Value> = report["lost_changes"]
         .as_array()
@@ -260,8 +322,6 @@ fn a_late_closes_report_of_long_lost_paths_fits_in_64_kib() {
         .map(|index| format!("{directory}{index:02}{name}"))
         .collect();
     let (_machine, report, bytes) = late_closed(&mut case, |mount| {
-        // A Mac takes paths of at most 1,024 bytes: the directory and the
-        // files are made by paths relative to the mount and to it.
         let made = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!(
@@ -295,7 +355,6 @@ fn a_late_closes_report_of_long_lost_paths_fits_in_64_kib() {
         "{report}"
     );
     assert_ne!(entries[0]["drive_id"], entries[1]["drive_id"]);
-    // One more path would add its quoted text and a comma.
     let next = u64::try_from(paths[listed.len()].len()).unwrap() + 3;
     assert!(
         bytes <= 65_536 && bytes + next > 65_536,
@@ -330,13 +389,10 @@ fn a_close_reports_thirty_seconds_after_it_with_the_change_whose_upload_never_en
         250,
     );
     machine.wait_for_start(checked);
-    // The close's signal comes once the trap is set: one before would end the shell.
     seams.wait_for_count(OUTPUT_READ, output + 1);
     seams.advance(Duration::from_millis(250));
     machine.report(&ignoring, "running");
 
-    // Written outside any command, with the clock short of the two seconds
-    // after which the App Server uploads such a write.
     let mount = machine.mount(DRIVE);
     std::fs::write(mount.join("held.txt"), "new").unwrap();
     std::fs::write(mount.join("taken.txt"), "mine").unwrap();
@@ -356,9 +412,6 @@ fn a_close_reports_thirty_seconds_after_it_with_the_change_whose_upload_never_en
     wait_until("the close admitted", || {
         state_of(machine.machine(), SESSION) == "closing"
     });
-    // The command ignores its signal and is killed two seconds later; the
-    // final upload begins once it is gone. Each step waits until the
-    // termination's timer or the check of the ended task has read the time.
     let mut passed = 0;
     while seams.count(FINAL_UPLOAD) == final_uploads {
         assert!(
@@ -524,9 +577,6 @@ fn a_closes_lost_change_is_listed_by_each_ready_until_one_is_acknowledged() {
         lost_f(&closing)
     ));
 
-    // The ready's ACK has 45 seconds from the connection's start; without
-    // it the App Server gives the connection up and makes another once the
-    // server's grant of this one has ended.
     machine.machine().wait_for("registering");
     seams.advance(Duration::from_secs(45));
     machine.machine().wait_for("disconnected");
@@ -585,6 +635,193 @@ fn a_close_whose_connection_ends_in_its_final_upload_leaves_the_change_to_the_la
     answer_fault(&machine.engine, json!({"action": "release"}));
     case.observe(
         "the close was never answered and the next connection's ready listed no lost change; a close sent on that connection was answered closed with f in lost_changes under it, and the Session's data was deleted",
+    );
+    case.pass();
+}
+
+#[test]
+fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_of_them_and_reports_the_whole_loss_until_acknowledged()
+ {
+    let record = tetral_tests::record!();
+    let mut case = record.case(
+        "a drive removed while the server holds the commit of its 100 new files and one deletion, the Session's other drive holding a change whose upload the server holds, and the App Server killed once the removal's abandonment is recorded and before its changes are dropped",
+    );
+    let mut machine = DriveMachine::start_seeded(
+        &mut case,
+        &[(DRIVE, READ_WRITE), (OTHER, READ_WRITE)],
+        |engine| {
+            commit(engine, DRIVE, &[write("seed.txt", "seeded")]);
+        },
+    );
+    for (endpoint, drive) in [("commit", DRIVE), ("upload_content", OTHER)] {
+        answer_fault(
+            &machine.engine,
+            json!({"endpoint": endpoint, "drive_id": drive, "action": "hold_request", "count": 100}),
+        );
+    }
+    let written: Vec<String> = (0..100).map(|index| format!("f{index:03}")).collect();
+    for name in &written {
+        std::fs::write(machine.mount(DRIVE).join(name), name).unwrap();
+    }
+    std::fs::remove_file(machine.mount(DRIVE).join("seed.txt")).unwrap();
+    std::fs::write(machine.mount(OTHER).join("o.txt"), "other").unwrap();
+    let seams = &machine.machine().seams;
+    seams.hold("drive.abandon_marking");
+    seams.hold("drive.abandon_marked");
+    let final_uploads = seams.count(FINAL_UPLOAD);
+    let removal = machine.change_drives(SESSION, BINDING, &[(OTHER, READ_WRITE)]);
+    seams.wait_for_count(FINAL_UPLOAD, final_uploads + 1);
+    for _ in 0..29 {
+        machine.step(SECOND);
+    }
+    assert_eq!(seams.waiting("drive.abandon_marking"), 0);
+    machine.advance_until(
+        "the removal at its end time about to record the abandonment",
+        SECOND,
+        Duration::from_secs(5),
+        || seams.waiting("drive.abandon_marking") == 1,
+    );
+    let refused = state_writes_refused(&machine);
+    let mut writes = hold_writes(&machine);
+    seams.release("drive.abandon_marking");
+    wait_until(
+        "the record of the abandonment refused by the database another connection writes",
+        || state_writes_refused(&machine) > refused,
+    );
+    assert_eq!(writes.abandoned(), (0, 101));
+    writes.release();
+    machine.advance_until(
+        "the abandonment recorded",
+        SECOND,
+        Duration::from_secs(10),
+        || seams.waiting("drive.abandon_marked") == 1,
+    );
+    assert_eq!(
+        abandoned(&machine),
+        (1, 101),
+        "the removal went on past its abandonment with (marks, pending changes) of the drive stored"
+    );
+    assert_eq!(
+        drives::files(&machine.engine, DRIVE),
+        [("seed.txt".to_owned(), sha256(b"seeded"))]
+    );
+    assert_eq!(drives::files(&machine.engine, OTHER), Vec::new());
+    assert_eq!(
+        drives::requests(&machine.engine, "commit", DRIVE),
+        Vec::<Value>::new()
+    );
+    let uploaded = drives::requests(&machine.engine, "upload_content", DRIVE).len();
+    let expected = json!([{
+        "request_message_id": removal, "drive_id": DRIVE,
+        "paths": written, "paths_total": 101,
+    }]);
+    let readies = machine.engine.received("ready").len();
+    machine.kill_and_restart_until("registering", |machine| {
+        answer_fault(&machine.engine, json!({"action": "clear"}));
+        answer_fault(&machine.engine, json!({"action": "release"}));
+        answer_fault(
+            &machine.engine,
+            json!({"endpoint": "ready", "action": "withhold", "count": 1}),
+        );
+    });
+    tetral_tests::machine::wait_for_received(&machine.engine, "ready", readies + 1);
+    assert_eq!(
+        ready_lost_changes(&machine),
+        expected,
+        "the first ready after the restart lists the whole loss"
+    );
+    case.observe(format!(
+        "the database refused the abandonment's record while another connection held its write lock, and the removal went on only once the record was stored; killed then, after {uploaded} uploads of the drive, with its commit unanswered and the other drive's change not committed; the first ready of the App Server started again listed the removal's loss of 100 paths of 101: {expected}"
+    ));
+    case.pass();
+
+    let mut case =
+        record.case("that ready not acknowledged, and the Session prepared again with both drives");
+    let seams = &machine.machine().seams;
+    seams.advance(Duration::from_secs(45));
+    machine.machine().wait_for("disconnected");
+    online_again(&machine);
+    assert_eq!(machine.engine.received("ready").len(), readies + 2);
+    assert_eq!(
+        ready_lost_changes(&machine),
+        expected,
+        "the ready after an unacknowledged one lists the loss again"
+    );
+    let commits = drives::requests(&machine.engine, "commit", DRIVE).len();
+    let refused = state_writes_refused(&machine);
+    let mut writes = hold_writes(&machine);
+    let again = machine.prepare_with(
+        SESSION,
+        "bind_2",
+        &machine.project,
+        &[(DRIVE, READ_WRITE), (OTHER, READ_WRITE)],
+        &[],
+    );
+    wait_until(
+        "the dropping of the abandoned changes refused by the database another connection writes",
+        || state_writes_refused(&machine) > refused,
+    );
+    assert_eq!(writes.abandoned(), (1, 101));
+    writes.release();
+    let prepared = machine.session_report(&again);
+    assert_eq!(prepared["status"], "prepared", "{prepared}");
+    machine.answers_settled();
+    machine.advance_until(
+        "the other drive's change committed",
+        SECOND,
+        Duration::from_secs(60),
+        || {
+            drives::files(&machine.engine, OTHER)
+                .iter()
+                .any(|(path, _)| path == "o.txt")
+        },
+    );
+    machine.advance_until(
+        "the abandoned changes dropped",
+        SECOND,
+        Duration::from_secs(60),
+        || abandoned(&machine) == (0, 0),
+    );
+    assert_eq!(
+        (
+            drives::requests(&machine.engine, "upload_content", DRIVE).len(),
+            drives::requests(&machine.engine, "commit", DRIVE).len(),
+        ),
+        (uploaded, commits),
+        "an abandoned change was uploaded or committed again"
+    );
+    assert_eq!(
+        drives::files(&machine.engine, DRIVE),
+        [("seed.txt".to_owned(), sha256(b"seeded"))]
+    );
+    assert_eq!(
+        std::fs::read_to_string(machine.mount(DRIVE).join("seed.txt")).unwrap(),
+        "seeded"
+    );
+    assert!(!machine.mount(DRIVE).join("f000").exists());
+    case.observe(
+        "45 seconds without the ACK the App Server gave the connection up, and the next connection's ready listed the same loss and was acknowledged; prepared again while another connection held the database's write lock, which refused the dropping of the abandoned changes, the Session committed the other drive's o.txt, sent no upload or commit of the drive, dropped the changes once the lock was gone, and its mount shows seed.txt again and none of the 100 files",
+    );
+    case.pass();
+
+    let mut case =
+        record.case("the next connection, and the App Server started again after a kill");
+    machine.end_connection();
+    online_again(&machine);
+    assert_eq!(
+        ready_lost_changes(&machine),
+        Value::Null,
+        "an acknowledged loss is listed again"
+    );
+    machine.kill_and_restart(|_| {});
+    assert_eq!(
+        ready_lost_changes(&machine),
+        Value::Null,
+        "an acknowledged loss is listed after a restart"
+    );
+    assert_eq!(answers(&machine, &removal), Vec::<Value>::new());
+    case.observe(
+        "neither the next connection's ready nor that of the App Server started again listed the loss",
     );
     case.pass();
 }

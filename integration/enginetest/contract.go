@@ -16,14 +16,12 @@ import (
 	contractfiles "github.com/tetral-ai/tetral/protocol"
 )
 
-// The schema files of protocol/, named without their .schema.json.
 const (
 	connectionFile = "connection-v1"
 	toolFile       = "tool-execution-v1"
 	driveFile      = "drive-transfer-v1"
 )
 
-// definition names one definition of a schema file.
 type definition struct {
 	file string
 	name string
@@ -31,11 +29,6 @@ type definition struct {
 
 func (d definition) String() string { return d.file + ".schema.json#/$defs/" + d.name }
 
-// exchange is one request with its answer. Checking a part the CLI sends
-// records it here, and the parts received afterwards are checked against
-// it: an error body against the status and the endpoint, a page against its
-// query, a commit's results against its changes, an upload's answer against
-// its URL and length, a range against the one requested.
 type exchange struct {
 	status       int
 	endpoint     protocol.DriveTransferEndpoint
@@ -47,9 +40,6 @@ type exchange struct {
 	commit       protocol.Optional[protocol.CommitRequest]
 }
 
-// part is how one definition is checked beyond its schema: who sends it,
-// and its decoder of internal/protocol. A query, path parameters and headers
-// are objects of strings, as the fixtures hold them.
 type part struct {
 	sent       bool
 	body       func(x *exchange, data []byte) error
@@ -82,7 +72,6 @@ var parts = map[definition]part{
 	{connectionFile, "SessionStatus"}:       sentBody(protocol.DecodeSessionStatus),
 	{connectionFile, "McpTools"}:            sentBody(protocol.DecodeMcpTools),
 	{connectionFile, "CredentialRequest"}:   sentBody(protocol.DecodeCredentialRequest),
-	{connectionFile, "GitTicketRequest"}:    sentBody(protocol.DecodeGitTicketRequest),
 	{connectionFile, "DisconnectRequest"}:   sentBody(protocol.DecodeDisconnectRequest),
 	{connectionFile, "ToolStatus"}:          sentBody(protocol.DecodeToolStatus),
 	{connectionFile, "DriveSyncReport"}:     sentBody(protocol.DecodeDriveSyncReport),
@@ -96,7 +85,6 @@ var parts = map[definition]part{
 	{connectionFile, "Acknowledgement"}:      receivedBody(protocol.DecodeAcknowledgement),
 	{connectionFile, "GrantAcknowledgement"}: receivedBody(protocol.DecodeGrantAcknowledgement),
 	{connectionFile, "CredentialResponse"}:   receivedBody(protocol.DecodeCredentialResponse),
-	{connectionFile, "GitTicketResponse"}:    receivedBody(protocol.DecodeGitTicketResponse),
 	{connectionFile, "ErrorBody"}: {body: func(x *exchange, data []byte) error {
 		_, err := protocol.DecodeErrorBody(x.status, data)
 		return err
@@ -181,12 +169,8 @@ var parts = map[definition]part{
 	}},
 }
 
-// sent checks a part the CLI sends, as JSON, against its definition's
-// schema and decoder, and records it for the answer.
 func (x *exchange) sent(d definition, value []byte) error { return x.check(d, value, true) }
 
-// received checks a part the CLI receives, as JSON, against its
-// definition's schema and decoder, given the request recorded so far.
 func (x *exchange) received(d definition, value []byte) error { return x.check(d, value, false) }
 
 func (x *exchange) check(d definition, value []byte, sent bool) error {
@@ -211,8 +195,6 @@ func (x *exchange) check(d definition, value []byte, sent bool) error {
 	return p.parameters(x, values)
 }
 
-// sentValues and receivedValues check a query, path parameters or headers
-// as HTTP carries them.
 func (x *exchange) sentValues(d definition, values map[string][]string) error {
 	return x.checkValues(d, values, true)
 }
@@ -248,8 +230,6 @@ func partOf(d definition, sent bool) (part, error) {
 	return p, nil
 }
 
-// parameters is the JSON object of a query's, a path's or a header's
-// first values, the form their schemas and fixtures have.
 func parameters(values map[string][]string) []byte {
 	params := make(map[string]string, len(values))
 	for name, value := range values {
@@ -261,9 +241,6 @@ func parameters(values map[string][]string) []byte {
 	return data
 }
 
-// ecmaScript matches a schema pattern as ECMA 262 does, which JSON Schema
-// names for patterns: the contract's use lookaheads, which Go's regexp
-// lacks.
 type ecmaScript regexp2.Regexp
 
 func (r *ecmaScript) MatchString(s string) bool {
@@ -318,7 +295,6 @@ func schemaOf(d definition) (*jsonschema.Schema, error) {
 	return schema, nil
 }
 
-// validate checks value, as JSON, against d's schema.
 func validate(d definition, value []byte) error {
 	schema, err := schemaOf(d)
 	if err != nil {
@@ -329,8 +305,7 @@ func validate(d definition, value []byte) error {
 		return fmt.Errorf("%s: not JSON: %w", d, err)
 	}
 	if err := schema.Validate(instance); err != nil {
-		// The first line of the validator's text names the schema's
-		// location again; the others say what fails where.
+
 		_, causes, _ := strings.Cut(err.Error(), "\n")
 		return fmt.Errorf("%s: %s", d, strings.ReplaceAll(strings.TrimPrefix(causes, "- "), "\n- ", "; "))
 	}

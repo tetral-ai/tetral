@@ -1,6 +1,3 @@
-//! Charges complete report bodies until their last transport or owner
-//! reference is released. This bounds retained bodies, not process RSS.
-
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;

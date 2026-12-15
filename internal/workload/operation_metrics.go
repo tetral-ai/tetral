@@ -19,8 +19,6 @@ type operationObservation struct {
 	buckets []uint64
 }
 
-// OperationMetrics retains fixed-bucket observations only for a constructor's
-// static operation domain. Arbitrary method input maps to unknown_method.
 type OperationMetrics struct {
 	mu         sync.Mutex
 	service    string
@@ -28,14 +26,9 @@ type OperationMetrics struct {
 	records    map[operationKey]operationObservation
 }
 
-// NewOperationMetrics constructs one owner's registry. Callers pass their
-// owning service constant; a name outside the closed workload domain is a
-// startup programming error, so it panics instead of relabeling samples. Only
-// the shared HTTP and gRPC shutdown phases are registered here; an owner adds
-// its own phases, such as Queue's drain, through SetOperations.
 func NewOperationMetrics(service string, operations ...string) *OperationMetrics {
 	switch service {
-	case "api", "auth", "queue", "bridge", "sandbox", "job-runner", "event-stream", "web-connector", "git-proxy", "cleanup", "computer-hub":
+	case "entry", "agent-controller":
 	default:
 		panic("workload: operation metrics service " + strconv.Quote(service) + " is outside the closed workload domain")
 	}
@@ -44,8 +37,6 @@ func NewOperationMetrics(service string, operations ...string) *OperationMetrics
 	return m
 }
 
-// SetOperations installs the registered RPC descriptor's closed method domain,
-// before listener admission. This does not derive labels from request payloads.
 func (m *OperationMetrics) SetOperations(operations []string) {
 	if m == nil {
 		return
@@ -55,8 +46,6 @@ func (m *OperationMetrics) SetOperations(operations []string) {
 	m.addOperations(operations)
 }
 
-// addOperations admits operations to the label domain; once the service has
-// registered its table, each must be declared there or in the library's.
 func (m *OperationMetrics) addOperations(operations []string) {
 	registered := RegisteredDeclarations(m.service) != nil
 	for _, operation := range operations {
@@ -71,16 +60,11 @@ func (m *OperationMetrics) Observe(operation, outcome string, duration time.Dura
 	m.record(operation, outcome, duration)
 }
 
-// ObserveShutdown records the same completed owning phase in the public
-// histogram and the process diagnostic stream. The metrics listener may already
-// be closed; diagnostic delivery remains best effort and never owns the join.
 func (m *OperationMetrics) ObserveShutdown(logger *slog.Logger, operation, outcome string, duration time.Duration) {
 	operation, outcome, count := m.record(operation, outcome, duration)
 	if count == 0 || logger == nil {
 		return
 	}
-	// Custom sinks are allowed in reusable runners. A throwing sink must not
-	// change a completed shutdown phase or prevent subsequent resource cleanup.
 	defer func() { _ = recover() }()
 	logger.Info("workload.shutdown.phase_completed", "operation", operation, "outcome", outcome,
 		"component", "workload", "duration.seconds", duration.Seconds(), "metric.observation.count", count)
@@ -96,8 +80,6 @@ func (m *OperationMetrics) record(operation, outcome string, duration time.Durat
 		operation = "unknown_method"
 	}
 	declared, _ := lookupOperation(m.service, operation)
-	// The outcome domain is Observe's: any other outcome must be a code the
-	// operation declares.
 	switch {
 	case outcome == "success":
 		outcome = "ok"
@@ -161,8 +143,6 @@ func (m *OperationMetrics) Collector() MetricsCollector {
 	}
 }
 
-// operationBuckets is the bucket set of an operation that its table marks
-// long or not.
 func operationBuckets(long bool) []float64 {
 	if long {
 		return LongOperationDurationBuckets
@@ -170,7 +150,6 @@ func operationBuckets(long bool) []float64 {
 	return RequestDurationBuckets
 }
 
-// Text renders only this histogram family for owners with custom metrics ports.
 func (m *OperationMetrics) Text() string {
 	samples, _ := m.Collector()(context.Background())
 	var builder strings.Builder

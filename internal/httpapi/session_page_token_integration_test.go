@@ -17,13 +17,14 @@ import (
 const sessionIntegrationPageTokenSecret = "session-integration-secret-12345"
 
 func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	env.clock = time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	first := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[],"title":"first"}`)
+	first := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"first"}`)
 	env.clock = env.clock.Add(time.Minute)
-	second := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[],"title":"second"}`)
+	second := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"second"}`)
 
-	firstPagePath := "/v1/sessions?beta=true&limit=1&order=asc"
+	firstPagePath := "/v1/sessions?limit=1&order=asc"
 	firstPageRecorder := env.request(http.MethodGet, firstPagePath, "")
 	assertHTTPStatus(t, firstPageRecorder, http.StatusOK)
 	var firstPage sessionPageTokenSessionListResponse
@@ -73,7 +74,7 @@ func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
 			name: "wrong_kind",
 			page: signSessionIntegrationPageToken(t, sessionPageTokenPayload{
 				Version:   1,
-				Kind:      "session_resources",
+				Kind:      "session_threads",
 				CreatedAt: validPayload.CreatedAt,
 				SessionID: first.ID,
 			}, validAssociatedData),
@@ -99,9 +100,9 @@ func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
 			}),
 			path: firstPagePath,
 		},
-		{name: "include_archived_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?beta=true&limit=1&order=asc&include_archived=true"},
-		{name: "filter_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?beta=true&limit=1&order=asc&agent_id=agent_http_session"},
-		{name: "order_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?beta=true&limit=1&order=desc"},
+		{name: "include_archived_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?limit=1&order=asc&include_archived=true"},
+		{name: "filter_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?limit=1&order=asc&agent_id=agent_http_session"},
+		{name: "order_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?limit=1&order=desc"},
 	}
 
 	for _, testCase := range cases {
@@ -116,29 +117,25 @@ func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
 }
 
 func TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	base := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	env.clock = base
 	first := env.createSession(t, `{
 		"agent":"agent_http_session",
-		"environment_id":"env_http_session",
 		"title":"first filtered",
-		"vault_ids":[],
-		"resources":[{"type":"memory_store","memory_store_id":"memstore_http_session","access":"read_only"}]
+		"vault_ids":[]
 	}`)
 	env.clock = base.Add(time.Minute)
 	second := env.createSession(t, `{
 		"agent":"agent_http_session",
-		"environment_id":"env_http_session",
 		"title":"second filtered",
-		"vault_ids":[],
-		"resources":[{"type":"memory_store","memory_store_id":"memstore_http_session","access":"read_only"}]
+		"vault_ids":[]
 	}`)
 
 	filters := url.Values{}
 	filters.Set("limit", "1")
 	filters.Set("order", "asc")
-	filters.Set("memory_store_id", sessionIntegrationMemoryStore)
 	filters.Set("created_at[gt]", base.Add(-time.Hour).Format(time.RFC3339))
 	filters.Set("created_at[gte]", base.Add(-30*time.Minute).Format(time.RFC3339))
 	filters.Set("created_at[lt]", base.Add(time.Hour).Format(time.RFC3339))
@@ -167,7 +164,6 @@ func TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange(t 
 		key   string
 		value string
 	}{
-		{name: "memory_store_id", key: "memory_store_id", value: "memstore_http_session_other"},
 		{name: "created_at_gt", key: "created_at[gt]", value: base.Add(-2 * time.Hour).Format(time.RFC3339)},
 		{name: "created_at_gte", key: "created_at[gte]", value: base.Add(-15 * time.Minute).Format(time.RFC3339)},
 		{name: "created_at_lt", key: "created_at[lt]", value: base.Add(2 * time.Hour).Format(time.RFC3339)},
@@ -189,112 +185,11 @@ func TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange(t 
 	}
 }
 
-func TestSessionIntegrationRejectsInvalidResourcePageTokens(t *testing.T) {
-	env := newSessionIntegrationEnv(t)
-	created := env.createSession(t, `{
-		"agent":"agent_http_session",
-		"environment_id":"env_http_session",
-		"vault_ids":[],
-		"resources":[
-			{"type":"file","file_id":"file_http_source_a","mount_path":"/workspace/input.txt"},
-			{"type":"memory_store","memory_store_id":"memstore_http_session","access":"read_only","instructions":"use the stable snapshot"}
-		]
-	}`)
-
-	firstPagePath := "/v1/sessions/" + created.ID + "/resources?limit=1"
-	firstPageRecorder := env.request(http.MethodGet, firstPagePath, "")
-	assertHTTPStatus(t, firstPageRecorder, http.StatusOK)
-	var firstPage sessionPageTokenResourceListResponse
-	decodeSessionIntegrationJSON(t, firstPageRecorder, &firstPage)
-	if len(firstPage.Data) != 1 || firstPage.NextPage == nil {
-		t.Fatalf("first resource page = %#v next=%v; want next page", firstPage.Data, firstPage.NextPage)
-	}
-
-	secondPageRecorder := env.request(http.MethodGet, firstPagePath+"&page="+url.QueryEscape(*firstPage.NextPage), "")
-	assertHTTPStatus(t, secondPageRecorder, http.StatusOK)
-	var secondPage sessionPageTokenResourceListResponse
-	decodeSessionIntegrationJSON(t, secondPageRecorder, &secondPage)
-	if len(secondPage.Data) != 1 || secondPage.Data[0].ID == firstPage.Data[0].ID {
-		t.Fatalf("second resource page = %#v; want valid token to advance", secondPage.Data)
-	}
-
-	validPayload := sessionPageTokenPayload{
-		Version:    1,
-		Kind:       "session_resources",
-		ResourceID: firstPage.Data[0].ID,
-	}
-	validAssociatedData := sessionPageTokenAssociatedData{
-		Version:     1,
-		Kind:        "session_resources",
-		WorkspaceID: string(workspace.DefaultID),
-		SessionID:   created.ID,
-	}
-	otherSession := env.createSession(t, `{"agent":"agent_http_session","environment_id":"env_http_session","vault_ids":[]}`)
-
-	cases := []struct {
-		name string
-		page string
-		path string
-	}{
-		{name: "malformed", page: "not-a-token", path: firstPagePath},
-		{
-			name: "wrong_version",
-			page: signSessionIntegrationPageToken(t, sessionPageTokenPayload{
-				Version:    2,
-				Kind:       "session_resources",
-				ResourceID: firstPage.Data[0].ID,
-			}, validAssociatedData),
-			path: firstPagePath,
-		},
-		{
-			name: "wrong_kind",
-			page: signSessionIntegrationPageToken(t, sessionPageTokenPayload{
-				Version:    1,
-				Kind:       "sessions",
-				ResourceID: firstPage.Data[0].ID,
-			}, validAssociatedData),
-			path: firstPagePath,
-		},
-		{
-			name: "missing_cursor",
-			page: signSessionIntegrationPageToken(t, sessionPageTokenPayload{
-				Version: 1,
-				Kind:    "session_resources",
-			}, validAssociatedData),
-			path: firstPagePath,
-		},
-		{name: "bad_signature", page: sessionIntegrationPageTokenEnvelope(t, validPayload, base64.RawURLEncoding.EncodeToString([]byte("bad signature"))), path: firstPagePath},
-		{name: "byte_tampered", page: tamperSessionIntegrationPageToken(t, *firstPage.NextPage, firstPage.Data[0].ID), path: firstPagePath},
-		{
-			name: "workspace_mismatch",
-			page: signSessionIntegrationPageToken(t, validPayload, sessionPageTokenAssociatedData{
-				Version:     1,
-				Kind:        "session_resources",
-				WorkspaceID: "workspace_b",
-				SessionID:   created.ID,
-			}),
-			path: firstPagePath,
-		},
-		{name: "filter_mismatch", page: *firstPage.NextPage, path: "/v1/sessions/" + otherSession.ID + "/resources?limit=1"},
-	}
-
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			recorder := env.request(http.MethodGet, testCase.path+"&page="+url.QueryEscape(testCase.page), "")
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
-			}
-			assertErrorType(t, recorder, "invalid_request_error")
-		})
-	}
-}
-
 type sessionPageTokenPayload struct {
-	Version    int    `json:"version"`
-	Kind       string `json:"kind"`
-	CreatedAt  string `json:"created_at,omitempty"`
-	SessionID  string `json:"session_id,omitempty"`
-	ResourceID string `json:"resource_id,omitempty"`
+	Version   int    `json:"version"`
+	Kind      string `json:"kind"`
+	CreatedAt string `json:"created_at,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
 }
 
 type sessionPageTokenAssociatedData struct {
@@ -305,7 +200,6 @@ type sessionPageTokenAssociatedData struct {
 	IncludeArchived bool   `json:"include_archived,omitempty"`
 	AgentID         string `json:"agent_id,omitempty"`
 	AgentVersion    int    `json:"agent_version,omitempty"`
-	MemoryStoreID   string `json:"memory_store_id,omitempty"`
 	CreatedAtGT     string `json:"created_at_gt,omitempty"`
 	CreatedAtGTE    string `json:"created_at_gte,omitempty"`
 	CreatedAtLT     string `json:"created_at_lt,omitempty"`
@@ -328,18 +222,9 @@ type sessionPageTokenSessionResponse struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-type sessionPageTokenResourceResponse struct {
-	ID string `json:"id"`
-}
-
 type sessionPageTokenSessionListResponse struct {
 	Data     []sessionPageTokenSessionResponse `json:"data"`
 	NextPage *string                           `json:"next_page"`
-}
-
-type sessionPageTokenResourceListResponse struct {
-	Data     []sessionPageTokenResourceResponse `json:"data"`
-	NextPage *string                            `json:"next_page"`
 }
 
 func signSessionIntegrationPageToken(t *testing.T, payload sessionPageTokenPayload, associatedData sessionPageTokenAssociatedData) string {
@@ -377,7 +262,7 @@ func tamperSessionIntegrationPageToken(t *testing.T, token string, cursor string
 }
 
 func sessionIntegrationSessionsPath(values url.Values) string {
-	return "/v1/sessions?beta=true&" + values.Encode()
+	return "/v1/sessions?" + values.Encode()
 }
 
 func cloneSessionIntegrationQuery(values url.Values) url.Values {

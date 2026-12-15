@@ -11,8 +11,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// awaitAuthorityBlock observes the actual backend lock graph. No production
-// pause hook or driver timing estimate stands in for the transaction boundary.
 func awaitAuthorityBlock(ctx context.Context, t *testing.T, admin *sql.DB, holder int) int {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
@@ -73,8 +71,6 @@ func awaitDatabaseExpiry(ctx context.Context, t *testing.T, admin *sql.DB, expir
 	}
 }
 
-// startAuthorityOperation retains cancellation, holder rollback and joining even
-// when a subsequent lock-graph assertion aborts the test.
 func startAuthorityOperation(t *testing.T, cancel context.CancelFunc, holder *sql.Tx, operation func() error) <-chan error {
 	t.Helper()
 	result := make(chan error, 1)
@@ -97,6 +93,7 @@ func startAuthorityOperation(t *testing.T, cancel context.CancelFunc, holder *sq
 }
 
 func TestAuthorityResolverCredentialExpiryAfterLockWait(t *testing.T) {
+	t.Parallel()
 	for _, bearer := range []bool{false, true} {
 		for _, issueChild := range []bool{false, true} {
 			name := "api_key"
@@ -186,48 +183,8 @@ func TestAuthorityResolverCredentialExpiryAfterLockWait(t *testing.T) {
 	}
 }
 
-func TestAuthorityResolverBootstrapRotationBindsSelectedDigest(t *testing.T) {
-	admin, resolver, store, _ := authorityFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	oldRaw, err := GenerateAPIKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	newRaw, err := GenerateAPIKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.UpsertBootstrap(ctx, workspace.DefaultID, oldRaw); err != nil {
-		t.Fatal(err)
-	}
-	var keyID string
-	if err := admin.QueryRow(`SELECT id FROM api_keys WHERE key_kind='bootstrap'`).Scan(&keyID); err != nil {
-		t.Fatal(err)
-	}
-	held, pid := holdAuthorityRow(ctx, t, admin, "api_keys", keyID)
-	// MVCC lookup sees the old digest, while the locking recheck waits on this
-	// legitimate in-place bootstrap rotation with the same durable key ID.
-	if _, err := held.ExecContext(ctx, `UPDATE api_keys SET key_digest=$2,key_prefix=$3 WHERE id=$1`, keyID, DigestAPIKey(newRaw), KeyPrefixFor(newRaw)); err != nil {
-		t.Fatal(err)
-	}
-	joined := startAuthorityOperation(t, cancel, held, func() error { _, err := resolver.AuthenticateKey(ctx, oldRaw); return err })
-	awaitAuthorityBlock(ctx, t, admin, pid)
-	if err := held.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-joined:
-		requireCredentialRejection(t, err)
-	case <-ctx.Done():
-		t.Fatal("bootstrap admission did not join")
-	}
-	if _, err := resolver.AuthenticateKey(ctx, newRaw); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestAuthorityResolverPolicyMutationBeforeIssuanceRejectsStaleAuthority(t *testing.T) {
+	t.Parallel()
 	t.Run("VerifierProofBeforeRuleEdit", func(t *testing.T) {
 		admin, resolver, _, proof := authorityFixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -293,6 +250,7 @@ func TestAuthorityResolverPolicyMutationBeforeIssuanceRejectsStaleAuthority(t *t
 }
 
 func TestAuthorityResolverAdmissionAndRevocationLockOrder(t *testing.T) {
+	t.Parallel()
 	t.Run("RevocationBeforeAdmission", func(t *testing.T) {
 		admin, resolver, store, _ := authorityFixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -334,8 +292,7 @@ func TestAuthorityResolverAdmissionAndRevocationLockOrder(t *testing.T) {
 		if err := held.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 			t.Fatal(err)
 		}
-		// Workspace read follows the credential locking recheck. This table lock
-		// pauses real admission while it owns the selected credential row lock.
+
 		if _, err := held.ExecContext(ctx, `LOCK TABLE workspaces IN ACCESS EXCLUSIVE MODE`); err != nil {
 			t.Fatal(err)
 		}
@@ -371,6 +328,7 @@ func TestAuthorityResolverAdmissionAndRevocationLockOrder(t *testing.T) {
 }
 
 func TestAuthorityResolverIssuanceBeforePolicyCommitHoldsRoots(t *testing.T) {
+	t.Parallel()
 	admin, resolver, _, proof := authorityFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -383,8 +341,7 @@ func TestAuthorityResolverIssuanceBeforePolicyCommitHoldsRoots(t *testing.T) {
 	if err := held.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	// INSERT acquires RowExclusive after all policy roots have been locked. The
-	// actual lock graph then proves the administrative mixed rule-removal/grant edit waits on Issue.
+
 	if _, err := held.ExecContext(ctx, `LOCK TABLE auth_access_tokens IN SHARE MODE`); err != nil {
 		t.Fatal(err)
 	}
@@ -417,13 +374,13 @@ func TestAuthorityResolverIssuanceBeforePolicyCommitHoldsRoots(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("waiting policy edit failed to join")
 	}
-	// The token legitimately committed first. The later policy revision now
-	// invalidates it, rather than allowing the earlier issuance to escape roots.
+
 	_, err = resolver.AuthenticateBearer(ctx, issued.AccessToken)
 	requireCredentialRejection(t, err)
 }
 
 func TestAuthorityResolverAdmissionSharesCredentialLockAndSamplesAfterCommit(t *testing.T) {
+	t.Parallel()
 	t.Run("ConcurrentAdmissionThenWaitingRevoke", func(t *testing.T) {
 		admin, _, store, _ := authorityFixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -436,15 +393,14 @@ func TestAuthorityResolverAdmissionSharesCredentialLockAndSamplesAfterCommit(t *
 		share := newSQLPause("SELECT id FROM api_keys WHERE", true, false)
 		commit := newSQLPause("commit", false, false)
 		trace := newSQLTrace(t, share, commit)
-		held := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, trace), workspace.DefaultID, usage)
+		held := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, trace), usage)
 		first := make(chan error, 1)
 		go func() { _, err := held.AuthenticateKey(ctx, key.APIKey); first <- err }()
 		holder := share.wait(ctx, t)
-		// The first admission holds its credential share lock. A second admission
-		// of the same key shares it rather than queueing behind the first.
+
 		second, stop := context.WithTimeout(ctx, 2*time.Second)
 		defer stop()
-		if _, err := NewAuthorityResolver(store.db, workspace.DefaultID, nil).AuthenticateKey(second, key.APIKey); err != nil {
+		if _, err := NewAuthorityResolver(store.db, nil).AuthenticateKey(second, key.APIKey); err != nil {
 			t.Fatalf("concurrent admission of one key waited on the held admission: %T", err)
 		}
 		revoked := make(chan error, 1)
@@ -495,7 +451,7 @@ func TestAuthorityResolverAdmissionSharesCredentialLockAndSamplesAfterCommit(t *
 		}
 		usage, _ := testUsageRecorder(store.db, nil)
 		commit := newSQLPause("commit", false, true)
-		resolver := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, newSQLTrace(t, commit)), workspace.DefaultID, usage)
+		resolver := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, newSQLTrace(t, commit)), usage)
 		admission, abandon := context.WithCancel(ctx)
 		result := make(chan error, 1)
 		go func() { _, err := resolver.AuthenticateKey(admission, key.APIKey); result <- err }()

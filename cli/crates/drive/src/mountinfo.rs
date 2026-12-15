@@ -1,10 +1,5 @@
-//! `/proc/self/mountinfo`: the device number of the mount at a path, read
-//! without touching the path itself.
-
 use std::path::Path;
 
-/// The device number (`major:minor`, field 3) of the last line whose mount
-/// point (field 5, octal escapes decoded) is `point`.
 pub fn device_of(mountinfo: &str, point: &Path) -> Option<String> {
     let point = point.as_os_str().as_encoded_bytes();
     mountinfo.lines().rev().find_map(|line| {
@@ -14,13 +9,11 @@ pub fn device_of(mountinfo: &str, point: &Path) -> Option<String> {
     })
 }
 
-/// The device number of the mount at `point` as this process sees it now.
 pub fn current_device(point: &Path) -> std::io::Result<Option<String>> {
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo")?;
     Ok(device_of(&mountinfo, point))
 }
 
-/// `field` with each `\ooo` octal escape replaced by its byte.
 fn decoded(field: &str) -> Vec<u8> {
     let bytes = field.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

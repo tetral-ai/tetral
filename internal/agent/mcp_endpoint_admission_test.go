@@ -6,6 +6,7 @@ import (
 )
 
 func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, endpoint, canonical string
 	}{
@@ -20,7 +21,7 @@ func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create supported endpoint: %v", err)
 			}
-			var server mcpServerURLEntry
+			var server mcpServerEntry
 			if err := json.Unmarshal(created.MCPServers[0], &server); err != nil {
 				t.Fatal(err)
 			}
@@ -28,7 +29,7 @@ func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
 				t.Fatalf("admitted server = %+v", server)
 			}
 			var patch AgentPatch
-			patchBody, _ := json.Marshal(map[string]any{"version": 1, "mcp_servers": []mcpServerURLEntry{{Type: "url", Name: test.name, URL: test.endpoint}}})
+			patchBody, _ := json.Marshal(map[string]any{"version": 1, "mcp_servers": []mcpServerEntry{{Type: "url", Name: test.name, URL: test.endpoint}}})
 			if err := json.Unmarshal(patchBody, &patch); err != nil {
 				t.Fatal(err)
 			}
@@ -58,9 +59,9 @@ func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
 func mcpAdmissionBody(t *testing.T, name, endpoint string) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
-		"name": "adapter admission", "model": "openai/gpt-5.5",
-		"tools":       []map[string]string{{"type": "tetral_agent_toolset", "family": "gpt"}, {"type": "mcp_toolset", "mcp_server_name": name}},
-		"mcp_servers": []mcpServerURLEntry{{Type: "url", Name: name, URL: endpoint}},
+		"name": "adapter admission", "model": "openai/gpt-6.2-astra",
+		"tools":       []map[string]string{{"type": "tetral_agent_toolset"}, {"type": "mcp_toolset", "mcp_server_name": name}},
+		"mcp_servers": []mcpServerEntry{{Type: "url", Name: name, URL: endpoint}},
 	})
 	if err != nil {
 		t.Fatal(err)

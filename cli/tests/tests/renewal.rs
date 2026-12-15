@@ -1,15 +1,3 @@
-//! Credential renewal of `tetral server run` against the reference control
-//! server, as separate processes over real HTTP and SSE, each on its own
-//! controlled clock: a connection that ends before the fetch, fetches that
-//! Engine refuses or answers with a malformed key, a credential that cannot
-//! be written, a restart right after the write, and reports in flight, held
-//! back or submitted across the resume with the new credential. The seam
-//! counters these tests read are those `tetral_tests::machine` names, and
-//! `outbox.key_awaited`, which the Report outbox reports for each attempt
-//! it does not start while it waits for the switch's new key; the
-//! Connection owner waits at the barrier `renewal.persisted` once the new
-//! credential is written.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -23,20 +11,14 @@ use tetral_tests::reference::ReferenceServer;
 use tetral_tests::socket_directory;
 use tetral_tests::tasks::{TaskMachine, policy};
 
-/// The pending credential that each renewal fetches.
 const RENEWED: &str = "ccred_renewed";
 const RENEWED_KEY: &str = "tetral_ck_renewed";
 const RENEWED_EXPIRES_AT: &str = "2098-01-01T00:00:00.000Z";
 
-/// Past the first wait of a request's retry backoff: 1 second and at most
-/// 20% of jitter.
 const PAST_FIRST_RETRY: f64 = 1.5;
 
-/// A time within the connection's grant that holds many of a fetch's
-/// retry waits, after which a fetch that was not sent again never is.
 const NO_RETRY_WITHIN: f64 = 10.0;
 
-/// The reference server's lease after its last grant, with a margin.
 const PAST_LEASE: f64 = 46.0;
 
 fn online_machine(
@@ -53,9 +35,6 @@ fn online_machine(
     (machine, directory)
 }
 
-/// Adds the pending credential `credential_id` with `key`, which the
-/// reference server offers on the instance's connection as
-/// `credential.renew`.
 fn offer(engine: &ReferenceServer, credential_id: &str, key: &str) {
     let mut pending = credential(INSTANCE, credential_id, key, "pending");
     pending["expires_at"] = json!(RENEWED_EXPIRES_AT);
@@ -68,7 +47,6 @@ fn offer(engine: &ReferenceServer, credential_id: &str, key: &str) {
     );
 }
 
-/// Writes a `credential.renew` for `credential_id` on the stream.
 fn notice(engine: &ReferenceServer, message_id: &str, credential_id: &str) {
     send(
         engine,
@@ -96,7 +74,6 @@ fn held_count(engine: &ReferenceServer) -> usize {
     engine.state()["held"].as_array().map_or(0, Vec::len)
 }
 
-/// The records of `event` that the App Server has written.
 fn records(root: &Path, event: &str) -> Vec<Value> {
     let log = std::fs::read_to_string(root.join("logs/tetral.log")).unwrap_or_default();
     log.lines()
@@ -105,7 +82,6 @@ fn records(root: &Path, event: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Whether any record shows the connection `blocked`.
 fn ever_blocked(root: &Path) -> bool {
     records(root, "connection.state_changed")
         .iter()
@@ -142,8 +118,6 @@ fn an_expired_heartbeat_retry_waits_for_the_credential_switch_without_busy_wakin
     let start = std::time::Instant::now();
     std::thread::sleep(seconds(0.25));
     let checks = machine.seams.count("connection.checked") - checked;
-    // The clock is rechecked every 10 ms. Leave room for control messages
-    // and scheduling jitter, but not a stream of zero-duration wakes.
     let bound = (start.elapsed().as_millis() / 10) as u64 * 2 + 20;
     assert!(
         checks <= bound,
@@ -154,9 +128,6 @@ fn an_expired_heartbeat_retry_waits_for_the_credential_switch_without_busy_wakin
     wait_until("the renewed credential active", || {
         machine.status()["credential_id"] == RENEWED
     });
-    // The resumed stream brings a heartbeat of its own, which the App
-    // Server answers beside the one it sends again: two requests the server
-    // takes in either order.
     wait_for_requests(&engine, "heartbeat", 3);
     let heartbeats = engine.requests("heartbeat");
     let again = 1 + heartbeats[1..]
@@ -320,7 +291,6 @@ fn a_fetch_that_engine_answers_404_is_sent_once_and_the_current_credential_stays
     let mut expected = ids.to_vec();
     expected.push(RENEWED);
     assert_eq!(named, expected);
-    // Engine's answer is the rejection's only text, so no record has a cause.
     assert!(
         rejected
             .iter()
@@ -435,7 +405,6 @@ fn a_credential_that_cannot_be_written_is_not_used_and_the_connection_stays_onli
             &json!(RENEWED)
         )
     );
-    // Mode 0555 fails the private-directory check before any write.
     let directory = machine.root.join(state::paths::CREDENTIAL_DIRECTORY);
     assert_eq!(
         failure["error.message"],
@@ -504,7 +473,6 @@ fn reports_in_flight_held_back_or_submitted_across_the_switch_go_with_the_new_ke
     let machine = tasks.machine();
     let root = &machine.root;
 
-    // A terminal report that the task submits during the switch.
     machine.seams.hold("task.exit_observed");
     tasks.execute(
         "task_switch",
@@ -512,15 +480,12 @@ fn reports_in_flight_held_back_or_submitted_across_the_switch_go_with_the_new_ke
         policy(&tasks.project, "disabled"),
     );
     machine.seams.wait_until_waiting("task.exit_observed", 1);
-    // A report whose attempt with the old key waits at the reference server
-    // until after the resume, and then meets the revoked key.
     answer_fault(
         engine,
         json!({"endpoint": "protocol-error", "action": "hold_request"}),
     );
     send_invalid(engine, "not json");
     wait_until("the first report held", || held_count(engine) == 1);
-    // A report accepted before the switch whose ACK is held across it.
     answer_fault(
         engine,
         json!({"endpoint": "protocol-error", "action": "withhold"}),
@@ -543,8 +508,6 @@ fn reports_in_flight_held_back_or_submitted_across_the_switch_go_with_the_new_ke
     assert!(engine.requests("tool-status").is_empty());
     case.observe("during the switch the task's terminal report waited for the new key");
 
-    // Hold the CLI before it applies connected. Engine can complete the
-    // rotation and revoke the old key while the CLI is still switching.
     machine.seams.hold("connection.message");
     engine.advance(seconds(1.0));
     machine.seams.wait_until_waiting("connection.message", 1);
@@ -593,7 +556,6 @@ fn reports_in_flight_held_back_or_submitted_across_the_switch_go_with_the_new_ke
     wait_for_received(engine, "protocol-error", 3);
     tasks.terminal("task_switch");
     machine.advance(seconds(PAST_FIRST_RETRY));
-    // The held ACK, the 401, its attempt again and [2]'s answer.
     machine
         .seams
         .wait_for_count("outbox.answered", answered + 4);
@@ -605,8 +567,6 @@ fn reports_in_flight_held_back_or_submitted_across_the_switch_go_with_the_new_ke
             request["credential_id"] == CREDENTIAL && request["code"] == "credential_revoked"
         })
         .expect("the held attempt met the revoked key");
-    // Refused before its body is read, the attempt's log names no
-    // message_id: the same bytes are the same report.
     let again: Vec<&Value> = requests
         .iter()
         .filter(|request| request["body_sha256"] == first["body_sha256"])
@@ -699,7 +659,6 @@ fn a_resume_that_creates_a_new_connection_adopts_the_switching_credential() {
     );
     offer(&engine, RENEWED, RENEWED_KEY);
     machine.wait_for("resuming");
-    // Engine expires the predecessor before processing the held resume.
     engine.advance(seconds(PAST_LEASE));
     let status = machine.wait_for("online");
     assert_ne!(status["connection_id"], FIRST_CONNECTION);

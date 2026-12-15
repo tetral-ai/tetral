@@ -1,8 +1,3 @@
-//! A Session's sync state against real SQLite files: an error inside each
-//! kind of write leaves every table as it was, in memory and on disk, and a
-//! database that SQLite cannot read or of another version is left untouched
-//! while a valid one loads.
-
 use std::path::Path;
 
 use drive::state::{
@@ -88,8 +83,6 @@ fn key(drive: &str, path: &str) -> (String, String) {
     (drive.to_owned(), path.to_owned())
 }
 
-/// Makes every insert, update and delete of a row of drive `drive_fail`
-/// fail inside its transaction.
 async fn inject_failures(path: &Path) {
     let options = SqliteConnectOptions::new().filename(path);
     let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
@@ -209,8 +202,6 @@ async fn an_error_inside_each_kind_of_write_leaves_every_table_unchanged() {
         let error = state.apply(write).await.unwrap_err();
         assert!(error.to_string().contains("injected"), "{kind}: {error}");
         assert_eq!(state.tables(), &before, "{kind}");
-        // Check persisted state after each failed transaction, before a
-        // later test write could overwrite an accidentally committed row.
         let reopened = SyncState::open(&path).await.unwrap();
         assert_eq!(reopened.tables(), &before, "persisted {kind}");
         reopened.close().await;
@@ -229,7 +220,7 @@ async fn an_unreadable_or_other_version_database_is_left_untouched_and_a_valid_o
     SyncState::create(&later).await.unwrap().close().await;
     let options = SqliteConnectOptions::new().filename(&later);
     let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
-    sqlx::raw_sql("PRAGMA user_version = 3")
+    sqlx::raw_sql("PRAGMA user_version = 4")
         .execute(&mut connection)
         .await
         .unwrap();
@@ -254,10 +245,10 @@ async fn an_unreadable_or_other_version_database_is_left_untouched_and_a_valid_o
     );
     assert_eq!(refused.to_string(), "sync state: file is not a database");
     let refused = SyncState::open(&later).await.err().unwrap();
-    assert_eq!(refused, OpenError::Version(3));
+    assert_eq!(refused, OpenError::Version(4));
     assert_eq!(
         refused.to_string(),
-        "sync state: version 3 is not supported"
+        "sync state: version 4 is not supported"
     );
     let loaded = SyncState::open(&valid).await.unwrap();
     assert_eq!(
@@ -299,7 +290,6 @@ async fn unopened_content_references_include_each_durable_source_and_reject_unkn
         })
         .await
         .unwrap();
-    // This also works while the original writer holds the database open.
     let expected = "abcdef0"
         .chars()
         .map(|c| protocol::field::Sha256::new(c.to_string().repeat(64)).unwrap())
@@ -351,49 +341,73 @@ fn notice() -> drive::state::FailureNotice {
 
 #[tokio::test]
 async fn an_old_database_migrates_without_changing_pending_work_or_cache_references() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("sync-state.db");
-    let mut state = SyncState::create(&path).await.unwrap();
-    state
-        .apply(Write {
-            pending: vec![pending("drive_a", "a")],
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let before = state.tables().clone();
-    state.close().await;
-    let options = SqliteConnectOptions::new().filename(&path);
-    let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
-    sqlx::raw_sql("DROP TABLE failure_notices; PRAGMA user_version = 1;")
+    for (version, dropped) in [
+        (
+            1,
+            "DROP TABLE failure_notices; DROP TABLE abandoned_changes;",
+        ),
+        (2, "DROP TABLE abandoned_changes;"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sync-state.db");
+        let mut state = SyncState::create(&path).await.unwrap();
+        state
+            .apply(Write {
+                pending: vec![pending("drive_a", "a")],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let before = state.tables().clone();
+        state.close().await;
+        let options = SqliteConnectOptions::new().filename(&path);
+        let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "{dropped} PRAGMA user_version = {version};"
+        )))
         .execute(&mut connection)
         .await
         .unwrap();
-    connection.close().await.unwrap();
-    let references = drive::state::content_references(&path).await.unwrap();
-    assert!(
-        references
-            .iter()
-            .any(|hash| hash.as_str() == "a".repeat(64))
-    );
-    let mut state = SyncState::open(&path).await.unwrap();
-    assert_eq!(state.tables(), &before);
-    state
-        .apply(Write {
-            notices: vec![notice()],
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let after = state.tables().clone();
-    state.close().await;
-    let state = SyncState::open(&path).await.unwrap();
-    assert_eq!(state.tables(), &after);
-    assert_eq!(
-        drive::state::content_references(&path).await.unwrap(),
-        references
-    );
-    state.close().await;
+        connection.close().await.unwrap();
+        let references = drive::state::content_references(&path).await.unwrap();
+        assert!(
+            references
+                .iter()
+                .any(|hash| hash.as_str() == "a".repeat(64))
+        );
+        let mut state = SyncState::open(&path).await.unwrap();
+        assert_eq!(state.tables(), &before, "version {version}");
+        state
+            .apply(Write {
+                notices: vec![notice()],
+                abandoned: vec![abandoned()],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let after = state.tables().clone();
+        state.close().await;
+        let state = SyncState::open(&path).await.unwrap();
+        assert_eq!(state.tables(), &after, "version {version}");
+        assert_eq!(after.abandoned_changes.len(), 1);
+        assert_eq!(
+            drive::state::content_references(&path).await.unwrap(),
+            references
+        );
+        state.close().await;
+    }
+}
+
+fn abandoned() -> drive::state::AbandonedChange {
+    drive::state::AbandonedChange {
+        entry: serde_json::from_value(serde_json::json!({
+            "request_message_id": "msg_a", "drive_id": "drive_a",
+            "paths": ["a"], "paths_total": 2,
+        }))
+        .unwrap(),
+        covers: true,
+        report: true,
+    }
 }
 
 #[tokio::test]

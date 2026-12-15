@@ -13,9 +13,6 @@ import (
 
 type migrationLoggerKey struct{}
 
-// WithMigrationLogger routes migration records through the caller's logger,
-// at the transaction owner before returning the safe error. It does not change
-// the process-wide default logger or expose private driver errors.
 func WithMigrationLogger(ctx context.Context, logger *slog.Logger) context.Context {
 	if logger == nil {
 		return ctx
@@ -70,7 +67,6 @@ func (d *migrationDiagnostics) failed(ctx context.Context, err error) {
 		d.version = migrationError.Version
 	}
 	attrs := d.attrs()
-	// The driver's error stays inside storage except as this record's cause.
 	cause := migrationError.cause
 	if stepError, ok := cause.(*PostgreSQLSchemaError); ok {
 		cause = stepError.cause

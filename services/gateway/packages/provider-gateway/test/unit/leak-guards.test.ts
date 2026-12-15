@@ -10,10 +10,10 @@ import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { validProviderRequest, writtenLogs } from "./fixtures.js";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import type { GatewayAuthenticator } from "../../src/service.js";
-import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ResolvedProviderCredential } from "../../src/providers/credentials.js";
 
-const RuntimePodUid = "pod_uid_leak_guard";
+const RuntimeId = "runtime_leak_guard";
 const OpenAIFixtureUrl = new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url);
 const FixturesDir = new URL("../golden/fixtures/", import.meta.url);
 
@@ -29,7 +29,7 @@ describe("Provider Gateway leak guards", () => {
   test("contract-level output channels do not expose sentinel credential material", async () => {
     const serviceLogs: unknown[] = [];
     const serviceRequest = validProviderRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
     });
     const service = new ProviderGatewayServiceShell({
       authenticator: okAuthenticator(),
@@ -68,7 +68,7 @@ function okAuthenticator(): GatewayAuthenticator {
   return {
     authenticate: async () => ({
       ok: true,
-      serviceAccount: { namespace: "tetral-system", name: "bridge", podUid: RuntimePodUid },
+      runtimeId: RuntimeId,
     }),
   };
 }
@@ -83,7 +83,7 @@ function openAIRequest(): ProviderRequest {
   return validProviderRequest({
     requestId: "req_leak_openai_1",
     modelRequestId: "mreq_leak_openai_1",
-    model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
+    model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
     context: [
       {
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
@@ -100,7 +100,6 @@ function openAIRequest(): ProviderRequest {
         additionalProperties: false,
       }), outputSchemaJson: undefined },
     }],
-    attachments: [],
   });
 }
 

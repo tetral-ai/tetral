@@ -10,6 +10,7 @@ import (
 )
 
 func TestVerifySchemaRejectsLiveRLSCatalogDrift(t *testing.T) {
+	t.Parallel()
 	for _, drift := range storagetest.RLSCatalogDrifts(t) {
 		t.Run(drift.Name, func(t *testing.T) {
 			runtimeDB, adminDB := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -27,6 +28,7 @@ func TestVerifySchemaRejectsLiveRLSCatalogDrift(t *testing.T) {
 }
 
 func TestVerifySchemaRejectsWorkspaceTableOutsideContract(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	if _, err := db.Exec(`CREATE TABLE accidental_tenant_data (workspace_id text NOT NULL, id text PRIMARY KEY)`); err != nil {
 		t.Fatal(err)

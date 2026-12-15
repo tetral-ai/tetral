@@ -12,17 +12,11 @@ import (
 	"sync"
 )
 
-// RequestDurationBuckets and LongOperationDurationBuckets are the only two
-// bucket sets a duration histogram may use, in seconds.
 var (
 	RequestDurationBuckets       = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 	LongOperationDurationBuckets = []float64{0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800}
 )
 
-// Registry holds one service's metric families, each created from its
-// declaration as the README's Declarations section describes. Registering a
-// name twice returns the first family when its label order is the same and
-// panics otherwise: one name has one meaning per process.
 type Registry struct {
 	service  string
 	mu       sync.Mutex
@@ -33,11 +27,9 @@ type Registry struct {
 type metricFamily struct {
 	name, help, kind string
 	labels           []string
-	// allowed holds each label's declared values; nil admits any value of a
-	// closed domain fixed in code.
-	allowed []map[string]bool
-	buckets []float64
-	series  map[string]*metricSeries
+	allowed          []map[string]bool
+	buckets          []float64
+	series           map[string]*metricSeries
 }
 
 type metricSeries struct {
@@ -48,8 +40,6 @@ type metricSeries struct {
 	buckets []uint64
 }
 
-// Counter, Gauge and Histogram are handles to one family of a Registry; a nil
-// handle records nothing.
 type Counter struct {
 	family   *metricFamily
 	registry *Registry
@@ -63,8 +53,6 @@ type Histogram struct {
 	registry *Registry
 }
 
-// NewRegistry creates the registry of service, whose families are looked up
-// in its registered table.
 func NewRegistry(service string) *Registry {
 	return &Registry{service: service, families: map[string]*metricFamily{}}
 }
@@ -135,7 +123,6 @@ func (r *Registry) Gauge(name, help string, labels ...string) *Gauge {
 	return nil
 }
 
-// Histogram's buckets are the declared set.
 func (r *Registry) Histogram(name, help string, labels ...string) *Histogram {
 	if family := r.register(name, help, "histogram", labels); family != nil {
 		return &Histogram{family, r}
@@ -143,7 +130,6 @@ func (r *Registry) Histogram(name, help string, labels ...string) *Histogram {
 	return nil
 }
 
-// seriesFor returns nil for a label value its family refuses.
 func (r *Registry) seriesFor(family *metricFamily, values []string) *metricSeries {
 	if len(values) != len(family.labels) {
 		panic("workload: metric family " + strconv.Quote(family.name) + " observed with the wrong label count")
@@ -198,8 +184,6 @@ func (g *Gauge) Add(delta float64, labelValues ...string) {
 	}
 }
 
-// Observe adds one sample. Exact bounds are inclusive; a negative or NaN
-// sample is dropped rather than shown as zero.
 func (h *Histogram) Observe(value float64, labelValues ...string) {
 	if h == nil || value < 0 || value != value {
 		return
@@ -219,8 +203,6 @@ func (h *Histogram) Observe(value float64, labelValues ...string) {
 	}
 }
 
-// Show makes the series of labelValues exist with no sample, so that a scrape
-// shows it at zero before its first observation.
 func (h *Histogram) Show(labelValues ...string) {
 	if h == nil {
 		return
@@ -230,8 +212,6 @@ func (h *Histogram) Show(labelValues ...string) {
 	h.registry.seriesFor(h.family, labelValues)
 }
 
-// Collector renders every family in registration order, series sorted by
-// their label values.
 func (r *Registry) Collector() MetricsCollector {
 	return func(context.Context) ([]Metric, error) {
 		if r == nil {
@@ -272,7 +252,6 @@ func (r *Registry) Collector() MetricsCollector {
 	}
 }
 
-// Text renders the registry alone, for owners with custom metrics ports.
 func (r *Registry) Text() string {
 	samples, _ := r.Collector()(context.Background())
 	var builder strings.Builder

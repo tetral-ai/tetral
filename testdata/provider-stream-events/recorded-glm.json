@@ -52,8 +52,8 @@
           "providerUsageJson": "{\"inputTokens\":216,\"inputTokenDetails\":{\"noCacheTokens\":24,\"cacheReadTokens\":192},\"outputTokens\":79,\"outputTokenDetails\":{\"textTokens\":13,\"reasoningTokens\":66},\"totalTokens\":295,\"raw\":\"[redacted]\",\"reasoningTokens\":66,\"cachedInputTokens\":192}"
         },
         "metadataJson": "{\"credential_source\":\"session\",\"raw_finish_reason\":\"tool_calls\"}",
-        "contextWindowTokens": 1048576,
-        "outputTokenLimit": 131072
+        "contextWindowTokens": 1000000,
+        "outputTokenLimit": 128000
       }
     }
   ],

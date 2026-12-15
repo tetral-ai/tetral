@@ -1,33 +1,14 @@
-/**
- * @packageDocumentation
- *
- * Pins the Gateway processes' expected PostgreSQL migration history and
- * verifies the visible migration registry after SQL-client construction but
- * before concrete SQL-backed stores or resolvers are constructed. The
- * provider-gateway and MCP connector startup paths pass this module a tagged
- * SQL client; the verifier asks PostgreSQL for the registry's presence and
- * ordered contents through SELECT statements only. `cmd/tetral-db-prepare`
- * is the sole production migration entrypoint and uses Engine storage to apply
- * and stamp migrations. Serving processes only verify the prepared schema.
- *
- * A usable history starts at version one, is contiguous and duplicate-free,
- * has exactly the versions known to this binary, and matches every pinned
- * checksum. Missing, malformed, behind, ahead, gapped, duplicate, and drifted
- * histories fail closed through bounded errors that do not retain SQL driver
- * details or connection material.
- */
-
 import postgresqlContractJSON from "../../../../../database/postgresql.json";
 
-/** Pins the checksum expected for PostgreSQL schema migration version one. */
 export const PostgreSQLSchemaVersionOneChecksum =
-	"912fd05e7bef3c1b3014a73522f67bae4be93d6759e2a598868dec384427492c";
+	"adaef29ce3eb6260895dde33ee164084db0c4be76cf9f0046e169c313bfa7792";
 
 const PostgreSQLSchemaRegistry = [
 	PostgreSQLSchemaVersionOneChecksum,
 ] as const;
 
-/** Enumerates the public-safe failure classifications produced by schema verification. */
+const LaterVersionsAccepted = 1;
+
 export type SchemaVerificationErrorKind =
 	| "schema_missing"
 	| "schema_behind"
@@ -37,15 +18,15 @@ export type SchemaVerificationErrorKind =
 	| "schema_history_duplicate"
 	| "schema_checksum_drift"
 	| "schema_rls_drift"
+	| "schema_constraint_drift"
+	| "schema_column_drift"
 	| "runtime_role_invalid";
 
-/** Defines the tagged-template query capability required to read migration history. */
 export type SchemaSQL = <T = unknown>(
 	strings: TemplateStringsArray,
 	...values: unknown[]
 ) => PromiseLike<T>;
 
-/** Reports a classified schema verification failure without retaining its SQL driver cause. */
 export class SchemaVerificationError extends Error {
 	readonly kind: SchemaVerificationErrorKind;
 
@@ -87,6 +68,33 @@ interface CatalogPolicyRow {
 	readonly check_expression: string;
 }
 
+interface CatalogConstraintRow {
+	readonly table_name: string;
+	readonly constraint_name: string;
+	readonly validated: boolean;
+	readonly definition: string;
+}
+
+interface CatalogColumnRow {
+	readonly table_name: string;
+	readonly column_name: string;
+	readonly column_type: string;
+	readonly not_null: boolean;
+	readonly default_expression: string;
+	readonly identity_kind: string;
+	readonly generated_kind: string;
+}
+
+interface ContractColumn {
+	readonly table: string;
+	readonly name: string;
+	readonly type: string;
+	readonly not_null: boolean;
+	readonly default?: string;
+	readonly identity?: string;
+	readonly generated?: string;
+}
+
 interface PostgreSQLContract {
 	readonly version: number;
 	readonly workspace_tables: readonly string[];
@@ -99,25 +107,24 @@ interface PostgreSQLContract {
 		readonly using: string;
 		readonly check: string;
 	}[];
+	readonly columns: readonly ContractColumn[];
+	readonly constraints: readonly {
+		readonly table: string;
+		readonly name: string;
+		readonly definition: string;
+	}[];
 }
 
 const postgresqlContract = postgresqlContractJSON as PostgreSQLContract;
 
-/** Verifies runtime-role safety, migration history, and the live RLS catalog. */
 export async function verifyPostgreSQLReadiness(sql: SchemaSQL): Promise<void> {
 	await verifyRuntimeRole(sql);
-	await verifyPostgreSQLSchema(sql);
-	await verifyPostgreSQLRLS(sql);
+	const later = await verifyPostgreSQLSchema(sql);
+	await verifyPostgreSQLRLS(sql, later);
+	await verifyPostgreSQLColumns(sql, later);
+	await verifyPostgreSQLConstraints(sql, later);
 }
 
-// Only a query the server refused for its syntax or access rules (SQLSTATE
-// class 42: a missing table or column, a privilege the role lacks) names a
-// fault of the schema or the role. Any other failure is a database that could
-// not be reached or refused the work, which the command reports as a
-// dependency: the driver reports a refused connection (a wrong password, a
-// missing database, a server starting up or out of connections) as a server
-// answer too. The driver's text may hold the connection string, so only its
-// SQLSTATE or error code is kept.
 function verificationFailure(error: unknown, kind: SchemaVerificationErrorKind): Error {
 	const failure = typeof error === "object" && error !== null ? (error as { code?: unknown; errno?: unknown }) : {};
 	const sqlstate = typeof failure.errno === "string" && /^[0-9A-Z]{5}$/.test(failure.errno) ? failure.errno : "";
@@ -142,7 +149,109 @@ async function verifyRuntimeRole(sql: SchemaSQL): Promise<void> {
 	}
 }
 
-async function verifyPostgreSQLRLS(sql: SchemaSQL): Promise<void> {
+function knownTables(): ReadonlySet<string> {
+	return new Set([
+		...postgresqlContract.workspace_tables,
+		...postgresqlContract.append_only_workspace_tables,
+		...postgresqlContract.global_tables,
+	]);
+}
+
+function columnShape(column: ContractColumn): string {
+	return JSON.stringify([column.type, column.not_null, column.default ?? "", column.identity ?? "", column.generated ?? ""]);
+}
+
+async function verifyPostgreSQLColumns(sql: SchemaSQL, later: boolean): Promise<void> {
+	let rows: readonly CatalogColumnRow[];
+	try {
+		rows = await sql<readonly CatalogColumnRow[]>`
+      SELECT c.relname AS table_name,
+             a.attname AS column_name,
+             format_type(a.atttypid, a.atttypmod) AS column_type,
+             a.attnotnull AS not_null,
+             COALESCE(pg_get_expr(d.adbin, d.adrelid), '') AS default_expression,
+             a.attidentity::text AS identity_kind,
+             a.attgenerated::text AS generated_kind
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+       WHERE n.nspname = current_schema() AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+       ORDER BY c.relname, a.attname
+    `;
+	} catch (error) {
+		throw verificationFailure(error, "schema_column_drift");
+	}
+	const required = new Map<string, string>();
+	for (const column of postgresqlContract.columns) {
+		required.set(`${column.table}\0${column.name}`, columnShape(column));
+	}
+	const known = knownTables();
+	let found = 0;
+	for (const row of rows) {
+		if (!known.has(row.table_name)) continue;
+		const actual: ContractColumn = {
+			table: row.table_name,
+			name: row.column_name,
+			type: row.column_type,
+			not_null: row.not_null,
+			default: row.default_expression,
+			identity: row.identity_kind,
+			generated: row.generated_kind,
+		};
+		const want = required.get(`${row.table_name}\0${row.column_name}`);
+		if (want !== undefined && want === columnShape(actual)) {
+			found++;
+		} else if (want !== undefined || !later || !filledByTheDatabase(actual)) {
+			throw new SchemaVerificationError("schema_column_drift");
+		}
+	}
+	if (found !== required.size) {
+		throw new SchemaVerificationError("schema_column_drift");
+	}
+}
+
+function filledByTheDatabase(column: ContractColumn): boolean {
+	return !column.not_null || (column.default ?? "") !== "" || (column.identity ?? "") !== "" || (column.generated ?? "") !== "";
+}
+
+async function verifyPostgreSQLConstraints(sql: SchemaSQL, later: boolean): Promise<void> {
+	let rows: readonly CatalogConstraintRow[];
+	try {
+		rows = await sql<readonly CatalogConstraintRow[]>`
+      SELECT c.relname AS table_name,
+             k.conname AS constraint_name,
+             k.convalidated AS validated,
+             pg_get_constraintdef(k.oid) AS definition
+        FROM pg_constraint k
+        JOIN pg_class c ON c.oid = k.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = current_schema() AND c.relkind = 'r' AND k.contype IN ('p', 'u', 'f', 'c', 'x')
+       ORDER BY c.relname, k.conname
+    `;
+	} catch (error) {
+		throw verificationFailure(error, "schema_constraint_drift");
+	}
+	const required = new Map<string, string>();
+	for (const constraint of postgresqlContract.constraints) {
+		required.set(`${constraint.table}\0${constraint.name}`, normalizeExpression(constraint.definition));
+	}
+	const known = knownTables();
+	let found = 0;
+	for (const row of rows) {
+		const want = required.get(`${row.table_name}\0${row.constraint_name}`);
+		if (want !== undefined && row.validated && normalizeExpression(row.definition) === want) {
+			found++;
+		} else if (want !== undefined || (!later && known.has(row.table_name))) {
+			throw new SchemaVerificationError("schema_constraint_drift");
+		}
+	}
+	if (found !== required.size) {
+		throw new SchemaVerificationError("schema_constraint_drift");
+	}
+}
+
+async function verifyPostgreSQLRLS(sql: SchemaSQL, later: boolean): Promise<void> {
 	let tables: readonly CatalogTableRow[];
 	let policies: readonly CatalogPolicyRow[];
 	try {
@@ -176,12 +285,13 @@ async function verifyPostgreSQLRLS(sql: SchemaSQL): Promise<void> {
 	} catch (error) {
 		throw verificationFailure(error, "schema_rls_drift");
 	}
-	if (!catalogTablesMatch(tables) || !catalogPoliciesMatch(policies)) {
+	if (!catalogTablesMatch(tables, later) || !catalogPoliciesMatch(policies, later)) {
 		throw new SchemaVerificationError("schema_rls_drift");
 	}
 }
 
-function catalogTablesMatch(rows: readonly CatalogTableRow[]): boolean {
+function catalogTablesMatch(rows: readonly CatalogTableRow[], later: boolean): boolean {
+	const known = knownTables();
 	const expectedWorkspace = new Set([
 		...postgresqlContract.workspace_tables,
 		...postgresqlContract.append_only_workspace_tables,
@@ -190,18 +300,18 @@ function catalogTablesMatch(rows: readonly CatalogTableRow[]): boolean {
 	const actualWorkspace = new Set<string>();
 	const actualGlobal = new Set<string>();
 	for (const row of rows) {
-		if (row.has_workspace_id) {
-			if (!row.rls_enabled || !row.rls_forced) return false;
-			actualWorkspace.add(row.table_name);
-		} else {
-			actualGlobal.add(row.table_name);
-		}
+		if (row.has_workspace_id && (!row.rls_enabled || !row.rls_forced)) return false;
+		if (later && !known.has(row.table_name)) continue;
+		if (row.has_workspace_id) actualWorkspace.add(row.table_name);
+		else actualGlobal.add(row.table_name);
 	}
 	return equalSets(actualWorkspace, expectedWorkspace) && equalSets(actualGlobal, expectedGlobal);
 }
 
-function catalogPoliciesMatch(rows: readonly CatalogPolicyRow[]): boolean {
+function catalogPoliciesMatch(all: readonly CatalogPolicyRow[], later: boolean): boolean {
 	const expected = expectedPolicies();
+	const known = knownTables();
+	const rows = all.filter((row) => !later || known.has(row.table_name));
 	if (rows.length !== expected.size) return false;
 	for (const row of rows) {
 		const policy = expected.get(`${row.table_name}\0${row.policy_name}`);
@@ -243,20 +353,7 @@ function normalizeExpression(value: string): string {
 	return value.replaceAll(/\s+/g, "");
 }
 
-// verifyPostgreSQLSchema is intentionally SELECT-only and needs no migration
-// privileges. A caller may still use a broader runtime role for its separately
-// authorized credential-update paths.
-/**
- * Verifies that PostgreSQL contains the exact ordered migration history
- * expected by this binary.
- *
- * @param sql - Tagged-template query function used for the two read-only
- * migration-registry queries.
- * @throws {@link SchemaVerificationError} When the registry is missing,
- * unreadable, malformed, behind, ahead, non-contiguous, duplicated, or has a
- * checksum that differs from the pinned registry.
- */
-export async function verifyPostgreSQLSchema(sql: SchemaSQL): Promise<void> {
+export async function verifyPostgreSQLSchema(sql: SchemaSQL): Promise<boolean> {
 	let presence: readonly RegistryPresenceRow[];
 	let history: readonly AppliedMigrationRow[];
 	try {
@@ -300,16 +397,17 @@ export async function verifyPostgreSQLSchema(sql: SchemaSQL): Promise<void> {
 		if (version !== index + 1) {
 			throw new SchemaVerificationError("schema_history_gap");
 		}
-		if (index >= PostgreSQLSchemaRegistry.length) {
+		if (index >= PostgreSQLSchemaRegistry.length + LaterVersionsAccepted) {
 			throw new SchemaVerificationError("schema_ahead");
 		}
-		if (row.checksum !== PostgreSQLSchemaRegistry[index]) {
+		if (index < PostgreSQLSchemaRegistry.length && row.checksum !== PostgreSQLSchemaRegistry[index]) {
 			throw new SchemaVerificationError("schema_checksum_drift");
 		}
 	}
 	if (history.length < PostgreSQLSchemaRegistry.length) {
 		throw new SchemaVerificationError("schema_behind");
 	}
+	return history.length > PostgreSQLSchemaRegistry.length;
 }
 
 function publicMessage(kind: SchemaVerificationErrorKind): string {
@@ -324,6 +422,10 @@ function publicMessage(kind: SchemaVerificationErrorKind): string {
 			return "postgresql schema checksum does not match this binary";
 		case "schema_rls_drift":
 			return "postgresql workspace isolation contract does not match this binary";
+		case "schema_constraint_drift":
+			return "postgresql schema constraints do not match this binary";
+		case "schema_column_drift":
+			return "postgresql schema columns do not match this binary";
 		case "runtime_role_invalid":
 			return "postgresql runtime role is not permitted";
 		default:

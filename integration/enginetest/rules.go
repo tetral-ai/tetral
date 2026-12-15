@@ -9,16 +9,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// T is the part of *testing.T a CLI reports to.
 type T interface {
 	Helper()
 	Errorf(format string, args ...any)
 }
 
-// checker is what a CLI and its copies share: the test that a message
-// outside the contract fails, and what the stream rules need of the
-// messages before: which connections declared drive mounting, each
-// binding's drive set and the drives that have a commit.
 type checker struct {
 	t T
 
@@ -32,14 +27,10 @@ type connectionState struct {
 	bindings map[string]*bindingState
 }
 
-// bindingState follows a binding's drive set (README, "Drive binding
-// changes"), leaving out every drive Engine may already have removed: the
-// rules ask only for what Engine certainly owes.
 type bindingState struct {
 	prepare []string
 	changes map[string][]string
-	// set is nil until Engine acknowledged the prepared report.
-	set map[string]bool
+	set     map[string]bool
 }
 
 func (c *checker) report(format string, args ...any) {
@@ -73,7 +64,6 @@ func driveIDs(bindings []protocol.DriveBinding) []string {
 	return ids
 }
 
-// instructed records what an event tells of drive sets and commits.
 func (c *checker) instructed(envelope protocol.Downstream) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -93,8 +83,6 @@ func (c *checker) instructed(envelope protocol.Downstream) {
 	}
 }
 
-// reporting records a Session report before it is sent: from then on
-// Engine may have removed what the report lets it remove.
 func (c *checker) reporting(status protocol.SessionStatus) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -116,14 +104,12 @@ func (c *checker) reporting(status protocol.SessionStatus) {
 	}
 }
 
-// accepted records an accepted ready's drive mounting.
 func (c *checker) accepted(ready protocol.Ready) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.connection(ready.ConnectionID).mount = ready.Capabilities.Drives.Mount
 }
 
-// prepared records an acknowledged prepared report.
 func (c *checker) prepared(status protocol.SessionStatus) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -146,8 +132,6 @@ func (c *checker) commit(drive string) {
 	c.committed[drive] = true
 }
 
-// owed is the drives of connectionID's drive sets that have a commit, when
-// its ready declared drive mounting: the notices a stream's start owes.
 func (c *checker) owed(connectionID string) map[string]bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -166,15 +150,12 @@ func (c *checker) owed(connectionID string) map[string]bool {
 	return owed
 }
 
-// streamRules holds one stream to the stream rules of README.md.
 type streamRules struct {
 	checks     *checker
 	events     int
 	connection string
 	ids        map[string]bool
-	// owed is the start notices not yet received; nil once the first
-	// instruction arrived.
-	owed map[string]bool
+	owed       map[string]bool
 }
 
 func (c *checker) stream() *streamRules {
@@ -186,21 +167,18 @@ func (r *streamRules) report(format string, args ...any) {
 	r.checks.report("event %d of the stream: %s", r.events, fmt.Sprintf(format, args...))
 }
 
-// malformed reports an event that is not one data line.
 func (r *streamRules) malformed(event Event) {
 	r.checks.t.Helper()
 	r.events++
 	r.report("not one data line: %q", event.Lines)
 }
 
-// undecodable reports an event whose data line the contract refuses.
 func (r *streamRules) undecodable(event Event, err error) {
 	r.checks.t.Helper()
 	r.events++
 	r.report("outside the contract: %v: %s", err, abbreviate(event.Data))
 }
 
-// event holds a decoded event to the rules that span events.
 func (r *streamRules) event(event Event) {
 	r.checks.t.Helper()
 	r.events++

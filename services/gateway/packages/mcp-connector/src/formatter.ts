@@ -1,235 +1,119 @@
-/**
- * @packageDocumentation
- *
- * Converts SDK-shaped MCP tool results into bounded model-visible text and at
- * most one in-memory media attachment for the connector's commit path. Text is
- * truncated at byte and line thresholds with a visible marker, accepted media
- * is MIME allowlisted and bounded by decoded size, and unsupported content or
- * excess valid media produces explicit omission text. Disallowed or oversized
- * image blocks fail formatting, while disallowed or oversized blob resources
- * produce omission text. Base64 decoding follows the platform's permissive
- * decoder; a zero-byte decoded attachment is rejected later by response-bound
- * validation. The connector service calls the formatter after an MCP client
- * response; the formatter calls the canonical JSON encoder and platform
- * base64, text, and URL primitives.
- */
+import { readImageHeader } from "./image-header.js";
 
-import { canonicalJson } from "./idempotency.js";
+export const MCP_RESULT_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+export const MCP_RESULT_JSON_MAX_BYTES = 256 * 1024;
+export const MCP_IMAGE_MAX_BYTES = 7_500_000;
+export const MCP_IMAGE_MAX_SIDE_PIXELS = 8_000;
+export const MCP_IMAGE_MAX_PATCHES = 30_000;
 
-/** Sets the maximum decoded bytes carried by the formatter's single media attachment. */
-export const MCP_BLOB_MAX_BYTES = 10 * 1024 * 1024;
-/**
- * Sets the UTF-8 byte threshold at which model-visible MCP result text is
- * truncated. Repairing a sliced partial code point can leave marked output up
- * to two bytes above this threshold. UPDATE-WITH:
- * MaxProviderRequestToolOutputJsonBytes in gateway-protocol bounds; even sixfold
- * JSON escaping of this producer cap must fit that canonical consumer bound.
- */
-export const MCP_RESULT_TEXT_MAX_BYTES = 50 * 1024;
-/** Sets the maximum number of source lines retained before a truncation-marker line is appended. */
-export const MCP_RESULT_TEXT_MAX_LINES = 2000;
-/** Marks formatter output whenever byte or line bounds truncate visible text. */
-export const MCP_RESULT_TEXT_TRUNCATED_MARKER = "[MCP result truncated: visible output capped at 51200 bytes or 2000 lines.]";
-/** Contains the media MIME types that the formatter accepts as inline attachments. */
-export const MCP_ATTACHMENT_MIME_ALLOWLIST = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "application/pdf",
-]);
+const storedImageMimes: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
-/**
- * Represents the MCP call-result fields consumed by the connector formatter.
- * The client supplies this shape and the service passes it through unchanged.
- */
 export interface McpCallToolResult {
   readonly isError?: boolean | undefined;
   readonly content?: readonly McpContentItem[] | undefined;
   readonly structuredContent?: unknown;
   readonly refreshTriggered?: boolean | undefined;
+  readonly [key: string]: unknown;
 }
 
-/**
- * Represents known text, image, and resource blocks while retaining unknown MCP
- * content variants so the formatter can emit deterministic omission text.
- */
-export type McpContentItem =
-  | { readonly type: "text"; readonly text: string }
-  | { readonly type: "image"; readonly data: string; readonly mimeType: string }
-  | { readonly type: "resource"; readonly resource: McpTextResource | McpBlobResource }
-  | { readonly type: string; readonly [key: string]: unknown };
+export type McpContentItem = { readonly type: string; readonly [key: string]: unknown };
 
-/** Represents a resource whose UTF-8 text is appended to model-visible output. */
-export interface McpTextResource {
-  readonly uri: string;
-  readonly text: string;
-  readonly mimeType?: string | undefined;
-}
-
-/** Represents a base64 resource considered for the single media attachment. */
-export interface McpBlobResource {
-  readonly uri: string;
-  readonly blob: string;
-  readonly mimeType?: string | undefined;
-}
-
-/** Contains truncated model-visible text and zero or one decoded media payload. */
-export interface FormattedMcpResult {
-  readonly resultText: string;
-  readonly attachments: readonly McpInlineMedia[];
-}
-
-/**
- * Carries decoded media in memory until the connector hands it to the durable
- * result commit path, which replaces bytes with an attachment reference.
- */
 export interface McpInlineMedia {
   readonly data: Uint8Array;
   readonly mime: string;
   readonly suggestedFilename: string;
 }
 
-/**
- * Formats MCP content in source order, emits placeholders and omission notices,
- * and uses canonical structured content only when no rendered text accumulated.
- *
- * @throws {Error} when an image MIME is disallowed or decoded image bytes exceed
- * the attachment byte cap.
- */
-export function formatMcpToolResult(result: McpCallToolResult): FormattedMcpResult {
-  const text: string[] = [];
-  const attachments: McpInlineMedia[] = [];
-  for (const item of result.content ?? []) {
-    switch (item.type) {
-      case "text": {
-        const textItem = item as { readonly type: "text"; readonly text: string };
-        if (textItem.text.length > 0) {
-          text.push(textItem.text);
-        }
-        break;
-      }
-      case "image": {
-        const imageItem = item as { readonly type: "image"; readonly data: string; readonly mimeType: string };
-        const attachment = inlineAttachment(imageItem.data, imageItem.mimeType, `mcp-image-${attachments.length + 1}`);
-        if (attachments.length >= 1 || attachment.data.byteLength > MCP_BLOB_MAX_BYTES - attachmentBytes(attachments)) {
-          text.push(binaryOmission(`mcp:image:${attachments.length + 1}`, imageItem.mimeType, attachment.data.byteLength, "attachment_limit"));
-          break;
-        }
-        attachments.push(attachment);
-        text.push(`[MCP attachment: ${attachment.suggestedFilename}]`);
-        break;
-      }
-      case "resource": {
-        const resourceItem = item as { readonly type: "resource"; readonly resource: McpTextResource | McpBlobResource };
-        formatResource(resourceItem.resource, text, attachments);
-        break;
-      }
-      default:
-        text.push(`[Unsupported MCP content omitted: ${item.type}]`);
-        break;
-    }
+export type PreparedMcpToolResult =
+  | { readonly ok: true; readonly resultJson: string; readonly media: readonly McpInlineMedia[]; readonly contentItems: number }
+  | { readonly ok: false; readonly message: string };
+
+type Decoded = { readonly bytes: Uint8Array; readonly mime: string };
+
+export function prepareMcpToolResult(result: McpCallToolResult): PreparedMcpToolResult {
+  const content = Array.isArray(result.content) ? result.content : [];
+  const decoded = new Map<number, Decoded>();
+  let mediaBytes = 0;
+  const emptied = content.map((block, index) => {
+    const binary = binaryOf(block);
+    if (binary === undefined) return block;
+    const bytes = new Uint8Array(Buffer.from(binary.data, "base64"));
+    decoded.set(index, { bytes, mime: binary.mime });
+    mediaBytes += bytes.byteLength;
+    return binary.emptied;
+  });
+  if (mediaBytes > MCP_RESULT_MEDIA_MAX_BYTES) {
+    return { ok: false, message: `the result's media decode to ${mediaBytes} bytes; the limit is ${MCP_RESULT_MEDIA_MAX_BYTES} bytes` };
   }
-  if (text.length === 0 && result.structuredContent !== undefined) {
-    text.push(canonicalJson(result.structuredContent));
+  const jsonBytes = Buffer.byteLength(JSON.stringify(withContent(result, emptied)), "utf8");
+  if (jsonBytes > MCP_RESULT_JSON_MAX_BYTES) {
+    return { ok: false, message: `the result is ${jsonBytes} bytes of JSON without its media; the limit is ${MCP_RESULT_JSON_MAX_BYTES} bytes` };
   }
+  const media: McpInlineMedia[] = [];
+  const final = content.map((block, index) => {
+    const binary = decoded.get(index);
+    if (binary === undefined) return block;
+    const stored = storedImage(binary, block.type !== "audio");
+    if (stored.kind === "omitted") return textBlock(stored.text);
+    media.push({ data: binary.bytes, mime: binary.mime, suggestedFilename: suggestedFilename(block, binary.mime, media.length + 1) });
+    if (block.type === "image") return { type: "image", attachment_ref: "", size_bytes: binary.bytes.byteLength, mimeType: binary.mime };
+    const resource = block.resource as { readonly uri: string };
+    return { type: "resource", resource: { uri: resource.uri, mimeType: binary.mime, attachment_ref: "", size_bytes: binary.bytes.byteLength } };
+  });
+  return { ok: true, resultJson: JSON.stringify(withContent(result, final)), media, contentItems: content.length };
+}
+
+function withContent(result: McpCallToolResult, content: readonly unknown[]): Record<string, unknown> {
   return {
-    resultText: boundResultText(text.join("\n")),
-    attachments,
+    content,
+    ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
+    ...(result.isError === undefined ? {} : { isError: result.isError }),
   };
 }
 
-function boundResultText(value: string): string {
-  let output = value;
-  let truncated = false;
-  const lines = output.split("\n");
-  if (lines.length > MCP_RESULT_TEXT_MAX_LINES) {
-    output = lines.slice(0, MCP_RESULT_TEXT_MAX_LINES).join("\n");
-    truncated = true;
+function binaryOf(block: McpContentItem): { readonly data: string; readonly mime: string; readonly emptied: McpContentItem } | undefined {
+  if ((block.type === "image" || block.type === "audio") && typeof block.data === "string") {
+    return { data: block.data, mime: typeof block.mimeType === "string" ? block.mimeType : "application/octet-stream", emptied: { ...block, data: "" } };
   }
-  const encoded = new TextEncoder().encode(output);
-  if (encoded.byteLength > MCP_RESULT_TEXT_MAX_BYTES) {
-    output = new TextDecoder().decode(encoded.slice(0, MCP_RESULT_TEXT_MAX_BYTES));
-    truncated = true;
+  const resource = block.type === "resource" ? block.resource as Record<string, unknown> | undefined : undefined;
+  if (resource !== undefined && resource !== null && typeof resource.blob === "string") {
+    return { data: resource.blob, mime: typeof resource.mimeType === "string" ? resource.mimeType : "application/octet-stream", emptied: { ...block, resource: { ...resource, blob: "" } } };
   }
-  if (!truncated) {
-    return output;
-  }
-  const marker = `\n${MCP_RESULT_TEXT_TRUNCATED_MARKER}`;
-  const markerBytes = new TextEncoder().encode(marker);
-  const outputBytes = new TextEncoder().encode(output);
-  const prefixBudget = Math.max(0, MCP_RESULT_TEXT_MAX_BYTES - markerBytes.byteLength);
-  return `${new TextDecoder().decode(outputBytes.slice(0, prefixBudget))}${marker}`;
+  return undefined;
 }
 
-function formatResource(resource: McpTextResource | McpBlobResource, text: string[], attachments: McpInlineMedia[]): void {
-  if ("text" in resource) {
-    if (resource.text.length > 0) {
-      text.push(resource.text);
+function storedImage(binary: Decoded, imageCarrier: boolean): { readonly kind: "stored" } | { readonly kind: "omitted"; readonly text: string } {
+  const omitted = { kind: "omitted", text: `[Binary MCP content omitted: ${binary.mime}, ${binary.bytes.byteLength} bytes]` } as const;
+  if (!imageCarrier || !storedImageMimes.has(binary.mime)) return omitted;
+  const header = readImageHeader(binary.bytes);
+  if (header === undefined || header.mime !== binary.mime || header.size === undefined) return omitted;
+  const { width, height } = header.size;
+  if (
+    binary.bytes.byteLength > MCP_IMAGE_MAX_BYTES ||
+    width > MCP_IMAGE_MAX_SIDE_PIXELS ||
+    height > MCP_IMAGE_MAX_SIDE_PIXELS ||
+    Math.ceil(width / 32) * Math.ceil(height / 32) > MCP_IMAGE_MAX_PATCHES
+  ) {
+    return { kind: "omitted", text: `Image omitted: it is ${binary.bytes.byteLength} bytes and ${width}x${height} pixels, larger than the supported models accept (at most ${MCP_IMAGE_MAX_BYTES} bytes, ${MCP_IMAGE_MAX_SIDE_PIXELS} pixels per side and ${MCP_IMAGE_MAX_PATCHES} patches of 32x32 pixels).` };
+  }
+  return { kind: "stored" };
+}
+
+function textBlock(text: string): McpContentItem {
+  return { type: "text", text };
+}
+
+function suggestedFilename(block: McpContentItem, mime: string, index: number): string {
+  if (block.type === "resource") {
+    const uri = (block.resource as { readonly uri?: unknown }).uri;
+    try {
+      const leaf = typeof uri === "string" ? new URL(uri).pathname.split("/").filter(Boolean).at(-1) : undefined;
+      if (leaf !== undefined && leaf.length > 0 && Buffer.byteLength(leaf, "utf8") <= 255) return leaf;
+    } catch {
     }
-    return;
+    return `mcp-resource-${index}${extensionForMime(mime)}`;
   }
-  const mime = resource.mimeType ?? "application/octet-stream";
-  const bytes = decodeBase64(resource.blob);
-  if (!MCP_ATTACHMENT_MIME_ALLOWLIST.has(mime)) {
-    text.push(binaryOmission(resource.uri, mime, bytes.byteLength, "mime_not_allowed"));
-    return;
-  }
-  if (bytes.byteLength > MCP_BLOB_MAX_BYTES) {
-    text.push(binaryOmission(resource.uri, mime, bytes.byteLength, "too_large"));
-    return;
-  }
-  if (attachments.length >= 1 || bytes.byteLength > MCP_BLOB_MAX_BYTES - attachmentBytes(attachments)) {
-    text.push(binaryOmission(resource.uri, mime, bytes.byteLength, "attachment_limit"));
-    return;
-  }
-  const attachment = {
-    data: bytes,
-    mime,
-    suggestedFilename: suggestedResourceFilename(resource.uri, mime, attachments.length + 1),
-  };
-  attachments.push(attachment);
-  text.push(`[MCP attachment: ${attachment.suggestedFilename}]`);
-}
-
-function attachmentBytes(attachments: readonly McpInlineMedia[]): number {
-  return attachments.reduce((total, attachment) => total + attachment.data.byteLength, 0);
-}
-
-function inlineAttachment(base64: string, mime: string, nameBase: string): McpInlineMedia {
-  const bytes = decodeBase64(base64);
-  if (!MCP_ATTACHMENT_MIME_ALLOWLIST.has(mime)) {
-    throw new Error("MCP image mime is not in the attachment allowlist");
-  }
-  if (bytes.byteLength > MCP_BLOB_MAX_BYTES) {
-    throw new Error("MCP image exceeds the attachment byte cap");
-  }
-  return {
-    data: bytes,
-    mime,
-    suggestedFilename: `${nameBase}${extensionForMime(mime)}`,
-  };
-}
-
-function decodeBase64(base64: string): Uint8Array {
-  return Uint8Array.from(Buffer.from(base64, "base64"));
-}
-
-function binaryOmission(uri: string, mime: string, size: number, reason: string): string {
-  return `[Binary MCP resource omitted: ${uri} (${mime}, ${size}) \u2014 ${reason}]`;
-}
-
-function suggestedResourceFilename(uri: string, mime: string, index: number): string {
-  try {
-    const parsed = new URL(uri);
-    const leaf = parsed.pathname.split("/").filter(Boolean).at(-1);
-    if (leaf !== undefined && leaf.length > 0) {
-      return leaf;
-    }
-  } catch {
-    // Fall through to a stable synthetic name.
-  }
-  return `mcp-resource-${index}${extensionForMime(mime)}`;
+  return `mcp-image-${index}${extensionForMime(mime)}`;
 }
 
 function extensionForMime(mime: string): string {
@@ -240,11 +124,7 @@ function extensionForMime(mime: string): string {
       return ".jpg";
     case "image/gif":
       return ".gif";
-    case "image/webp":
-      return ".webp";
-    case "application/pdf":
-      return ".pdf";
     default:
-      return ".bin";
+      return ".webp";
   }
 }

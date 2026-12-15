@@ -1,6 +1,3 @@
-//! The visible limits of a reply: an instruction's `limits` lower the byte
-//! and line budget of each stream and never raise it.
-
 use execution::capture::StreamCapture;
 use execution::limits::Visible;
 use execution::report::StreamOutput;
@@ -16,7 +13,6 @@ fn rendered(capture: &StreamCapture, limits: &Value) -> (i64, bool) {
 
 #[test]
 fn limits_lower_the_visible_bytes_and_lines_and_never_raise_or_hide_them() {
-    // 2,001 lines of 10 bytes: each returned line is 10 bytes.
     let mut lines = StreamCapture::new();
     lines.write(&b"123456789\n".repeat(2_001));
     for (limits, returned_lines) in [

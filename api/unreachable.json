@@ -1,5 +1,8 @@
 {
   "operations": {},
   "errors": {},
-  "events": {}
+  "events": {
+    "event_start": "A preview frame of the Session stream that comes only from an optional NATS subscription; the launcher starts no NATS, so the four processes give no preview.",
+    "event_delta": "A preview frame of the Session stream that comes only from an optional NATS subscription; the launcher starts no NATS, so the four processes give no preview."
+  }
 }

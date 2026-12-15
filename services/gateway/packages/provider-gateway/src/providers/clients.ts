@@ -1,25 +1,3 @@
-/**
- * Builds provider SDK clients and translates approved Gateway requests into
- * normalized provider event streams.
- *
- * `ProviderGatewayServiceShell` calls {@link ProviderClientRegistry.stream} after
- * authenticating the Runtime caller, validating its binding, resolving
- * attachments, and selecting a credential. The registry consults the model
- * catalog and lowering rules, invokes the appropriate AI SDK provider, and
- * delegates stream normalization to `ProviderStreamRaiser` before returning
- * events to service orchestration. For due OpenAI OAuth credentials it calls
- * the injected refresh writer, whose SQL adapter owns the encrypted write-back,
- * before constructing the provider request.
- *
- * The registry accepts only cataloged provider/model pairs, disables SDK retries,
- * keeps each stream on its supplied credential, and restricts provider egress to the
- * cataloged HTTPS roots. The fetch adapters strip stateless OpenAI input-item IDs,
- * rewrite OAuth URL and authorization headers, and reconstruct allowlisted manual
- * redirects with status-specific method/body handling. Provider credentials and raw
- * chunks never enter the returned Gateway event payloads.
- *
- * @packageDocumentation
- */
 import { APICallError } from "@ai-sdk/provider";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -47,7 +25,6 @@ import type { JSONValue } from "@ai-sdk/provider";
 import type { FetchFunction, ProviderOptions } from "@ai-sdk/provider-utils";
 import type { OpenAIProvider as AIOpenAIProvider, OpenAIProviderSettings as AIOpenAIProviderSettings } from "@ai-sdk/openai";
 import type { OpenAICompatibleProviderSettings as AIOpenAICompatibleProviderSettings } from "@ai-sdk/openai-compatible";
-import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRules } from "@tetral/gateway-lowering/src/rules/rules.js";
 import type {
   GatewayStreamPart,
@@ -65,22 +42,18 @@ import type { GatewayCatalogProviderId } from "./pool.js";
 import type { ResolvedProviderCredential, ResolvedSessionOAuthCredential } from "./credentials.js";
 import type { OpenAIOAuthCredentialRefreshWriter } from "./openai-oauth-refresh.js";
 
-/** Dependencies used to construct a provider client registry, including the required process-owned fetch. */
 export interface ProviderClientRegistryOptions {
   readonly streamModel?: GatewayModelStreamFunction | undefined;
   readonly observeModelStream?: (resources: ProviderModelStreamResources) => void;
   readonly anthropicProviderFactory?: AnthropicProviderFactory | undefined;
   readonly openAIProviderFactory?: OpenAIProviderFactory | undefined;
   readonly openAICompatibleProviderFactory?: OpenAICompatibleProviderFactory | undefined;
-  /** Process-owned provider HTTP transport; the registry never creates or closes one. */
   readonly fetch: FetchFunction;
   readonly providerFetchTimeouts?: ProviderFetchTimeoutOptions | undefined;
   readonly openAIOAuthCredentialRefreshWriter?: OpenAIOAuthCredentialRefreshWriter | undefined;
-  /** Observes content-free model warnings with the request's catalog provider and model identity. */
   readonly onModelWarnings?: ((event: { readonly providerId: string; readonly modelId: string; readonly warnings: readonly GatewayModelWarning[] }) => void) | undefined;
 }
 
-/** Anthropic SDK settings supplied by the registry's provider factory boundary. */
 export interface AnthropicProviderSettings {
   readonly apiKey: string;
   readonly baseURL?: string;
@@ -89,29 +62,20 @@ export interface AnthropicProviderSettings {
   readonly name?: string;
 }
 
-/** Creates an Anthropic provider whose returned selector binds a model ID. */
 export type AnthropicProviderFactory = (settings: AnthropicProviderSettings) => (modelId: string) => unknown;
-/** OpenAI SDK settings supplied by the registry's provider factory boundary. */
 export type OpenAIProviderSettings = Pick<AIOpenAIProviderSettings, "apiKey" | "baseURL" | "fetch" | "headers" | "name">;
-/** Minimal OpenAI provider surface required to select the Responses API model. */
 export interface OpenAIProvider {
   readonly responses: (modelId: Parameters<AIOpenAIProvider["responses"]>[0]) => unknown;
-  readonly tools?: Pick<AIOpenAIProvider["tools"], "customTool">;
 }
-/** Creates the OpenAI provider used for official and OAuth Responses routes. */
 export type OpenAIProviderFactory = (settings: OpenAIProviderSettings) => OpenAIProvider;
-/** OpenAI-compatible SDK settings supplied for DeepSeek and ZAI routes. */
 export type OpenAICompatibleProviderSettings = Pick<AIOpenAICompatibleProviderSettings, "apiKey" | "baseURL" | "fetch" | "headers" | "includeUsage" | "name" | "supportsStructuredOutputs">;
-/** Creates an OpenAI-compatible provider whose returned selector binds a model ID. */
 export type OpenAICompatibleProviderFactory = (settings: OpenAICompatibleProviderSettings) => (modelId: string) => unknown;
 
-/** Content-free summary of one adapter stream-start warning. */
 export interface GatewayModelWarning {
   readonly type: string;
   readonly feature?: string | undefined;
 }
 
-/** Canonical AI SDK streaming call shape emitted after provider-specific lowering. */
 export interface GatewayModelStreamInput {
   readonly model: unknown;
   readonly messages: readonly ModelMessage[];
@@ -126,19 +90,15 @@ export interface GatewayModelStreamInput {
   readonly abortSignal?: AbortSignal | undefined;
   readonly maxRetries: 0;
   readonly onError?: ((event: { readonly error: unknown }) => void | Promise<void>) | undefined;
-  /** Receives stream-start warnings as type and feature only, never adapter message or details text. */
   readonly onWarnings?: ((warnings: readonly GatewayModelWarning[]) => void) | undefined;
 }
 
-/** Streaming portion of the AI SDK result consumed by the Gateway stream raiser. */
 export interface GatewayModelStreamResult {
   readonly fullStream: AsyncIterable<TextStreamPart<ToolSet>>;
 }
 
-/** Injectable boundary around the one-step official adapter conversion. */
 export type GatewayModelStreamFunction = (input: GatewayModelStreamInput) => GatewayModelStreamResult;
 
-/** Raw provider-body inter-chunk watchdog duration. First normalized event liveness is service-owned. */
 export interface ProviderFetchTimeoutOptions {
   readonly interChunkTimeoutMs?: number | undefined;
 }
@@ -147,16 +107,6 @@ let nextModelStreamOperationId = 1;
 const DefaultProviderFetchInterChunkTimeoutMs = 30_000;
 const MaxProviderRedirects = 5;
 
-/**
- * Selects the cataloged provider transport, lowers one request, and yields normalized
- * Gateway stream events.
- *
- * Credentials and resolved attachment bytes are supplied by service
- * orchestration. This registry does not load session state or persist provider
- * results, but it may invoke the injected OAuth refresh writer to rotate and
- * durably replace an OpenAI credential that is due within the refresh-skew
- * window before the call.
- */
 export class ProviderClientRegistry implements ProviderRequestStreamer {
   readonly joinIteratorReturn = true as const;
   private readonly streamModel: GatewayModelStreamFunction;
@@ -175,7 +125,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       const operationId = nextModelStreamOperationId++;
       let records = 0;
       const observe = (active: boolean): void => {
-        try { options.observeModelStream?.({operationId,sourceRecords:records,active}); } catch { /* Fail-open telemetry. */ }
+        try { options.observeModelStream?.({operationId,sourceRecords:records,active}); } catch { }
       };
       observe(true);
       const signal = input.abortSignal === undefined ? controller.signal : AbortSignal.any([input.abortSignal,controller.signal]);
@@ -188,7 +138,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
           while(true){const next=await iterator.next();if(next.done)return;records++;observe(true);yield next.value;}
         } finally {
           controller.abort();
-          try { await iterator.return?.(); } catch { /* Original stream failure remains authoritative. */ }
+          try { await iterator.return?.(); } catch { }
           observe(false);
         }
       })() };
@@ -207,7 +157,6 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
     return observe === undefined ? {} : { onWarnings: (warnings) => observe({ providerId: entry.providerId, modelId: entry.modelId, warnings }) };
   }
 
-  /** Streams one validated request through its catalog-selected provider client. */
   async *stream(input: ProviderRequestStreamInput): AsyncGenerator<NormalizedProviderEvent> {
     input.abortSignal?.throwIfAborted();
     const model = input.request.model;
@@ -278,7 +227,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
 
     const lowered = lowerProviderRequest(input.request, rules, {
       modelOutputTokenLimit: entry.modelOutputTokenLimit,
-      resolvedAttachments: input.resolvedAttachments,
+      resolvedMedia: input.resolvedMedia,
     });
     if (lowered.options.maxOutputTokens === undefined) {
       yield providerErrorEvent({
@@ -310,7 +259,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       messages: lowered.messages.map(toAIModelMessage),
       tools: toAITools(lowered.tools),
       ...(lowered.structuredOutput !== undefined ? { output: toAIOutput(lowered.structuredOutput) } : {}),
-      providerOptions: lowered.options.providerOptions as ProviderOptions,
+      providerOptions: anthropicProviderOptions(lowered.options.providerOptions, lowered.structuredOutput?.strategy),
       maxOutputTokens: lowered.options.maxOutputTokens,
       ...(lowered.options.temperature !== undefined ? { temperature: lowered.options.temperature } : {}),
       ...(lowered.options.topP !== undefined ? { topP: lowered.options.topP } : {}),
@@ -409,7 +358,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
   ): AsyncGenerator<NormalizedProviderEvent> {
     const lowered = lowerProviderRequest(input.request, rules, {
       modelOutputTokenLimit: entry.modelOutputTokenLimit,
-      resolvedAttachments: input.resolvedAttachments,
+      resolvedMedia: input.resolvedMedia,
     });
     const baseURL = openAISdkBaseURL(entry.baseURLs[0]);
     const provider = this.openAIProviderFactory({
@@ -421,7 +370,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
     const result = this.streamModel({
       model: provider.responses(entry.apiModelId),
       messages: callShape.messages,
-      tools: toAITools(lowered.tools, provider.tools?.customTool),
+      tools: toAITools(lowered.tools),
       ...(lowered.structuredOutput !== undefined ? { output: toAIOutput(lowered.structuredOutput) } : {}),
       providerOptions: callShape.providerOptions as ProviderOptions,
       ...(lowered.options.maxOutputTokens !== undefined ? { maxOutputTokens: lowered.options.maxOutputTokens } : {}),
@@ -469,7 +418,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
 
     const lowered = lowerProviderRequest(input.request, rules, {
       modelOutputTokenLimit: entry.modelOutputTokenLimit,
-      resolvedAttachments: input.resolvedAttachments,
+      resolvedMedia: input.resolvedMedia,
     });
     if (lowered.options.maxOutputTokens === undefined) {
       yield providerErrorEvent({
@@ -531,7 +480,6 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
   }
 }
 
-/** Creates the production provider streamer with optional injectable boundaries. */
 export function createProviderClientRegistry(options: ProviderClientRegistryOptions): ProviderClientRegistry {
   return new ProviderClientRegistry(options);
 }
@@ -599,9 +547,6 @@ function officialOpenAIProviderFetch(
   }));
 }
 
-// Provider egress fetch with allowlist enforcement, raw inter-chunk liveness, and
-// the request's absolute deadline. The Gateway service owns first normalized event
-// liveness; this raw HTTP layer begins its watchdog only after a response body exists.
 function providerFetch(options: {
   readonly fetchImpl: FetchFunction | undefined;
   readonly allowedBaseURLs: readonly string[];
@@ -640,7 +585,7 @@ function providerFetch(options: {
           if (redirectCount === MaxProviderRedirects) throw new TypeError("provider egress redirect limit exceeded");
           redirected = providerRedirectRequest(request, location, response.status, allowedRoots);
         } catch (error) {
-          try {await response.body?.cancel(error);} catch { /* Preserve redirect validation failure. */ }
+          try {await response.body?.cancel(error);} catch { }
           throw error;
         }
         await response.body?.cancel();
@@ -659,10 +604,6 @@ function providerFetch(options: {
   }) satisfies FetchFunction;
 }
 
-// Rewrites the outbound OpenAI Responses body to drop input-item `id` fields when
-// `store` is false (stripOpenAIStatelessItemIds). This is the package's raw-body
-// transform; createOpenAIOAuthFetch separately changes the subscription URL and
-// authorization headers, while providerFetch reconstructs allowlisted redirects.
 function openAIResponsesWireFetch(fetchImpl: FetchFunction): FetchFunction {
   return Object.assign(async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]) => {
     const request = new Request(input, init);
@@ -857,9 +798,6 @@ function providerFetchTimers(input: {
   };
 }
 
-// Fairness checkpoints preserve source bytes; they are not content admission limits.
-// Segmenting ready input bounds a parser batch when an HTTP reader returns a large chunk.
-// The time checkpoint is checked at pull boundaries, not a realtime preemption guarantee.
 const ProviderResponseReadSegmentBytes=16*1024;
 const ProviderResponseReadYieldBytes=256*1024;
 const ProviderResponseReadYieldChunks=128;
@@ -884,7 +822,6 @@ function wrapProviderResponseBody(
     if(completed)return;
     const error=timers.timeoutError() ?? timers.signal.reason ?? new DOMException("Provider fetch aborted.","AbortError");
     cleanup(); bodyController.error(error);
-    // Reader cancellation is owned even when the source has already errored.
     cancellation=reader.cancel(error).catch(()=>{}).finally(()=>{try{reader.releaseLock();}catch{}});
   };
   const body = new ReadableStream<Uint8Array>({
@@ -899,7 +836,6 @@ function wrapProviderResponseBody(
           const chunk = await reader.read();
           if(completed)return;
           if (chunk.done) { cleanup(); reader.releaseLock(); controller.close(); return; }
-          // Only actual source reads reset network inactivity and report transport activity.
           timers.armChunk(); onTransportActivity?.();pendingChunk=chunk.value;pendingOffset=0;
         }
         if(bytesSinceTask>=ProviderResponseReadYieldBytes||chunksSinceTask>=ProviderResponseReadYieldChunks||performance.now()-lastTaskAt>=ProviderResponseReadYieldMs){
@@ -1062,10 +998,6 @@ function toAIAssistantPart(part: LoweredAssistantContentPart): ModelMessageForRo
   }
 }
 
-// ProviderContext carries provider-native durable metadata. The OpenAI AI SDK
-// exposes the same Responses value under its typed camel-case adapter field;
-// translate only that spelling at the adapter boundary after lowering has
-// already removed stateless item identities.
 function reasoningProviderOptionsForSDK(
   providerOptions: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
@@ -1091,12 +1023,26 @@ function toAIToolResultPart(part: LoweredToolResultPart): ModelMessageForRole<"t
     type: "tool-result",
     toolCallId: part.toolCallId,
     toolName: part.toolName,
-    output: {
-      type: part.isError === true ? "error-json" : "json",
-      value: jsonValue(part.output),
-    },
+    output: part.output.type === "content"
+      ? { type: "content", value: part.output.value.map(toAIToolResultContent) }
+      : part.output,
     ...(part.providerOptions !== undefined ? { providerOptions: part.providerOptions as ProviderOptions } : {}),
   };
+}
+
+type AIToolResultContent = Extract<ModelMessageForRole<"tool">["content"][number], { type: "tool-result" }>["output"] extends infer Output
+  ? Output extends { type: "content"; value: ReadonlyArray<infer Item> } ? Item : never
+  : never;
+
+function toAIToolResultContent(part: LoweredUserContentPart): AIToolResultContent {
+  switch (part.type) {
+    case "text":
+      return { type: "text", text: part.text };
+    case "image":
+      return { type: "image-data", data: Buffer.from(part.image).toString("base64"), mediaType: part.mediaType };
+    case "file":
+      return { type: "file-data", data: Buffer.from(part.data).toString("base64"), mediaType: part.mediaType, filename: part.filename };
+  }
 }
 
 function mergePartProviderOptions(
@@ -1124,23 +1070,12 @@ function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown
 
 function toAITools(
   tools: Readonly<Record<string, LoweredToolDefinition>>,
-  customTool?: NonNullable<OpenAIProvider["tools"]>["customTool"],
 ): ToolSet | undefined {
   const entries = Object.entries(tools);
   if (entries.length === 0) {
     return undefined;
   }
   return Object.fromEntries(entries.map(([name, definition]) => {
-    if (definition.kind === "freeform") {
-      if (customTool === undefined) {
-        throw new Error("gateway_protocol_error: freeform tool adapter is unavailable");
-      }
-      return [name, customTool({
-        name,
-        description: definition.description,
-        format: { type: "grammar", syntax: "lark", definition: definition.larkGrammar },
-      })];
-    }
     return [name, {
       description: definition.description,
       inputSchema: jsonSchema(definition.inputSchema.schema as Parameters<typeof jsonSchema>[0]),
@@ -1148,6 +1083,17 @@ function toAITools(
       ...(definition.providerOptions !== undefined ? { providerOptions: definition.providerOptions as ProviderOptions } : {}),
     } as Tool<unknown, never>];
   })) as ToolSet;
+}
+
+function anthropicProviderOptions(
+  providerOptions: Readonly<Record<string, unknown>>,
+  structuredOutputStrategy: ProviderRules["structuredOutputStrategy"] | undefined,
+): ProviderOptions {
+  if (structuredOutputStrategy !== "native_json_schema") {
+    return providerOptions as ProviderOptions;
+  }
+  const anthropic = providerOptions.anthropic as Record<string, unknown> | undefined;
+  return { ...providerOptions, anthropic: { ...anthropic, structuredOutputMode: "outputFormat" } } as ProviderOptions;
 }
 
 function toAIOutput(structuredOutput: NonNullable<ReturnType<typeof lowerProviderRequest>["structuredOutput"]>): ReturnType<typeof Output.object> {

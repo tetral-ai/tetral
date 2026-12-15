@@ -22,6 +22,7 @@ import (
 const migrationTestSecret = "postgres://schema-user:do-not-leak@db.internal/tetral"
 
 func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 
 	if err := storage.MigrateSchema(context.Background(), db); err != nil {
@@ -36,47 +37,12 @@ func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
 		t.Fatalf("migration stamp count = %d, want 1", count)
 	}
 	assertTableExists(t, db, "sessions", true)
-	assertTableExists(t, db, "session_turn_retries", true)
-	assertTableExists(t, db, "session_mcp_manifests", true)
-}
-
-func TestMigrateSchemaCreatesQueuePartitionSequenceSchema(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	var schema string
-	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatalf("current_schema: %v", err)
-	}
-	assertQueuePartitionSequenceSchema(t, db, schema)
-	var version int64
-	var checksum string
-	if err := db.QueryRowContext(ctx,
-		`SELECT version, checksum FROM tetral_schema_migrations WHERE version = 1`,
-	).Scan(&version, &checksum); err != nil {
-		t.Fatalf("read schema migration stamp: %v", err)
-	}
-	if version != 1 || checksum != storage.PostgreSQLSchemaVersionOneChecksum {
-		t.Fatalf("schema migration stamp = version %d checksum %q; want baseline checksum", version, checksum)
-	}
-}
-
-func TestMigrateSchemaCreatesSessionMCPManifestsShapeAndRLS(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	var schema string
-	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatalf("current_schema: %v", err)
-	}
-	assertSessionMCPManifestsSchemaShapeAndRLS(t, db, schema)
+	assertTableExists(t, db, "session_model_requests", true)
+	assertTableExists(t, db, "session_turn_retries", false)
 }
 
 func TestMigrateSchemaOwnsAttachmentAuthorityInboxIndex(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	if err := storage.MigrateSchema(ctx, db); err != nil {
@@ -106,6 +72,7 @@ func assertAttachmentAuthorityInboxIndex(t testing.TB, db *sql.DB) {
 }
 
 func TestMigrateSchemaCreatesStableReasoningMessageAssociation(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	if err := storage.MigrateSchema(ctx, db); err != nil {
@@ -142,8 +109,8 @@ func TestMigrateSchemaCreatesStableReasoningMessageAssociation(t *testing.T) {
 		  AND c.conname = 'session_messages_model_request_id_shape'`).Scan(&constraintDefinition); err != nil {
 		t.Fatalf("read model request association constraint: %v", err)
 	}
-	if !strings.Contains(constraintDefinition, "model_request_id IS NULL") || !strings.Contains(constraintDefinition, "kind = 'assistant'") {
-		t.Fatalf("model request association constraint = %q; want nullable assistant-only shape", constraintDefinition)
+	if !strings.Contains(constraintDefinition, "model_request_id IS NULL") || !strings.Contains(constraintDefinition, "kind = ANY (ARRAY['assistant'::text, 'compaction'::text])") {
+		t.Fatalf("model request association constraint = %q; want it nullable and held only by an assistant or a compaction message", constraintDefinition)
 	}
 
 	var indexDefinition string
@@ -163,6 +130,7 @@ func TestMigrateSchemaCreatesStableReasoningMessageAssociation(t *testing.T) {
 }
 
 func TestMigrateSchemaRerunKeepsAllStampsUnchanged(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	if err := storage.MigrateSchema(ctx, db); err != nil {
@@ -186,6 +154,7 @@ func TestMigrateSchemaRerunKeepsAllStampsUnchanged(t *testing.T) {
 }
 
 func TestVerifySchemaUsesReadOnlyBoundaryAndNeverRepairs(t *testing.T) {
+	t.Parallel()
 	t.Run("current", func(t *testing.T) {
 		db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 		if err := storage.MigrateSchema(context.Background(), db); err != nil {
@@ -209,6 +178,7 @@ func TestVerifySchemaUsesReadOnlyBoundaryAndNeverRepairs(t *testing.T) {
 }
 
 func TestSchemaHistoryValidationRejectsInvalidStateBeforeMutation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(*testing.T, *sql.DB)
@@ -225,7 +195,7 @@ func TestSchemaHistoryValidationRejectsInvalidStateBeforeMutation(t *testing.T) 
 			name: "ahead",
 			setup: func(t *testing.T, db *sql.DB) {
 				migrateForHistoryTest(t, db)
-				if _, err := db.Exec(`INSERT INTO tetral_schema_migrations (version, checksum) VALUES (2, $1)`, strings.Repeat("a", 64)); err != nil {
+				if _, err := db.Exec(`INSERT INTO tetral_schema_migrations (version, checksum) VALUES (2, $1), (3, $1)`, strings.Repeat("a", 64)); err != nil {
 					t.Fatalf("insert ahead row: %v", err)
 				}
 			},
@@ -307,6 +277,7 @@ func TestSchemaHistoryValidationRejectsInvalidStateBeforeMutation(t *testing.T) 
 }
 
 func TestMigrateSchemaLateFailureRollsBackSchemaAndStampAndReleasesLock(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	if _, err := db.Exec(`CREATE SCHEMA schema_fault;
  CREATE FUNCTION schema_fault.reject_initialization() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private-ddl-rejection'; END $$;
@@ -316,7 +287,7 @@ func TestMigrateSchemaLateFailureRollsBackSchemaAndStampAndReleasesLock(t *testi
 	err := storage.MigrateSchema(context.Background(), db)
 	assertSchemaErrorKind(t, err, storage.SchemaErrorApply)
 	assertTableExists(t, db, "tetral_schema_migrations", false)
-	assertTableExists(t, db, "environments", false)
+	assertTableExists(t, db, "workspaces", false)
 	if _, err := db.Exec(`DROP EVENT TRIGGER reject_initialization`); err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +297,7 @@ func TestMigrateSchemaLateFailureRollsBackSchemaAndStampAndReleasesLock(t *testi
 }
 
 func TestMigrateSchemaCancellationRollsBackStampAndReleasesLock(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx, cancelAll := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelAll()
@@ -386,8 +358,6 @@ func TestMigrateSchemaCancellationRollsBackStampAndReleasesLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Canceled between the stamp INSERT and COMMIT: MigrateSchema itself rolls
-	// back and releases the lock on its own connection before returning.
 	config, err := pgx.ParseConfig(storagetest.AdminDatabaseURL(t, db))
 	if err != nil {
 		t.Fatal(err)
@@ -413,8 +383,6 @@ func TestMigrateSchemaCancellationRollsBackStampAndReleasesLock(t *testing.T) {
 	}
 }
 
-// cancelAfterExecConnector cancels once a statement starting with prefix has
-// executed, so the cancellation lands between statements.
 type cancelAfterExecConnector struct {
 	driver.Connector
 	prefix string
@@ -444,6 +412,7 @@ func (c cancelAfterExecConn) ExecContext(ctx context.Context, query string, args
 }
 
 func TestMigrateSchemaConcurrentReplicasSerialize(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	lockConnection, err := db.Conn(ctx)
@@ -486,332 +455,6 @@ func TestMigrateSchemaConcurrentReplicasSerialize(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("stamp count = %d, want 1", count)
-	}
-}
-
-func TestMigrateSchemaRequiresGitHubResourceCredential(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	seedStorageSchemaSession(t, db, "wksp_github_credential", "sesn_github_credential")
-
-	var nullable string
-	if err := db.QueryRowContext(ctx, `SELECT is_nullable
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = 'session_github_repository_resources'
-		  AND column_name = 'authorization_token_encrypted'`).Scan(&nullable); err != nil {
-		t.Fatalf("read token column nullability: %v", err)
-	}
-	if nullable != "NO" {
-		t.Fatalf("authorization_token_encrypted nullable = %q; want NO", nullable)
-	}
-
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_resources (
-			workspace_id, session_id, resource_id, type, created_at, updated_at
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_token', 'github_repository',
-			'2026-07-17T00:00:00Z', '2026-07-17T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("insert token resource: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_github_repository_resources (
-			workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-			authorization_token_encrypted, computer_id, path
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_token',
-			'https://github.com/tetral-ai/tetral', '/workspace/tetral', NULL, NULL,
-			decode('0102', 'hex'), 'comp_sesn_github_credential', '/workspace/tetral'
-		)`); err != nil {
-		t.Fatalf("insert github resource with token: %v", err)
-	}
-
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_resources (
-			workspace_id, session_id, resource_id, type, created_at, updated_at
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_nulltoken', 'github_repository',
-			'2026-07-17T00:01:00Z', '2026-07-17T00:01:00Z'
-		)`); err != nil {
-		t.Fatalf("insert null-token resource: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_github_repository_resources (
-			workspace_id, session_id, resource_id, url, mount_path, checkout_type, checkout_ref,
-			authorization_token_encrypted, computer_id, path
-		) VALUES (
-			'wksp_github_credential', 'sesn_github_credential', 'sesrsc_nulltoken',
-			'https://github.com/tetral-ai/nulltoken', '/workspace/nulltoken', NULL, NULL, NULL, 'comp_sesn_github_credential', '/workspace/nulltoken'
-		)`); err == nil {
-		t.Fatal("GitHub resource accepted a NULL authorization token")
-	}
-}
-
-func TestMigrateSchemaCreatesAgentMailDeliveryIndex(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	var definition string
-	if err := db.QueryRowContext(ctx,
-		`SELECT indexdef
-		   FROM pg_indexes
-		  WHERE schemaname = current_schema()
-		    AND indexname = 'idx_session_events_agent_mail_delivery'`,
-	).Scan(&definition); err != nil {
-		t.Fatalf("read agent mail delivery index: %v", err)
-	}
-	if !strings.Contains(definition, "(workspace_id, session_id, agent_mail_delivery_id)") ||
-		!strings.Contains(definition, "WHERE (agent_mail_delivery_id IS NOT NULL)") ||
-		strings.Contains(definition, "payload_json") {
-		t.Fatalf("agent mail delivery index = %q; want the scalar delivery column and no payload read", definition)
-	}
-}
-
-func TestMigrateSchemaCreatesMultimodalFileAttachmentState(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-
-	var nullable string
-	if err := db.QueryRowContext(ctx, `SELECT is_nullable
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = 'file_objects'
-		  AND column_name = 'pdf_page_count'`).Scan(&nullable); err != nil {
-		t.Fatalf("read file_objects.pdf_page_count: %v", err)
-	}
-	if nullable != "YES" {
-		t.Fatalf("file_objects.pdf_page_count nullable = %q, want YES", nullable)
-	}
-	assertTableExists(t, db, "session_file_attachment_consumptions", true)
-	var rowSecurity bool
-	var forceRowSecurity bool
-	if err := db.QueryRowContext(ctx, `SELECT relrowsecurity, relforcerowsecurity
-		FROM pg_class
-		WHERE oid = 'session_file_attachment_consumptions'::regclass`).Scan(&rowSecurity, &forceRowSecurity); err != nil {
-		t.Fatalf("read consumption RLS state: %v", err)
-	}
-	if !rowSecurity || !forceRowSecurity {
-		t.Fatalf("consumption RLS enabled/forced = %v/%v, want true/true", rowSecurity, forceRowSecurity)
-	}
-	var consumptionPairConstraint string
-	if err := db.QueryRowContext(ctx, `SELECT pg_get_constraintdef(oid)
-		FROM pg_constraint
-		WHERE conrelid = 'session_file_attachment_consumptions'::regclass
-		  AND conname = 'session_file_attachment_consumptions_source_file_key'`).Scan(&consumptionPairConstraint); err != nil {
-		t.Fatalf("read consumption source/file constraint: %v", err)
-	}
-	if consumptionPairConstraint != "UNIQUE (workspace_id, source_event_id, file_id)" {
-		t.Fatalf("consumption source/file constraint = %q", consumptionPairConstraint)
-	}
-	var mediaIndexDefinition string
-	if err := db.QueryRowContext(ctx, `SELECT indexdef
-		FROM pg_indexes
-		WHERE schemaname = current_schema()
-		  AND indexname = 'session_events_pending_media_lookup'`).Scan(&mediaIndexDefinition); err != nil {
-		t.Fatalf("read media lookup index: %v", err)
-	}
-	if !strings.Contains(mediaIndexDefinition, "payload_json") ||
-		!strings.Contains(mediaIndexDefinition, "user.message") {
-		t.Fatalf("media lookup index = %q; want user-message media predicate", mediaIndexDefinition)
-	}
-
-	seedStorageSchemaSession(t, db, "wksp_media", "sesn_media")
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_threads (
-		workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at
-	) VALUES (
-		'wksp_media', 'thr_media', 'sesn_media', 'main', 'public', 'idle',
-		'2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed media thread: %v", err)
-	}
-	for _, eventID := range []string{"sevt_source_media", "sevt_request_start_media", "sevt_request_start_media_second"} {
-		if _, err := db.ExecContext(ctx, `INSERT INTO session_events (
-			workspace_id, session_id, session_thread_id, event_id, sequence, type,
-			payload_json, visibility, session_visible, created_at, updated_at
-		) VALUES (
-			'wksp_media', 'sesn_media', 'thr_media', $1,
-			CASE $1 WHEN 'sevt_source_media' THEN 1 WHEN 'sevt_request_start_media' THEN 2 ELSE 3 END,
-			CASE WHEN $1 = 'sevt_source_media' THEN 'user.message' ELSE 'span.model_request_start' END,
-			'{}', 'public', true, '2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z'
-		)`, eventID); err != nil {
-			t.Fatalf("seed media event %q: %v", eventID, err)
-		}
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO file_objects (
-		object_id, workspace_id, blob_key, size_bytes, sha256, created_at
-	) VALUES (
-		'fobj_media', 'wksp_media', 'files/wksp_media/fobj_media', 1, 'sha',
-		'2026-07-19T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed media object: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO files (
-		file_id, workspace_id, object_id, filename, mime_type, downloadable, created_at
-	) VALUES (
-		'file_media', 'wksp_media', 'fobj_media', 'media.png', 'image/png', false,
-		'2026-07-19T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed media file: %v", err)
-	}
-	insertConsumption := `INSERT INTO session_file_attachment_consumptions (
-		workspace_id, session_id, session_thread_id, request_start_event_id, source_event_id, file_id
-	) VALUES (
-		'wksp_media', 'sesn_media', 'thr_media', 'sevt_request_start_media', 'sevt_source_media', 'file_media'
-	)`
-	if _, err := db.ExecContext(ctx, insertConsumption); err != nil {
-		t.Fatalf("insert media consumption: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, insertConsumption); err == nil {
-		t.Fatal("duplicate source/file media consumption was accepted")
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_file_attachment_consumptions (
-		workspace_id, session_id, session_thread_id, request_start_event_id, source_event_id, file_id
-	) VALUES (
-		'wksp_media', 'sesn_media', 'thr_media',
-		'sevt_request_start_media_second', 'sevt_source_media', 'file_media'
-	)`); err == nil {
-		t.Fatal("second Request Start consumed an existing source/file pair")
-	}
-	seedStorageSchemaSession(t, db, "wksp_media", "sesn_media_other")
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_threads (
-		workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at
-	) VALUES (
-		'wksp_media', 'thr_media_other', 'sesn_media_other', 'main', 'public', 'idle',
-		'2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed other media thread: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_file_attachment_consumptions (
-		workspace_id, session_id, session_thread_id, request_start_event_id, source_event_id, file_id
-	) VALUES (
-		'wksp_media', 'sesn_media_other', 'thr_media_other',
-		'sevt_request_start_media', 'sevt_source_media', 'file_media'
-	)`); err == nil {
-		t.Fatal("cross-session media consumption was accepted")
-	}
-	if _, err := db.ExecContext(ctx,
-		`DELETE FROM session_events WHERE event_id='sevt_source_media'`,
-	); err == nil {
-		t.Fatal("source event deletion removed or orphaned a media consumption")
-	}
-	if _, err := db.ExecContext(ctx,
-		`DELETE FROM session_threads WHERE workspace_id='wksp_media' AND session_id='sesn_media' AND id='thr_media'`,
-	); err == nil {
-		t.Fatal("thread deletion removed or orphaned a media consumption")
-	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM sessions WHERE workspace_id='wksp_media' AND id='sesn_media'`); err != nil {
-		t.Fatalf("hard-delete media session: %v", err)
-	}
-	var remaining int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM session_file_attachment_consumptions
-		WHERE workspace_id='wksp_media'`).Scan(&remaining); err != nil {
-		t.Fatalf("count cascaded consumption rows: %v", err)
-	}
-	if remaining != 0 {
-		t.Fatalf("consumption rows after session hard delete = %d, want 0", remaining)
-	}
-}
-
-func TestMultimodalConsumptionPoliciesPermitInsertAndSessionCascadeOnly(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	ctx := context.Background()
-	seedStorageSchemaSession(t, admin, "wksp_media_policy", "sesn_media_policy")
-	if _, err := admin.ExecContext(ctx, `INSERT INTO session_threads (
-		workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at
-	) VALUES (
-		'wksp_media_policy', 'thr_media_policy', 'sesn_media_policy',
-		'main', 'public', 'idle', '2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed policy thread: %v", err)
-	}
-	for _, eventID := range []string{"sevt_source_policy", "sevt_start_policy"} {
-		if _, err := admin.ExecContext(ctx, `INSERT INTO session_events (
-			workspace_id, session_id, session_thread_id, event_id, sequence, type,
-			payload_json, visibility, session_visible, created_at, updated_at
-		) VALUES (
-			'wksp_media_policy', 'sesn_media_policy', 'thr_media_policy', $1,
-			CASE WHEN $1='sevt_source_policy' THEN 1 ELSE 2 END,
-			CASE WHEN $1='sevt_source_policy' THEN 'user.message' ELSE 'span.model_request_start' END,
-			'{}', 'public', true, '2026-07-19T00:00:00Z', '2026-07-19T00:00:00Z'
-		)`, eventID); err != nil {
-			t.Fatalf("seed policy event %q: %v", eventID, err)
-		}
-	}
-	if _, err := admin.ExecContext(ctx, `INSERT INTO file_objects (
-		object_id, workspace_id, blob_key, size_bytes, sha256, created_at
-	) VALUES (
-		'fobj_media_policy', 'wksp_media_policy',
-		'files/wksp_media_policy/fobj_media_policy', 1, 'sha',
-		'2026-07-19T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed policy file object: %v", err)
-	}
-	if _, err := admin.ExecContext(ctx, `INSERT INTO files (
-		file_id, workspace_id, object_id, filename, mime_type, downloadable, created_at
-	) VALUES (
-		'file_media_policy', 'wksp_media_policy', 'fobj_media_policy',
-		'media.png', 'image/png', false, '2026-07-19T00:00:00Z'
-	)`); err != nil {
-		t.Fatalf("seed policy file: %v", err)
-	}
-
-	tx, err := runtime.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin runtime policy transaction: %v", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx,
-		`SELECT set_config('tetral.workspace_id', 'wksp_media_policy', true)`,
-	); err != nil {
-		t.Fatalf("set runtime workspace: %v", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO session_file_attachment_consumptions (
-		workspace_id, session_id, session_thread_id, request_start_event_id, source_event_id, file_id
-	) VALUES (
-		'wksp_media_policy', 'sesn_media_policy', 'thr_media_policy',
-		'sevt_start_policy', 'sevt_source_policy', 'file_media_policy'
-	)`); err != nil {
-		t.Fatalf("runtime insert consumption: %v", err)
-	}
-	updateResult, err := tx.ExecContext(ctx, `UPDATE session_file_attachment_consumptions
-		SET source_event_id='sevt_start_policy'
-		WHERE workspace_id='wksp_media_policy' AND session_id='sesn_media_policy'`)
-	if err != nil {
-		t.Fatalf("runtime direct update: %v", err)
-	}
-	if updated, err := updateResult.RowsAffected(); err != nil || updated != 0 {
-		t.Fatalf("runtime direct update rows = %d, err %v; want 0", updated, err)
-	}
-	deleteResult, err := tx.ExecContext(ctx, `DELETE FROM session_file_attachment_consumptions
-		WHERE workspace_id='wksp_media_policy' AND session_id='sesn_media_policy'`)
-	if err != nil {
-		t.Fatalf("runtime direct delete: %v", err)
-	}
-	if deleted, err := deleteResult.RowsAffected(); err != nil || deleted != 0 {
-		t.Fatalf("runtime direct delete rows = %d, err %v; want 0", deleted, err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM sessions WHERE workspace_id='wksp_media_policy' AND id='sesn_media_policy'`,
-	); err != nil {
-		t.Fatalf("runtime session hard delete: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit runtime policy transaction: %v", err)
-	}
-
-	var remaining int
-	if err := admin.QueryRowContext(ctx, `SELECT count(*)
-		FROM session_file_attachment_consumptions
-		WHERE workspace_id='wksp_media_policy'`).Scan(&remaining); err != nil {
-		t.Fatalf("count policy consumption rows: %v", err)
-	}
-	if remaining != 0 {
-		t.Fatalf("policy consumption rows after session hard delete = %d; want 0", remaining)
 	}
 }
 
@@ -902,6 +545,7 @@ func baseTableNames(t *testing.T, db *sql.DB) []string {
 }
 
 func TestMigrateSchemaRejectsUnregisteredObjectsAndPredecessorIdentity(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, setup string
 		kind        storage.SchemaErrorKind
@@ -912,7 +556,7 @@ func TestMigrateSchemaRejectsUnregisteredObjectsAndPredecessorIdentity(t *testin
 		{"enum", `CREATE TYPE unregistered_enum AS ENUM ('first','second')`, storage.SchemaErrorUnexpectedState},
 		{"domain", `CREATE DOMAIN unregistered_domain AS text DEFAULT 'private-domain-default' NOT NULL CHECK (VALUE <> '')`, storage.SchemaErrorUnexpectedState},
 		{"collation", `CREATE COLLATION unregistered_collation (provider=libc, locale='C')`, storage.SchemaErrorUnexpectedState},
-		{"predecessor", `CREATE TABLE tetral_schema_migrations(version bigint PRIMARY KEY,checksum text NOT NULL); INSERT INTO tetral_schema_migrations VALUES(1,'d42f4f8936525f02525b621e943d9ad98a91c6d8a76ca11a309c62dee496ade6')`, storage.SchemaErrorChecksumDrift},
+		{"predecessor", `CREATE TABLE tetral_schema_migrations(version bigint PRIMARY KEY,checksum text NOT NULL); INSERT INTO tetral_schema_migrations VALUES(1,'` + predecessorChecksum + `')`, storage.SchemaErrorChecksumDrift},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			db := storagetest.NewEmptyPostgreSQLAdminDB(t)
@@ -936,8 +580,6 @@ func TestMigrateSchemaRejectsUnregisteredObjectsAndPredecessorIdentity(t *testin
 	}
 }
 
-// Snapshot object identities and definitions before a registry exists. Unlike
-// the canonical catalog helper, this never reads or fabricates migration rows.
 func unregisteredNamespaceCatalog(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var snapshot string

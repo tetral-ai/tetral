@@ -3,13 +3,10 @@ package runtimecontrol
 import (
 	"log/slog"
 
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
-// LogRuntimeInputCustodyTransition emits bounded post-commit evidence. Durable
-// Inbox and Queue state remain authoritative; logging is never consulted by a
-// lifecycle decision.
-func LogRuntimeInputCustodyTransition(logger *slog.Logger, component string, scope *bridgev1.RuntimeScope, transition string, count int) {
+func LogRuntimeInputCustodyTransition(logger *slog.Logger, component string, scope *agentcontrollerv1.RuntimeScope, transition string, count int) {
 	if logger == nil || scope == nil || count <= 0 {
 		return
 	}

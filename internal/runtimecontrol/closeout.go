@@ -6,9 +6,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// This file owns closeout sentinels. Scope supersession maps to the closed
-// stale outcome; unrepairable failures retain their precise gRPC status.
-
 const (
 	ScopeSupersededCode       = "scope_superseded"
 	UnrepairableCode          = "closeout_unrepairable"
@@ -65,13 +62,4 @@ func IsScopeSupersededError(err error) bool {
 func IsThreadInterruptBarrierStaleError(err error) bool {
 	code, ok := SentinelCode(err)
 	return ok && code == InterruptBarrierStaleCode
-}
-
-func IsModelRequestSealedError(err error) bool {
-	code, ok := SentinelCode(err)
-	return ok && code == ModelRequestSealedCode
-}
-
-func IsConversationMutationStaleError(err error) bool {
-	return IsScopeSupersededError(err) || IsThreadInterruptBarrierStaleError(err)
 }

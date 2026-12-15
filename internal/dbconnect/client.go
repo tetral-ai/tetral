@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,6 +19,7 @@ import (
 
 type Client struct {
 	db         *sql.DB
+	listeners  *sql.DB
 	provider   Provider
 	descriptor Descriptor
 
@@ -28,22 +30,23 @@ type Client struct {
 
 var notificationChannelPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 
+const NotificationBacklog = 1024
+
+var ErrNotificationsNotTaken = errors.New("dbconnect: the listener's notifications were not taken as fast as they arrived")
+
 func newClient(db *sql.DB, provider Provider, descriptor Descriptor) *Client {
 	return &Client{db: db, provider: provider, descriptor: descriptor}
 }
 
-// NewClientForTesting wraps an already-open test database in a Runtime
-// Client without changing ownership of the underlying database handle.
 func NewClientForTesting(db *sql.DB) *Client {
 	return newClient(db, ProviderPlainDSN, Descriptor{Host: "<testing>", Database: "<testing>"})
 }
 
 type Row struct {
-	row    *sql.Row
-	client *Client
-	op     string
-	err    error
-	done   func(error)
+	row      *sql.Row
+	classify func(error) error
+	err      error
+	done     func(error)
 }
 
 func (r *Row) Scan(dest ...any) error {
@@ -54,20 +57,16 @@ func (r *Row) Scan(dest ...any) error {
 	if r.done != nil {
 		r.done(err)
 	}
-	if err == nil || errors.Is(err, sql.ErrNoRows) {
+	if err == nil || errors.Is(err, sql.ErrNoRows) || r.classify == nil {
 		return err
 	}
-	if r.client == nil {
-		return err
-	}
-	return r.client.classifyRuntimeError(r.op, err)
+	return r.classify(err)
 }
 
 type Rows struct {
-	rows   *sql.Rows
-	client *Client
-	op     string
-	done   func(error)
+	rows     *sql.Rows
+	classify func(error) error
+	done     func(error)
 }
 
 func (r *Rows) Next() bool {
@@ -87,13 +86,10 @@ func (r *Rows) Err() error {
 	if err != nil && r.done != nil {
 		r.done(err)
 	}
-	if err == nil {
-		return nil
-	}
-	if r.client == nil {
+	if err == nil || r.classify == nil {
 		return err
 	}
-	return r.client.classifyRuntimeError(r.op, err)
+	return r.classify(err)
 }
 
 func (r *Rows) Close() error {
@@ -105,14 +101,35 @@ func (r *Rows) Close() error {
 }
 
 type Tx struct {
-	tx        *sql.Tx
-	client    *Client
-	operation string
+	tx          *sql.Tx
+	client      *Client
+	operation   string
+	afterCommit []func()
+	cut         error
 }
 
-// NewTxForTesting wraps an existing test transaction so legacy tests
-// can exercise Runtime Client transaction callbacks while controlling
-// commit and rollback themselves.
+func (tx *Tx) failure(ctx context.Context) func(error) error {
+	return func(err error) error {
+		if tx.cut == nil {
+			tx.cut = ctx.Err()
+		}
+		if tx.cut != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			err = errors.Join(tx.cut, err)
+		}
+		return tx.client.classifyRuntimeError(tx.operation, err)
+	}
+}
+
+func (tx *Tx) AfterCommit(then func()) {
+	tx.afterCommit = append(tx.afterCommit, then)
+}
+
+func (tx *Tx) committed() {
+	for _, then := range tx.afterCommit {
+		then()
+	}
+}
+
 func NewTxForTesting(sqlTx *sql.Tx, client *Client, operation string) *Tx {
 	return &Tx{tx: sqlTx, client: client, operation: operation}
 }
@@ -122,7 +139,7 @@ func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 	result, err := tx.tx.ExecContext(ctx, query, args...)
 	done(err)
 	if err != nil {
-		return nil, tx.client.classifyRuntimeError(tx.operation, err)
+		return nil, tx.failure(ctx)(err)
 	}
 	return result, nil
 }
@@ -136,9 +153,9 @@ func (tx *Tx) Query(ctx context.Context, query string, args ...any) (*Rows, erro
 	rows, err := tx.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		done(err)
-		return nil, tx.client.classifyRuntimeError(tx.operation, err)
+		return nil, tx.failure(ctx)(err)
 	}
-	return &Rows{rows: rows, client: tx.client, op: tx.operation, done: done}, nil
+	return &Rows{rows: rows, classify: tx.failure(ctx), done: done}, nil
 }
 
 func (tx *Tx) QueryRows(ctx context.Context, query string, args ...any) (interface {
@@ -153,7 +170,7 @@ func (tx *Tx) QueryRows(ctx context.Context, query string, args ...any) (interfa
 func (tx *Tx) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	ctx, done := observeStatement(ctx, tx.operation)
 	row := tx.tx.QueryRowContext(ctx, query, args...)
-	return observedRow(row, tx.client, tx.operation, done)
+	return observedRow(row, tx.failure(ctx), done)
 }
 
 func (tx *Tx) QueryRowScanner(ctx context.Context, query string, args ...any) interface {
@@ -208,7 +225,7 @@ func (c *Client) Query(ctx context.Context, operation string, query string, args
 		done(err)
 		return nil, c.classifyRuntimeError(operation, err)
 	}
-	return &Rows{rows: rows, client: c, op: operation, done: done}, nil
+	return &Rows{rows: rows, classify: c.classifier(operation), done: done}, nil
 }
 
 func (c *Client) QueryRow(ctx context.Context, operation string, query string, args ...any) *Row {
@@ -217,13 +234,9 @@ func (c *Client) QueryRow(ctx context.Context, operation string, query string, a
 	}
 	ctx, done := observeStatement(ctx, operation)
 	row := c.db.QueryRowContext(ctx, query, args...)
-	return observedRow(row, c, operation, done)
+	return observedRow(row, c.classifier(operation), done)
 }
 
-// Listen holds one dedicated PostgreSQL connection until ctx is cancelled or
-// the connection fails, including when protected trust changes during the wait.
-// Readiness follows driver validation and successful LISTEN. Notifications are
-// hints only; callers must re-read their durable source after each callback.
 func (c *Client) Listen(ctx context.Context, operation string, channel string, onReady func(), onNotification func(string)) error {
 	var deliver func(string, string)
 	if onNotification != nil {
@@ -232,10 +245,6 @@ func (c *Client) Listen(ctx context.Context, operation string, channel string, o
 	return c.ListenChannels(ctx, operation, []string{channel}, onReady, deliver)
 }
 
-// ListenChannels is Listen on each of channels, in their order, on the one
-// connection; onNotification receives each notification's channel and
-// payload. PostgreSQL delivers one connection's notifications in the commit
-// order of their transactions, across its channels.
 func (c *Client) ListenChannels(ctx context.Context, operation string, channels []string, onReady func(), onNotification func(channel, payload string)) error {
 	if err := c.validateOperation(operation); err != nil {
 		return err
@@ -248,14 +257,17 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 			return errors.New("dbconnect: invalid notification channel")
 		}
 	}
-	conn, err := c.db.Conn(ctx)
+	pool := c.listeners
+	if pool == nil {
+		pool = c.db
+	}
+	conn, err := pool.Conn(ctx)
 	if err != nil {
 		return c.classifyRuntimeError(operation, err)
 	}
-	defer func() { _ = conn.Close() }()
-	// Validate the two owned pgx compositions before announcing readiness. Keep
-	// the stdlib statement path and the same database/sql lease; unwrapping does
-	// not replace the protected driver's return-time generation validator.
+	release := sync.OnceFunc(func() { discardConn(conn) })
+	defer release()
+
 	if err := conn.Raw(func(raw any) error {
 		_, err := notificationDriverConnection(raw)
 		return err
@@ -270,6 +282,17 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 	if onReady != nil {
 		onReady()
 	}
+	waiting := make(chan *pgconn.Notification, NotificationBacklog)
+	handed := make(chan struct{})
+	var ended atomic.Bool
+	go func() {
+		defer close(handed)
+		for notification := range waiting {
+			if onNotification != nil && !ended.Load() {
+				onNotification(notification.Channel, notification.Payload)
+			}
+		}
+	}()
 	err = conn.Raw(func(raw any) error {
 		stdlibConn, err := notificationDriverConnection(raw)
 		if err != nil {
@@ -280,20 +303,23 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 			if waitErr != nil {
 				return waitErr
 			}
-			if onNotification != nil {
-				onNotification(notification.Channel, notification.Payload)
+			select {
+			case waiting <- notification:
+			default:
+				return ErrNotificationsNotTaken
 			}
 		}
 	})
+	ended.Store(true)
+	close(waiting)
+	release()
+	<-handed
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	return c.classifyRuntimeError(operation, err)
 }
 
-// The native connection is used only inside sql.Conn.Raw. Supporting our
-// wrapper preserves the pool lease and its validator instead of opening an
-// uncounted connection or accepting an unrelated driver's escape hatch.
 func notificationDriverConnection(raw any) (*stdlib.Conn, error) {
 	switch conn := raw.(type) {
 	case *stdlib.Conn:
@@ -323,19 +349,25 @@ func (c *Client) WithTx(ctx context.Context, operation string, opts *sql.TxOptio
 		}
 	}()
 	wrapped := &Tx{tx: tx, client: c, operation: operation}
-	if err := fn(wrapped); err != nil {
+	outcome := fn(wrapped)
+	if rolledBack, ok := rolledBackRefusalOf(outcome); ok {
+		_ = tx.Rollback()
+		committed = true
+		_ = rolledBack.then(ctx, c)
+		return rolledBack.err
+	}
+	refusal, err := committedRefusalOf(outcome)
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return c.classifyRuntimeError(operation, err)
+		return wrapped.failure(ctx)(err)
 	}
 	committed = true
-	return nil
+	wrapped.committed()
+	return refusal
 }
 
-// WithAdvisoryLock runs fn while holding a PostgreSQL advisory lock on a
-// dedicated connection. The lock is outside any SQL transaction so callers can
-// serialize multi-step workflows without holding a transaction across remote IO.
 func (c *Client) WithAdvisoryLock(ctx context.Context, operation string, category int32, resource int32, fn func() error) error {
 	if err := c.validateOperation(operation); err != nil {
 		return err
@@ -367,9 +399,6 @@ func (c *Client) WithAdvisoryLock(ctx context.Context, operation string, categor
 	return nil
 }
 
-// TryWithAdvisoryLock runs fn while holding a PostgreSQL advisory lock on a
-// dedicated connection when the lock is immediately available. It returns
-// false without running fn when another connection already holds the lock.
 func (c *Client) TryWithAdvisoryLock(ctx context.Context, operation string, category int32, resource int32, fn func() error) (bool, error) {
 	if err := c.validateOperation(operation); err != nil {
 		return false, err
@@ -405,31 +434,20 @@ func (c *Client) TryWithAdvisoryLock(ctx context.Context, operation string, cate
 	return true, nil
 }
 
-// SessionLockConn is the dedicated connection that holds a session advisory
-// lock for the duration of TryWithSessionLock's callback.
 type SessionLockConn struct {
 	conn      *sql.Conn
 	client    *Client
 	operation string
 }
 
-// QueryRow runs one statement on the lock-holding connection.
 func (c *SessionLockConn) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	ctx, done := observeStatement(ctx, c.operation)
 	row := c.conn.QueryRowContext(ctx, query, args...)
-	return observedRow(row, c.client, c.operation, done)
+	return observedRow(row, c.client.classifier(c.operation), done)
 }
 
-// sessionLockReleaseTimeout bounds the explicit unlock, which still runs after
-// the caller's context has ended.
 const sessionLockReleaseTimeout = time.Second
 
-// TryWithSessionLock tries pg_try_advisory_lock(pg_catalog.hashtextextended(name,0))
-// on one dedicated pooled connection and, when it is acquired, runs fn with that
-// connection. It returns false without running fn when another session holds the
-// lock. database/sql reuses pgx connections without resetting session state, so
-// the lock is released explicitly; when unlock fails or does not confirm the
-// lock, the physical connection is closed instead of returning to the pool.
 func (c *Client) TryWithSessionLock(ctx context.Context, operation string, name string, fn func(*SessionLockConn) error) (bool, error) {
 	if err := c.validateOperation(operation); err != nil {
 		return false, err
@@ -443,7 +461,7 @@ func (c *Client) TryWithSessionLock(ctx context.Context, operation string, name 
 	err = conn.QueryRowContext(lockCtx, "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended($1, 0))", name).Scan(&locked)
 	acquired(err)
 	if err != nil {
-		// A failed try-lock has an unknown outcome; never pool that session.
+
 		discardConn(conn)
 		return false, c.classifyRuntimeError(operation, err)
 	}
@@ -467,8 +485,6 @@ func (c *Client) TryWithSessionLock(ctx context.Context, operation string, name 
 	return true, fnErr
 }
 
-// discardConn closes the physical connection: returning driver.ErrBadConn from
-// Raw makes database/sql drop the connection rather than return it to the pool.
 func discardConn(conn *sql.Conn) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	_ = conn.Close()
@@ -482,8 +498,6 @@ func (c *Client) WithWorkspaceReadOnlyTx(ctx context.Context, workspaceID string
 	return c.withWorkspaceTx(ctx, workspaceID, operation, &sql.TxOptions{ReadOnly: true}, fn, nil)
 }
 
-// WithWorkspaceReadOnlyRepeatableReadTx freezes one workspace-scoped census while
-// allowing callers to close the snapshot before applying ordinary write transactions.
 func (c *Client) WithWorkspaceReadOnlyRepeatableReadTx(ctx context.Context, workspaceID string, operation string, fn func(*Tx) error) error {
 	return c.withWorkspaceTx(ctx, workspaceID, operation, &sql.TxOptions{
 		ReadOnly:  true,
@@ -519,17 +533,63 @@ func (c *Client) withWorkspaceTx(ctx context.Context, workspaceID string, operat
 		return c.classifyRuntimeError(operation, err)
 	}
 	wrapped := &Tx{tx: tx, client: c, operation: operation}
-	if err := fn(wrapped); err != nil {
+	outcome := fn(wrapped)
+	if rolledBack, ok := rolledBackRefusalOf(outcome); ok {
+		_ = tx.Rollback()
+		committed = true
+		_ = rolledBack.then(ctx, c)
+		return rolledBack.err
+	}
+	refusal, err := committedRefusalOf(outcome)
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		if onCommitFailure != nil {
 			onCommitFailure()
 		}
-		return c.classifyRuntimeError(operation, err)
+		return wrapped.failure(ctx)(err)
 	}
 	committed = true
-	return nil
+	wrapped.committed()
+	return refusal
+}
+
+type committedRefusal struct{ err error }
+
+func (r committedRefusal) Error() string { return r.err.Error() }
+func (r committedRefusal) Unwrap() error { return r.err }
+
+func CommitThenRefuse(err error) error {
+	return committedRefusal{err: err}
+}
+
+type rolledBackRefusal struct {
+	then func(context.Context, *Client) error
+	err  error
+}
+
+func (r rolledBackRefusal) Error() string { return r.err.Error() }
+func (r rolledBackRefusal) Unwrap() error { return r.err }
+
+func RollbackThenRefuse(then func(context.Context, *Client) error, err error) error {
+	return rolledBackRefusal{then: then, err: err}
+}
+
+func rolledBackRefusalOf(err error) (rolledBackRefusal, bool) {
+	var refusal rolledBackRefusal
+	if err != nil && errors.As(err, &refusal) {
+		return refusal, true
+	}
+	return rolledBackRefusal{}, false
+}
+
+func committedRefusalOf(err error) (error, error) {
+	var refusal committedRefusal
+	if err != nil && errors.As(err, &refusal) {
+		return refusal.err, nil
+	}
+	return nil, err
 }
 
 func (c *Client) Ping(ctx context.Context) error {
@@ -549,6 +609,9 @@ func (c *Client) Stats() sql.DBStats {
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		c.closeErr = c.db.Close()
+		if c.listeners != nil {
+			c.closeErr = errors.Join(c.closeErr, c.listeners.Close())
+		}
 		if c.closeResources != nil {
 			c.closeErr = errors.Join(c.closeErr, c.closeResources())
 		}
@@ -556,10 +619,6 @@ func (c *Client) Close() error {
 	return c.closeErr
 }
 
-// observeStatement times a named client database operation through its final
-// result, including caller read intervals, or one lock acquisition. Transaction
-// scope and lock-held time are excluded. The result owner settles once; a span
-// is made only when the caller's trace is sampled.
 func observeStatement(ctx context.Context, operation string) (context.Context, func(error)) {
 	started := time.Now()
 	var span *workload.Span
@@ -581,13 +640,15 @@ func observeStatement(ctx context.Context, operation string) (context.Context, f
 	}
 }
 
-// A Row exposes immediate query errors before Scan, but successful acquisition
-// says nothing about errors that Scan discovers while reading or draining it.
-func observedRow(row *sql.Row, client *Client, operation string, done func(error)) *Row {
+func observedRow(row *sql.Row, classify func(error) error, done func(error)) *Row {
 	if err := row.Err(); err != nil {
 		done(err)
 	}
-	return &Row{row: row, client: client, op: operation, done: done}
+	return &Row{row: row, classify: classify, done: done}
+}
+
+func (c *Client) classifier(operation string) func(error) error {
+	return func(err error) error { return c.classifyRuntimeError(operation, err) }
 }
 
 func (c *Client) validateOperation(operation string) error {

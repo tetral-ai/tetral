@@ -23,35 +23,21 @@ use serde_json::Value;
 
 pub use strict::{StrictError, StrictErrorKind};
 
-/// The connection protocol version, sent in every envelope and refused when
-/// different. It is not the CLI's `cli_version`, and neither derives from the
-/// other.
 pub const PROTOCOL_VERSION: i64 = 1;
 
-/// A message that the protocol defines as one JSON value.
 pub trait Message: Serialize + DeserializeOwned {
-    /// The largest size of the message as received, in bytes. A downstream
-    /// event, whose limit depends on what it carries, has the largest here and
-    /// the narrower ones in [`Message::check`].
     const MAX_BYTES: usize;
 
-    /// The most JSON values the complete message may hold
-    /// ([`strict::MAX_REPORT_VALUES`] for the reports that set it).
     const MAX_VALUES: usize = usize::MAX;
 
-    /// The rules beyond the schema that the protocol states: the narrower
-    /// size limit of a downstream event, and relations between members.
     fn check(&self, _received: &Received<'_>) -> Result<(), DecodeError> {
         Ok(())
     }
 }
 
-/// A message as it was read, unknown members included.
 pub struct Received<'a> {
     pub value: &'a Value,
-    /// The text as read.
     pub text: &'a [u8],
-    /// The size of the text as compact JSON (`strict::compact_len`).
     pub bytes: usize,
 }
 
@@ -67,22 +53,15 @@ pub enum DecodeError {
     Rule(&'static str),
 }
 
-/// Reads one message: its size, the strict pass with its value budget, the
-/// typed members, then the rules of [`Message::check`].
 pub fn decode<M: Message>(input: &[u8]) -> Result<M, DecodeError> {
     let (message, _) = decode_value::<M>(input)?;
     Ok(message)
 }
 
-/// [`decode`], also returning the message as read.
 pub fn decode_value<M: Message>(input: &[u8]) -> Result<(M, Value), DecodeError> {
     decode_replaced(input, |_| ())
 }
 
-/// [`decode_value`] with `replace` applied to the value as read before its
-/// typed members are read, while [`Message::check`] still measures the text
-/// as read: for a reader that sets one member aside to judge it by its own
-/// rules, so that the rest is judged as it was sent.
 pub fn decode_replaced<M: Message>(
     input: &[u8],
     replace: impl FnOnce(&mut Value),
@@ -97,9 +76,6 @@ pub fn decode_replaced<M: Message>(
     let mut value: Value = if negative_zeros.is_empty() {
         serde_json::from_slice(input)
     } else {
-        // `serde_json` reads the integer `-0` as the float `-0.0`, which an
-        // integer member refuses, while the schemas read it as the integer 0;
-        // dropping its sign keeps the offsets and reads it as 0.
         let mut unsigned = input.to_vec();
         for at in negative_zeros {
             unsigned[at] = b' ';
@@ -117,19 +93,16 @@ pub fn decode_replaced<M: Message>(
     Ok((message, value))
 }
 
-/// A response that the protocol relates to the request it answers.
 pub trait Answer<Request>: Message {
     fn check_answer(&self, request: &Request) -> Result<(), DecodeError>;
 }
 
-/// Reads a response as [`decode`] does, then checks it against `request`.
 pub fn decode_answer<M: Answer<R>, R>(input: &[u8], request: &R) -> Result<M, DecodeError> {
     let message = decode::<M>(input)?;
     message.check_answer(request)?;
     Ok(message)
 }
 
-/// Writes a message as compact UTF-8 JSON.
 pub fn encode<M: Serialize>(message: &M) -> Vec<u8> {
     serde_json::to_vec(message).expect("protocol types always serialize")
 }

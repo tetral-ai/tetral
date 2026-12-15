@@ -1,16 +1,3 @@
-//! `tetral configure --from-stdin`: reads one bootstrap from stdin, creates a
-//! missing root and `run/`, and then, holding the state-root lock, removes
-//! the leftovers of interrupted replacements and replaces `credentials/credentials.json`
-//! and then `config.toml`.
-//!
-//! Each file is replaced atomically, `credentials/credentials.json` first, so a command
-//! killed or failing at any point leaves the old pair, the new pair, or the
-//! new credential beside the old configuration, which
-//! `appserver::configuration` refuses when the two name different
-//! `server_url` or `instance_id`. A failure under the lock also leaves the
-//! root, `run/` and the lock file, which is never unlinked, and does not
-//! restore the leftovers it removed.
-
 use std::io::Read;
 
 use appserver::lock::{self, LockError};
@@ -21,10 +8,10 @@ use state::credentials;
 use state::files;
 use state::paths::{self, StateRoot};
 
-use crate::commands::{app_mismatch, config_failed, io_failed};
+use crate::commands::{config_failed, io_failed};
 use crate::output::{Code, CommandError};
 
-pub fn run(root: &StateRoot, app: &str, stdin: impl Read) -> Result<Value, CommandError> {
+pub fn run(root: &StateRoot, stdin: impl Read) -> Result<Value, CommandError> {
     let mut input = Vec::new();
     stdin
         .take(BOOTSTRAP_MAX_BYTES as u64 + 1)
@@ -42,20 +29,15 @@ pub fn run(root: &StateRoot, app: &str, stdin: impl Read) -> Result<Value, Comma
         LockError::Io(failure) => io_failed(failure),
     })?;
     credentials::prepare_under_lock(root).map_err(crate::commands::check_failed)?;
-    commit(root, app, &bootstrap, &mut |barrier| {
+    commit(root, &bootstrap, &mut |barrier| {
         state::seams::barrier_blocking(barrier);
         true
     })?;
     Ok(json!({}))
 }
 
-/// The steps under the lock. `reached` is called at each of the barriers
-/// `configure.locked`, `configure.credentials_replaced` and
-/// `configure.config_replaced`; a `false` answer stops the commit there, as
-/// if the process were killed.
 fn commit(
     root: &StateRoot,
-    app: &str,
     bootstrap: &Bootstrap,
     reached: &mut dyn FnMut(&'static str) -> bool,
 ) -> Result<(), CommandError> {
@@ -63,20 +45,15 @@ fn commit(
         return Ok(());
     }
     let existing = config::read(root).map_err(config_failed)?;
-    if existing
-        .as_ref()
-        .is_some_and(|existing| existing.app != app)
-    {
-        return Err(app_mismatch());
-    }
     let config = Config {
-        app: app.to_owned(),
         server_url: bootstrap.server_url.as_str().to_owned(),
         instance_id: bootstrap.instance_id.as_str().to_owned(),
         drives_enabled: existing
             .as_ref()
             .is_some_and(|existing| existing.drives_enabled),
-        computer_use: existing.and_then(|existing| existing.computer_use),
+        mcp_servers: existing
+            .map(|existing| existing.mcp_servers)
+            .unwrap_or_default(),
     };
     let encoded = config
         .encode()
@@ -134,7 +111,7 @@ mod tests {
             "tetral_ck_old",
             "2027-01-01T00:00:00Z",
         );
-        commit(&root, "app", &old, &mut |_| true).unwrap();
+        commit(&root, &old, &mut |_| true).unwrap();
         let before_config = std::fs::read(root.join(paths::CONFIG)).unwrap();
         let before_credentials = credentials::read(&root).unwrap();
         let oversized = bootstrap(
@@ -144,7 +121,7 @@ mod tests {
             "tetral_ck_new",
             "2027-01-01T00:00:00Z",
         );
-        let error = commit(&root, "app", &oversized, &mut |_| true).unwrap_err();
+        let error = commit(&root, &oversized, &mut |_| true).unwrap_err();
         assert_eq!(error.code, Code::InvalidBootstrap);
         assert!(!error.message.contains("tetral_ck_"));
         assert_eq!(
@@ -153,39 +130,6 @@ mod tests {
         );
         assert_eq!(credentials::read(&root).unwrap(), before_credentials);
         assert_eq!(configuration::read(&root).unwrap().credentials, old);
-    }
-
-    #[test]
-    fn configuration_commit_rechecks_the_app_from_the_locked_snapshot() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = StateRoot::new(directory.path().join("root").as_os_str()).unwrap();
-        files::create_private_dirs(&root.join(paths::RUN)).unwrap();
-        let _held = lock::acquire(&root).unwrap();
-        let old = bootstrap(
-            "https://example.com",
-            "old",
-            "old",
-            "tetral_ck_old",
-            "2027-01-01T00:00:00Z",
-        );
-        commit(&root, "app", &old, &mut |_| true).unwrap();
-        let credentials_before = credentials::read(&root).unwrap();
-        let mut config_before = Vec::new();
-        let error = commit(&root, "app", &old, &mut |stage| {
-            assert_eq!(stage, "configure.locked");
-            let mut current = config::read(&root).unwrap().unwrap();
-            current.app = "other-app".into();
-            current.encode().unwrap().replace(&root).unwrap();
-            config_before = std::fs::read(root.join(paths::CONFIG)).unwrap();
-            true
-        })
-        .unwrap_err();
-        assert_eq!(error.code, Code::AppMismatch);
-        assert_eq!(
-            std::fs::read(root.join(paths::CONFIG)).unwrap(),
-            config_before
-        );
-        assert_eq!(credentials::read(&root).unwrap(), credentials_before);
     }
 
     #[test]
@@ -213,8 +157,8 @@ mod tests {
             let root = StateRoot::new(directory.path().join("root").as_os_str()).unwrap();
             files::create_private_dirs(&root.join(paths::RUN)).unwrap();
             let held = lock::acquire(&root).unwrap();
-            commit(&root, "app", &old, &mut |_| true).unwrap();
-            commit(&root, "app", &new, &mut |barrier| barrier != stop_at).unwrap();
+            commit(&root, &old, &mut |_| true).unwrap();
+            commit(&root, &new, &mut |barrier| barrier != stop_at).unwrap();
             drop(held);
 
             let read = match configuration::read(&root) {
@@ -274,8 +218,8 @@ mod tests {
             let root = StateRoot::new(directory.path().join("root").as_os_str()).unwrap();
             files::create_private_dirs(&root.join(paths::RUN)).unwrap();
             let held = lock::acquire(&root).unwrap();
-            commit(&root, "app", &old, &mut |_| true).unwrap();
-            commit(&root, "app", &new, &mut |barrier| {
+            commit(&root, &old, &mut |_| true).unwrap();
+            commit(&root, &new, &mut |barrier| {
                 barrier != "configure.credentials_replaced"
             })
             .unwrap();

@@ -26,16 +26,15 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/drive"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 const (
 	driveBodyByteCap = 1 << 20
-	// driveUploadByteCap bounds an upload's whole multipart body: one file of
-	// drive.MaxFileBytes plus its other parts.
+
 	driveUploadByteCap     = 501_000_000
 	driveDefaultPageLimit  = 20
 	driveMaxPageLimit      = 100
@@ -51,19 +50,25 @@ const (
 	driveDefaultMemoryPath = "memory/"
 )
 
-// DriveHandler serves the developer drive API on internal/drive.
 type DriveHandler struct {
-	drives            *drive.Service
-	budget            *drive.UploadBudget
-	changes           *DriveChanges
-	pageKey           []byte
-	heartbeatInterval time.Duration
+	drives             *drive.Service
+	budget             *drive.UploadBudget
+	changes            *DriveChanges
+	pageKey            []byte
+	heartbeatInterval  time.Duration
+	streamWriteTimeout time.Duration
 }
 
-// DriveHandlerOption configures the drive HTTP handler.
 type DriveHandlerOption func(*DriveHandler)
 
-// WithDriveHeartbeatInterval overrides the quiet-stream heartbeat interval.
+func WithDriveStreamWriteTimeout(timeout time.Duration) DriveHandlerOption {
+	return func(h *DriveHandler) {
+		if timeout > 0 {
+			h.streamWriteTimeout = timeout
+		}
+	}
+}
+
 func WithDriveHeartbeatInterval(interval time.Duration) DriveHandlerOption {
 	return func(h *DriveHandler) {
 		if interval > 0 {
@@ -72,18 +77,14 @@ func WithDriveHeartbeatInterval(interval time.Duration) DriveHandlerOption {
 	}
 }
 
-// NewDriveHandler signs list page tokens with pageKey.
 func NewDriveHandler(drives *drive.Service, budget *drive.UploadBudget, changes *DriveChanges, pageKey []byte, options ...DriveHandlerOption) *DriveHandler {
-	h := &DriveHandler{drives: drives, budget: budget, changes: changes, pageKey: pageKey, heartbeatInterval: 30 * time.Second}
+	h := &DriveHandler{drives: drives, budget: budget, changes: changes, pageKey: pageKey, heartbeatInterval: 30 * time.Second, streamWriteTimeout: 10 * time.Second}
 	for _, option := range options {
 		option(h)
 	}
 	return h
 }
 
-// drivePrincipal returns the request's Workspace and the writer its
-// credential records: the API key, or the human or service identity of a
-// direct token.
 func drivePrincipal(r *http.Request) (workspace.ID, drive.Writer, error) {
 	principal, ok := auth.PrincipalFromContext(r.Context())
 	if !ok {
@@ -99,14 +100,14 @@ func drivePrincipal(r *http.Request) (workspace.ID, drive.Writer, error) {
 	switch {
 	case principal.Credential.Kind == auth.CredentialAPIKey:
 		return ws, drive.Writer{Kind: drive.WriterAPIKey, ID: principal.APIKeyID}, nil
+	case principal.Credential.Kind == auth.CredentialOperatorKey:
+		return ws, drive.Writer{Kind: drive.WriterServiceAccount, ID: principal.Credential.ID}, nil
 	case principal.Identity.Kind == auth.IdentityHuman:
 		return ws, drive.Writer{Kind: drive.WriterUser, ID: principal.Identity.ID}, nil
 	default:
 		return ws, drive.Writer{Kind: drive.WriterServiceAccount, ID: principal.Identity.ID}, nil
 	}
 }
-
-// Response objects.
 
 type driveObject struct {
 	ID          string            `json:"id"`
@@ -200,13 +201,7 @@ type drivePage[T any] struct {
 
 func driveTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
-// Drives.
-
 func (h *DriveHandler) createDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	fields, err := readDriveFields(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -245,10 +240,6 @@ func (h *DriveHandler) createDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -266,7 +257,7 @@ func (h *DriveHandler) getDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) listDrives(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"limit", "page"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -308,10 +299,6 @@ func (h *DriveHandler) listDrives(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) updateDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	fields, err := readDriveFields(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -336,10 +323,6 @@ func (h *DriveHandler) updateDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) deleteDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -353,10 +336,6 @@ func (h *DriveHandler) deleteDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getUsage(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -375,7 +354,6 @@ func (h *DriveHandler) getUsage(w http.ResponseWriter, r *http.Request) {
 	}{bytes, files, drive.WorkspaceMaxBytes, drive.WorkspaceMaxFiles})
 }
 
-// readDriveFields reads a JSON object body of at most driveBodyByteCap.
 func readDriveFields(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, driveBodyByteCap))
 	if err != nil {
@@ -395,10 +373,6 @@ func readDriveFields(w http.ResponseWriter, r *http.Request) (map[string]json.Ra
 	return fields, nil
 }
 
-// decodeDriveSettings applies the field rules of drives.create and
-// drives.update. memory and limits are replaced as a whole: a field they
-// leave out takes its default. Only an update may set a metadata key to null,
-// which deletes it.
 func decodeDriveSettings(fields map[string]json.RawMessage, update bool) (drive.SettingsUpdate, error) {
 	var settings drive.SettingsUpdate
 	for name, raw := range fields {
@@ -434,8 +408,6 @@ func decodeDriveSettings(fields map[string]json.RawMessage, update bool) (drive.
 	return settings, nil
 }
 
-// decodeDriveFolder reads a folder path: without a trailing "/" it follows
-// path rules 1 to 6, and it is stored with one.
 func decodeDriveFolder(name string, raw json.RawMessage) (string, error) {
 	var path string
 	if err := json.Unmarshal(raw, &path); err != nil {
@@ -533,16 +505,7 @@ func decodeDriveMetadata(raw json.RawMessage, update bool) (map[string]*string, 
 	return metadata, nil
 }
 
-// Files.
-
-// uploadFile streams the file part into the drive's content and writes it to
-// path in one all_or_nothing commit. The budget is taken after the route's
-// declared-length check and before any byte of the body is read.
 func (h *DriveHandler) uploadFile(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, writer, err := drivePrincipal(r)
 	if err != nil {
 		writeError(w, r, err)
@@ -594,8 +557,6 @@ type driveUpload struct {
 	content drive.Content
 }
 
-// readUpload reads the parts path, file and at most one of
-// expected_content_sha256 and must_not_exist, each once, in any order.
 func (h *DriveHandler) readUpload(w http.ResponseWriter, r *http.Request, ws workspace.ID, driveID string) (driveUpload, error) {
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
@@ -661,8 +622,6 @@ func (h *DriveHandler) readUpload(w http.ResponseWriter, r *http.Request, ws wor
 	return upload, nil
 }
 
-// uploadSourceReader distinguishes request-body faults from storage and local
-// staging failures returned by the content service.
 type uploadSourceReader struct {
 	io.Reader
 	err error
@@ -691,7 +650,6 @@ func driveUploadReadError(err error) error {
 	return &ValidationError{Message: "the multipart body could not be read"}
 }
 
-// writeDriveBudgetError answers a refused take with its Retry-After.
 func writeDriveBudgetError(w http.ResponseWriter, r *http.Request, err error) {
 	var refused *drive.UploadRefusedError
 	if errors.As(err, &refused) {
@@ -701,7 +659,7 @@ func writeDriveBudgetError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (h *DriveHandler) listFiles(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"limit", "page", "path_prefix"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -741,7 +699,7 @@ func (h *DriveHandler) listFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) downloadFile(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"path"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -770,18 +728,40 @@ func (h *DriveHandler) downloadFile(w http.ResponseWriter, r *http.Request) {
 	if !authorizeReadResource(w, r, ws, "drive", driveID) {
 		return
 	}
-	writeDriveContent(w, body, content.SizeBytes)
+	writeDriveContent(w, r, body, content.SizeBytes)
 }
 
-func writeDriveContent(w http.ResponseWriter, body io.Reader, size int64) {
+type contentSource struct {
+	io.Reader
+	err error
+}
+
+func (s *contentSource) Read(buffer []byte) (int, error) {
+	n, err := s.Reader.Read(buffer)
+	if err != nil && err != io.EOF {
+		s.err = err
+	}
+	return n, err
+}
+
+func writeDriveContent(w http.ResponseWriter, r *http.Request, body io.Reader, size int64) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, body)
+	source := &contentSource{Reader: body}
+	written, err := io.Copy(w, source)
+	switch {
+	case source.err != nil:
+		noteBrokenTransfer(r, transferFailed, fmt.Errorf("the content's source failed after %d of %d bytes: %w", written, size, source.err))
+	case err != nil:
+		noteBrokenTransfer(r, transferClientClosed, err)
+	case written != size:
+		noteBrokenTransfer(r, transferFailed, fmt.Errorf("the content's source ended after %d of %d bytes", written, size))
+	}
 }
 
 func (h *DriveHandler) deleteFile(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"path", "expected_content_sha256"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -816,10 +796,8 @@ func (h *DriveHandler) deleteFile(w http.ResponseWriter, r *http.Request) {
 	}{*result.Results[0].VersionID})
 }
 
-// Versions.
-
 func (h *DriveHandler) listVersions(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"limit", "page", "path"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -856,8 +834,7 @@ func (h *DriveHandler) listVersions(w http.ResponseWriter, r *http.Request) {
 	if !authorizeReadResource(w, r, ws, "drive", driveID) {
 		return
 	}
-	// A path has one version per seq, and its versions' seq order is their
-	// created_at order.
+
 	page := drivePage[driveVersionObject]{Data: []driveVersionObject{}}
 	var last int64
 	for _, v := range versions {
@@ -875,10 +852,6 @@ func (h *DriveHandler) listVersions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getVersion(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -896,10 +869,6 @@ func (h *DriveHandler) getVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getVersionContent(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -914,14 +883,10 @@ func (h *DriveHandler) getVersionContent(w http.ResponseWriter, r *http.Request)
 	if !authorizeReadResource(w, r, ws, "drive_version", version.VersionID) {
 		return
 	}
-	writeDriveContent(w, body, version.SizeBytes)
+	writeDriveContent(w, r, body, version.SizeBytes)
 }
 
 func (h *DriveHandler) redactVersion(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, writer, err := drivePrincipal(r)
 	if err != nil {
 		writeError(w, r, err)
@@ -935,10 +900,8 @@ func (h *DriveHandler) redactVersion(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, r, http.StatusOK, newDriveVersionObject(redacted))
 }
 
-// Changes and restore.
-
 func (h *DriveHandler) listChanges(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"after", "after_index", "session_id", "limit"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -958,8 +921,7 @@ func (h *DriveHandler) listChanges(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, &ValidationError{Message: "after_index must be an integer of at least 0 and requires after"})
 			return
 		}
-		// PostgreSQL stores indices as integer. Larger positions skip the
-		// whole commit, just as any index beyond its final record does.
+
 		position := int(min(index, int64(math.MaxInt32)))
 		changes.AfterIndex = &position
 	}
@@ -996,10 +958,6 @@ func (h *DriveHandler) listChanges(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) restore(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	fields, err := readDriveFields(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -1054,14 +1012,7 @@ func (h *DriveHandler) restore(w http.ResponseWriter, r *http.Request) {
 	}{result.Seq, result.Restored, result.RedactedPaths, result.RemovedPaths})
 }
 
-// streamChanges answers drives.changes.stream: the drive's last_seq when it
-// is above 0, then a hint per commit notice, until the client leaves or the
-// pod shuts down.
 func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -1070,11 +1021,11 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 	driveID := chi.URLParam(r, "drive_id")
 	subscriber := h.changes.subscribe(driveKey{ws, driveID})
 	if subscriber == nil {
-		writeError(w, r, &UnavailableError{Message: "the change stream is shutting down"})
+		writeError(w, r, &InternalError{Cause: "the change stream is shutting down"})
 		return
 	}
 	defer h.changes.unsubscribe(driveKey{ws, driveID}, subscriber)
-	// Subscribing first means a commit after this read is noticed.
+
 	lastSeq, err := h.drives.LastSeq(r.Context(), ws, driveID)
 	if err != nil {
 		writeError(w, r, err)
@@ -1091,6 +1042,16 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 	if err := controller.Flush(); err != nil {
 		return
 	}
+	send := func(frame string) bool {
+		if err := controller.SetWriteDeadline(time.Now().Add(h.streamWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		if _, err := io.WriteString(w, frame); err != nil {
+			return false
+		}
+		err := controller.Flush()
+		return err == nil || errors.Is(err, http.ErrNotSupported)
+	}
 	ticker := time.NewTicker(h.heartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -1100,10 +1061,7 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 		case <-subscriber.done:
 			return
 		case <-ticker.C:
-			if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
-				return
-			}
-			if err := controller.Flush(); err != nil {
+			if !send(": heartbeat\n\n") {
 				return
 			}
 		case <-subscriber.wake:
@@ -1115,20 +1073,13 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 				DriveID string `json:"drive_id"`
 				Seq     int64  `json:"seq"`
 			}{driveID, seq})
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", driveChangeEvent, data); err != nil {
-				return
-			}
-			if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			if !send(fmt.Sprintf("event: %s\ndata: %s\n\n", driveChangeEvent, data)) {
 				return
 			}
 		}
 	}
 }
 
-// DriveChanges fans the commit notices of drive.NoticeChannel out to this
-// pod's drives.changes.stream subscribers. A subscriber holds only the highest
-// seq not yet written, so the notices a slow client has not received merge
-// into one.
 type DriveChanges struct {
 	database *dbconnect.Client
 	drives   *drive.Service
@@ -1151,7 +1102,6 @@ type driveSubscriber struct {
 	done chan struct{}
 }
 
-// offer records seq, when above what is pending, and wakes the writer.
 func (s *driveSubscriber) offer(seq int64) {
 	if seq <= 0 {
 		return
@@ -1165,7 +1115,6 @@ func (s *driveSubscriber) offer(seq int64) {
 	}
 }
 
-// take returns the pending seq, or 0, and clears it.
 func (s *driveSubscriber) take() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1174,23 +1123,17 @@ func (s *driveSubscriber) take() int64 {
 	return seq
 }
 
-// NewDriveChanges reads each drive's last_seq through drives after a LISTEN
-// (re)connect; Run receives the notices on database.
 func NewDriveChanges(database *dbconnect.Client, drives *drive.Service, logger *slog.Logger) *DriveChanges {
 	if logger == nil {
-		logger = workload.ComponentLogger("api")
+		logger = workload.ComponentLogger("entry")
 	}
 	return &DriveChanges{database: database, drives: drives, logger: logger, subscribers: map[driveKey]map[*driveSubscriber]struct{}{}}
 }
 
-// Run holds one LISTEN connection on drive.NoticeChannel, reconnecting after
-// a failure, until ctx ends; then it ends every subscriber's stream. After
-// each (re)connect every subscriber gets its drive's last_seq, since notices
-// may have been missed.
 func (c *DriveChanges) Run(ctx context.Context) error {
 	defer c.closeAll()
-	listener := queue.PostgreSQLNotificationListener{Client: c.database, Operation: "api.drive_changes"}
-	return queue.RunListener(ctx, listener, drive.NoticeChannel, func() { c.refresh(ctx) }, c.deliver, func(err error) {
+	listener := dbnotify.PostgreSQLNotificationListener{Client: c.database, Operation: "api.drive_changes"}
+	return dbnotify.RunListener(ctx, listener, drive.NoticeChannel, func() { c.refresh(ctx) }, c.deliver, func(err error) {
 		workload.WriteFailure(ctx, c.logger, "drive_changes.listener_disconnected", "notification_listener_disconnected", workload.CauseOf(err),
 			slog.String("operation", "api.drive_changes"))
 	})
@@ -1238,8 +1181,6 @@ func (c *DriveChanges) closeAll() {
 	}
 }
 
-// deliver offers a notice's seq to the subscribers of its drive; a malformed
-// notice is skipped.
 func (c *DriveChanges) deliver(payload string) {
 	var notice struct {
 		WorkspaceID string `json:"workspace_id"`
@@ -1260,7 +1201,6 @@ func (c *DriveChanges) offer(key driveKey, seq int64) {
 	}
 }
 
-// refresh offers every subscribed drive's last_seq.
 func (c *DriveChanges) refresh(ctx context.Context) {
 	c.mu.Lock()
 	keys := make([]driveKey, 0, len(c.subscribers))
@@ -1275,10 +1215,7 @@ func (c *DriveChanges) refresh(ctx context.Context) {
 	}
 }
 
-// Query, paths and page tokens.
-
-// requireDriveQuery admits only the allowed parameters and beta, each once.
-func requireDriveQuery(r *http.Request, allowed []string) error {
+func requireDriveQuery(r *http.Request) error {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return &ValidationError{Message: "invalid query string"}
@@ -1287,24 +1224,10 @@ func requireDriveQuery(r *http.Request, allowed []string) error {
 		if len(given) != 1 {
 			return &ValidationError{Message: "query parameter " + key + " must be given at most once"}
 		}
-		if key != "beta" && !containsString(allowed, key) {
-			return &ValidationError{Message: "unknown query parameter " + key}
-		}
 	}
 	return nil
 }
 
-func containsString(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
-}
-
-// drivePathPrefix checks a path prefix: without a trailing "/" it follows
-// path rules 1 to 6. It matches every path that starts with its bytes.
 func drivePathPrefix(prefix string) (string, error) {
 	if prefix == "" {
 		return "", nil
@@ -1315,7 +1238,6 @@ func drivePathPrefix(prefix string) (string, error) {
 	return prefix, nil
 }
 
-// parseDriveCount reads a decimal integer of at least 0, digits only.
 func parseDriveCount(raw string) (int64, bool) {
 	if raw == "" || strings.Trim(raw, "0123456789") != "" {
 		return 0, false
@@ -1332,8 +1254,6 @@ func driveSHA256(value string) bool {
 	return err == nil
 }
 
-// drivePageBinding is what a page token is valid for: a token of one list,
-// Workspace, drive or filter is refused by every other.
 type drivePageBinding struct {
 	WorkspaceID string `json:"workspace_id"`
 	Route       string `json:"route"`
@@ -1346,8 +1266,6 @@ type drivePageToken struct {
 	Signature string `json:"signature"`
 }
 
-// parsePage reads limit (default 20, above 100 treated as 100) and page,
-// returning the place after which the page starts, or "".
 func (h *DriveHandler) parsePage(r *http.Request, binding drivePageBinding) (int, string, error) {
 	query := r.URL.Query()
 	limit := driveDefaultPageLimit

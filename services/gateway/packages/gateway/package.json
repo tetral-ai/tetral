@@ -1,0 +1,14 @@
+{
+  "name": "@tetral/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "dependencies": {
+    "@tetral/gateway-protocol": "workspace:*",
+    "@tetral/mcp-connector": "workspace:*",
+    "@tetral/provider-gateway": "workspace:*",
+    "@tetral/ts-dbconnect": "file:../../../../internal/ts-dbconnect",
+    "@tetral/ts-observability": "file:../../../../internal/ts-observability"
+  }
+}

@@ -1,16 +1,10 @@
-//! Durations on the caller's monotonic clock, and the startup phases of a
-//! `server run` process.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::record::RecordEnum;
 
-/// The monotonic clock a caller passes in, so that a test can control it.
 pub type MonotonicClock = fn() -> Duration;
 
-/// A duration in whole milliseconds, measured by a [`Stopwatch`] or by
-/// [`Startup`]; a record's duration field holds nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ms(u64);
 
@@ -28,8 +22,6 @@ impl Ms {
     }
 }
 
-// A duration travels as a 128-bit integer, which no other `RecordValue`
-// records, so that a duration field can tell an `Ms` from a plain number.
 impl crate::record::RecordValue for Ms {
     type Value<'a> = u128;
     fn record_value(&self) -> u128 {
@@ -37,28 +29,6 @@ impl crate::record::RecordValue for Ms {
     }
 }
 
-/// Measures from its start on the clock its caller passes in.
-#[derive(Debug, Clone, Copy)]
-pub struct Stopwatch {
-    clock: MonotonicClock,
-    started: Duration,
-}
-
-impl Stopwatch {
-    pub fn start(clock: MonotonicClock) -> Stopwatch {
-        Stopwatch {
-            clock,
-            started: clock(),
-        }
-    }
-
-    pub fn elapsed(&self) -> Ms {
-        Ms::between(self.started, (self.clock)())
-    }
-}
-
-/// The three phases of a `server run` start, each from the end of the one
-/// before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StartupPhases {
     pub config: Ms,
@@ -97,9 +67,6 @@ impl RecordEnum for ColdStartKind {
 
 const UNSET: u64 = u64::MAX;
 
-/// The process-start instant and the instants that end each startup phase,
-/// the last being the first send of the ready that is accepted. Only atomics,
-/// so any task may pass an instant or read the phases.
 pub struct Startup {
     process_start: AtomicU64,
     config_loaded: AtomicU64,
@@ -123,17 +90,14 @@ impl Startup {
         }
     }
 
-    /// Takes the process-start instant, from which `config` is measured.
     pub fn process_started(&self, now: Duration) {
         self.process_start.store(nanos(now), Ordering::Release);
     }
 
-    /// Records the start of `config`, once the records have a sink.
     pub fn config_started(&self) {
         phase_started(Phase::Config);
     }
 
-    /// The configuration is read: `config` ends and `connect` starts.
     pub fn config_loaded(&self, now: Duration) {
         if store_once(&self.config_loaded, now) {
             let config_ms = between(load(&self.process_start), load(&self.config_loaded));
@@ -147,8 +111,6 @@ impl Startup {
         }
     }
 
-    /// The first `connected` event: `connect` ends and `ready` starts. Later
-    /// events change nothing.
     pub fn first_connected(&self, now: Duration) {
         if store_once(&self.connected, now) {
             let connect_ms = between(load(&self.config_loaded), load(&self.connected));
@@ -162,14 +124,10 @@ impl Startup {
         }
     }
 
-    /// The phases as of a ready first sent at `first_send`: its `ready` phase
-    /// runs from the first `connected` event to that send.
     pub fn phases(&self, first_send: Duration) -> StartupPhases {
         self.phases_to(nanos(first_send))
     }
 
-    /// The ready first sent at `first_send` was accepted, which ends `ready`.
-    /// Later acceptances change and record nothing.
     pub fn ready_accepted(&self, first_send: Duration) {
         if store_once(&self.accepted_ready_sent, first_send) {
             crate::info!(
@@ -181,7 +139,6 @@ impl Startup {
         }
     }
 
-    /// The phases of the start, once a ready is accepted.
     pub fn accepted_phases(&self) -> Option<StartupPhases> {
         let sent = self.accepted_ready_sent.load(Ordering::Acquire);
         (sent != UNSET).then(|| self.phases_to(sent))
@@ -208,7 +165,6 @@ fn nanos(at: Duration) -> u64 {
     at.as_nanos().try_into().unwrap_or(UNSET - 1)
 }
 
-/// Stores `now` into an instant that was never set, telling whether it did.
 fn store_once(instant: &AtomicU64, now: Duration) -> bool {
     instant
         .compare_exchange(UNSET, nanos(now), Ordering::AcqRel, Ordering::Acquire)
@@ -228,25 +184,9 @@ fn between(start: u64, end: u64) -> Ms {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicU64;
-
     use super::*;
     use crate::level::Level;
     use crate::record::tests::record_with;
-
-    static NOW_MS: AtomicU64 = AtomicU64::new(0);
-
-    fn controlled() -> Duration {
-        Duration::from_millis(NOW_MS.load(Ordering::SeqCst))
-    }
-
-    #[test]
-    fn a_stopwatch_reads_the_clock_it_is_given() {
-        NOW_MS.store(1_000, Ordering::SeqCst);
-        let stopwatch = Stopwatch::start(controlled);
-        NOW_MS.store(3_500, Ordering::SeqCst);
-        assert_eq!(stopwatch.elapsed(), Ms(2_500));
-    }
 
     #[test]
     fn each_phase_runs_from_the_end_of_the_one_before_and_records_its_events_once() {

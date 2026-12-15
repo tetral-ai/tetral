@@ -1,9 +1,3 @@
-//! The tool execution messages: the payloads of `tool.execute`, `tool.stdin`,
-//! `tool.cancel` and `mcp.call`, `sandbox_policy`, tool-status and drive sync
-//! reports, acknowledgements, protocol-error reports and the `tool_execution`
-//! and `local_mcp` fragments of a ready's capabilities
-//! (`tool-execution-v1.schema.json`).
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -21,8 +15,6 @@ pub type ProtocolVersion = ConstInt<{ crate::PROTOCOL_VERSION }>;
 pub type SchemaVersion = ConstInt<1>;
 pub type Object = Map<String, Value>;
 
-/// The byte limits of the tool messages, which a ready declares as
-/// `TransportLimits`.
 pub mod limits {
     pub const METADATA_JSON_BYTES: usize = 65_536;
     pub const TOOL_INPUT_JSON_BYTES: usize = 4_194_304;
@@ -36,16 +28,12 @@ pub mod limits {
     pub const DRIVE_SYNC_REPORT_JSON_BYTES: usize = 131_072;
     pub const VIEW_IMAGE_DECODED_BYTES: usize = 10_485_760;
     pub const MEDIA_TOOL_STATUS_JSON_BYTES: usize = 14_680_064;
-    /// A complete `mcp.call` event.
     pub const MCP_CALL_SSE_JSON_BYTES: usize = 131_072;
-    /// An `mcp.call`'s `arguments`.
     pub const MCP_ARGUMENTS_JSON_BYTES: usize = 65_536;
 }
 
-/// The rule an `mcp.call` whose `arguments` exceed their limit breaks.
 pub const MCP_ARGUMENTS_OVER: &str = "mcp.call arguments over its limit";
 
-/// The paths that tool inputs name: nonempty, without U+0000.
 pub type ToolPath = Text<NulFree>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -56,8 +44,6 @@ pub struct VisibleLimits {
     pub visible_lines: Maybe<i64>,
 }
 
-/// An `exec_command` command: text with at least one character that is not
-/// white space.
 pub type Command = Text<HasText>;
 
 pub enum HasText {}
@@ -131,7 +117,6 @@ pub struct FilesystemPolicy {
     pub rules: Vec<FilesystemRule>,
 }
 
-/// The highest TCP or UDP port.
 pub const PORT_MAX: i64 = 65_535;
 
 pub type Port = Bounded<1, PORT_MAX>;
@@ -186,9 +171,6 @@ pub struct ManagedNetworkRules {
     pub listen: Vec<NetworkListen>,
 }
 
-// Struct variants throughout: serde reads a unit variant of an internally
-// tagged enum without looking at its other members, so `deny_unknown_fields`
-// would not hold for them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NetworkPolicy {
@@ -197,8 +179,6 @@ pub enum NetworkPolicy {
     Managed { rules: ManagedNetworkRules },
 }
 
-/// The permissions of one call. It is a closed object at every level, so a
-/// misspelled member is refused rather than read as a grant.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxPolicy {
@@ -290,13 +270,6 @@ pub struct McpCallPayload {
     pub limits: Absent,
 }
 
-/// The size budgets of each tool instruction type, and a `tool.stdin` that
-/// writes only with its `write_seq`: the event within its type's limit, a
-/// `tool.execute`'s `input`, a `tool.stdin`'s raw `chars` and an
-/// `mcp.call`'s `arguments` within theirs, and the message's metadata, its
-/// compact JSON with that large content replaced by an empty value of its
-/// type, within `METADATA_JSON_BYTES`. Every size is of the JSON as written
-/// ([`strict::compact_len`]), so that it is the one its sender measured.
 pub(crate) fn check_instruction(
     instruction: &ToolInstruction<'_>,
     received: &Received<'_>,
@@ -306,7 +279,6 @@ pub(crate) fn check_instruction(
     let size = |member: Option<&RawValue>| {
         member.map_or(0, |member| strict::compact_len(member.get().as_bytes()))
     };
-    // The compact bytes of the large content and of its empty replacement.
     let (limit, content) = match instruction {
         ToolInstruction::Execute(_) => {
             let input = size(written.payload.input);
@@ -346,7 +318,6 @@ pub(crate) fn check_instruction(
     )
 }
 
-/// The text of a tool instruction's large content as written.
 #[derive(Deserialize)]
 struct Written<'a> {
     #[serde(borrow)]
@@ -363,7 +334,6 @@ struct WrittenPayload<'a> {
     arguments: Option<&'a RawValue>,
 }
 
-/// The payload of a tool instruction, borrowed from its envelope.
 pub enum ToolInstruction<'a> {
     Execute(&'a ExecutePayload),
     Stdin(&'a StdinPayload),
@@ -434,8 +404,6 @@ pub struct EditResult {
     pub bytes_written: Count,
 }
 
-/// An MCP `tools/call` result as the CLI forwards it: every member as the
-/// server sent it but `_meta`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct McpResult {
     pub content: Vec<Object>,
@@ -455,7 +423,6 @@ pub struct McpResult {
     pub is_error: Option<bool>,
     #[serde(rename = "_meta", default, skip_serializing)]
     pub meta: Absent,
-    /// The members MCP may add.
     #[serde(flatten)]
     pub other: Object,
 }
@@ -478,19 +445,14 @@ pub struct ToolError {
     pub detail: Option<Object>,
 }
 
-/// The error kinds of an `mcp` result, each with the `detail` it requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpToolError {
-    /// `detail` `{code, message}`: the server's JSON-RPC error.
     McpError,
     McpTimeout,
     McpServerExited,
-    /// `detail` `{sent}`: whether the call reached the server.
     Cancelled,
-    /// `detail` `{media_bytes, envelope_bytes, report_bytes}`.
     McpResultTooLarge,
     McpInvalidResult,
-    /// The call ran, but its result did not fit the report budget.
     ResourceExhausted,
 }
 
@@ -678,8 +640,6 @@ pub struct DriveMountFailure {
     pub error: NonEmptyString,
 }
 
-/// The listed entries of each kind; a `_total` member counts all of them when
-/// more exist than are listed.
 pub const DRIVE_SYNC_LISTED_MAX: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -785,7 +745,6 @@ pub struct Metrics {
     pub sync_ms: Count,
 }
 
-/// A result envelope's `result`, typed by its tool, status and `truncated`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ToolResult {
@@ -793,12 +752,9 @@ pub enum ToolResult {
     Edit(EditResult),
     Media(MediaResult),
     Mcp(McpResult),
-    /// An error's or a truncated result's object, which carries no fixed
-    /// members.
     Object(Object),
 }
 
-/// The result envelope of one tool call.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "RawEnvelope", into = "RawEnvelope")]
 pub struct HelperEnvelope {
@@ -912,7 +868,6 @@ impl From<HelperEnvelope> for RawEnvelope {
     }
 }
 
-/// The identities every tool-status report carries.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ReportHeader {
     pub protocol_version: ProtocolVersion,
@@ -932,10 +887,8 @@ pub enum ReportPhase {
     Terminal,
 }
 
-/// A report on a `tool.execute` or `mcp.call`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutionReport {
-    /// A `running` or `terminal` result, numbered by `report_seq` from 1.
     Result {
         header: ReportHeader,
         phase: ReportPhase,
@@ -948,8 +901,6 @@ pub enum ExecutionReport {
     },
 }
 
-/// A report on a `tool.stdin` or `tool.cancel`: its result, its error, or
-/// both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlReport {
     pub header: ReportHeader,
@@ -1153,9 +1104,6 @@ impl ToolStatus {
 }
 
 impl Message for ToolStatus {
-    /// Whether a report carries media, and so falls under this limit rather
-    /// than `ORDINARY_TOOL_STATUS_JSON_BYTES`, is the budget of the side that
-    /// builds it; reading bounds every report by the larger limit.
     const MAX_BYTES: usize = limits::MEDIA_TOOL_STATUS_JSON_BYTES;
     const MAX_VALUES: usize = crate::strict::MAX_REPORT_VALUES;
 
@@ -1170,7 +1118,6 @@ impl Message for ToolStatus {
     }
 }
 
-/// The drive outcome of a sync point that no tool-status report carries.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct DriveSyncReport {
     pub protocol_version: ProtocolVersion,
@@ -1224,7 +1171,6 @@ impl Message for ProtocolErrorReport {
     const MAX_BYTES: usize = limits::DEFAULT_MESSAGE_JSON_BYTES;
 }
 
-/// The byte limits a ready declares; every member is fixed to its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransportLimits {
@@ -1286,17 +1232,32 @@ pub struct ToolExecutionCapability {
         skip_serializing_if = "Option::is_none"
     )]
     pub managed_network: Option<ManagedNetworkCapability>,
+    #[serde(
+        default,
+        deserialize_with = "field::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub isolation: Option<Isolation>,
     pub limits: TransportLimits,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Isolation {
+    Sandboxed,
+    ContainerPermissive,
+}
+
 impl ToolExecutionCapability {
-    /// `local_mcp` is whether the ready also declares local MCP. A ready or
-    /// a `ReadyExtension` declares tools, local MCP or both, each with the
-    /// controls it needs.
     pub(crate) fn check(&self, local_mcp: bool) -> Result<(), DecodeError> {
         rule(
             self.network_modes.contains(&NetworkMode::Managed) == self.managed_network.is_some(),
             "managed_network exactly when the managed network mode is declared",
+        )?;
+        rule(
+            self.isolation != Some(Isolation::ContainerPermissive)
+                || self.network_modes.0 == [NetworkMode::Direct],
+            "container_permissive declares only the direct network mode",
         )?;
         rule(
             !self.tools.is_empty() || local_mcp,
@@ -1319,9 +1280,14 @@ impl ToolExecutionCapability {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct LocalMcpCapability {
     pub schema_version: SchemaVersion,
+    #[serde(
+        default,
+        deserialize_with = "field::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub servers: Option<Unique<NonEmptyString>>,
 }
 
-/// The tool execution part of a ready's capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ReadyExtension {
     pub tool_execution: ToolExecutionCapability,

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -21,28 +21,26 @@ var (
 	sessionWriter = drive.Writer{Kind: drive.WriterSession, ID: "sesn_test", ComputerID: "comp_test"}
 )
 
-// fixture runs one drive service as the api workload and one as the
-// computer_hub workload, each on its own pool of a private database.
 type fixture struct {
 	t     *testing.T
 	ctx   context.Context
 	admin *sql.DB
 	api   *drive.Service
 	hub   *drive.Service
-	blobs *blob.FakeBlobStore
+	blobs *blobtest.FakeBlobStore
 	ws    workspace.ID
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "api")
-	blobs := blob.NewFakeBlobStore()
-	api, err := drive.NewService(dbconnect.NewClientForTesting(workload.DB), blobs, t.TempDir())
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	blobs := blobtest.NewFakeBlobStore()
+	api, err := drive.NewService(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)), blobs, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub, err := drive.NewService(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "computer_hub", nil)), blobs, t.TempDir())
+	hub, err := drive.NewService(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)), blobs, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +71,6 @@ func (f *fixture) put(driveID, content string) string {
 	return stored.SHA256
 }
 
-// commit runs a commit through the api service and checks usage after it.
 func (f *fixture) commit(driveID string, mode drive.Mode, changes ...drive.Change) drive.CommitResult {
 	f.t.Helper()
 	result, err := f.api.Commit(f.ctx, f.ws, driveID, apiWriter, mode, changes)
@@ -84,8 +81,6 @@ func (f *fixture) commit(driveID string, mode drive.Mode, changes ...drive.Chang
 	return result
 }
 
-// assertUsage compares every drive's usage, and the Workspace row, with sums
-// over drive_files.
 func (f *fixture) assertUsage() {
 	f.t.Helper()
 	rows, err := f.admin.QueryContext(f.ctx, `SELECT d.drive_id,d.usage_bytes,d.usage_files,COALESCE(sum(f.size_bytes),0),count(f.path)
@@ -120,7 +115,6 @@ func (f *fixture) assertUsage() {
 	}
 }
 
-// readContent reads content by hash and checks that it has that hash.
 func (f *fixture) readContent(driveID, sha string) error {
 	f.t.Helper()
 	body, _, err := f.api.OpenContent(f.ctx, f.ws, driveID, sha)
@@ -131,7 +125,6 @@ func (f *fixture) readContent(driveID, sha string) error {
 	return nil
 }
 
-// readVersion reads a version's content and checks it against the version.
 func (f *fixture) readVersion(driveID, versionID string) error {
 	f.t.Helper()
 	body, version, err := f.api.OpenVersionContent(f.ctx, f.ws, driveID, versionID)

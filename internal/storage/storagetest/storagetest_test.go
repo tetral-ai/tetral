@@ -27,7 +27,6 @@ func TestBaselineDigestBindsEveryCopiedAndReappliedInput(t *testing.T) {
 		helperFormat:       "format",
 		schemaChecksum:     "schema",
 		postgresqlContract: "postgresql-contract",
-		roleContract:       "role-contract",
 		seed:               "seed",
 		cloneRole:          "role-flags",
 		cloneGrants:        "grants",
@@ -40,7 +39,6 @@ func TestBaselineDigestBindsEveryCopiedAndReappliedInput(t *testing.T) {
 		"helper format":       func(inputs *baselineInputs) { inputs.helperFormat += "-changed" },
 		"schema checksum":     func(inputs *baselineInputs) { inputs.schemaChecksum += "-changed" },
 		"PostgreSQL contract": func(inputs *baselineInputs) { inputs.postgresqlContract += "-changed" },
-		"role contract":       func(inputs *baselineInputs) { inputs.roleContract += "-changed" },
 		"seed":                func(inputs *baselineInputs) { inputs.seed += "-changed" },
 		"clone role":          func(inputs *baselineInputs) { inputs.cloneRole += "-changed" },
 		"clone grants":        func(inputs *baselineInputs) { inputs.cloneGrants += "-changed" },
@@ -89,10 +87,6 @@ func TestNewPostgreSQLDBProvidesIsolatedDatabasesAndRoles(t *testing.T) {
 }
 
 func TestNewPostgreSQLDBHidesRowsAcrossDatabases(t *testing.T) {
-	// Database isolation is independent of RLS. Drive the inserts and
-	// reads through admin connections to bypass FORCE RLS — the
-	// assertion here is that two helper databases have no shared
-	// writable state, not that RLS works.
 	_, adminA := NewPostgreSQLDBWithAdmin(t)
 	_, adminB := NewPostgreSQLDBWithAdmin(t)
 
@@ -118,8 +112,6 @@ func TestNewPostgreSQLDBInitializesCanonicalPublicSchemaInsideClone(t *testing.T
 	if schema != "public" {
 		t.Fatalf("clone must expose the canonical public schema; got %q", schema)
 	}
-	// The clone is a private database, so its canonical schema can use the same
-	// public name as production without polluting the control database.
 	var helperCount int
 	if err := db.QueryRow(
 		`SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_type='BASE TABLE'`,
@@ -143,46 +135,41 @@ func TestNewPostgreSQLDBInstallsDefaultWorkspaceOnlyAsTestFixture(t *testing.T) 
 	}
 }
 
-func TestTemplateCloneMatchesHelperBootstrapContract(t *testing.T) {
+func TestTemplateCloneIsOwnedByItsOrdinaryAccount(t *testing.T) {
 	runtimeDB, adminDB := NewPostgreSQLDBWithAdmin(t)
-	var databaseName, runtimeRole, adminRole string
+	var databaseName, runtimeRole string
 	if err := runtimeDB.QueryRow(`SELECT current_database(), current_user`).Scan(&databaseName, &runtimeRole); err != nil {
 		t.Fatal(err)
 	}
-	if err := adminDB.QueryRow(`SELECT current_user`).Scan(&adminRole); err != nil {
-		t.Fatal(err)
-	}
-	var publicConnect, runtimeConnect, superuser, bypassRLS, schemaUsage, schemaCreate bool
+	var publicConnect, runtimeConnect, superuser, bypassRLS, schemaOwned bool
 	if err := adminDB.QueryRow(`SELECT
 		has_database_privilege('public', current_database(), 'CONNECT'),
 		has_database_privilege($1, current_database(), 'CONNECT'),
 		(SELECT rolsuper FROM pg_roles WHERE rolname=$1),
 		(SELECT rolbypassrls FROM pg_roles WHERE rolname=$1),
-		has_schema_privilege($1, 'public', 'USAGE'),
-		has_schema_privilege($1, 'public', 'CREATE')`, runtimeRole).Scan(
-		&publicConnect, &runtimeConnect, &superuser, &bypassRLS, &schemaUsage, &schemaCreate,
+		(SELECT pg_get_userbyid(nspowner) = $1 FROM pg_namespace WHERE nspname = 'public')`, runtimeRole).Scan(
+		&publicConnect, &runtimeConnect, &superuser, &bypassRLS, &schemaOwned,
 	); err != nil {
 		t.Fatal(err)
 	}
-	if publicConnect || !runtimeConnect || superuser || bypassRLS || !schemaUsage || schemaCreate {
-		t.Fatalf("clone boundary database=%s public_connect=%v runtime_connect=%v superuser=%v bypass_rls=%v schema_usage=%v schema_create=%v",
-			databaseName, publicConnect, runtimeConnect, superuser, bypassRLS, schemaUsage, schemaCreate)
+	if publicConnect || !runtimeConnect || superuser || bypassRLS || !schemaOwned {
+		t.Fatalf("clone account database=%s public_connect=%v account_connect=%v superuser=%v bypass_rls=%v owns_schema=%v",
+			databaseName, publicConnect, runtimeConnect, superuser, bypassRLS, schemaOwned)
 	}
-	var unownedTables, missingTablePrivileges, missingSequencePrivileges int
-	if err := adminDB.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-		WHERE n.nspname='public' AND c.relkind IN ('r','p') AND pg_get_userbyid(c.relowner)<>$1`, adminRole).Scan(&unownedTables); err != nil {
+	var otherRelations, otherRoutines, otherTypes, tables int
+	if err := adminDB.QueryRow(`SELECT
+		(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+			WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S') AND pg_get_userbyid(c.relowner)<>$1),
+		(SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+			WHERE n.nspname='public' AND pg_get_userbyid(p.proowner)<>$1),
+		(SELECT count(*) FROM pg_type y JOIN pg_namespace n ON n.oid=y.typnamespace
+			WHERE n.nspname='public' AND y.typtype IN ('e','d') AND pg_get_userbyid(y.typowner)<>$1),
+		(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+			WHERE n.nspname='public' AND c.relkind IN ('r','p'))`, runtimeRole).Scan(&otherRelations, &otherRoutines, &otherTypes, &tables); err != nil {
 		t.Fatal(err)
 	}
-	if err := adminDB.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-		WHERE n.nspname='public' AND c.relkind IN ('r','p') AND NOT has_table_privilege($1, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')`, runtimeRole).Scan(&missingTablePrivileges); err != nil {
-		t.Fatal(err)
-	}
-	if err := adminDB.QueryRow(`SELECT count(*) FROM information_schema.sequences
-		WHERE sequence_schema='public' AND NOT has_sequence_privilege($1, format('%I.%I', sequence_schema, sequence_name), 'USAGE')`, runtimeRole).Scan(&missingSequencePrivileges); err != nil {
-		t.Fatal(err)
-	}
-	if unownedTables != 0 || missingTablePrivileges != 0 || missingSequencePrivileges != 0 {
-		t.Fatalf("helper bootstrap drift: unowned_tables=%d missing_table_privileges=%d missing_sequence_privileges=%d", unownedTables, missingTablePrivileges, missingSequencePrivileges)
+	if tables == 0 || otherRelations != 0 || otherRoutines != 0 || otherTypes != 0 {
+		t.Fatalf("objects another account owns: relations=%d routines=%d types=%d (of %d tables)", otherRelations, otherRoutines, otherTypes, tables)
 	}
 	var workspaceName string
 	if err := runtimeDB.QueryRow(`SELECT name FROM workspaces WHERE id=$1`, string(workspace.DefaultID)).Scan(&workspaceName); err != nil {
@@ -254,8 +241,6 @@ func TestNewPostgreSQLDBLeavesPublicFoundationTablesUnchanged(t *testing.T) {
 }
 
 func TestNewPostgreSQLDBDropsDatabaseAndRoleAfterCleanup(t *testing.T) {
-	// Capture the clone identity from a sub-test, let t.Cleanup run, then
-	// inspect the control catalog and prove both capabilities are gone.
 	var capturedDatabase, capturedRole string
 	t.Run("inner", func(inner *testing.T) {
 		db := NewPostgreSQLDB(inner)
@@ -356,30 +341,22 @@ func TestCleanupResumesAfterCapabilityRevocation(t *testing.T) {
 func TestExpiredRunLeaseCannotBeRevivedByLateHeartbeat(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	config, err := parseControlConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	control := openPool(config)
-	defer func() { _ = control.Close() }()
-	if err := ensureRegistry(ctx, control); err != nil {
+	privateRegistry := NewPostgreSQLAdminDB(t)
+	if err := ensureRegistry(ctx, privateRegistry); err != nil {
 		t.Fatal(err)
 	}
 	runID, err := randomHex(16)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := control.ExecContext(ctx, "INSERT INTO "+runRegistryTable+" (run_id, owner_pid, heartbeat_at, expires_at) VALUES ($1,$2,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')", runID, os.Getpid()); err != nil {
+	if _, err := privateRegistry.ExecContext(ctx, "INSERT INTO "+runRegistryTable+" (run_id, owner_pid, heartbeat_at, expires_at) VALUES ($1,$2,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')", runID, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_, _ = control.ExecContext(context.Background(), "DELETE FROM "+runRegistryTable+" WHERE run_id=$1", runID)
-	}()
-	if err := refreshRunLease(ctx, control, runID); err == nil {
+	if err := refreshRunLease(ctx, privateRegistry, runID); err == nil {
 		t.Fatal("late heartbeat revived an expired run lease")
 	}
 	var expired bool
-	if err := control.QueryRowContext(ctx, "SELECT expires_at < clock_timestamp() FROM "+runRegistryTable+" WHERE run_id=$1", runID).Scan(&expired); err != nil {
+	if err := privateRegistry.QueryRowContext(ctx, "SELECT expires_at < clock_timestamp() FROM "+runRegistryTable+" WHERE run_id=$1", runID).Scan(&expired); err != nil {
 		t.Fatal(err)
 	}
 	if !expired {
@@ -498,10 +475,6 @@ func TestCleanupRejectsCloneWhoseDurableAuthorityDoesNotMatchRegistry(t *testing
 }
 
 func TestNewPostgreSQLDBSafeUnderParallel(t *testing.T) {
-	// Each subtest inserts a row with the SAME id through its admin
-	// connection. If isolation failed the second insert would
-	// PK-collide. The shared sentinel id makes failure deterministic
-	// rather than statistical.
 	const sharedID = "vlt_parallel_isolation"
 	for i := 0; i < 4; i++ {
 		i := i
@@ -524,10 +497,6 @@ func TestNewPostgreSQLDBSafeUnderParallel(t *testing.T) {
 	}
 }
 
-// TestNewPostgreSQLDBReturnsNonSuperuserRuntimeRole pins the runtime-role split:
-// the *sql.DB returned by NewPostgreSQLDB must
-// authenticate as a non-superuser, NOBYPASSRLS role so RLS proofs
-// running against it actually exercise the policies.
 func TestNewPostgreSQLDBReturnsNonSuperuserRuntimeRole(t *testing.T) {
 	db := NewPostgreSQLDB(t)
 	var role string
@@ -545,11 +514,6 @@ func TestNewPostgreSQLDBReturnsNonSuperuserRuntimeRole(t *testing.T) {
 	}
 }
 
-// TestNewPostgreSQLDBWithAdminPinsBothToSameDatabase pins that the
-// admin and runtime DBs returned by NewPostgreSQLDBWithAdmin are
-// pinned to the same per-test schema; otherwise RLS proofs that
-// seed cross-workspace data through admin would not be visible to
-// the runtime read path.
 func TestNewPostgreSQLDBWithAdminPinsBothToSameDatabase(t *testing.T) {
 	runtime, admin := NewPostgreSQLDBWithAdmin(t)
 	var runtimeDatabase, adminDatabase string
@@ -606,8 +570,6 @@ func TestOpenIsolatedPostgreSQLDBRedactsMalformedDSN(t *testing.T) {
 }
 
 func TestOpenIsolatedPostgreSQLDBNameIsHelperGenerated(t *testing.T) {
-	// Database name must be helper-generated; the env var name and any
-	// test-controllable strings must not flow into it.
 	ctx := context.Background()
 	cleanup, databaseName, err := newDatabaseForInspection(ctx, t)
 	if err != nil {
@@ -626,9 +588,6 @@ func TestOpenIsolatedPostgreSQLDBNameIsHelperGenerated(t *testing.T) {
 	}
 }
 
-// newDatabaseForInspection wraps openIsolatedPostgreSQLDB so the test can
-// observe the generated database name + cleanup hook without
-// going through NewPostgreSQLDB (which would attach to t.Cleanup).
 func newDatabaseForInspection(ctx context.Context, t *testing.T) (func(), string, error) {
 	t.Helper()
 	db, cleanup, err := openIsolatedPostgreSQLDB(ctx)
@@ -647,8 +606,6 @@ func newDatabaseForInspection(ctx context.Context, t *testing.T) (func(), string
 	}, database, nil
 }
 
-// itoa is a tiny test-side strconv.Itoa replacement to keep the import
-// list minimal.
 func itoa(i int) string {
 	if i == 0 {
 		return "0"
@@ -671,8 +628,6 @@ func itoa(i int) string {
 	return string(buf[pos:])
 }
 
-// TestNewPostgreSQLDBPoolSizeIsParallelSafe pins that the helper does
-// not hand out a pool whose connections can drift to another clone.
 func TestNewPostgreSQLDBPoolSizeIsParallelSafe(t *testing.T) {
 	db := NewPostgreSQLDB(t)
 	expected := ""
@@ -680,9 +635,6 @@ func TestNewPostgreSQLDBPoolSizeIsParallelSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Open many concurrent queries to force pool growth. Each must
-	// land on a connection whose runtime search_path includes the
-	// helper schema first.
 	var wg sync.WaitGroup
 	mismatchMu := &sync.Mutex{}
 	var mismatch error
@@ -732,11 +684,6 @@ func publicFoundationTables(t *testing.T, db *sql.DB) []string {
 		       'agent_versions',
 		       'agents',
 		       'credentials',
-		       'environments',
-		       'session_file_resources',
-		       'session_github_repository_resources',
-		       'session_memory_store_resources',
-		       'session_resources',
 		       'sessions',
 		       'vaults'
 		   )

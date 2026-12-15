@@ -89,19 +89,15 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 	}
 }
 
-// Each serving role that writes the feed inserts an event's first revision
-// with one complete event INSERT, both stream positions set to one reserved
-// identity value, and exactly one matching revision-1 change at that value;
-// no follow-up UPDATE of the event is issued.
 func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *testing.T) {
-	for _, workload := range []string{"api", "bridge", "job_runner"} {
+	for _, workload := range []string{"entry", "agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			tracer := &eventStatementTracer{}
-			client := dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, workload).OpenWorkload(t, workload, tracer))
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, tracer))
 			const sessionID, threadID = "sesn_initial_event", "thr_initial_event"
-			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+			sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, threadID)
 			now := time.Now().UTC()
 			var position int64
 			tracer.take()
@@ -110,8 +106,8 @@ func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *test
 				position, err = sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
 					WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
 					EventID: "evt_initial_" + workload, Sequence: 1, Type: "session.status_running",
-					PayloadJSON: `{"type":"session.status_running"}`, ProjectionJSON: `{"type":"session.status_running"}`,
-					Visibility: "internal", SessionVisible: false, RuntimeWriteID: "write_" + workload,
+					PayloadJSON: `{"type":"session.status_running"}`,
+					Visibility:  "internal", SessionVisible: false, RuntimeWriteID: "write_" + workload,
 					CreatedAt: now, ProcessedAt: &now,
 				})
 				return err
@@ -141,18 +137,14 @@ func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *test
 	}
 }
 
-// The processed revision keeps the event's insert position, moves its latest
-// position to a freshly reserved value and inserts that revision's change; a
-// rolled-back revision leaves the first revision intact, and the change's
-// event foreign key stays immediate.
 func TestPostgreSQLProcessedRevisionKeepsInsertPosition(t *testing.T) {
-	for _, workload := range []string{"bridge", "job_runner"} {
+	for _, workload := range []string{"agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			client := dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, workload).DB)
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil))
 			const sessionID, threadID, eventID = "sesn_processed_revision", "thr_processed_revision", "evt_processed_revision"
-			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+			sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, threadID)
 			now := time.Now().UTC()
 			var first int64
 			if err := client.WithWorkspaceTx(ctx, "default", "sessioneventwrite.test_admitted", func(tx *dbconnect.Tx) error {
@@ -231,6 +223,40 @@ func TestPostgreSQLProcessedRevisionKeepsInsertPosition(t *testing.T) {
 				return err
 			})
 			requireSQLState(t, "change without its event", err, "23503")
+		})
+	}
+}
+
+func TestPostgreSQLInitialEventRefusesAPublicPayloadKeyItsEventDoesNotServe(t *testing.T) {
+	for _, workload := range []string{"entry", "agent-controller"} {
+		t.Run(workload, func(t *testing.T) {
+			ctx := context.Background()
+			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil))
+			const sessionID, threadID = "sesn_unserved_key", "thr_unserved_key"
+			sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, threadID)
+			now := time.Now().UTC()
+			write := func(eventID, payload string) error {
+				return client.WithWorkspaceTx(ctx, "default", "sessioneventwrite.test_unserved_key", func(tx *dbconnect.Tx) error {
+					_, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
+						WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
+						EventID: eventID, Sequence: 1, Type: "agent.message", PayloadJSON: payload,
+						Visibility: "public", SessionVisible: true, CreatedAt: now, ProcessedAt: &now,
+					})
+					return err
+				})
+			}
+			err := write("evt_unserved_"+workload, `{"type":"agent.message","content":[{"type":"text","text":"hi"}],"runtime_input_id":"rin_1"}`)
+			if err == nil || !strings.Contains(err.Error(), "runtime_input_id") {
+				t.Fatalf("%s write of an unserved key = %v; want a refusal naming runtime_input_id", workload, err)
+			}
+			var stored int
+			if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM session_events WHERE workspace_id='default' AND session_id=$1`, sessionID).Scan(&stored); err != nil || stored != 0 {
+				t.Fatalf("events after the refused write = %d, %v; want 0", stored, err)
+			}
+			if err := write("evt_served_"+workload, `{"type":"agent.message","content":[{"type":"text","text":"hi"}]}`); err != nil {
+				t.Fatalf("%s write of served keys: %v", workload, err)
+			}
 		})
 	}
 }

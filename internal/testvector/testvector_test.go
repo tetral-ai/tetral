@@ -1,4 +1,3 @@
-// Layer 1: the vector folders against the producers' manifests.
 package testvector
 
 import (
@@ -9,15 +8,12 @@ import (
 	"testing"
 )
 
-// Each producer's manifest gives every vector in these folders exactly one
-// pinning test, and names no vector outside them or missing from them.
 func TestPinnedVectorFoldersMatchProducerManifests(t *testing.T) {
 	root := RepositoryRoot(t)
-	producers := []string{"services/bridge", "integration", "internal/runtimecontrol"}
+	producers := []string{"integration", "internal/runtimecontrol"}
 	folders := []string{
-		"services/agent-runtime/packages/protocol/testdata/bridge-context",
-		"services/agent-runtime/packages/protocol/testdata/mcp-manifest-commands",
-		"services/agent-runtime/packages/protocol/testdata/runtime-hot-context",
+		"services/agent-runtime/testdata/machine-table",
+		"services/agent-runtime/testdata/queued-input",
 		"testdata/task-notifications",
 	}
 	declared := map[string]string{}

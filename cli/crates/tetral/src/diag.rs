@@ -1,12 +1,3 @@
-//! `tetral diag --output <path>`: a `tar.gz` of the root's log files, its
-//! `config.toml`, the system's facts and the App Server's status and metrics,
-//! written beside an App Server or with none, without the root's lock.
-//! Current and legacy credential files are read only for connection-key
-//! redaction; every entry is searched for these keys and `tetral_ck_` before
-//! it is added. A match fails the
-//! command and leaves no file. The archive is written to a temporary file
-//! with mode `0600` in the output's directory and renamed to `<path>`.
-
 use std::fs::OpenOptions;
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
@@ -19,10 +10,8 @@ use state::paths::{self, StateRoot};
 
 use crate::output::{Code, CommandError};
 
-/// What every connection key starts with.
 const KEY_PREFIX: &[u8] = b"tetral_ck_";
 
-/// The log files rotation keeps, in the bundle's `logs/`.
 const LOG_FILES: [&str; 3] = ["tetral.log", "tetral.log.1", "tetral.log.2"];
 
 pub fn run(root: &StateRoot, output: &Path) -> Result<Value, CommandError> {
@@ -56,8 +45,6 @@ pub fn run(root: &StateRoot, output: &Path) -> Result<Value, CommandError> {
     Ok(json!({}))
 }
 
-/// Both locations are inspected for redaction only, even when migration is
-/// pending or conflicting. A diagnostic command never migrates credentials.
 fn connection_keys(root: &StateRoot) -> Result<Vec<Vec<u8>>, CommandError> {
     let mut keys = Vec::new();
     for path in [paths::CREDENTIALS, paths::LEGACY_CREDENTIALS] {
@@ -110,8 +97,6 @@ fn os_version() -> String {
         .unwrap_or_default()
 }
 
-/// The App Server's status and metrics when it answers both within five
-/// seconds; otherwise a status of `not_running` and no metrics.
 fn server_answers(root: &StateRoot) -> (Value, Option<String>) {
     let answered = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -134,9 +119,6 @@ fn json_bytes(value: &Value) -> Vec<u8> {
     serde_json::to_vec_pretty(value).expect("a JSON value always serializes")
 }
 
-/// Writes `entries` as a `tar.gz` to a temporary file with mode `0600` in
-/// `output`'s directory, then renames it to `output`; a failure leaves no
-/// file.
 fn write_archive(output: &Path, entries: &[(String, Vec<u8>)]) -> Result<(), CommandError> {
     let directory = output.parent().unwrap_or(Path::new("/"));
     let name = output

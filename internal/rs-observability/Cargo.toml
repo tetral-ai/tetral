@@ -1,0 +1,40 @@
+[package]
+name = "tetral-observability"
+workspace = "../../services/agent-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+http = { workspace = true }
+opentelemetry = { workspace = true }
+opentelemetry-otlp = { workspace = true }
+opentelemetry_sdk = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+opentelemetry-proto = { workspace = true }
+tetral-runtime-testkit = { workspace = true }
+tonic = { workspace = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "forbid"
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+print_stdout = "forbid"
+print_stderr = "forbid"
+dbg_macro = "forbid"
+let_underscore_future = "forbid"
+disallowed_methods = "forbid"
+disallowed_macros = "forbid"
+disallowed_types = "forbid"

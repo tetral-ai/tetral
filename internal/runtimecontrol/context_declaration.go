@@ -1,7 +1,6 @@
 package runtimecontrol
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,12 +11,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Provider-content constants project services/gateway/packages/protocol/src/content-limits.json.
-// Bridge contract tests check these actual declaration limits against that policy.
 const RuntimeProviderMetadataMaxBytes = 16 * 1024
 
 const RuntimeToolOutputJSONMaxBytes = 512 * 1024
@@ -48,62 +43,25 @@ var runtimeSensitiveTextPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bcause value\b`),
 }
 
-func CanonicalRuntimeToolResultOutcome(result *bridgev1.RuntimeContextToolResult) (map[string]any, error) {
-	switch value := result.GetOutcome().(type) {
-	case *bridgev1.RuntimeContextToolResult_Completed:
-		if value.Completed == nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
-		}
-		output, err := DecodeRuntimeDeclarationValue(value.Completed.GetOutputJson())
-		if err != nil || validateRuntimeContextToolOutput(output) != nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
-		}
-		return map[string]any{"type": "completed", "output": output}, nil
-	case *bridgev1.RuntimeContextToolResult_Error:
-		if value.Error == nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
-		}
-		failure, err := DecodeRuntimeToolErrorJSON(value.Error.GetErrorJson())
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
-		}
-		return map[string]any{"type": "error", "error": failure}, nil
-	case *bridgev1.RuntimeContextToolResult_Cancelled:
-		if value.Cancelled == nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool cancellation is invalid")
-		}
-		return map[string]any{"type": "cancelled"}, nil
-	default:
-		return nil, status.Error(codes.InvalidArgument, "runtime tool result outcome is missing")
-	}
-}
-
-func RuntimeContextDataJSON(parts []map[string]any) (string, error) {
-	return MarshalJSON(map[string]any{"parts": parts})
-}
-
 func DecodeStoredRuntimeContextParts(raw string) ([]json.RawMessage, error) {
 	stored, err := DecodeRuntimeDeclarationObject(raw)
 	if err != nil || RequireRuntimeObjectFields(stored, []string{"parts"}, []string{"parts"}) != nil {
 		return nil, status.Error(codes.FailedPrecondition, "durable context entry is malformed")
 	}
 	values, ok := stored["parts"].([]any)
-	if !ok {
+	var raws struct {
+		Parts []json.RawMessage `json:"parts"`
+	}
+	if !ok || json.Unmarshal([]byte(raw), &raws) != nil || len(raws.Parts) != len(values) {
 		return nil, status.Error(codes.FailedPrecondition, "durable context entry is malformed")
 	}
-	parts := make([]json.RawMessage, 0, len(values))
 	for _, value := range values {
 		part, ok := value.(map[string]any)
 		if !ok || ValidateStoredRuntimeContextPart(part) != nil {
 			return nil, status.Error(codes.FailedPrecondition, "durable context part is malformed")
 		}
-		encoded, err := json.Marshal(part)
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, encoded)
 	}
-	return parts, nil
+	return raws.Parts, nil
 }
 
 func ValidateStoredRuntimeContextPart(part map[string]any) error {
@@ -138,80 +96,17 @@ func ValidateStoredRuntimeContextPart(part map[string]any) error {
 			!runtimeJSONValue(part["canonicalInput"]) || RuntimeJSONBytes(part["canonicalInput"]) > RuntimeToolInputJSONMaxBytes {
 			return fmt.Errorf("invalid tool call")
 		}
-	case "tool_result":
-		if RequireRuntimeObjectFields(part,
-			[]string{"type", "modelToolCallId", "result"},
-			[]string{"type", "modelToolCallId", "result"},
-		) != nil || !RuntimeAlreadyCanonicalIdentifier(part["modelToolCallId"]) {
-			return fmt.Errorf("invalid tool result")
+	case "media":
+		if RequireRuntimeObjectFields(part, []string{"type", "attachmentRef", "mimeType"}, []string{"type", "attachmentRef", "mimeType"}) != nil ||
+			!RuntimeAlreadyCanonicalIdentifier(part["attachmentRef"]) || !RuntimeAlreadyCanonicalIdentifier(part["mimeType"]) {
+			return fmt.Errorf("invalid media")
 		}
-		result, ok := part["result"].(map[string]any)
-		if !ok || validateStoredRuntimeToolResult(result) != nil {
+	case "tool_result":
+		if validateStoredToolResultPart(part) != nil {
 			return fmt.Errorf("invalid tool result")
 		}
 	default:
 		return fmt.Errorf("invalid context part kind")
-	}
-	return nil
-}
-
-func validateStoredRuntimeToolResult(result map[string]any) error {
-	statusValue, _ := result["type"].(string)
-	switch statusValue {
-	case "completed":
-		if RequireRuntimeObjectFields(result, []string{"type", "output"}, []string{"type", "output"}) != nil || validateRuntimeContextToolOutput(result["output"]) != nil {
-			return fmt.Errorf("invalid completion")
-		}
-	case "error":
-		if RequireRuntimeObjectFields(result, []string{"type", "error"}, []string{"type", "error"}) != nil || validateRuntimeToolError(result["error"]) != nil {
-			return fmt.Errorf("invalid error")
-		}
-	case "cancelled":
-		if RequireRuntimeObjectFields(result, []string{"type"}, []string{"type"}) != nil {
-			return fmt.Errorf("invalid cancellation")
-		}
-	default:
-		return fmt.Errorf("invalid result status")
-	}
-	return nil
-}
-
-func ValidateRuntimeBoundedText(value any) error {
-	output, ok := value.(map[string]any)
-	if !ok || RequireRuntimeObjectFields(output, []string{"text", "truncated"}, []string{"text", "truncated"}) != nil {
-		return fmt.Errorf("invalid bounded text")
-	}
-	if _, ok := output["text"].(string); !ok {
-		return fmt.Errorf("invalid bounded text")
-	}
-	if _, ok := output["truncated"].(bool); !ok || RuntimeJSONBytes(map[string]any{"text": output["text"]}) > RuntimeToolOutputJSONMaxBytes {
-		return fmt.Errorf("invalid bounded text")
-	}
-	return nil
-}
-
-func validateRuntimeContextToolOutput(value any) error {
-	output, ok := value.(map[string]any)
-	if !ok || RequireRuntimeObjectFields(output, []string{"text"}, []string{"text"}) != nil {
-		return fmt.Errorf("invalid context Tool output")
-	}
-	if _, ok := output["text"].(string); !ok || RuntimeJSONBytes(output) > RuntimeToolOutputJSONMaxBytes {
-		return fmt.Errorf("invalid context Tool output")
-	}
-	return nil
-}
-
-func validateRuntimeToolError(value any) error {
-	toolError, ok := value.(map[string]any)
-	if !ok || RequireRuntimeObjectFields(toolError, []string{"type", "message"}, []string{"type", "message", "retryable"}) != nil ||
-		!RuntimeAlreadyCanonicalIdentifier(toolError["type"]) || !runtimeAlreadyCanonicalText(toolError["message"]) ||
-		RuntimeJSONBytes(map[string]any{"error": toolError}) > RuntimeToolOutputJSONMaxBytes {
-		return fmt.Errorf("invalid Tool error")
-	}
-	if retryable, exists := toolError["retryable"]; exists {
-		if _, ok := retryable.(bool); !ok {
-			return fmt.Errorf("invalid Tool error retryability")
-		}
 	}
 	return nil
 }
@@ -365,12 +260,9 @@ func runtimeAlreadyCanonicalText(value any) bool {
 }
 
 func RuntimeJSONBytes(value any) int {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	encoded, err := StoredJSON(value)
+	if err != nil {
 		return math.MaxInt
 	}
-	encoded := bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'})
-	return len(RestoreJSONStringifySeparatorEscapes(encoded))
+	return len(encoded)
 }

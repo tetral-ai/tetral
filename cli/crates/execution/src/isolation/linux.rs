@@ -1,7 +1,3 @@
-//! Linux: the `bwrap` that a launch uses, chosen as Codex's helper chooses
-//! it, Codex's check that it can create the namespaces a sandbox needs, and
-//! the profile that a launch hands to the Codex crates.
-
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -19,18 +15,12 @@ use super::probe::Probed;
 use super::{Isolation, Refusal};
 use crate::policy::TaskPermissions;
 
-/// The program name that Codex's lookup searches `PATH` for.
 const BWRAP: &str = "bwrap";
 
-/// The sticky bit of a directory's mode.
 const STICKY: u32 = 0o1000;
 
-/// The digest of the bundled `bwrap`, built into release builds. A build
-/// without it accepts the bundled `bwrap` unchecked, as Codex does.
 const BUNDLED_BWRAP_SHA256: Option<&str> = option_env!("CODEX_BWRAP_SHA256");
 
-/// The stderr texts with which Codex recognizes a host that refuses the user
-/// namespaces `bwrap` needs.
 const USER_NAMESPACE_FAILURES: [&str; 4] = [
     "loopback: Failed RTM_NEWADDR",
     "loopback: Failed RTM_NEWLINK",
@@ -71,8 +61,6 @@ pub(super) async fn check(
             ],
         )
         .await;
-    // As in Codex, a probe that cannot start or does not finish in time
-    // counts as available; only a refusal of the namespaces does not.
     match probe {
         Probed::Exited(output)
             if !output.success
@@ -86,12 +74,6 @@ pub(super) async fn check(
     }
 }
 
-/// Every `bwrap` that `select` could pick for a call: each existing `bwrap`
-/// file in a directory of `PATH`, a leading `~` expanded as Codex's lookup
-/// expands it, and the bundled one, each canonical. The profile is built
-/// before the selection, which skips a system `bwrap` that the profile would
-/// leave writable; keeping every candidate read-only keeps whichever one it
-/// picks out of the call's reach.
 pub(super) fn bwrap_candidates(tetral: &Path, cwd: &Path) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let directories = std::env::var_os("PATH")
@@ -114,22 +96,6 @@ pub(super) fn bwrap_candidates(tetral: &Path, cwd: &Path) -> Vec<PathBuf> {
     system.chain(bundled).collect()
 }
 
-/// The message that refuses every `bwrap`, when the first `bwrap` on this
-/// process's `PATH` that Codex's lookup could choose is one that this user
-/// can modify, or replace through any directory above it, ahead of every one
-/// that this user can neither modify nor replace. Codex's lookup skips such a
-/// `bwrap` only when the call's own profile could write it, so one that an
-/// earlier call with a broader grant left on `PATH` would run, as the
-/// launcher, outside any sandbox; and since a task runs as this user, no
-/// `bwrap` this user cannot change was planted by one. A later `bwrap` that
-/// this user can change is never chosen and is ignored. The walk resolves
-/// candidates as Codex's lookup does and judges each as Codex's
-/// `current_user_can_modify` and `current_user_can_replace_child` do, whatever
-/// the profile; the availability check runs it on the App Server's `PATH`
-/// before any `bwrap`, and `tetral` as `codex-linux-sandbox` again before the
-/// launch, on the same trusted launcher `PATH`, which Codex's lookup in
-/// `run_main` uses too. A task's requested PATH takes effect only at its
-/// isolated command exec.
 pub(super) fn planted_launcher() -> Option<String> {
     let search_path = std::env::var_os("PATH")?;
     let cwd = std::env::current_dir().ok()?;
@@ -172,9 +138,6 @@ pub(super) fn planted_launcher() -> Option<String> {
     None
 }
 
-/// Whether this user can write `path` or make it writable: its owner, one
-/// that the kernel grants write with effective credentials and ACLs, or one
-/// whose check fails for any reason but a denial.
 fn user_can_modify(path: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return true;
@@ -194,7 +157,6 @@ fn user_can_modify(path: &Path) -> bool {
     }
 }
 
-/// Whether this user can rename or remove `path` or any directory above it.
 fn user_can_replace(path: &Path) -> bool {
     path.ancestors().any(|component| {
         let (Some(parent), Some(name)) = (component.parent(), component.file_name()) else {
@@ -207,9 +169,6 @@ fn user_can_replace(path: &Path) -> bool {
     })
 }
 
-/// Whether this user can replace `child` in the directory `parent`: it can
-/// modify `parent` and, when `parent` is sticky and another user's, owns
-/// `child`.
 fn user_can_replace_child(parent: &Path, child: &Path) -> bool {
     if !user_can_modify(parent) {
         return false;
@@ -227,17 +186,12 @@ fn user_can_replace_child(parent: &Path, child: &Path) -> bool {
     std::fs::symlink_metadata(child).map_or(true, |metadata| metadata.uid() == euid.as_raw())
 }
 
-/// The system `bwrap` when one on `PATH` passes the capability probe,
-/// otherwise the bundled one beside `tetral` when its digest matches.
 async fn select(
     isolation: &Isolation,
     file_system: &FileSystemSandboxPolicy,
     cwd: &Path,
     tetral: &Path,
 ) -> Option<PathBuf> {
-    // Skips candidates inside the App Server's working directory and those
-    // the call's permissions could replace. It reads the writable roots, so
-    // it runs off the runtime's workers.
     let lookup = (file_system.clone(), cwd.to_path_buf());
     let system = tokio::task::spawn_blocking(move || {
         codex_sandboxing::find_system_bwrap_in_path(&lookup.0, &lookup.1)
@@ -259,17 +213,6 @@ async fn select(
     digest_matches(&bundled).then_some(bundled)
 }
 
-/// The profile that a launch hands to the Codex crates. Their `bwrap`
-/// arguments protect each missing `.git` at the top of a writable path, and
-/// each missing `read` or `deny` path inside one, by first creating an empty
-/// entry there as a mount target. Under an entry that is not a directory, in
-/// a directory that belongs to another user and grants this user no write,
-/// or on a read-only filesystem, `bwrap` cannot create it, and the operating
-/// system already refuses its creation:
-/// there the profile leaves the protection to that refusal, with write for
-/// such a `.git`, so that nothing is mounted at it, and without such a
-/// `read` or `deny` entry, as `Skip` would leave it out (the Codex crates
-/// apply `Skip` on Windows only).
 pub(super) fn launch_profile(profile: &PermissionProfile) -> PermissionProfile {
     let PermissionProfile::Managed {
         file_system:
@@ -307,7 +250,6 @@ pub(super) fn launch_profile(profile: &PermissionProfile) -> PermissionProfile {
         .collect();
     for root in &writable {
         let git = root.join(".git");
-        // Judged after the left-out entries, which no longer mount anything.
         let has_entry = adjusted
             .iter()
             .any(|entry| path_of(entry).as_deref() == Some(git.as_path()));
@@ -325,8 +267,6 @@ pub(super) fn launch_profile(profile: &PermissionProfile) -> PermissionProfile {
             ));
         }
     }
-    // Added after the missing-path adjustment: these are existing host
-    // sockets, protected even when the task grants access to their parents.
     super::host_ipc::deny_host_services(&mut adjusted);
     PermissionProfile::Managed {
         file_system: ManagedFileSystemPermissions::Restricted {
@@ -337,8 +277,6 @@ pub(super) fn launch_profile(profile: &PermissionProfile) -> PermissionProfile {
     }
 }
 
-/// The first component of `path` that does not exist, as the Codex crates
-/// find it when they place a mount target.
 fn first_missing_component(path: &Path) -> Option<PathBuf> {
     path.ancestors()
         .collect::<Vec<_>>()
@@ -348,11 +286,6 @@ fn first_missing_component(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Whether no process of this user can create an entry in `holder`: it is
-/// not a directory, or `access(2)` with `W_OK` fails, with `EROFS` or for a
-/// directory that another user owns. A directory of this user's own keeps the
-/// Codex default even without write, since a command could grant itself the
-/// write.
 fn refuses_new_entries(holder: &Path) -> bool {
     if !holder.is_dir() {
         return true;
@@ -365,7 +298,6 @@ fn refuses_new_entries(holder: &Path) -> bool {
     }
 }
 
-/// The bytes of one read of the bundled `bwrap` while it is hashed.
 const DIGEST_READ_BYTES: usize = 8_192;
 
 fn digest_matches(bwrap: &Path) -> bool {
@@ -373,7 +305,6 @@ fn digest_matches(bwrap: &Path) -> bool {
         return true;
     };
     let expected = expected.to_ascii_lowercase();
-    // Codex reads an all-zero digest as no digest.
     if expected.bytes().all(|digit| digit == b'0') {
         return true;
     }
@@ -401,9 +332,6 @@ fn is_wsl1() -> bool {
     std::fs::read_to_string("/proc/version").is_ok_and(|version| proc_version_is_wsl1(&version))
 }
 
-/// Codex's reading of `/proc/version`: a `wsl<digits>` marker names the
-/// version, and otherwise a Microsoft kernel that is not WSL2's standard
-/// one is WSL1.
 fn proc_version_is_wsl1(version: &str) -> bool {
     let version = version.to_ascii_lowercase();
     let mut remaining = version.as_str();
@@ -426,15 +354,9 @@ impl super::probe::ProbeOutput {
     }
 }
 
-/// The bytes of one read of `/proc/self/fd`.
 const DESCRIPTOR_LIST_READ_BYTES: usize = 4_096;
 
-/// Marks close-on-exec every descriptor from `first` up that `/proc/self/fd`
-/// lists. It runs between fork and exec, so it reads the directory with
-/// `getdents64` into a buffer on the stack and allocates nothing; a failure
-/// leaves the remaining descriptors as they are.
 pub(super) fn mark_listed_close_on_exec(first: std::os::fd::RawFd) {
-    // SAFETY: the path is NUL-terminated, and open allocates nothing.
     let directory = unsafe {
         libc::open(
             c"/proc/self/fd".as_ptr(),
@@ -446,7 +368,6 @@ pub(super) fn mark_listed_close_on_exec(first: std::os::fd::RawFd) {
     }
     let mut buffer = [0_u8; DESCRIPTOR_LIST_READ_BYTES];
     'read: loop {
-        // SAFETY: getdents64 writes at most `buffer.len()` bytes into it.
         let count = unsafe {
             libc::syscall(
                 libc::SYS_getdents64,
@@ -465,8 +386,6 @@ pub(super) fn mark_listed_close_on_exec(first: std::os::fd::RawFd) {
             break;
         }
         let mut entries = &buffer[..count];
-        // Each entry: an inode and an offset of 8 bytes each, its length in
-        // 2 bytes, its type in 1, then its NUL-terminated name.
         while !entries.is_empty() {
             let length = match entries.get(16..18) {
                 Some(&[low, high]) => usize::from(u16::from_ne_bytes([low, high])),
@@ -480,7 +399,6 @@ pub(super) fn mark_listed_close_on_exec(first: std::os::fd::RawFd) {
                 && let Ok(descriptor) = name.parse::<std::os::fd::RawFd>()
                 && descriptor >= first
             {
-                // SAFETY: fcntl changes only this descriptor's flags.
                 unsafe {
                     let flags = libc::fcntl(descriptor, libc::F_GETFD);
                     if flags != -1 && flags & libc::FD_CLOEXEC == 0 {
@@ -491,6 +409,5 @@ pub(super) fn mark_listed_close_on_exec(first: std::os::fd::RawFd) {
             entries = &entries[length..];
         }
     }
-    // SAFETY: closes the descriptor that this function opened.
     unsafe { libc::close(directory) };
 }

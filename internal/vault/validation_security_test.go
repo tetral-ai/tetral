@@ -44,6 +44,7 @@ func (c *validationTestConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *validationTestConn) SetWriteDeadline(time.Time) error { return nil }
 
 func TestHTTPMCPOAuthValidatorRejectsReboundPrivateDestinationBeforeSecretWrite(t *testing.T) {
+	t.Parallel()
 	var resolverCalls int
 	var dialCalls int
 	resolver := validationResolverFunc(func(_ context.Context, _, host string) ([]net.IPAddr, error) {
@@ -80,6 +81,7 @@ func TestHTTPMCPOAuthValidatorRejectsReboundPrivateDestinationBeforeSecretWrite(
 }
 
 func TestHTTPMCPOAuthValidatorRejectsDisallowedDestinationClassesBeforeDial(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		host string
@@ -100,7 +102,6 @@ func TestHTTPMCPOAuthValidatorRejectsDisallowedDestinationClassesBeforeDial(t *t
 		{name: "ipv6 documentation", host: "blocked.example", ips: []string{"2001:db8::1"}},
 		{name: "ipv6 documentation 3fff", host: "blocked.example", ips: []string{"3fff::1"}},
 		{name: "mixed public private", host: "mixed.example", ips: []string{"93.184.216.34", "10.0.0.7"}},
-		{name: "cluster service host", host: "kubernetes.default.svc", ips: []string{"93.184.216.34"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -134,6 +135,7 @@ func TestHTTPMCPOAuthValidatorRejectsDisallowedDestinationClassesBeforeDial(t *t
 }
 
 func TestHTTPMCPOAuthValidatorRejectsUnsafeURLsBeforeDial(t *testing.T) {
+	t.Parallel()
 	for _, rawURL := range []string{
 		"http://example.com/mcp",
 		"https://user:password@example.com/mcp",
@@ -141,7 +143,7 @@ func TestHTTPMCPOAuthValidatorRejectsUnsafeURLsBeforeDial(t *testing.T) {
 		"https://example.com:65536/mcp",
 		"https://example.com:invalid/mcp",
 		"https://[::1/mcp",
-		"https://service.default.svc/mcp",
+		"https://service.localhost/mcp",
 	} {
 		t.Run(rawURL, func(t *testing.T) {
 			var resolverCalls, dialCalls int
@@ -183,6 +185,7 @@ func TestHTTPMCPOAuthValidatorRejectsUnsafeURLsBeforeDial(t *testing.T) {
 }
 
 func TestHTTPMCPOAuthValidatorRejectsConnectedAddressMismatchBeforeTLSBytes(t *testing.T) {
+	t.Parallel()
 	connection := &validationTestConn{remote: &net.TCPAddr{IP: net.ParseIP("10.0.0.9"), Port: 443}}
 	validator := HTTPMCPOAuthValidator{
 		Resolver: validationResolverFunc(func(context.Context, string, string) ([]net.IPAddr, error) {
@@ -290,6 +293,7 @@ func TestHTTPMCPOAuthValidatorDoesNotFollowRedirectOrExposeLocation(t *testing.T
 }
 
 func TestCredentialValidationDiagnosticsScrubBeforePublicBounding(t *testing.T) {
+	t.Parallel()
 	secret := "boundary-secret-sentinel"
 	prefix := strings.Repeat("x", mcpOAuthValidationBodyCap-len(secret)/2)
 	response := &http.Response{

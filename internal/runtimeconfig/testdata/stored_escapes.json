@@ -1,0 +1,1 @@
+{"generation":1,"model":"anthropic/claude-opus-5-5","system":"Keep <b> & go.","drives":[],"tools":[{"type":"custom","name":"lookup","description":"a & b < c, a backslash-u \\u0026 stays","input_schema":{"type":"object","properties":{"n":{"type":"number","maximum":10.50}}}}],"mcpServers":[],"agents":[],"inlineAgents":false}

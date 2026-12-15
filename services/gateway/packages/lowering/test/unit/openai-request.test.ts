@@ -5,8 +5,8 @@ import {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { ProviderRequestLoweringError, classifyProviderStreamError } from "../../src/errors.js";
-import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "../../src/request.js";
-import { OpenAIGPT55Rules } from "../../src/rules/openai.js";
+import { lowerProviderRequest, type ResolvedRequestMedia } from "../../src/request.js";
+import { OpenAIGPT62AstraRules } from "../../src/rules/openai.js";
 
 describe("openai request lowering", () => {
   test("openai-reasoning-metadata preserves encrypted reasoning metadata and strips stateless item ids", () => {
@@ -56,75 +56,56 @@ describe("openai request lowering", () => {
     }]);
   });
 
-  test("openai-media-lowering lowers resolved image and PDF attachments into user media parts", () => {
-    expect(OpenAIGPT55Rules.supportedMedia).toEqual({
+  test("openai-media-lowering sends an image and a PDF at their places in the user message", () => {
+    expect(OpenAIGPT62AstraRules.supportedMedia).toEqual({
       exactMimes: ["application/pdf"],
       mimePrefixes: ["image/"],
     });
 
-    let caught: unknown;
-    try {
-      lowerOpenAIRequest(openAIRequest({
-        attachments: [{
-          transient: {
-            attachmentRef: "att_1",
-            sourcePath: "/tmp/image.png",
-            pageRange: "",
-            detail: "auto",
-          },
-          fileBacked: undefined,
-          mime: "image/png",
-          filename: "image.png",
-        }],
-      }));
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(ProviderRequestLoweringError);
-    expect(classifyProviderStreamError(caught)).toMatchObject({
-      code: "provider_request_invalid",
-      retryable: false,
-      fatal: true,
+    const lowered = lowerOpenAIRequest(openAIRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [
+          { text: { text: "before" } },
+          { media: { attachmentRef: "att_image", mime: "image/png" } },
+          { text: { text: "between" } },
+          { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
+        ],
+      }],
+    }), {
+      resolvedMedia: [
+        { kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) },
+        { kind: "pdf", data: new Uint8Array([3, 4]) },
+      ],
     });
-
-    const attachments: ResolvedProviderRequestAttachment[] = [
-      resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png", data: new Uint8Array([1, 2]) }),
-      resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
-    ];
-    const lowered = lowerOpenAIRequest(openAIRequest({ attachments }), { resolvedAttachments: attachments });
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
       content: [
+        { type: "text", text: "before" },
         { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
-        { type: "file", data: new Uint8Array([3, 4]), filename: "report.pdf", mediaType: "application/pdf" },
+        { type: "text", text: "between" },
+        { type: "file", data: new Uint8Array([3, 4]), filename: "document.pdf", mediaType: "application/pdf" },
       ],
     });
   });
 
-  test("openai-media-lowering renders plain text with provenance and replacement decoding", () => {
-    const attachment = resolvedAttachment({
-      transient: undefined,
-      fileBacked: { sourceEventId: "sevt_text", fileId: "file_text" },
-      mime: "text/plain",
-      filename: "notes.txt",
-      data: new Uint8Array([0x41, 0xff, 0x42]),
-    });
-    const lowered = lowerOpenAIRequest(openAIRequest({ attachments: [attachment] }), { resolvedAttachments: [attachment] });
+  test("openai-media-lowering sends a plain text document as its content with unpaired surrogates replaced", () => {
+    const lowered = lowerOpenAIRequest(openAIRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [{ media: { attachmentRef: "att_text", mime: "text/plain" } }],
+      }],
+    }), { resolvedMedia: [{ kind: "text", text: "A\uD800B" }] });
 
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
-      content: [{
-        type: "text",
-        text: "[attachment: notes.txt (text/plain)]\nA\uFFFDB",
-      }],
+      content: [{ type: "text", text: "A\uFFFDB" }],
     });
-    expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
   test("openai-effort-lowering routes effort variants through providerOptions.openai", () => {
     const lowered = lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "xhigh" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
     }));
 
     expect(lowered.options.providerOptions.openai).toMatchObject({
@@ -133,11 +114,11 @@ describe("openai request lowering", () => {
       include: ["reasoning.encrypted_content"],
     });
     const none = lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "none" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "none" },
     }));
     expect(none.options.providerOptions.openai).toMatchObject({ reasoningEffort: "none" });
     expect(() => lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-5.5", variant: "turbo" },
+      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "turbo" },
     }))).toThrow("unsupported model variant");
   });
 
@@ -168,21 +149,14 @@ describe("openai request lowering", () => {
     });
   });
 
-  test("openai-custom-tool lowering preserves the freeform grammar arm", () => {
-    const grammar = "start: PATCH";
-    const lowered = lowerOpenAIRequest(openAIRequest({
+  test("rejects a tool declaration that holds no function", () => {
+    expect(() => lowerOpenAIRequest(openAIRequest({
       tools: [{
         name: "apply_patch",
         description: "Apply a patch",
-        freeform: { larkGrammar: grammar },
+        function: undefined,
       }],
-    }));
-
-    expect(lowered.tools.apply_patch).toEqual({
-      kind: "freeform",
-      description: "Apply a patch",
-      larkGrammar: grammar,
-    });
+    }))).toThrow("tool declaration holds no function");
   });
 
   test("openai-base-reasoning applies base reasoning defaults when variant is absent", () => {
@@ -218,15 +192,8 @@ describe("openai request lowering", () => {
     expect(lowered.options.topK).toBeUndefined();
   });
 
-  test("L5 sanitizes attachment filenames, tool ids, and tool-name map keys", () => {
-    const attachment = resolvedAttachment({
-      transient: transientOrigin("att_surrogate"),
-      mime: "application/pdf",
-      filename: "report_\uD800.pdf",
-      data: new Uint8Array([1]),
-    });
+  test("L5 sanitizes tool ids and tool-name map keys", () => {
     const lowered = lowerOpenAIRequest(openAIRequest({
-      attachments: [attachment],
       context: [{
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
         content: [
@@ -237,9 +204,9 @@ describe("openai request lowering", () => {
           } },
           { toolResult: {
             modelToolCallId: "call_\uD800",
-            completed: { outputJson: "{}" },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: "{}",
+            parts: [],
           } },
         ],
       }],
@@ -248,11 +215,10 @@ describe("openai request lowering", () => {
         description: "description",
         function: { inputSchemaJson: "{}", outputSchemaJson: undefined },
       }],
-    }), { resolvedAttachments: [attachment] });
+    }));
 
     expect(lowered.messages).toEqual(expect.arrayContaining([
       expect.objectContaining({ content: [expect.objectContaining({ toolCallId: "call_\uFFFD", toolName: "tool_\uFFFD" })] }),
-      expect.objectContaining({ content: [expect.objectContaining({ filename: "report_\uFFFD.pdf" })] }),
     ]));
     expect(Object.keys(lowered.tools)).toEqual(["tool_\uFFFD"]);
   });
@@ -390,11 +356,11 @@ describe("openai request lowering", () => {
 
 function lowerOpenAIRequest(
   request: ProviderRequest,
-  options: { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = {},
+  options: { readonly modelOutputTokenLimit?: number; readonly resolvedMedia?: readonly ResolvedRequestMedia[] } = {},
 ) {
-  return lowerProviderRequest(request, OpenAIGPT55Rules, {
+  return lowerProviderRequest(request, OpenAIGPT62AstraRules, {
     modelOutputTokenLimit: options.modelOutputTokenLimit ?? 128_000,
-    resolvedAttachments: options.resolvedAttachments,
+    resolvedMedia: options.resolvedMedia,
   });
 }
 
@@ -414,11 +380,10 @@ function openAIRequest(overrides: Partial<ProviderRequest> = {}): ProviderReques
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "openai", modelId: "gpt-5.5", variant: "" },
+    model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
     system: [],
     context: [textMessage("hello")],
     tools: [],
-    attachments: [],
     limits: { maxOutputTokens: 2048, timeoutMs: 30_000 },
     ...overrides,
   };
@@ -428,27 +393,5 @@ function textMessage(text: string): ProviderContextEntry {
   return {
     role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
     content: [{ text: { text } }],
-  };
-}
-
-function resolvedAttachment(
-  overrides: Partial<ResolvedProviderRequestAttachment> = {},
-): ResolvedProviderRequestAttachment {
-  return {
-    transient: transientOrigin("att_1"),
-    fileBacked: undefined,
-    mime: "image/png",
-    filename: "image.png",
-    data: new Uint8Array([1, 2, 3]),
-    ...overrides,
-  };
-}
-
-function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderRequestAttachment["transient"]> {
-  return {
-    attachmentRef,
-    sourcePath: "/tmp/image.png",
-    pageRange: "",
-    detail: "auto",
   };
 }

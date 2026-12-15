@@ -3,10 +3,9 @@
 This package owns common Go listener lifecycle, readiness, metrics, safe startup
 failure records, process diagnostics and the recording library every Engine
 service writes its records, metrics and spans through. Service configuration remains in the
-owning service. `ResourceConfigFromEnv` reads deployment environment/version with
-Go defaults `local`/`unknown`; `ResourceConfigFromEnvWithTrimPolicy` explicitly preserves Git Proxy's
-existing trimming of all metadata values; ordinary callers preserve nonblank
-spaces and default only exact empty values.
+owning service. `ResourceConfigFromEnv` reads deployment environment/version
+once at boot, never reloaded, with Go defaults `local`/`unknown`; it keeps
+spaces and defaults only exact empty values.
 
 ## Listener and request lifetime
 
@@ -15,8 +14,33 @@ A listen address is a host (empty, an IP or a DNS name) and a decimal port
 configuration error that quotes nothing of it, since the value may be a secret
 pasted into the wrong setting.
 
-`Run` closes request admission when shutdown begins and marks readiness as
-shutting down. A late startup callback cannot restore readiness. Already
+A startup failure's `error.code` is `config_error` for a `ConfigError`, whose
+message also goes to `startup.config_problem`, and `startup_error` for any
+other failure; `AsConfigError` is the one place that decides. A
+`ConfigError`'s message may name settings, expected formats and safe
+derivations of a value (a count, a file mode), never the value itself: a path,
+an address, a key, a database address or a token may carry a secret. A value
+that must appear is dropped or masked by its shape first. A dependency's
+failure at startup (the database, the schema) is not a `ConfigError`; its
+record carries the dependency's error as its cause. A startup boundary marked
+inside the error, closer to the failure, wins over the caller's mark.
+
+`Run` closes a kept connection that has been idle for
+`IdleTimeout` (2 minutes when unset) and, with `MaxConnections` set, serves
+no more connections than that at once; a further one waits to be accepted.
+
+`Readiness` starts false. A workload may register one live dependency, such
+as a cache sync; it is then ready only while its lifecycle state is ready and
+the dependency reports ready, and once shutdown begins it is unready whatever
+the dependency says. `Run` closes request admission when shutdown begins and
+marks readiness as shutting down; a serve error drains the same way, readiness
+false first. From then on a request that arrives is answered `503` with the
+JSON error body of the public API (`api_error`, its `request_id` equal to its
+`Request-Id` header), `Retry-After` in seconds and `Connection: close`
+(`refusal.go`); a stream already open is written nothing more by this. The
+listener stays open, so that such a request is answered and not dropped,
+until the admitted handlers have ended or the grace period has passed; only
+then does `Run` shut the HTTP server down. A late startup callback cannot restore readiness. Already
 admitted HTTP handlers retain their request contexts during the configured
 shutdown grace period; cancellation of the process context alone does not
 abort them. At the deadline the owner cancels those contexts, closes remaining
@@ -60,7 +84,7 @@ listed ranges fail startup without echoing their supplied value.
 | `TETRAL_LOG_SUMMARY_INTERVAL_MS` | `30000` | `100`–`3600000` milliseconds |
 | `TETRAL_LOG_BURST` | `1` | `1`–`1000` initial records per repeated event/reason window |
 | `TETRAL_TRACE_SAMPLE_RATIO` | `1.0` | a decimal from `0` to `1`: the share of root traces sampled |
-| `TETRAL_DB_SLOW_QUERY_MS` | `250` | positive integer milliseconds, at most `9223372036854` (the `time.Duration` representation limit); a longer statement writes `db.query.slow` |
+| `TETRAL_DB_SLOW_QUERY_MS` | `250` | positive integer milliseconds, at most `9223372036854` (the `time.Duration` representation limit); a longer statement writes `db.query.slow`, which never carries the statement's text or arguments; the value is a reporting threshold, not a query deadline |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | an OTLP/gRPC collector URL; empty exports no span |
 
 Severity describes operational significance; a semantic failure retains
@@ -71,9 +95,7 @@ First degradation and final failures remain visible at their owning severity.
 Repeated warnings, errors, and marked failures aggregate by stable event/reason,
 never by workspace, Session, Thread, request or operation identity;
 `pressure.rejecting_started` and `pressure.rejecting_ended` aggregate by
-pressure point and cause. Kubernetes
-watch diagnostics additionally distinguish the two fixed resource classes
-`pods` and `endpointslices`; a recovery for one resource clears only its windows. At most 256
+pressure point and cause. At most 256
 windows retain one bounded correlation sample each. Summaries contain suppressed
 count and first/last timestamps, the complete safe failure tuple when present,
 and approved distinguishing phase/component context. Partial failure tuples are
@@ -84,9 +106,14 @@ recovery record and resets its window.
 
 The shared boundary normalizes event names and protects resource metadata. It
 admits the scalar field vocabulary in
-[`fields.json`](../ts-observability/src/fields.json), bounds strings to 1024 UTF-8 bytes
+[`fields.json`](../ts-observability/src/fields.json), and a field that a `slog`
+group prefixes when it flattens keeps the vocabulary of its scalar leaf. It bounds strings to 1024 UTF-8 bytes
 and inspects at most 64 caller fields per record, removes controls, redacts credentials,
 content fields and full URLs, and drops records exceeding the byte ceiling.
+The sensitive key and value patterns are the same as in
+`internal/ts-observability/src/fields.ts`; a change to one copy is made to the
+other in the same change. The diagnostic configuration is validated once at
+startup, and changing it requires a restart.
 Resource values are sanitized once and bounded to 253 UTF-8 bytes for diagnostics;
 this does not change their owning configuration validation. Existing safe builders
 remain responsible for turning arbitrary errors and content into fixed public
@@ -131,7 +158,7 @@ restoration function so construction and tests do not leak global ownership.
 
 The package tests check literal controls, bounded retained samples, field
 projection, severity/recovery transitions and an actual paused OS pipe. Selected
-service tests cover real Queue poll/heartbeat and authenticated gRPC caller noise.
+service tests cover authenticated gRPC caller noise.
 
 ## Recording rules
 
@@ -173,8 +200,8 @@ from the event's declaration of the code, never from the caller.
 
 - **Cause.** `error.message` is the failure's cause in the words of whatever
   failed: `CauseOf(err)`. Its text comes only from the component's own code,
-  the operating system, a linked library (its view of PostgreSQL, the
-  Kubernetes API, NATS or a Controller's HTTP endpoint included) or a helper
+  the operating system, a linked library (its view of PostgreSQL, NATS or a
+  Controller's HTTP endpoint included) or a helper
   process the component starts, before that helper starts Session work. An
   error that keeps the cause it wraps out of its own text, because that text
   is answered to a caller, hands it to the record through `RecordedCause`.
@@ -184,21 +211,37 @@ from the event's declaration of the code, never from the caller.
   which leaves out of the error's text the path of every file system error it
   wraps and each path it is given, as a library may quote one in its own
   words; `errors.Is` and `errors.As` still see the error.
-- **No cause.** The output of a command, a tool, an MCP server, a model, a web
-  backend or a remote Git server, and the message of a CLI report, are never
-  a cause. A failure whose only text is of that kind is written with
-  `NoCause` and its record names the tool, the size or the exit code instead.
+- **No cause.** The output of a command, a tool, an MCP server or a model,
+  and the message of a CLI report, are never
+  a cause: they are what the work of a Session or a peer product returned. A
+  failure whose only text is of that kind is written with `NoCause` and its
+  record names the tool, the size or the exit code instead. A panic's message
+  is text Engine's own code produced, and it may hold content of a Session. A
+  code declared with the source `panic_message` never records it and names
+  the panic's source file and line instead; this library's panic records
+  (`internal.grpc.recovered`, `http.panic`, `workload.http.panic`) declare a
+  cause and carry it.
 - **Declaration.** Each code of an event declares exactly one of
   `"cause": true` and `"no_cause": "<source>"`, the source being
   `command_output`, `tool_output`, `mcp_server_response`, `model_response`,
-  `web_backend_response`, `remote_git_output` or `cli_report`. A table whose
-  code declares neither, both or another source is refused when it is
-  registered.
+  `cli_report` or `panic_message`. A table whose code declares neither, both or another
+  source is refused when it is registered.
 - **Shaping.** The entry keeps of each URL in a cause its scheme, host and
   path, and drops its userinfo and query; turns each control character into a
-  space; and keeps the first 1,024 UTF-8 bytes, cut at a character boundary
-  and followed by `[TRUNCATED]`. The TypeScript library shapes a cause with
-  the same function, and both are tested with the rows of
+  space; replaces each credential with `[REDACTED]`; and keeps the first
+  1,024 UTF-8 bytes, cut at a character boundary and followed by
+  `[TRUNCATED]`. A credential is the value that follows a name such as
+  `Authorization`, `X-Api-Key`, `api_key`, `access_token`, `refresh_token`,
+  `client_secret`, `password` or `secret` and a `:` or `=`, of which the name
+  stays; eight or more token characters after `Bearer` or `Basic`, of which
+  the scheme stays; what follows a key prefix (`tetral_xx_`, `sk-`,
+  `sk-ant-`, `sk-proj-`, `ghp_` and its siblings, `github_pat_`, `xoxb-` and
+  its siblings, `AIza`), of which the prefix stays; and a three-part signed
+  token that starts with `eyJ`. Credentials are replaced before the cut, so
+  the cut never leaves the head of one. A plain word of eight or more letters
+  after `Bearer` or `Basic` is replaced too. The TypeScript and Rust
+  libraries shape a cause by the same rules, and all three are tested with
+  the rows of
   [`cause-shaping.json`](../ts-observability/test-support/cause-shaping.json).
 - **Checks.** In a test binary the writer fails on a failure record that did
   not come through the entry, on a code its event does not declare, on a
@@ -221,9 +264,11 @@ from the event's declaration of the code, never from the caller.
 ### Declarations
 
 Each component declares its events, operations, metric families and span
-templates in `observability.json` at its package root
-(`services/<name>/observability.json`,
-`services/<name>/packages/<package>/observability.json`). This package's own
+templates in one `observability.json` under `internal/`, `services/` or
+`cmd/` (`services/<name>/observability.json`, the entry's
+`services/entry/observability/observability.json`, the launcher's
+`internal/launcher/observability.json`), and the shared-rules test of
+`inventory_test.go` reads every table it finds there. This package's own
 [`observability.json`](observability.json) declares what the library and the
 boundaries every Go service shares write: process lifecycle, HTTP, internal
 gRPC, database statements, transport security, cold starts, pressure points
@@ -237,11 +282,7 @@ come from the table, the code gives the name, help text and label order, and a
 sample whose label value is outside a declared values list is dropped;
 `Histogram.Show` makes a series exist at zero before its first sample. An
 undeclared name, or one declared with another type or other labels, fails a
-test binary and in production gives a handle that records nothing. Collectors
-and metric text a service writes by hand are checked by the inventory test
-alone. `deploy/managed/logging-inventory.json`,
-`metrics-inventory.json` and `span-inventory.json` catalogue the same
-declarations; `TestObservationInventory` fails on any difference.
+test binary and in production gives a handle that records nothing. 
 
 ### Observations
 
@@ -255,7 +296,12 @@ or `error`. `EndHandled(err)` also writes the declared `<operation>.failed`
 record, for the component that handles the failure. `OperationMetrics`, the
 per-owner recorder of shutdown phases and service-named operations, records in
 the same families under the same rule: `success` is `ok`, and an outcome such as
-`timeout` is kept only when the operation declares it as a code.
+`timeout` is kept only when the operation declares it as a code. Its operation
+label takes values only from the owner's declared operations and the
+registered RPC methods, any other method being `unknown_method`; a service
+name outside the workload domain panics at construction; and a log sink that
+fails while `ObserveShutdown` writes leaves the completed phase and the cleanup
+after it unchanged.
 
 ### Metrics
 
@@ -268,11 +314,16 @@ the request buckets `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10`
 or the long-operation buckets `0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600,
 1800` (`RequestDurationBuckets`, `LongOperationDurationBuckets`). `Registry`
 holds a service's own families; the installed `Telemetry`'s registry renders
-on every `/metrics`.
+on every `/metrics`. Several registries can add samples to one family, so the
+rendered text groups each family's samples under its one header, families in
+first-appearance order.
 
 Boundaries record without per-call code: the public HTTP middleware observes
 `http_server_request_duration_seconds{service,route,method,status_class}`, or
-`http_server_stream_duration_seconds` for a long route; internal gRPC
+`http_server_stream_duration_seconds` for a long route (`route` is the
+registered pattern or `unmatched`, never the path; `method` keeps the nine
+standard methods and is `_OTHER` for any other; health checks and `/metrics`
+are not observed); internal gRPC
 `grpc_server_request_duration_seconds{service,method,code}`; named database
 statements and lock acquisitions
 `db_client_operation_duration_seconds{service,operation,outcome}`.
@@ -302,10 +353,13 @@ records `cold_start.phase_started` and `cold_start.phase_completed` with its
 observes `cold_start_phase_seconds{service,kind,phase}` and
 `cold_start_seconds{service,kind,scope}`, whose `engine` scope leaves out the
 phases `ColdStart.External` marks. `BeginServiceColdStart` records each
-service process's `service_pod` start of kind `new`, from process start
-through `config`, `dependencies` and `ready`; the first `Readiness` to pass, or
-`MarkProcessReady` for a service with its own readiness, completes it, and
-`LogStartupFailure` fails it with the startup error code.
+service process's `service` start of kind `new`, from process start
+through `config`, `dependencies` and `ready`; the first `Readiness` to pass
+completes it, and `LogStartupFailure` fails it with the startup error code.
+`BeginReportedColdStart` starts a cold start whose first phases ran in another
+process, such as a CLI's startup phases reported in its ready: only the local
+phases record `cold_start.phase_started` and `cold_start.phase_completed`,
+while the summary and the histograms cover every phase.
 
 `RecordStoredPhase` emits a live transition after its database transaction
 commits; `RecordStoredColdStart` emits the final summary and successful
@@ -323,8 +377,7 @@ propagator; the sampler is parent-based with root ratio
 `TETRAL_TRACE_SAMPLE_RATIO`. A developer API request starts a new trace and an
 incoming `traceparent` becomes only its link; an internal gRPC call continues
 its caller's trace from `traceparent` metadata, which every internal dial
-writes; a queued job carries its producer's `traceparent`, and a CLI's Session
-instruction its issuing work's, which the hub's first write of it continues.
+writes; a CLI's Session instruction carries its issuing work's `traceparent`, which the hub's first write of it continues.
 No call to a model provider, a remote MCP server or GitHub carries trace
 context. A span holds identities, sizes, durations, outcomes and its
 template's attributes; a failed span `error.class` and `error.code`. Only this
@@ -335,9 +388,7 @@ package imports the tracing SDK; others use `Span`, `StartRequestSpan`,
 
 Shutdown samples bracket actual `shutdown_http_drain`, `shutdown_http_join`,
 `shutdown_grpc_drain` and `shutdown_grpc_cancel_join` operations, which every
-registry recognizes and the library table declares long. Owners register their
-own phases, such as Queue's `shutdown_queue_drain` and
-`shutdown_queue_cancel_join`. A drain sample measures the actual graceful wait
+registry recognizes and the library table declares long. A drain sample measures the actual graceful wait
 and records `timeout` when its cutoff expires. A join sample is recorded only
 after the actual owner joins, including a join that outlives its budget. HTTP
 drain and join share the same absolute `ShutdownTimeout` deadline; a join's
@@ -356,3 +407,26 @@ Pool waits retain `db_pool_wait_count_total` and
 `db_pool_wait_duration_seconds_total`; `db_pool_open_connections`,
 `db_pool_in_use_connections` and `db_pool_idle_connections` describe actual Go
 SQL pools. They do not measure query execution time.
+
+## Import boundary
+
+This package owns process lifecycle only. Its production files import no
+public-API domain package (agent, session, drive, vault and the others
+`ForbiddenImportPrefixes` lists), no workload-specific or control-plane
+package, and not `internal/dbconnect`; `AssertNoForbiddenImports` checks it.
+
+## Files
+
+- Records: `diagnostics.go` (`ProcessLogger`, the JSON handler, limiter,
+  redaction, sink failures), `failure.go` (`WriteFailure` and its cause),
+  `config_error.go` (startup failures), `http_server_diagnostics.go` (net/http
+  server errors).
+- Declarations: `declarations.go` and `observability.json`;
+  `diagnostic_fields.go` holds the approved field names, kept equal to the
+  TypeScript library's `fields.json` by `TestDiagnosticFieldVocabularyProjection`.
+- Metrics: `metric_registry.go`, `operation_metrics.go`, `workload.go`
+  (`HealthRouter`, `HTTPMetrics`, `GRPCMetrics`, process metrics).
+- Observations and spans: `observe.go`, `tracing.go`.
+- Pressure points: `pressure.go`. Cold starts: `cold_start.go`.
+- Process lifetime: `process.go` (`RunProcess`, the shutdown budget) and
+  `workload.go` (`Run`, `Readiness`, shutdown phases).

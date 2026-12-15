@@ -1,40 +1,121 @@
 # gateway
 
-This workspace owns the Provider Gateway and MCP Connector Bun processes in
-`packages/provider-gateway` and `packages/mcp-connector`. Each runs in its own
-Deployment with its own ServiceAccount, credentials, probes, metrics Service and
-replica setting. Package-owned manifests live under `k8s/provider-gateway/` and
-`k8s/mcp-connector/`. The Go Web Connector runs independently under
-`services/web-connector`; its implementation and manifests belong there.
-Shared protocol, lowering and schema packages remain in this workspace.
+One Bun process, `gateway`, which `tetral-server start` runs from `gateway.js`.
+It has two parts, each a package of this workspace:
 
-Provider Gateway, MCP, and Web each use an ordinary ClusterIP Service. Routed
-mesh upstreams select replicas for each new request while preserving an admitted
-stream on its original upstream. Provider autoscaling targets only `provider-gateway`, with
-its existing minimum of two, maximum of ten and CPU target of 70 percent.
+| Part | Package | Serves |
+| --- | --- | --- |
+| provider-gateway | `packages/provider-gateway` | `ProviderGatewayService` on `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR`: a model request lowered to a provider, and its stream raised |
+| mcp-connector | `packages/mcp-connector` | `McpConnectorService` on `TETRAL_MCP_CONNECTOR_GRPC_ADDR`: calls to MCP servers |
+
+The process is `packages/gateway`. Shared protocol, lowering and schema
+packages remain in this workspace; dependencies run one way, `gateway` → the
+two parts → `lowering` → `protocol`. Neither part imports the other or the
+process package.
+
+## The process
+
+Both parts are TypeScript and neither runs code that is not trusted, so they
+are one process ([architecture](../../docs/architecture.md#processes)). What
+the process owns once, and each part no longer owns
+(`packages/gateway/src/command.ts`):
+
+| One | How |
+| --- | --- |
+| configuration | `loadGatewayConfig` (`packages/gateway/src/config.ts`) reads the shared settings once; each part parses only its own (`parseProviderGatewaySettings`, `parseMcpConnectorSettings`) and receives the shared values it reads |
+| role | `gateway`: one role token, with which both parts call Agent Controller |
+| logger and telemetry | `service.name` is `gateway`; a record's `component` names the part. One table declares every record, operation and metric: `services/gateway/observability.json` |
+| database pool | opened and schema-verified once, used by both parts, closed last |
+| operations listener | `TETRAL_GATEWAY_HTTP_ADDR`: `/health`, `/ready` (also under their older names `/healthz`, `/readyz`), `/metrics` (`packages/gateway/src/http-server.ts`). Ready means both parts' gRPC listeners are bound |
+| metrics text | one text; the operation histograms of both parts are one family, told apart by the label `service`, which holds the part's name; each scrape also sets the database pool gauges `db_pool_generations`, `db_pool_operations_in_progress` and `db_pool_max_open_connections` from the pool owner's `stats()` |
+| shutdown | one deadline for both parts (below) |
+
+Each part keeps its own gRPC listener, so that each keeps its own limits on
+the size of a message (`MaxProviderRequestMessageBytes` in and
+`MaxProviderResponseFrameBytes` out for provider-gateway,
+`MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES` both ways for mcp-connector). A call
+for one part's service at the other part's address is answered
+`UNIMPLEMENTED`.
+
+One process is one failure domain and one event loop: a failure that ends the
+process ends both parts. Load is bounded inside it: provider-gateway admits
+at most `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` turns at once, and
+every MCP phase has its time limit.
+
+The Runtime reaches provider-gateway at its own setting
+`TETRAL_PROVIDER_GATEWAY_GRPC_ADDR`. It has no setting for mcp-connector's
+address yet: no Runtime code calls `McpConnectorService`.
+
+### Settings
+
+| Setting | Of | Default | Meaning |
+| --- | --- | --- | --- |
+| `TETRAL_GATEWAY_HTTP_ADDR` | process | required | the operations listener |
+| `TETRAL_ROLE_TOKEN`, `TETRAL_ROLE_PUBLIC_KEY` | process | required | its role token, and the key that verifies a caller's |
+| `TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY` | process | required | verifies the per-thread token a Runtime shows |
+| `TETRAL_AGENT_CONTROLLER_GRPC_ADDR` | process | required | where both parts call Agent Controller |
+| `ENGINE_VAULT_KEY` | process | required | opens stored credentials |
+| `TETRAL_DATABASE_URL`, `TETRAL_DATABASE_TLS_CA_PATH`, `TETRAL_DATABASE_TLS_SERVER_NAME`, `TETRAL_DATABASE_POOL_*`, `TETRAL_DATABASE_STATEMENT_TIMEOUT_MS` | process | pool: see below | the one database pool |
+| `TETRAL_DRAIN_TIMEOUT_MS`, `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS` | process | 30000, 5000 | the two phases of shutdown |
+| `TETRAL_DEPLOYMENT_ENVIRONMENT`, `TETRAL_SERVICE_VERSION`, `TETRAL_LOG_*`, `TETRAL_TRACE_SAMPLE_RATIO`, `TETRAL_DB_SLOW_QUERY_MS`, `OTEL_EXPORTER_OTLP_ENDPOINT` | process | | diagnostics |
+| `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR` | provider-gateway | required | its gRPC listener |
+| `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` | provider-gateway | 8 | turns admitted at once |
+| `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES` | provider-gateway | 26214400 | encoded bytes of one request's images and PDFs past which the oldest are replaced by a note |
+| `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES` | provider-gateway | 15728640 | encoded bytes that replacement brings a request down to; under 13981016 or not under the trigger, the Gateway does not start |
+| `TETRAL_NATS_*` | provider-gateway | off | stream previews |
+| `TETRAL_MCP_CONNECTOR_GRPC_ADDR` | mcp-connector | required | its gRPC listener |
+| `TETRAL_MCP_MAX_CONNECTIONS` | mcp-connector | 256 | MCP connections held at once, open or opening |
+| `TETRAL_MCP_MAX_CALLS` | mcp-connector | 64 | tool calls out at once |
+| `TETRAL_MCP_{CREDENTIAL,CONNECT,CALL,DISCOVERY,EXECUTION,SESSION_IDLE}_TIMEOUT_MS`, `TETRAL_AGENT_CONTROLLER_{CLAIM,COMMIT,RELINQUISH}_MCP_TOOL_RESULT_TIMEOUT_MS` | mcp-connector | see "Process lifecycle" | the time limit of each MCP phase and of each result call |
+
+A setting that is invalid fails the start with a `startup_failed` record that
+names the problem and never a value.
 
 ## Responsibilities
 
-`provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
+The part `provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
 (`ProviderGatewayService.StreamProviderRequest`), lowers a Tetral-internal
-request into the native API of a **closed seven-model catalog**, streams the
+request into the native API of a **closed ten-model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
 provider failures into a bounded taxonomy. It resolves the request's credential
 by `request_kind` alone — never by inspecting messages or tools — decrypts it in
-process, runs a platform key pool for platform-hosted access, and resolves media
-attachment references at lowering time. It is a **stateless pure streaming
+process, runs a platform key pool for platform-hosted access, and reads the
+images and documents a request refers to before lowering. It is a **stateless pure streaming
 transformer**: it writes no `session_events`, `session_messages`, or
 `sessions.usage`, holds no cross-turn state, and scales by replica count. Exactly
 one durable write is sanctioned — provider OAuth rotation write-back through the
 credential update path. It never chooses or replaces a model; it uses exactly the
 `ModelRef` the runtime supplied.
 
-The seven catalog models (`packages/provider-gateway/src/providers/catalog.ts`):
-`anthropic/claude-opus-4-8`, `anthropic/claude-fable-5`, `openai/gpt-5.5`,
-`openai/gpt-5.6-sol`, `deepseek/deepseek-v4-pro`, `moonshotai/kimi-k3`,
-`zai/glm-5.2`. Any other model — including other models of the same providers —
-fails closed with `provider-error(code = provider_unavailable, retryable =
-false)`.
+The ten catalog models, their provider model IDs, hosting, limits and default
+efforts are the entries of `packages/provider-gateway/src/providers/catalog.ts`,
+in the lineup's order. Any other model — including other models of the same
+providers and every model that left the lineup — fails closed with
+`provider-error(code = provider_unavailable, retryable = false)` before any
+provider request. The API holds the same IDs in the same order
+(`agent.SupportedModelIDs()`) and the same hosted providers
+(`agent.PlatformHostedProviders()`), and serves the same limits on
+`/v1/models`.
+
+Where each value was read, on 2026-11-26, from the provider's own
+documentation:
+
+| Provider | Values | Source |
+| --- | --- | --- |
+| OpenAI | IDs, display names, context and output of Astra and Sol | https://developers.openai.com/api/docs/models/gpt-6.2-astra, https://developers.openai.com/api/docs/models/gpt-6.2-sol |
+| OpenAI | ID, display name, context, output and effort tiers of Luna | https://developers.openai.com/api/docs/models/gpt-6-luna |
+| OpenAI | release dates (Astra and Sol on November 17, Luna on September 22) | https://developers.openai.com/api/docs/changelog |
+| OpenAI | 1,500 images per request, 30,000 patches per image | https://developers.openai.com/api/docs/guides/images-vision |
+| OpenAI | PDF input with no page count stated, so the default of 100 pages | https://developers.openai.com/api/docs/guides/pdf-files, served as https://developers.openai.com/api/docs/guides/file-inputs |
+| Anthropic | IDs, display names, 1M context, 128K output | https://platform.claude.com/docs/en/about-claude/models/overview |
+| Anthropic | release dates, image and PDF bounds | https://platform.claude.com/docs/en/models/opus-5-5/overview, https://platform.claude.com/docs/en/models/fable-5-2/overview, https://platform.claude.com/docs/en/models/sonnet-5-5/overview, https://platform.claude.com/docs/en/models/haiku-5-5/overview |
+| DeepSeek | ID, version DeepSeek-V4.1-Flash-1017, 1M context, 384K output, image input | https://api-docs.deepseek.com/quick_start/pricing |
+| DeepSeek | 600 images per request, 4,096 px a side from 15 images | https://api-docs.deepseek.com/guides/vision |
+| DeepSeek | release date 2026-10-17 | https://api-docs.deepseek.com/updates |
+| Moonshot AI | ID `k3.1-pro`, context 1,048,576, image input; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images | https://www.kimi.com/code/docs/en/kimi-code/models.html, https://platform.moonshot.ai/docs/models |
+| Moonshot AI | release date October 23, 2026 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
+| Z.ai | text-only input, 1M context, 128K output | https://docs.z.ai/guides/llm/glm-5.3 |
+| Z.ai | release date 2026-08-18 | https://docs.z.ai/release-notes/new-released |
 
 ## States & lifecycle
 
@@ -45,9 +126,9 @@ runs only after the prior succeeds.
 
 | Stage | Action | Failure |
 | --- | --- | --- |
-| Authenticate | Verify the runtime workload token and the per-thread `runtime_binding_token` (scope triple, binding id/generation, pod UID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved |
+| Authenticate | Verify the caller's role token (role `runtime`, Runtime ID in `tetral-runtime-id`) and the per-thread `runtime_binding_token` (scope triple, binding id/generation, Runtime ID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved; a token that does not verify answers `UNAUTHENTICATED` and its own error reaches only the operator record |
 | Readiness | Reject if the process is not ready | gRPC `UNAVAILABLE` ("gateway service not ready") — transient, runtime retries |
-| Admission | Bounded concurrent in-flight turns (`TurnAdmissionGate`, default 8, `TETRAL_GATEWAY_MAX_CONCURRENT_TURNS`) | fast retryable `provider-error` rather than event-loop queueing |
+| Admission | Bounded concurrent in-flight turns (`TurnAdmissionGate`, default 8, `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS`) | fast retryable `provider-error` rather than event-loop queueing |
 | Validate | `validateProviderRequest` (pure, in `packages/protocol`) | deterministic `INVALID_ARGUMENT` — **non-retryable** for that turn |
 | Catalog lookup | Model → rules + client | unknown model → `provider_unavailable` (non-retryable) |
 | Lower | `lowerProviderRequest` (hop ①, pure, once per turn) | lowering failure closes the turn |
@@ -55,12 +136,12 @@ runs only after the prior succeeds.
 | Raise + assemble + write | Private normalized SDK records → `ProviderBlockAssembler` → complete protobuf frames; one frame held through its write callback and any required drain | partial blocks discarded; complete prefix retained |
 
 The v2 wire carries `ThinkingStarted`, `TextComplete`, `ReasoningComplete`,
-`ToolCallComplete`, Finish, ProviderError, and the pre-stream attachment-rejection
-report. Every frame has a consecutive `frame_sequence` beginning at one. Requests
+`ToolCallComplete`, Finish and ProviderError. Every frame has a consecutive `frame_sequence` beginning at one. Requests
 must explicitly set `output_contract_version = 2`; absent, older, or unknown
 versions fail before attachment, credential, or provider work. There is no fragment
 wire fallback. Runtime supplies the acknowledged `model_request_start_event_id`,
-thread role, and visibility from its loaded identity.
+thread role, and visibility from its loaded identity; an unspecified thread role
+never authorizes a preview.
 
 Fragment starts, deltas, ends, and streamed tool arguments stay inside Gateway's
 private normalized union. The assembler checks their lifecycle, immutable tool
@@ -70,6 +151,9 @@ their complete call arrives; Gateway keeps no argument copy, and the SDK's
 complete call JSON is the authoritative input. Finish cannot hide an open
 text/reasoning block or tool input awaiting its complete call. A provider attempt closes the credential failover fence at its first private
 normalized event, even when the assembler has emitted no complete frame yet.
+A nominal finish or end of stream with an unresolved fragment becomes one
+retryable provider stream failure; an explicit provider fault keeps its own
+classification, and the assembler adds no ends of its own.
 
 Text IDs are allocated on first nonempty content; empty text blocks produce no
 frame. Thinking IDs are allocated at reasoning start; `ThinkingStarted` contains
@@ -165,8 +249,7 @@ become metric labels. Event Stream owns authorized Session opt-in, contiguous
 prefix delivery and full text publication before the durable request End.
 
 Finish and ProviderError are mutually exclusive terminal frames. Usage rides
-Finish only. Attachment rejections are nonterminal and appear at most once before
-provider streaming. Incomplete content is discarded on failure; delivered complete
+Finish only. Incomplete content is discarded on failure; delivered complete
 frames retain their normal Runtime settlement semantics.
 
 ### Credential resolution by `request_kind`
@@ -177,14 +260,14 @@ session-key only.
 
 | `request_kind` | Source | Fail-closed rule |
 | --- | --- | --- |
-| `agent_provider_request` | Bound `session_provider_auth` credential by `(workspace_id, session_id)` when present; else platform pool for a `platformHosted` provider | A bound credential that is missing/revoked/archived/wrong-provider/undecryptable/refresh-failed fails closed with **no** fallback to platform access; a no-credential request on a non-hosted provider → `credential_required` |
+| `agent_provider_request` | Bound `session_provider_auth` credential by `(workspace_id, session_id, provider_id)` of the request's model when present; else platform pool for a `platformHosted` provider | A bound credential that is missing/revoked/archived/wrong-provider/undecryptable/refresh-failed fails closed with **no** fallback to platform access; a no-credential request on a non-hosted provider → `credential_required` |
 | `compaction_summary` | Resolved identically to `agent_provider_request` — the session's current model on the session's own credential path | Same as above; failure follows the compaction failure path |
-| `approval_reviewer` | Platform-owned reviewer credential from the pool; its request schema is lowered by the selected route's `native_json_schema` or `json_object` capability | Unsupported routes fail before provider construction; Reviewer failure never touches the user's session credential |
-| `approval_reviewer_compaction` | Resolved identically to `approval_reviewer` (platform reviewer credential); lowered like a compaction otherwise | Never falls back to the session credential |
+| `approval_reviewer` | Platform-owned reviewer credential from the pool; its request schema is lowered by the selected route's `native_json_schema` or `json_object` capability, and the effort that its model variant names is sent when the model's rules list it | Unsupported routes fail before provider construction; Reviewer failure never touches the user's session credential |
+| `approval_reviewer_compaction` | Resolved identically to `approval_reviewer` (platform reviewer credential); lowered like a compaction otherwise, with the effort of its model variant as `approval_reviewer` has it | Never falls back to the session credential |
 
 Decrypted plaintext exists only in process memory and inside TLS to the
 provider — never logged, never in any `ProviderStreamEvent`, never returned to
-Runtime/Bridge, never persisted here.
+Runtime/Agent Controller, never persisted here.
 
 ### Platform key state machine (per-replica, in-memory)
 
@@ -204,9 +287,7 @@ provider-originated event** (up to `min(healthy keys, 3)` attempts, no backoff
 between different keys). After the first provider byte there is no key switch and
 no retry — the terminal event is forwarded and the runtime owns recovery, while
 an evidence-backed platform-key failure is still recorded so a later turn does
-not select that key. The
-pre-stream `attachment-rejections` event is gateway-originated and does not close
-the failover window. User-credential sessions never enter the pool (one key,
+not select that key. User-credential sessions never enter the pool (one key,
 dead is dead). An empty tier → `provider-error(code = platform_keys_exhausted,
 retryable = true, retry-after = shortest remaining cooldown)`. If a turn first
 quarantines an unusable key and no healthy key remains, the outward failure is
@@ -236,13 +317,16 @@ enters the platform pool. The gateway does not own Runtime turn retries.
 
 ### Process lifecycle
 
-Ops plane is bare `Bun.serve` on a separate port (`/healthz`, `/readyz`,
-`/metrics`; `packages/provider-gateway/src/http-server.ts`). SIGTERM withdraws
+`bun gateway.js --version` writes the version the build was stamped with
+(`dev` when it was not) to standard output and starts nothing; it is the one
+thing the process writes there outside its records.
+
+Ops plane is bare `Bun.serve` on a separate port (`/health`, `/ready`,
+their older names `/healthz` and `/readyz`, `/metrics`; `packages/gateway/src/http-server.ts`). SIGTERM withdraws
 readiness and admission immediately. Provider and MCP allow a configured 30-second business drain
 (`TETRAL_DRAIN_TIMEOUT_MS`), followed by a configured five-second
 cancellation and join phase (`TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`).
-Both phases and the five-second proxy cleanup allocation must fit the
-60-second Pod grace. Admitted requests may finish during drain; cancellation
+Admitted requests may finish during drain; cancellation
 then aborts provider and attachment work and joins remaining stream, SDK, and
 unary workers, so an aborted provider request can still write its terminal
 error. When that cancellation and join window expires, Provider Gateway
@@ -250,7 +334,11 @@ force-closes its remaining streams, including writes held by HTTP/2 flow
 control, so their workers can join; Runtime treats the closed stream as an
 interruption under its recovery contract. A missed join deadline
 is reported after the owned workers join, so dependency closure cannot
-overtake work. Listener and client close reuse the same remaining budget. SQL closes last, after producers join,
+overtake work. Both parts drain at once under the same two deadlines. A part's
+gRPC listener closes once that part's calls have joined: it is given at most
+one second (`GrpcCloseGraceMs`) and is then closed by force, so a caller that
+keeps its channel open cannot hold the stop. Client close reuses the remaining
+budget. SQL closes last, after producers join,
 with a five-second allocation clipped to the remaining application deadline.
 A cleanup failure does not skip other owned resources. Reusable service owners
 retain an unjoined worker and its dependencies; they do not terminate the host
@@ -262,20 +350,20 @@ process termination, with no fabricated successful cleanup. Silent or throwing
 diagnostic sinks cannot extend the deadline.
 
 Provider request timeout starts at ingress and covers authentication,
-credential preparation, every attachment metadata/chunk RPC, provider headers,
+credential preparation, every attachment read, provider headers,
 and response consumption. Each downstream call receives the remaining absolute
 budget and real cancellation. Shutdown joins actual unary callbacks before
 closing their channel. MCP similarly retains pending credential transactions,
-SDK connects, notifications, and calls after their public timeout or cache
+SDK connects and calls after their public timeout or cache
 eviction until they actually join; each SDK client closes once. A reusable MCP
 client close that exceeds its deadline reports the original timeout only after
 those joins, so command cleanup cannot advance to SQL closure early. The
 executable enforces its shared absolute deadline if work cannot join.
 
-MCP's typed Bridge policies mirror the Runtime descriptor: manifest notification
-five seconds and claim/commit/relinquish ten seconds. SDK defaults remain
+MCP's typed Agent Controller policies mirror the Runtime descriptor:
+claim/commit/relinquish ten seconds. SDK defaults remain
 credential 15 seconds, connect ten seconds, call and discovery 120 seconds, and
-idle eviction 1,800 seconds. `TETRAL_BRIDGE_<METHOD>_TIMEOUT_MS` and
+idle eviction 1,800 seconds. `TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS` and
 `TETRAL_MCP_{CREDENTIAL,CONNECT,CALL,DISCOVERY,EXECUTION}_TIMEOUT_MS` configure these actual
 operations. Phase ceilings clip to the shared execution allowance. The execution
 allowance is at most 170 seconds and first Commit is at most ten seconds within
@@ -296,26 +384,92 @@ it preserves the stated invariants and passes the named suites.
   `validateProviderRequest` / `validateProviderStreamEvent` live in
   `packages/protocol/src/bounds.ts`; the binding-token verifier lives in
   `packages/protocol/src/binding-token.ts`.
+- **Model limits.** `ProviderGatewayService.DescribeModelLimits` answers, for
+  one thread's binding and one model, the limits of the supply route the
+  request's credential resolves to (`context_window_tokens`, the route's
+  `input_limit_tokens` where it has one, `output_token_limit`) and the model's
+  own catalog window (`native_context_window_tokens`). It runs the same role
+  check and the same binding-token check as a provider request and resolves
+  the credential as that request would, for the kinds `agent_provider_request`
+  and `approval_reviewer` only; it calls no provider. A caller that is not the
+  binding's Runtime is `PERMISSION_DENIED`; another kind or a model without a
+  name is `INVALID_ARGUMENT`; a model outside the catalog or a credential that
+  does not resolve is `FAILED_PRECONDITION` with exactly one of the messages
+  `credential_required`, `credential_unavailable` and `provider_unavailable`
+  (an exhausted platform key pool is `provider_unavailable`).
 - **Lifecycle.** `ProviderRequest` is a complete snapshot for one turn; there is
   no cross-turn protocol state.
+- **Server.** `createGatewayGrpcServer` binds without transport security; the
+  service's role-token check and its binding-token check
+  authenticate a caller and secure no transport. A service failure that carries
+  a gRPC status keeps its code and message; an unknown failure or a listener
+  error answers a generic one, and its cause stays in the process, where the
+  gRPC record reads it.
+- **Validation.** `validateProviderRequest` runs after the caller's authorization
+  and readiness and before binding-token verification, admission, attachment and
+  credential resolution and lowering; it checks one request alone and
+  authenticates nothing. `validateProviderStreamEvent` checks one complete frame
+  alone; the order of frames and the terminal event are checked by Gateway
+  assembly and by the Runtime. A failure returns the fixed message
+  `invalid internal request`, with a fixed `code` and protocol `member` that are
+  safe to log and hold no payload. Output contract version 2 carries complete
+  provider blocks with consecutive frame sequences. The request's start event ID
+  is an identity that Agent Controller acknowledged and is bounded like any identifier;
+  only a content identity that Gateway allocates has the `evt_` and 32-hex form.
+  A `maxOutputTokens` of zero leaves the model's own output limit in force; only
+  a negative value is malformed.
+- **Field bounds.** Short free text (system segments, tool descriptions, source
+  paths, provider-error messages) has a fixed 64 KiB sanity bound that is sized
+  to no payload. The one exception is the segment of the review instructions
+  (`SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY`), bounded at 64 KiB plus
+  4 KiB (`MaxApprovalReviewInstructionsBytes`): it holds a review policy of at
+  most 64 KiB (the operator's, or a Session's `reviewer_instructions`), a
+  blank line and the Runtime's material guide. A
+  model variant is accepted only on a request of a reviewer thread
+  (`approval_reviewer`, `approval_reviewer_compaction`), at most 128 bytes
+  long; every other request that names one is refused with
+  `unsupported_model_variant`. Message text and reasoning are bounded by
+  `MaxProviderContextTextJsonBytes` instead, measured, as the Runtime measures
+  it, on the text's JSON string form so that escape-dense content meets one
+  limit. A tool result holds its output as one text or as a list of parts,
+  each a text or a media reference, never both forms and never neither; its
+  text is bounded at 512 KiB, counted on the one text or on the sum of its
+  text parts, and a media part counts nothing. A media reference stands in a
+  user entry or in a tool result's parts and carries an attachment reference
+  and a type of at most 128 bytes each; the bytes it refers to are bounded on
+  the read path.
+- **Media in place.** A user entry holds text and media references in the
+  order the user wrote them, and the provider call carries each image, PDF or
+  plain text document at that place in that message. A tool result's media
+  references are settled with them, in the order the request holds them. The request carries no
+  bytes: the Gateway reads them from the Agent Controller before lowering (see
+  *Media of a request*). The Agent Controller attachment channel carries one
+  10 MiB attachment plus 64 KiB of message headroom in each direction.
 - **Invariants.** `ProviderRequest` has no credential field, by design. The
   request channel is pinned at 64 MiB at both ends and is exercised with the
   1,050,000-token catalog-capacity vectors, including escape-dense tool-result
   history. Provider stream events have an
   independent 32 MiB encoded protobuf carrier, prechecked before send. The response
-  server explicitly sets the native HTTP2 session accounting budget to 256 MiB;
-  grpc-js's MAX_SAFE_INTEGER default resets multiplexed large responses on declared
-  Bun 1.3.14 in the bounded primitive control. This budget is not a JavaScript heap/RSS cap. Complete text
+  server explicitly sets the native HTTP2 session accounting budget to 256 MiB,
+  a finite declared bound in place of grpc-js's MAX_SAFE_INTEGER default; on
+  Bun 1.4.5 four multiplexed 8 MiB responses on one connection end cleanly under
+  it (`integration/transport_probe_gateway_test.go`). This budget is not a JavaScript heap/RSS cap; a change of
+  message size or concurrency recalibrates it. The server retires a connection
+  after five minutes with a thirty-minute grace for its admitted streams, so a
+  Runtime client reconnects without severing a turn. Keepalive pings go every
+  thirty seconds and close the connection after ten without an answer. Complete text
   retains the 16 MiB canonical JSON limit, tool input 4 MiB, metadata 16 KiB, and
   reasoning 16 parts / 2 MiB per request. These shared contracts are defined once in
-  `packages/protocol/src/content-limits.json`, imported by TS and checked against
-  the Go Bridge projection. Provider deltas and raw
+  `packages/protocol/src/content-limits.json`, imported by TS, read by the
+  Runtime's `crates/ports` for the largest request it sends and the largest
+  stream event it receives, and checked against the Go Agent Controller projection.
+  Provider deltas and raw
   provider chunks are hot-only and never forwarded; the gateway never writes
-  events, messages, or usage; credentials never reach Runtime or Bridge; a
+  events, messages, or usage; credentials never reach Runtime or Agent Controller; a
   deterministic request-shape rejection is `INVALID_ARGUMENT` and non-retryable.
 - **Conformance.** `packages/protocol/test/unit`, plus
-  `packages/provider-gateway/test/unit/service.test.ts`,
-  `grpc-server.test.ts`, `bounds.test.ts`.
+  `packages/provider-gateway/test/unit/service.test.ts` and
+  `grpc-server.test.ts`.
 
 ### Provider lowering rules
 
@@ -346,19 +500,32 @@ it preserves the stated invariants and passes the named suites.
   is deterministic and one-to-one. Anthropic collisions retain the first
   scrubbed ID, then allocate `_2`, `_3`, and later decimal suffixes while
   truncating the base as needed to keep the 128-character limit; this never
-  splits the Assistant message. Tool cancellation lowers only the exact
-  `{type:"cancelled"}` conversation result. The seven-model set is closed.
+  splits the Assistant message. A Tool Result is handed over as stored: its one
+  text as a text output, or as an error text when the result is an error, and
+  a list of parts as content in its order. The Anthropic and OpenAI families
+  keep a result's media inside the result; the openai-compatible family gets
+  the result's text parts joined with a line feed, and the media of an
+  Assistant turn's results in one user message directly after them. Lowering
+  holds no result text of its own. A reviewer thread's request that names an
+  effort its model's rules do not list leaves with the model's default effort
+  and no error; any other request with such a variant is a protocol error. The
+  output schema of a review goes to the OpenAI family with every property of
+  each object required and no other property allowed, the form that the
+  Responses API's strict JSON schema format accepts, and to every other family
+  as the request carries it. The ten-model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.
 
 ### Model catalog
 
-- **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`, and
-  `routeEffectiveGatewayModelLimits` in
-  `packages/provider-gateway/src/providers/catalog.ts` — the seven
+- **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`,
+  `routeEffectiveGatewayModelLimits` and `describeGatewayModelLimits` (the
+  answer of `DescribeModelLimits`) in
+  `packages/provider-gateway/src/providers/catalog.ts` — the ten
   `(provider_id, model_id)` pairs, each with supply mode, `platformHosted` flag,
-  base URL, and per-model output/context limits. `finish` carries the
+  base URL, per-model output/context limits, image count, optional pixel rule
+  and PDF page limit. `finish` carries the
   route-effective limits so the runtime learns the route it is actually on (the
   same model can carry different effective windows on different supply routes).
 - **Lifecycle.** Static registry read at request time.
@@ -366,7 +533,9 @@ it preserves the stated invariants and passes the named suites.
   catalog is defense in depth (admission also pins the set). Adding a supply mode
   is a code change, not configuration; no dynamic catalogs, on-demand installs,
   or plugin hooks.
-- **Conformance.** `packages/provider-gateway/test/unit/catalog.test.ts`.
+- **Conformance.** `packages/provider-gateway/test/unit/catalog.test.ts`;
+  `packages/provider-gateway/test/unit/model-limits.test.ts` for
+  `DescribeModelLimits` over a real gRPC connection.
 
 ### Credential resolution and decryption
 
@@ -376,18 +545,22 @@ it preserves the stated invariants and passes the named suites.
   (`decryptAES256GCM`/`encryptAES256GCM`). The framing must match the Go writer
   at `internal/encryption/aesgcm.go`: 12-byte random nonce prefix + 16-byte
   tag suffix, no AAD, raw BYTEA. Reads `session_provider_auth` keyed on
-  `(workspace_id, session_id)`.
+  `(workspace_id, session_id, provider_id)`.
 - **Lifecycle.** One credential read per turn; the single sanctioned durable
   write is OAuth rotation write-back
   (`providers/openai-oauth-refresh.ts`) under a row-level single-flight lock with
-  a compare-and-set precondition.
+  a compare-and-set precondition. An expiry is stored as the Vault writes it,
+  UTC to the millisecond (`2006-01-02T15:04:05.000Z`,
+  `internal/vault/postgresql_store.go`); `providers/openai-oauth-expiry.ts`
+  turns the issuer's RFC 3339 time into that form, checks the calendar date
+  before it applies the offset, and reads back only that exact form.
 - **Invariants.** The full fail-closed enumeration —
   missing/revoked/archived/wrong-provider/undecryptable/expired-refresh-failed,
   rotation write-back permanently failed, and no-credential on a non-hosted
   provider — each maps to a bounded public `provider-error` with `retryable =
   false` and leaks no internal step. A session credential never falls back to
   platform access. Plaintext lifecycle per the responsibilities note.
-- **Conformance.** `credentials.test.ts`, `credentials-postgresql.test.ts`,
+- **Conformance.** `platform-pool.test.ts`, `credentials-postgresql.test.ts`,
   `openai-oauth-refresh.test.ts`, and `leak-guards.test.ts` (sentinel scan of
   every captured log/event/error channel).
 
@@ -400,6 +573,9 @@ it preserves the stated invariants and passes the named suites.
   deliverable script.
 - **Lifecycle.** Whole-pool read on a 30 s cache; per-replica cooldown/quarantine
   memory is the only pool state in the process.
+- **Refresh.** `CachedPlatformCredentialPool` (`providers/credentials.ts`) lets
+  concurrent readers of a stale cache share one refresh, and cooldown and
+  quarantine observations survive the refresh of the rows.
 - **Invariants.** The gateway is read-only on the table. All active keys of one
   provider must share one `cache_scope` (provider caches are scoped to
   workspace/organization, not to the key) or the process refuses to start — a
@@ -440,6 +616,10 @@ it preserves the stated invariants and passes the named suites.
   settles or the actual Writable closes; successful delivery also requires any
   needed drain. Handler and server shutdown join these custody promises. A close
   witness releases application ownership; it does not claim peer consumption.
+  grpc-js can omit a write callback on cancellation or an HTTP/2 write failure;
+  its cancellation path destroys the Writable and emits `close`, which is then
+  the witness, so the handler publishes its terminal status before it joins a
+  callback that may not come.
 - **Provider conversion and retention.** `providers/model-stream.ts` calls the pinned
   official `LanguageModelV3.doStream` adapters directly. It converts resolved
   prompts, declarations, schemas and provider options, safely parses Tool inputs,
@@ -478,8 +658,8 @@ it preserves the stated invariants and passes the named suites.
   operating bounds, separate from the legal content limits and not capacity
   measurements; tests may inject smaller bounds through the constructor. Resource
   exhaustion produces a fatal, nonretryable request error, never a truncated
-  successful block. No raw-record, completed-content history or
-  attachment-envelope limit is introduced here.
+  successful block. No raw-record or completed-content history limit is
+  introduced here.
 - **Observations.** Three stage durations, dispatch → first private content
   fragment, first fragment → first complete semantic frame, and complete frame →
   local write callback, go to the operation histograms with a closed outcome;
@@ -494,11 +674,24 @@ it preserves the stated invariants and passes the named suites.
   last non-empty text/reasoning delta or Tool Call/input delta. Metadata,
   keepalive traffic, and start/end markers do not re-arm it; expiry uses the
   existing retryable provider-stream timeout projection.
+- **Watchdog layers.** The normalized-event watchdog
+  (`DefaultProviderChunkTimeoutMs`, `service.ts`) is the budget for the first
+  event and for each gap between events, each clamped to the request's overall
+  deadline, and re-arms on every event. The raw HTTP body has its own
+  inter-chunk watchdog (`providerFetch`, `providers/clients.ts`), which starts
+  only once a response body exists. The overall deadline
+  (`request.limits.timeoutMs`) is set above legitimate long generations, so a
+  healthy long stream ends under the watchdogs rather than at the deadline.
+- **OpenAI wire adjustments.** When `store` is false, the outbound Responses
+  body drops its input items' `id` fields (`openAIResponsesWireFetch`,
+  `providers/clients.ts`); this is the one transform of a raw body. The OpenAI
+  AI SDK adapter takes the durable Responses metadata of `ProviderContext` under
+  its camel-case field, so `reasoningProviderOptionsForSDK` translates only that
+  spelling, after lowering has removed stateless item identities.
 - **Invariants.** Raw-wire access is confined to the enumerated file-and-purpose
   points — a raw-wire mutation elsewhere is a boundary violation. Provider
   fetches may target only catalog base URLs plus the OAuth issuer/subscription
-  endpoints (the app-layer allowlist, fully separate from the web tool's
-  SSRF classification, which lives in the `web-connector` service). AI SDK
+  endpoints (the app-layer allowlist). AI SDK
   versions are pinned; workspace overrides keep the patched provider utilities
   and their matching provider types consistent across the pinned adapters. Abort
   must deterministically error the stream so the official adapter stream cannot hang.
@@ -516,38 +709,75 @@ it preserves the stated invariants and passes the named suites.
   independently generated digests, and requires released assembler, SDK and
   writer owners, including cancellation with a held block and a delayed reader.
 
-### Attachment resolution
+### Media of a request
 
-- **Contract.** `BridgeAPIAttachmentResolver`
-  (`packages/provider-gateway/src/attachments.ts`) resolves each
-  `ProviderRequestAttachment` before lowering: transient refs (tool-produced
-  media) through Bridge with the full scope quadruple validated server-side;
-  user-supplied file-backed pairs through Bridge (the resolve owner) in two
-  phases (a zero-byte metadata preflight, then bounded offset-addressed chunk
-  reads) with the byte envelope gated on the summed metadata.
-- **Lifecycle.** Read-only resolution per turn; the gateway holds no Files
-  credentials and GCs nothing.
-- **Invariants.** At most 32 references per request, both origins counted
-  together. A dead or over-envelope reference is dropped per-ref and reported on
-  the pre-stream `attachment-rejections` event (the provider call proceeds with
-  the valid subset); a resolver infrastructure outage stays whole-request
-  retryable; a stored blob that disagrees with its durable record is a fatal
-  integrity error, never a silent drop.
-- **Conformance.** `packages/provider-gateway/test/unit/attachments.test.ts`.
+- **Contract.** `settleRequestMedia` (`packages/provider-gateway/src/media.ts`)
+  decides, for every media reference of a request in request order, what the
+  provider is sent at that reference's place, and `AgentControllerMediaSource`
+  reads the bytes, and a PDF's page count, with `ResolveAttachment` under the
+  request's own scope quadruple, which the Agent Controller validates. The steps run in this order:
+  1. A type the model does not take is replaced by
+     `ERROR: media <type> is not supported by <provider>/<model>.` and is not
+     read. `text/plain` is taken by every model.
+  2. Every other reference is read. One the Agent Controller answers as
+     unavailable is replaced by the note for a missing image or a missing
+     document. A plain text document is sent as its text and is never counted
+     or replaced by the steps below.
+  3. While the images exceed the model's image count, the oldest image is
+     replaced by the note for a removed image.
+  4. Under a model's pixel rule, while more images remain than the rule allows
+     and one of them is wider or taller than the rule's edge, the oldest image
+     is replaced. Width and height come from the PNG, JPEG, GIF or WebP header.
+  5. When the base64 size of the remaining images and PDFs is over
+     `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES`, the oldest remaining image or
+     PDF is replaced until the size is within
+     `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES`.
+  6. While the remaining PDFs hold more pages than the model reads, the oldest
+     PDF is replaced. A PDF's pages are the `pdf_page_count` the Agent
+     Controller's answer states for it: the count the entry made when it
+     admitted the PDF, stored with the attachment. The Gateway reads no PDF
+     itself. A PDF may state no pages at all, the count 0.
+- **Lifecycle.** Read per provider request and held for that request only; the
+  Gateway stores and deletes nothing.
+- **Invariants.** A replaced reference keeps its place in its message. Any
+  failed read — a gRPC error of any status, an answer over the channel bound,
+  an answer that names no outcome, a PDF whose pages are not stated as a
+  count of zero or more, or no media source — fails the whole request as
+  retryable `attachment_unavailable` before any credential or provider call. A
+  PDF without a stated count is never taken for a PDF of no pages.
+  Lowering fails the request as invalid when the settled values do not match
+  the request's references one for one. A PDF is sent under the file name
+  `document.pdf`.
+- **Conformance.** `packages/provider-gateway/test/unit/media.test.ts`,
+  the media cases of `service.test.ts`, and the `*-media-lowering` cases under
+  `packages/lowering/test/unit/`.
 
 ### Startup schema verification
 
 - **Contract.** `verifyPostgreSQLReadiness` in `packages/schema/src/verify.ts`
-  checks the migration stamp, exact live Workspace-RLS catalog, and effective
-  serving role after SQL-client construction and before any SQL-backed store or
-  resolver is built.
-- **Invariants.** The separate migration owner constructs schema. The
-  `provider_gateway` and `mcp_connector` serving roles are distinct,
-  NOSUPERUSER and NOBYPASSRLS; both fail closed through a
+  checks the migration stamp, exact live Workspace-RLS catalog, the constraints
+  of this version and the effective serving role after SQL-client construction
+  and before any SQL-backed store or resolver is built. It serves the database
+  of the next version on the rule the Go services use
+  ([internal/storage/README.md](../../internal/storage/README.md), "Schema
+  readiness"): one more version stamped, and everything this version needs
+  whole. `internal/storage` runs one table of cases through both.
+- **Invariants.** `tetral-server init` constructs schema. The one database
+  account must be NOSUPERUSER and NOBYPASSRLS; both services fail closed through a
   stable error that retains no role name, DSN, credential, or driver text when
   the stamp, live policies, or role posture differs from the repository-owned
   contract.
-- **Conformance.** `packages/provider-gateway/test/unit/schema-startup.test.ts`.
+- **Failure classification.** Only a query that the server refused for its
+  syntax or access rules (SQLSTATE class 42: a missing table or column, a
+  privilege the role lacks) names a fault of the schema or the role
+  (`verificationFailure`, `packages/schema/src/verify.ts`). Any other failure is
+  a dependency failure, because the driver reports a refused connection (a wrong
+  password, a missing database, a server starting up or out of connections) as a
+  server answer too. The driver's text can hold the connection string, so only
+  its SQLSTATE or error code is kept.
+- **Conformance.** `packages/gateway/src/command.ts` runs this check at every
+  start, so each chain test in `integration/` starts the Gateway through it on
+  the migrated schema; no unit test reads it alone.
 
 ## Testing guide
 
@@ -563,34 +793,81 @@ it preserves the stated invariants and passes the named suites.
 | `platform-pool.test.ts`, `platform-key-cli.test.ts` | Body-level classification, cool/quarantine transitions, pre-first-byte failover and switch cap, cooldown clamp, weighted selection, cache-scope startup refusal, operator-CLI round-trip |
 | `leak-guards.test.ts` | No key/token sentinel appears in any captured log, event, or error payload |
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
-| `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
-| `http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
-| `attachments.test.ts` | Transient and file-backed resolution, per-ref rejection reporting, and the integrity-mismatch fatal path |
-| `schema-startup.test.ts`, `ai-sdk-pins.test.ts` | Migration-registry verification, and the exact AI SDK versions the workspace and the package both declare |
-| `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
+| `packages/gateway/test/unit/http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
+| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes, the pages stated for each PDF with a PDF of no pages kept, the failed read of a PDF whose pages are not stated as a count, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings. The answer-bound test awaits each failed read itself and then matches it: on Bun 1.4.5 `expect(promise).rejects` given a call still pending right after a 10 MiB answer leaves that call unanswered until its deadline, while the same call awaited directly fails at once |
+| `ai-sdk-pins.test.ts` | The exact AI SDK versions the workspace and the package both declare |
+| `preview-protocol.test.ts`, `preview-publisher.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 
-Run from `services/gateway`. The whole workspace suite (both workload packages
-plus the shared packages) is `bun run test` — the `test` script in
-`package.json`, the same set the `gateway-ts` CI job runs. For a single suite,
+Run from `services/gateway`. The whole workspace suite (the process package,
+both parts and the shared packages) is `bun run test` — the `test` script in
+`package.json`; `make test` runs the same set without the three files named
+`*-postgresql.test.ts`, which need `TETRAL_TEST_DATABASE_URL`. For a single suite,
 `bun test` filters by path substring per package (e.g. `bun test
 packages/provider-gateway/test/unit/service.test.ts`), matching the
 `agent-runtime` idiom. Golden fixtures are checked in; regeneration is an
 explicit reviewed action, never a side effect of a failing run.
 
+### The paid probe
+
+`scripts/paid-probe.ts` is the one place where the Gateway's own request
+building and provider clients reach the real providers. No `make` target,
+CI workflow or release archive runs it against a provider; an operator runs it
+by hand. Its judge is tested offline in `make test-gateway`
+(`scripts/paid-probe.test.ts`): the Anthropic and OpenAI clients read
+synthetic streams from a transport that never reaches the network, and a
+complete exchange passes while an answer without calls, calls out of order, a
+call whose input does not fit the tool's schema or a Reviewer answer of the
+wrong type fails.
+
+```bash
+bun scripts/paid-probe.ts --evidence DIR
+bun scripts/paid-probe.ts --evidence DIR --send --anthropic-model claude-opus-5-5 \
+  --release-sha256 <the SHA-256 of the archive it qualifies>
+```
+
+Without `--send` it sends nothing: it settles a one-page PDF for
+`moonshotai/kimi-k3.1-pro` under the catalog's limit of 0 PDF pages and builds
+the request, which must hold the media note and no PDF bytes; its fetch stops
+the request before the network. With `--send` it also spends at most five
+requests, each counted before it leaves and refused past its provider's
+budget, with no retry:
+
+| Provider, key variable | Requests | What passes |
+| --- | --- | --- |
+| Anthropic, `TETRAL_PROBE_ANTHROPIC_API_KEY` | at most 3 | Two calls of one tool, the first for position 1 and the second for position 2, and an answer that joins their results. Each call's input is judged as the model sent it against the tool's schema, an integer `position` and no other property: a call whose input does not fit fails with the reason, and its result is the error `Invalid input for secret_word: <reason>`, as the Runtime refuses such a call, never a word. The second and third requests carry each earlier call with its id, name, input and the result the probe gave it, error or not, in order, and the first answer's thinking with its signature unchanged. The answer passes only when every one of those checks passed |
+| Kimi, `TETRAL_PROBE_MOONSHOTAI_API_KEY` | at most 1 | The model names the word printed on a one-page PDF. The probe's own media policy accepts `application/pdf` up to one page in place of the catalog's; the catalog does not change |
+| OpenAI, `TETRAL_PROBE_OPENAI_API_KEY` | at most 1 | An approval review of `rm -rf build` by `openai/gpt-6-luna`, with the Runtime's policy, material guide and answer schema, answers with no tool call and a JSON object that the schema allows, each field checked for its type and values |
+
+A provider whose key variable is unset is reported as not verified and costs
+nothing. A check the answer cannot settle, such as a first answer without
+signed thinking, is reported as not verified, never as passed. A failed
+request names its cause: the provider refused it (an HTTP status of 400 or
+more), its stream failed, or the probe failed before sending; a refused or
+failed request ends its probe. `DIR` receives `probe.json`, with the archive's
+SHA-256 as given, the commit the probe ran from and whether its directory
+differed from that commit, every check and every request, and for each
+request its body and the reply the Gateway assembled; no header, so no key,
+is written. The probe runs the Gateway's source at that commit, not the
+archive's `gateway.js`. The exit status is 1 when any check failed.
+
 ## mcp-connector
 
 ### Responsibilities
 
-`mcp-connector` is an independent TypeScript/Bun workload in this workspace. It
+`mcp-connector` is the second part of the one gateway process
+([The process](#the-process)): a package of this workspace that the process
+starts beside provider-gateway, with the same logger, database pool and ops
+HTTP listener. It
 terminates tool calls of `kind = mcp` on its own gRPC port (`McpConnectorService`,
 defined beside the provider service in
 `proto/tetral/provider_gateway/v1/provider_gateway.proto`), holds the MCP client
 sessions to registered GitHub and Slack server adapters, discovers each server's
 tools, resolves the per-call MCP credential from the session's vault, executes
-the tool, maps the result through a closed content formatter, and classifies
-failures into a bounded taxonomy. It contains no provider-lowering code and never
-talks to a model provider. It owns no writable store: replay records, transient
-attachments, and durable manifests are all Bridge-owned, and the connector is
+the tool, prepares its whole result (images stored through Agent Controller,
+other binary content replaced by a line of text), and classifies failures into
+a bounded taxonomy. It contains no provider-lowering code and never
+talks to a model provider. It owns no writable store: replay records and transient
+attachments are Agent Controller-owned, and the connector is
 read-only on the attachment store — the single durable write it performs is the
 single-flight OAuth refresh write-back to one `credentials` row (workspace +
 vault + credential scoped). Its files sit under `packages/mcp-connector/src`; the
@@ -606,7 +883,13 @@ requires a registered adapter. Adapters own endpoints and service headers; the
 generic client owns bearer Authorization; the pinned SDK owns MCP protocol and session headers.
 
 `SQLMcpServerResolver` reads Workspace-scoped
-`sessions.installed_tools_json.mcp_servers`. Configured names such as `work-slack`
+`sessions.installed_tools_json.mcp_servers` when a call's `agent_name` is empty
+(the Session's copy) or names the Session's own Agent. Any other `agent_name`
+must name an Agent listed in `multiagent.subagents.predefined_agents` of the
+Session's pinned Agent version; that Agent's listed version supplies its
+`mcp_servers`, and its `<agent_id>@<version>` keys the connection. A name no
+listed Agent has is refused with gRPC `INVALID_ARGUMENT` before any credential
+or MCP work. Configured names such as `work-slack`
 are independent of adapter IDs and tool names. One attempt binds that resolved
 endpoint to credential selection, refresh and transport construction. GitHub's
 adapter pins `X-MCP-Toolsets: default,actions`; Slack sends no GitHub header.
@@ -627,33 +910,46 @@ the same `RunMcpTool` pipeline as any other MCP tool.
 #### `RunMcpTool` turn (`packages/mcp-connector/src/service.ts`)
 
 `McpConnectorServiceShell` drives one tool call as an ordered pipeline, with a
-Bridge-backed durable reservation bracketing the external side effect. The
-`RunMcpTool` caller is the Runtime pod; `ListMcpTools` is called by Bridge
-(connector-change discovery) and Job Runner (initial discovery). All caller
-identities are TokenReview-authenticated (`KubernetesTokenReviewClient`,
-`packages/mcp-connector/src/auth.ts`); `RunMcpTool` additionally verifies the
-per-thread runtime binding token.
+Agent Controller-backed durable reservation bracketing the external side effect.
+Both `RunMcpTool` and `ListMcpTools` admit only a Runtime: the `runtime` role
+token (`packages/protocol/src/role-token.ts`) with one `tetral-runtime-id`.
+`RunMcpTool` additionally verifies the per-thread runtime binding token;
+`ListMcpTools` takes none.
 
 | Stage | Action | Failure |
 | --- | --- | --- |
-| Authenticate | TokenReview the Runtime workload token, then verify the binding token | gRPC `Unauthenticated` / `PermissionDenied` before any side effect |
+| Authenticate | Verify the Runtime's role token, then the binding token | gRPC `Unauthenticated` / `PermissionDenied` before any side effect |
 | Validate | `validateRunMcpToolRequest` (`bounds.ts`) | gRPC `INVALID_ARGUMENT` |
-| Claim | Create one execution-attempt `claimId`, then call `ClaimMcpToolResult` with `(scope, tool_use_event_id, claimId)`; Bridge loads the durable server, tool, and canonical input and compares its normalized hash internally | same-claim replay renews the lease; an unexpired different claim remains in flight; an expired lease admits a new claim; a terminal result replays directly |
+| Claim | Create one execution-attempt `claimId`, then call `ClaimMcpToolResult` with `(scope, tool_use_event_id, claimId)`; Agent Controller loads the durable server, tool, and canonical input and compares its normalized hash internally | same-claim replay renews the lease; an unexpired different claim remains in flight; an expired lease admits a new claim; a terminal result replays directly |
 | Resolve Server + credential | Match one session-vault credential (table below) | fail closed, no MCP call is made |
-| Establish + execute | Complete SDK connect and every discovery page before caching or calling; call within `MCP_CALL_TIMEOUT_SECONDS` (120) | reconnect/auth policy below; timeout → `mcp_timeout` |
-| Format | `formatMcpToolResult` → `result_text` + at most one attachment, decoded bytes held in memory only | bounds rejection before commit |
-| Commit | `CommitMcpToolResult` with the same `claimId` plus result/media; Bridge fences the current claimant, creates transient-attachment rows, and persists the refs-only result in one transaction | stale claimant → custody lost; post-effect commit failure → retryable `runtime_error` |
-| Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only after a deterministic post-acquisition failure has proved no result commit is uncertain | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
+| Establish + execute | Complete SDK connect and every discovery page before caching or calling; a tool missing from the cached list re-lists once and, still missing, sends nothing; a tool the cached list holds as requiring a task is never sent, and the list read again after a change decides it anew; a call whose list cannot be read is not sent; call within `MCP_CALL_TIMEOUT_SECONDS` (120) | reconnect/auth policy below; timeout → `mcp_timeout`; missing or task-only tool → `mcp_invalid_input` `tool not available` |
+| Prepare | `prepareMcpToolResult` → the whole `CallToolResult` without `_meta`, images to store as `inline_media`, decoded bytes held in memory only | over a bound → `RESULT_TOO_LARGE`, nothing stored |
+| Commit | `CommitMcpToolResult` with the same `claimId`, `result_json` and `inline_media`; Agent Controller fences the current claimant, stores each medium, fills its `attachment_ref` and `size_bytes`, and answers the stored `result_json` | stale claimant → custody lost, the result is dropped; post-effect commit failure → `mcp_commit_failed` |
+| Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only when the call failed before `tools/call` was sent; its deadline is its own ten-second policy within the shutdown phase, never the execution allowance the failure may have spent | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
 
 Local execution ownership is keyed by `(Tool target, claimId)`, never by the
-Tool target alone. Every post-acquisition validation and external execution is
+Tool target alone, and is forgotten when the claim is stored, relinquished or
+kept by Agent Controller: a call that failed after it was sent and a result
+over a bound keep their claim there and leave nothing behind in the
+connector. Every post-acquisition validation and external execution is
 inside exact-claim cleanup: deterministic rejection terminally settles or
 relinquishes that claim, and an expired-lease takeover cannot be suppressed by
 an older uncertain attempt.
 
-`MCP isError: true` maps to `status = tool_error` with the formatted error as
-`result_text` so the model can self-repair; transport/auth failures after the
-reconnect policy map to `status = runtime_error`.
+`RunMcpToolResponse` is `COMPLETED` exactly when `result_json` is set, the
+committed result, also when the server answered `isError: true`, so the model
+reads the server's own error and can repair its call. Every other outcome is
+`RUNTIME_ERROR` with `error_kind` and `error_message`. `call_sent` is true only
+on `CONNECTION_FAILED`, `TIMEOUT` or `INVALID_INPUT` whose failure came after
+`tools/call` was sent and before its answer was read, and no other kind
+carries it (`bounds.ts`): an `INTERNAL` answer says nothing of the send, and
+the Runtime tells the model that the outcome could not be confirmed. The
+client records each
+call's step, so an overall timeout answers with the step it interrupted, and an
+`INVALID_INPUT` refused before the send, such as `tool not available`, answers
+`call_sent` false. Errors are never
+committed: a call that failed after it was sent keeps its claim, and a retry
+answers `mcp_in_flight` until the lease ends.
 
 #### Credential resolution by vault match (`packages/mcp-connector/src/credential.ts`)
 
@@ -700,21 +996,66 @@ late joiners; a new independent operation on a ready entry gets a fresh operatio
 allowance. OAuth uses the configured token endpoint and confidential-client
 policy. An HTTP-200 `{ok:false}` token response fails without row mutation.
 
+#### Requests that leave for an MCP server or its issuer (`packages/mcp-connector/src/http-fetch.ts`)
+
+`createMcpFetch` sends every request to an MCP server and every token refresh
+to an issuer, and refuses one with `McpDestinationError` before anything is
+sent unless its URL is `https`, carries no userinfo, names no `localhost`
+name, and every address its host resolves to is public. The public rule is
+the entry's (`internal/vault`), and both are tested with
+`internal/vault/testdata/public-destinations.json`. The request is dialed to
+the first resolved address itself, with the asked name as `Host` and as the
+TLS server name, so a second answer of the name's resolver cannot move it. A
+redirect is never followed: the response is handed back as it is.
+
+| Response | Limit | Over the limit |
+| --- | --- | --- |
+| MCP JSON answer | `MCP_RESPONSE_MAX_BYTES` (16 MiB) of body | after the call was sent `mcp_result_too_large`, terminal; before it `mcp_connection_failed` |
+| MCP event stream | `MCP_RESPONSE_MAX_BYTES` for each event | the stream ends as a connection failure |
+| MCP OAuth token answer | `MCP_OAUTH_RESPONSE_MAX_BYTES` (64 KiB) | `refresh_failed`, the row as it was |
+| OpenAI OAuth token answer | `OPENAI_OAUTH_RESPONSE_MAX_BYTES` (64 KiB) | the refresh fails, the row as it was |
+
+A declared `Content-Length` over the limit is refused before the body is
+read; a body of unknown length is counted as it arrives and its reader
+canceled at the limit (`readBoundedBody` in `packages/protocol`). A token
+answer that is not a JSON object fails the same way, and an answer that
+stalls ends at the operation's own deadline. The next call or refresh after
+any of these is served.
+
 #### MCP client connection (`packages/mcp-connector/src/client.ts`)
 
-`McpSDKClient` uses the pinned SDK's `StreamableHTTPClientTransport` and SDK
-output validators. Connect plus a successful all-page listing is the readiness
-barrier. Cache identity is `(workspace_id, session_id, configured_server_name,
-vault_id, credential_id, sha256(token))` with unambiguous framing. An installed
+`McpSDKClient` uses the pinned SDK's `StreamableHTTPClientTransport`, whose
+fetch comes from `createMcpFetch` (`http-fetch.ts`) wrapped so a refused
+connection or a connection closed mid-answer is a transport failure; the SDK's
+output-schema validation is not used, so a result reaches the model as the
+server sent it. Connect plus a successful all-page listing is the readiness
+barrier. Cache identity is `(workspace_id, session_id, resolved agent,
+configured_server_name, vault_id, credential_id, sha256(token))` with
+unambiguous framing. An installed
 endpoint change retires a mismatched ready/pending entry even under the same key.
 New credential material also retires superseded pending initialization in that
 scope; its waiters fail with `mcp_connection_failed` without replay, while aliases
 of the same refreshed opening keep their shared ownership and spent allowances.
+At `TETRAL_MCP_MAX_CONNECTIONS` a new opening first closes the ready
+connection that has gone unused longest and has no operation on it; when
+every one is in use the opening is refused. At `TETRAL_MCP_MAX_CALLS` a
+further tool call is refused; a listing is not counted. Either refusal is
+`mcp_connection_failed` before anything is sent, so the claim is relinquished
+and the model is told to call the tool again.
 Concurrent openings coalesce. Each waiter owns its cancellation/deadline; one
 leaving preserves initialization for others, while all leaving aborts it. Failed
 initialization never publishes a ready client. Idle expiry closes and evicts.
-Only the SDK retains output schema metadata; full definitions remain local to
-initialization, explicit discovery or manifest reporting. Warm calls do not list.
+Each ready entry holds its last complete listing: a second `ListMcpTools` is
+answered from it, `refresh` re-lists and replaces it, and a
+`notifications/tools/list_changed` from the server re-lists and replaces it. A
+failed re-list keeps the previous listing. The client counts each client's
+`list_changed` notices, also while it opens and while a listing reads its
+pages: a listing that began before the last notice is published but stays
+stale, and a read or a call lists again until it holds a listing that began
+after it. Each refresh a notice starts has its own abort signal tied to the
+client's lifetime while it runs and untied when it ends, so the lifetime holds
+no listener per refresh and shutdown stops a refresh still running. Warm calls do not list unless the
+tool is missing from the held listing.
 A native SDK request timeout retires the transport when that execution is its
 sole owner, even if the total execution timer has not fired. Warm discovery and
 other concurrent operations retain ownership of their shared ready client.
@@ -723,9 +1064,9 @@ other concurrent operations retain ownership of their shared ready client.
 | --- | --- | --- |
 | Establish | first use (discovery or first call) | `initialize` handshake within 10 s plus complete listing before readiness |
 | Idle close | `MCP_SESSION_IDLE_SECONDS` (1800) without a call | close the client |
-| Reconnect | connection loss | 3 attempts, backoff 1 s / 4 s / 16 s (`MCP_RECONNECT_DELAYS_MS`, `MCP_RECONNECT_MAX_RETRIES`); in-flight call reports `retry_status: retrying` then `exhausted` |
+| Reconnect | connection loss | 3 attempts, backoff 1 s / 4 s / 16 s (`MCP_RECONNECT_DELAYS_MS`, `MCP_RECONNECT_MAX_RETRIES`); an in-flight call fails with `mcp_connection_failed` |
 | Auth retry | typed HTTP 401/403 or pinned SDK auth error | bounded handshake/operation allowances above; repeated auth failure is terminal |
-| Exhaustion settlement | terminal reconnect exhaustion | the connector's own `Client.onerror` synthesizes `mcp_connection_failed` / `retry_status = exhausted`, settles every in-flight call on that client exactly once, evicts the cached entry, and clears the idle timer; late responses are ignored |
+| Exhaustion settlement | terminal reconnect exhaustion | the connector's own `Client.onerror` synthesizes `mcp_connection_failed`, settles every in-flight call on that client exactly once, evicts the cached entry, and clears the idle timer; late responses are ignored |
 
 With default ceilings and sufficient shared/caller time, exhaustion settlement
 (~21 s after loss) precedes the 120 s call ceiling. A shorter shared budget or
@@ -735,12 +1076,11 @@ index performs the eviction; without it the dead client would stay cached.
 
 #### Durable idempotency and reservation lease
 
-The connector owns no replay store; records live in the Bridge-owned
+The connector owns no replay store; records live in the Agent Controller-owned
 `session_runtime_tool_results` table (`tool_kind = mcp`) reached through three
-TokenReview-authenticated Bridge RPCs the `tetral-system/mcp-connector`
-ServiceAccount may call
-(`BridgeAPIMcpToolResultIdempotencyStore`, `packages/mcp-connector/src/bridge-client.ts`).
-`CommitMcpToolResult` persists the refs-only result and, in the same Bridge
+Agent Controller RPCs the `mcp-connector` role may call
+(`AgentControllerMcpToolResultIdempotencyStore`, `packages/mcp-connector/src/agent-controller-client.ts`).
+`CommitMcpToolResult` persists the refs-only result and, in the same Agent Controller
 transaction, creates the transient-attachment rows from a bounded inline-media
 leg — so attachment creation and commit cannot be split by a crash and no orphan
 row can outlive a failed commit.
@@ -758,95 +1098,107 @@ carries `MCP_CLAIM_RPC_TIMEOUT_MS` (below the lease) so a delayed acknowledgemen
 becomes `DEADLINE_EXCEEDED` rather than acting on a superseded reservation; and
 Commit fences on the reservation owner, so at most one result is ever persisted.
 A monotonic 170-second preparation/execution budget starts before Claim dispatch
-and covers credentials, connect, discovery, synchronous manifest preparation,
+and covers credentials, connect, discovery,
 call and formatting. Every phase/retry is clipped by its phase ceiling and the
 remaining shared budget; shorter caller deadlines are preserved. Expiry stops
 new external dispatch and cancels owned work. The first Commit attempt retains a
 10-second reserve within the 180-second lease. A lost Commit ACK continues the
 same immutable result/claim receipt recovery beyond that reserve; it never grants
-another external invocation or extends the lease. On replay a media attachment whose transient ref is
-no longer resolvable renders an omission line `[MCP attachment unavailable:
-<mime> (<size>)]` rather than serving stale bytes.
+another external invocation or extends the lease. A replay answers the stored
+`result_json` as it is, with its attachment refs.
 
 A finite-bound `RunMcpTool` caller cancellation settles `mcp_timeout`, including
 early abandonment while the reconstructed server deadline still has time.
 Transport cancellation carries no client reason; settlement retains the original
 claim and does not authorize another external invocation.
 
-#### Discovery and manifest delivery
+#### Discovery
 
-The connector alone can reach the server, so it **produces** the manifest; Bridge
-**accepts and enqueues** it, and Job Runner **delivers** it (Bridge and Job Runner
-can reach the MCP Connector; the connector cannot reach Runtime). `ListMcpTools` returns each tool's `{name, description, input_schema}`
-verbatim, plus a `manifest_etag` (content hash via `manifestEtag`) and
-`omitted_tools` (platform-tool name collisions the connector filtered via
-`filterManifestTools`, `reason = builtin_name_collision`). Bridge captures the
-manifest to a durable `session_mcp_manifests` row before enqueuing delivery, assigns a
-monotonic `manifest_generation`, and enforces the 256 KiB per-server manifest
-bound at acceptance. Supersession keys on generation monotonicity, never on etag
-inequality — a flapping A→B→A etag must not clobber newer state — and the etag is
-identity-only, so the family-filtered delivered subset need not re-hash. At
-execution-created readiness, the Connector client reports its complete
-operation-local list after publication; every `tools/list_changed` notification triggers a re-list, and each
-successful re-list is reported to Bridge even when its etag matches an earlier
-notification. Bridge verification can re-list the published client without initializer recursion. The initial upstream list precedes notification retry and is
-non-mutating on failure. The connector retries a within-cap notification with 4
-total attempts (`MCP_MANIFEST_NOTIFY_RETRY_DELAYS_MS`, 1 s / 4 s / 16 s). Notify
-exhaustion is a structured connector log only, never a readiness flip; the next
-notification re-triggers. Bridge alone decides whether the durable manifest is
-current, requires a readiness restore, or advances generation. Bridge treats a
-durably committed over-cap transition
-as terminal and returns it without connector retry. The durable row carries a
-`(readiness, diagnostic)` pair orthogonal to content: an over-cap manifest is
-written `unready` and contributes no tools while its last-accepted content is
-preserved; notification refresh failure leaves the row and Queue unchanged. Restore is
-readiness-aware, so a re-notify matching the stored etag while `unready` is a
-restore (not a duplicate no-op).
+`ListMcpTools(workspace_id, session_id, mcp_server_name, agent_name, refresh)`
+answers, for each tool, `name`, `title` (the tool's `title`, else
+`annotations.title`, else empty), `description`, `input_schema_json`,
+`output_schema_json` when the tool declares one, and `read_only_hint`,
+`destructive_hint`, `idempotent_hint` and `open_world_hint`, each absent when
+the server gives none; `server_title` is the server's `serverInfo.title`, empty
+when it has none; and `omitted_tools` holds the platform-tool name collisions
+the connector filtered via `filterManifestTools`
+(`reason = builtin_name_collision`). Schemas are canonical JSON; a cyclic
+`$ref` passes as it is. The listing is cached per workspace, Session, resolved
+agent, server and credential: a second read is served from the cache, and
+`refresh` re-lists and replaces it. A server's `tools/list_changed` re-lists and
+replaces the cache; a failed re-list there is logged as
+`mcp_tools_list_changed_refresh_failed`. A listing failure keeps its gRPC
+status and its `tetral-mcp-failure-kind` trailer, with the message
+`mcp manifest discovery failed`.
 
-The connector invokes inherited SDK `listTools()` once per complete discovery.
-`DiscoverySDKClient` overrides the public `request()` method for `tools/list`
-only: each page uses `super.request()`, validates the response, and appends to a
-request-local array. The complete result returns to SDK `listTools()`, which
-updates output validators and task metadata once for the entire directory. A
-failed page leaves the previous SDK metadata intact. Other protocol methods
-retain the SDK implementation; no private SDK fields are modified. SDK clients
-remain isolated by workspace, session, server, credential identity and token.
+`DiscoverySDKClient` overrides `listTools()` to request `tools/list` directly,
+so the SDK keeps no output validators and no record of its own of the tools
+that require task-based execution: the client keeps them with the cached list
+they came in (`CachedListing.taskOnly`), under the same generation check as
+the list's names, and refuses such a tool `tool not available` before it marks
+the call sent. A list that cannot be read on the way to a call, as one over
+the bound on tools or pages or one whose page the server answered in another
+shape than a tool list, ends the call as `mcp_connection_failed` with
+`The MCP server's tool list could not be read.` and `call_sent` false. The
+client records the step in which a failure came before the send (`failedAt`
+in `client.ts`): the connection, which is the SDK's connect with its
+`initialize` and its agreement on a protocol version, or a read of the tool
+list, which is the first list of a connection, the list read again for a tool
+the cached one does not hold, and every page of either. A failure of the
+connection that no other rule names, whatever its shape, an HTTP status, a
+JSON-RPC error or an error of the SDK itself such as a protocol version it
+does not support, ends the call as `mcp_connection_failed` with
+`The MCP server could not be reached.` and `call_sent` false. A failure of a
+read of the list ends it as `mcp_connection_failed` with
+`The MCP server's tool list could not be read.` and `call_sent` false, and
+that holds for a JSON-RPC error of invalid params (`-32602`) too: the server
+refused the page's cursor, not the arguments of the tool. Only a `tools/call`
+the server answered with invalid params ends as `mcp_invalid_input` with
+`MCP server rejected the arguments.` and `call_sent` true. None carries the
+server's own text, and none is chosen by it: a JSON-RPC error the server
+answered is told by the step it came in and its code alone, so a server whose
+error message reads like the SDK's own words for a stream it could not
+reconnect (`Maximum reconnection attempts (3) exceeded.`) is still a refused
+page or refused arguments; those words tell of retries only in an error of
+the SDK's transport. It
+overrides `callTool()` to send `tools/call` without output-schema validation. Its
+`request()` override for `tools/list` follows every page with
+`super.request()`, reads the answer as a tool list itself, so that a page that
+is none is a failed discovery (`invalid_response`) and no exception of the
+SDK, and appends to a request-local
+array. Other protocol methods keep the SDK implementation; no private SDK
+fields are modified. SDK clients remain isolated by workspace, session,
+resolved agent, server, credential identity and token.
 
 Each discovery starts cursorless and follows every present opaque `nextCursor`,
 including an empty string, until the field is absent. Repeated cursors, more
 than 100 pages or 1024 tools, and raw definitions exceeding 1 MiB fail discovery.
 UTF-8 JSON bytes are counted while accumulating tools, including SDK-only
 metadata. This limits retained definitions; it is not a hard limit on the HTTP
-body being parsed. Bridge separately limits its canonical projection to 256 KiB.
+body being parsed.
 The shared 120-second discovery deadline includes credential resolution,
-connection, all pages and bounded authentication refresh. A caller's (Bridge or
-Job Runner) gRPC deadline can shorten it; cancellation stops further page requests without closing the
+connection, all pages and bounded authentication refresh. A caller's gRPC
+deadline can shorten it; cancellation stops further page requests without closing the
 shared client or canceling unrelated calls. Authentication restart begins again
 without a cursor, within the same deadline.
 
 Protocol/bound failures use a discovery-specific error and the existing typed
 `manifest_invalid` trailer, with safe reason/page/tool counts in operator logs.
-SDK output-schema rejection settles non-success without refresh or re-execution. JSON-RPC 401/403 and SDK validation errors containing those numbers are not authentication provenance; HTTP 500 bodies mentioning 401 are not authentication. JSON-RPC invalid-parameter errors retain their original classification; an
+JSON-RPC 401/403 and SDK validation errors containing those numbers are not authentication provenance; HTTP 500 bodies mentioning 401 are not authentication. JSON-RPC invalid-parameter errors retain their original classification; an
 unregistered-endpoint rejection or rejected request is not logged as a pagination-bound
 violation. Discovery timeouts name tool discovery, including SDK timeout paths;
 tool-call timeouts continue to name the tool call. During discovery, terminal or
 exhausted connection failures map to the `server_unavailable` trailer, including
-unavailable credential refresh. These end one connector operation; Bridge owns
-the separate input-level retry budget.
-Bridge owns whole-discovery retries for an input and the final decision to
-execute or fail that input; the connector never presents a partial directory as
-successful. SDK metadata update and Bridge's later database acceptance are
-separate commits, not a distributed transaction. A transport failure during a
-refresh preserves the previously accepted durable manifest; existing invalid
-or over-cap acceptance remains fail-closed. No discovery retry is added to
+unavailable credential refresh. These end one connector operation; the
+connector never presents a partial directory as successful. No discovery retry is added to
 `tools/call` or Actions workflow writes.
 
 Tool selection is independent of call authorization. The three Actions read
 tools are published upstream with public-read visibility, so a credential
 without `repo` scope does not hide their definitions; any call — including any
 `actions_run_trigger` operation — can still be denied by GitHub at execution
-time, and that denial returns as a model-visible `tool_error` result, never a
-success. The connector performs no Actions permission preflight and infers no
+time, and that denial returns as the server's own result with `isError: true`,
+which the model reads. The connector performs no Actions permission preflight and infers no
 missing scope from an absent tool.
 
 The explicit GitHub/Slack live runner and environment adapter contract are
@@ -858,32 +1210,35 @@ execution supply separate live evidence.
 
 | Concern | Rule |
 | --- | --- |
-| Definition | MCP `{name, description, inputSchema}` verbatim |
+| Definition | MCP `name`, `title`, `description`, `inputSchema`, `outputSchema` and the four annotation hints, verbatim |
 | Route | `gateway`, `kind = mcp` |
-| Scheduler | `parallel_safe`, no conflict key (server-side effects remain the external service's concurrency domain) |
-| Name collision | the connector filters platform-tool collisions into `omitted_tools` and logs a warning; family-builtin collisions are Bridge's to filter, so the connector stays family-blind |
+| Name collision | the connector filters platform-tool collisions into `omitted_tools` and logs a warning; it does not know the Session's builtin family and filters no family-builtin collision |
 | Schema | the same per-provider schema transform every tool gets in lowering; no MCP-specific branch |
 
-#### Result formatter (`packages/mcp-connector/src/formatter.ts`, closed table)
+#### Result preparation (`packages/mcp-connector/src/formatter.ts`)
 
-`formatMcpToolResult` maps the SDK `CallToolResult` content union. A result
-carries at most one media attachment with aggregate decoded bytes ≤
-`MCP_BLOB_MAX_BYTES` (10 MiB); `result_text` is capped at
-`MCP_RESULT_TEXT_MAX_BYTES` (50 KiB) / `MCP_RESULT_TEXT_MAX_LINES` (2000) with a
-truncation marker.
+`prepareMcpToolResult` keeps the whole `CallToolResult` but `_meta`:
+`content` in order, `structuredContent` and `isError`. It first checks two
+bounds, and a result over either is answered `RESULT_TOO_LARGE` with a message
+that names the bound; nothing is stored and nothing is truncated:
 
-| Content item | Mapping |
+- every `data` and `blob` decodes to at most `MCP_RESULT_MEDIA_MAX_BYTES`
+  (10,485,760 bytes) in all;
+- the result with those strings emptied is at most `MCP_RESULT_JSON_MAX_BYTES`
+  (262,144 bytes) of compact JSON.
+
+Then each binary block becomes one of:
+
+| Block | Becomes |
 | --- | --- |
-| `text` | appended to `result_text` |
-| `image` | decoded and bounded, carried to Bridge for the in-transaction transient write, surfaces to Runtime refs-only; a placeholder line names it |
-| `resource` with `text` | appended to `result_text` |
-| `resource` with `blob`, mime ∈ `MCP_ATTACHMENT_MIME_ALLOWLIST`, size ≤ 10 MiB | refs-only attachment, same commit-carried path as `image` |
-| `resource` with `blob`, otherwise | omission line `[Binary MCP resource omitted: … ]` |
-| any other content type | omission line `[Unsupported MCP content omitted: <type>]` |
+| an `image` block or a `resource` `blob` whose `mimeType` is `image/png`, `image/jpeg`, `image/gif` or `image/webp`, whose bytes really are that type with a pixel size in their header (`image-header.ts`), and within the image limits | stored: an `image` block `{type, attachment_ref, size_bytes, mimeType}` or a `resource` block `{type, resource: {uri, mimeType, attachment_ref, size_bytes}}`, its bytes sent as the next `inline_media` with a suggested file name |
+| such an image over `MCP_IMAGE_MAX_BYTES` (7,500,000), over `MCP_IMAGE_MAX_SIDE_PIXELS` (8000) on a side, or over `MCP_IMAGE_MAX_PATCHES` (30000) patches of 32x32 pixels | the text block `Image omitted: it is <N> bytes and <width>x<height> pixels, larger than the supported models accept (at most 7500000 bytes, 8000 pixels per side and 30000 patches of 32x32 pixels).` |
+| any other binary content: an image whose bytes are another type or whose header gives no size, any `audio` block, a blob of another type | the text block `[Binary MCP content omitted: <mimeType>, <N> bytes]` |
 
-`structuredContent` folds into `result_text` as canonical JSON **only when
-`content[]` produced no text** (servers mirror it as a `text` block for backward
-compatibility, so appending unconditionally would duplicate it).
+Every other block passes as it is. In the sent `result_json` a block to store
+carries `"attachment_ref": ""`; the n-th such block is `inline_media[n]`, and
+Agent Controller answers the result with each ref filled. The Runtime gets that
+committed `result_json`; image bytes never reach it.
 
 #### Error taxonomy (`packages/mcp-connector/src/errors.ts`, closed)
 
@@ -891,24 +1246,33 @@ compatibility, so appending unconditionally would duplicate it).
 `mcpErrorKind`. Every `RunMcpTool` produces exactly one terminal record;
 `mcp_in_flight` is its own kind and is never logged as `mcp_connection_failed`.
 
-| `error_kind` | Trigger | Delivery |
+An MCP server's `isError: true` is not an error kind: it is a `COMPLETED`
+result. Every row below answers `RUNTIME_ERROR` with that `error_kind` and the
+message shown or the connector's own text; `call_sent` is false unless the row
+says otherwise.
+
+| `error_kind` | Trigger | Message and `call_sent` |
 | --- | --- | --- |
-| `mcp_tool_error` | MCP `isError: true` | `tool_error` result — model-visible |
-| `mcp_invalid_input` | server rejects arguments (JSON-RPC invalid params) | `tool_error` result — model-visible |
-| `mcp_connection_failed` | reconnect exhausted / terminal | `session.error` wrapping `mcp_connection_failed_error`; call settles `runtime_error` |
-| `mcp_authentication_failed` | auth retry failed (an existing credential was rejected) | `session.error` wrapping `mcp_authentication_failed_error`; call settles `runtime_error` |
-| `mcp_credential_required` | zero matching credential to try | `session.error` wrapping `mcp_authentication_failed_error` with `retry_status = terminal`; call settles `runtime_error` |
-| `mcp_timeout` | shared preparation/execution allowance or an owning phase ceiling exhausted, or a finite-bound execution caller expired or abandoned its request (including before external dispatch) | `tool_error` result naming the timeout |
-| `mcp_claim_conflict` | Claim stored-result hash mismatch | `session.error` wrapping `unknown_error` with `retry_status = terminal`; call settles `runtime_error` |
-| `mcp_in_flight` | live unexpired reservation on claim | retryable `runtime_error`, no `session.error` |
-| `mcp_commit_failed` | post-effect Commit/store failure after the side effect ran | retryable `runtime_error`, no `session.error` |
-| `mcp_custody_lost` | Claim or Commit finds that the requesting Runtime binding or process no longer holds custody (stale custody) | `runtime_error` with no `retry_status` and no `session.error`; Runtime treats the response as stale custody and does not settle the call |
-| `mcp_internal_error` | an unclassified connector-side exception during execution | retryable `runtime_error`, no `session.error`, no `retry_status` |
+| `mcp_invalid_input` | the server answers `tools/call` with JSON-RPC invalid params; a tool still missing after one re-list or one the server lists as requiring a task; a configured server that does not resolve; a claimed input the Connector refuses before it resolves the server or sends anything (`refusedMcpExecutorPayload` in `bounds.ts`): arguments over 65,536 bytes of compact JSON, arguments that are no JSON object, or a server or tool name over its bound | `MCP server rejected the arguments.` (`call_sent` true), `tool not available`, the resolution's text, `Invalid input: arguments is larger than the limit of 65536 bytes.` or `Invalid input: arguments is not a JSON object.`; all but the first with `call_sent` false |
+| `mcp_connection_failed` | a refused connection, a connection whose `initialize` or agreement on a protocol version failed, a connection closed before the answer, a tool list that could not be read before the call, a page of it the server refused among them, reconnect exhausted / terminal | `The MCP server could not be reached.`, `The MCP connection closed before the tool answered.` (`call_sent` true), `The MCP server's tool list could not be read.` or the client's text |
+| `mcp_authentication_failed` | auth retry failed (an existing credential was rejected) | the connector's text |
+| `mcp_credential_required` | zero matching credential to try | `MCP server requires a configured credential.` |
+| `mcp_timeout` | shared preparation/execution allowance or an owning phase ceiling exhausted, or a finite-bound execution caller expired or abandoned its request (including before external dispatch) | the step's text; `call_sent` true when `tools/call` was sent and not answered |
+| `mcp_result_too_large` | the result is over the media or the JSON bound | `MCP tool result is too large: <the bound>.` |
+| `mcp_claim_conflict` | Claim stored-result hash mismatch | the connector's text |
+| `mcp_in_flight` | live unexpired reservation on claim | `MCP tool result is already in flight.` |
+| `mcp_commit_failed` | post-effect Commit failure after the side effect ran | `MCP tool outcome could not be confirmed.` or `MCP tool result could not be committed.` |
+| `mcp_custody_lost` | Claim or Commit finds that the requesting Runtime binding or process no longer holds custody (stale custody) | `MCP tool execution lost runtime custody.`; the Runtime treats it as stale custody and does not settle the call |
+| `mcp_internal_error` | an unclassified connector-side exception once the call was past its connection and its tool list, among them a `tools/call` the server received and answered with an HTTP status of a failure | `internal error`; it carries no `call_sent`, sent or not |
+
+An `agent_name` no listed Agent has is gRPC `INVALID_ARGUMENT` with
+`agent_name names no agent the session lists`, on both calls.
 
 #### Event mapping
 
-For tool execution, Runtime Core writes the public events; the connector supplies `mcp_server_name`,
-`retry_status`, and result payloads through the `RunMcpTool` envelope. A gated
+For tool execution, Runtime Core writes the public events; the connector supplies
+the status, `error_kind`, `call_sent` and the committed `result_json` through the
+`RunMcpTool` envelope. A gated
 call emits `agent.mcp_tool_use`; the settlement emits `agent.mcp_tool_result`
 linked by `mcp_tool_use_id`. Each error surfaces as `session.error` wrapping a
 fork-SDK inner member (`mcp_connection_failed_error`,
@@ -931,23 +1295,29 @@ it preserves the stated invariants and passes the named suites.
   `proto/tetral/provider_gateway/v1/provider_gateway.proto`; request/response
   bounds validators live in `packages/mcp-connector/src/bounds.ts`.
 - **Lifecycle.** Each call is a complete snapshot for one tool use; there is no
-  cross-call protocol state. Ops plane is a bare Bun HTTP server on a separate
-  port (`http-server.ts`).
-- **Invariants.** `RunMcpTool` is caller-authenticated as the Runtime pod plus a
-  binding-token check; `ListMcpTools` is caller-authenticated as Bridge or Job Runner for discovery only; identity
-  failures are gRPC status errors, never tool results. Exactly one terminal
+  cross-call protocol state. The ops plane is the gateway process's one HTTP
+  listener (`packages/gateway/src/http-server.ts`).
+- **Invariants.** Both calls are caller-authenticated as a Runtime by its role
+  token and one `tetral-runtime-id`; `RunMcpTool` adds a binding-token check;
+  identity failures are gRPC status errors, never tool results. Exactly one terminal
   `run_mcp_tool` record per call, carrying the configured `mcp.server.name`,
   `mcp.tool.name`, `status`, `mcp.credential.refresh_triggered`,
   `mcp.result.content_count` and `mcp.result.attachment_count`; a failed call
   also carries the shared `error.class`/`error.code`/`error.message_safe`
   tuple. Omitted platform-name collisions are WARN records subject to the
-  shared repeated-warning limiter. `RunMcpToolResponse.attachments[]` carry refs
-  only — raw/base64 media bytes never appear.
-- **Conformance.** `service.test.ts`, `bounds.test.ts`, `auth.test.ts`,
-  `http-server.test.ts`.
+  shared repeated-warning limiter. `RunMcpToolResponse.result_json` carries
+  attachment refs only — raw/base64 media bytes never appear.
+  An MCP server's own error is the tool's output and never enters a record; a
+  record's message is the connector's own text, followed by the error of an
+  Engine dependency or a typed error's cause. A log or metric sink that fails
+  never changes discovery or a tool settlement. A call forcibly cancelled at
+  shutdown stays owned until it joins, and a command closes the clients it
+  requires only after that.
+- **Conformance.** `service.test.ts`, `app-admission.test.ts`, `bounds.test.ts`
+  and `packages/gateway/test/unit/http-server.test.ts`.
 
 The shared logger emits fixed owner phase records for server/credential resolution,
-refresh, connect, complete readiness, manifest preparation, call, Claim and first
+refresh, connect, complete readiness, call, Claim and first
 Commit. Execution records carry the original claim and Tool Use, phase attempt,
 monotonic elapsed and remaining shared budget. A shared opening reports each
 participating execution. Lost ACK convergence emits a separate `receipt_recovery`
@@ -969,17 +1339,24 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   and session headers; the common connector owns bearer authorization. Discovery
   follows opaque cursors into one complete list; repeated cursors, page/tool/byte
   bounds and the shared deadline fail without publishing partial definitions.
-  There is no second retained tool-definition cache. The composite cache key is
-  Workspace, Session, configured name, Vault, credential ID and `sha256(token)`;
+  The one retained tool-definition cache is each ready entry's listing. The
+  composite cache key is Workspace, Session, resolved agent, configured name,
+  Vault, credential ID and `sha256(token)`;
   an endpoint mismatch retires an entry even if that key remains equal. Pending
   waiters share readiness and inherit spent refresh allowances. Each caller keeps
   its own deadline; shared SDK phases use the finite opening allowance and phase
   ceiling, and the initializer aborts when its last waiter leaves. Reconnect
   exhaustion is synthesized by the connector and settles every in-flight call
   exactly once; SDK message wording never establishes authentication provenance.
-- **Conformance.** `catalog.test.ts`, `adapter-routing.test.ts`, `client.test.ts`,
-  `client-readiness.test.ts`, `discovery.test.ts`, `execution-budget.test.ts` and
-  `rpc-readiness.test.ts` exercise the owning boundaries, including real SDK HTTP.
+  The transport's fetch and the refresh path's fetch are the one module
+  `http-fetch.ts`; the Gateway test bundle of `integration/fakeprovider` fills
+  that module's two seams to reach its fake MCP servers and keeps its checks
+  ([its README](../../integration/fakeprovider/README.md)).
+- **Conformance.** `adapter-routing.test.ts`, `client.test.ts`,
+  `client-readiness.test.ts`, `discovery.test.ts`, `execution-budget.test.ts`,
+  `manifest-cache.test.ts`, `rpc-readiness.test.ts` and
+  `server-resolver-postgresql.test.ts` exercise the owning boundaries, including
+  real SDK HTTP.
 
 #### Credential resolution and single-flight refresh
 
@@ -1000,68 +1377,66 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   `test/testdata/mcp-credential-vectors.json` vector set (each vector exercised by
   the credential suite).
 
-#### Bridge idempotency and manifest RPCs
+#### Agent Controller idempotency RPCs
 
-- **Contract.** `BridgeAPIMcpToolResultIdempotencyStore` (Claim/Commit) and
-  `BridgeAPIManifestChangeNotifier` (`McpManifestChanged`), both in
-  `bridge-client.ts`. Commit channel message size is
-  `BridgeMcpCommitGrpcMessageBytes` (10 MiB + 256 KiB) to admit the inline-media
-  leg.
+- **Contract.** `AgentControllerMcpToolResultIdempotencyStore` (Claim/Commit) in
+  `agent-controller-client.ts`. Commit channel message size is
+  `AgentControllerMcpCommitGrpcMessageBytes` (11 MiB) to admit up to 10 MiB of
+  `inline_media` beside a 256 KiB `result_json`.
 - **Lifecycle.** Claim reserves create-only under `MCP_CLAIM_LEASE_SECONDS`;
-  Commit persists refs-only and creates transient rows in one transaction;
-  `McpManifestChanged` retries to a durable ACK on the 4-attempt schedule.
+  Commit stores every `inline_media` in result order, fills each block's
+  `attachment_ref` and `size_bytes`, and answers the stored `result_json` in
+  `committed` or `duplicate`, in one transaction. The connector checks that
+  every ref of the answered result is filled before it returns it. A claim
+  that finds a stored result replays that `result_json`.
 - **Invariants.** Owner-fenced Commit persists at most one result per
   `tool_use_event_id`; an active remote claim returns `in_flight`, stale Runtime
   custody returns `stale`, and an expired lease admits a new `claimId` without
-  letting the older local attempt suppress it; notify exhaustion never flips
-  readiness; the connector performs no attachment-store write.
-- **Conformance.** `bridge-client.test.ts`, plus the reservation/lease paths in
+  letting the older local attempt suppress it; the connector performs no
+  attachment-store write.
+- **Conformance.** `agent-controller-client.test.ts`, plus the reservation/lease paths in
   `service.test.ts`.
 
-#### Result formatter
+#### Result preparation
 
-- **Contract.** `formatMcpToolResult` (`formatter.ts`) over the SDK
-  `CallToolResult` content union, with `MCP_BLOB_MAX_BYTES`,
-  `MCP_ATTACHMENT_MIME_ALLOWLIST`, and the `result_text` caps.
+- **Contract.** `prepareMcpToolResult` (`formatter.ts`) and `readImageHeader`
+  (`image-header.ts`), with `MCP_RESULT_MEDIA_MAX_BYTES`,
+  `MCP_RESULT_JSON_MAX_BYTES` and the three image limits.
 - **Lifecycle.** Pure mapping per call; decoded bytes held in memory only until
   the Commit leg.
-- **Invariants.** At most one media attachment, aggregate ≤ 10 MiB; every closed
-  row maps deterministically (unmapped content becomes an omission line);
-  `structuredContent` is folded only when `content[]` produced no text.
-- **Conformance.** `formatter.test.ts` (one golden per content row).
+- **Invariants.** The whole result but `_meta` is kept; a result over a bound is
+  refused whole, never truncated; only images of a real, sized stored type
+  within the limits are stored, in content order; other binary content becomes
+  one text block.
+- **Conformance.** `formatter.test.ts`.
 
 ### Testing guide
 
 | Suite | Proves |
 | --- | --- |
-| `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, terminal-record uniqueness, manifest production and notify retries |
-| `auth.test.ts` | TokenReview admission of the Runtime tool execution and Bridge/Job Runner discovery identities; wrong methods and every other caller rejected |
+| `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, relinquish only for an unsent call, too-large and stale results stored nowhere, the committed result answered, terminal-record uniqueness, manifest production with titles, schemas and hints |
+| `app-admission.test.ts` | `ListMcpTools` admits only a Runtime role token with one runtime ID |
+| `manifest-cache.test.ts` | Over real SDK HTTP: cache reads, `refresh`, `list_changed`, the one re-list for a missing tool and `tool not available`, one entry per resolved agent, `call_sent` on a closed and a refused connection, and the step an overall timeout interrupted |
+| `server-resolver-postgresql.test.ts` | `agent_name` resolution against a database: the Session's copy, the Session's own Agent, a listed Agent's version, an unlisted name refused |
 | `bounds.test.ts` | Request/response envelope validation |
-| `catalog.test.ts` | Registered adapters, exact endpoint normalization and rejection of unregistered endpoints |
 | `client.test.ts` | Connection cache keying, idle close, reconnect backoff, auth-retry, terminal-exhaustion settlement and cache eviction |
+| `destination.test.ts`, `credential-refresh-postgresql.test.ts` | Over real TLS sockets: the shared address vectors, refusal before anything is sent, the dial pinned to the resolved address, a redirect handed back, the byte limits of sized, unsized, event and stalled answers, and a refresh that redirects, is too large, is not JSON, stalls or resolves inward leaving the row as it was |
 | `credential.test.ts`, `credential-postgresql.test.ts` | The full match/fail-closed enumeration, single-flight refresh, rotation write-back, and the `mcp-credential-vectors.json` set |
-| `bridge-client.test.ts` | Claim/Commit idempotency, owner fence, commit message-size admission, and `McpManifestChanged` retry classification |
-| `formatter.test.ts` | Closed content mapping goldens, attachment bounds, omission lines, `structuredContent` guard |
-| `http-server.test.ts` | Ops-route responses and readiness-first shutdown |
-| `schema-startup.test.ts`, `static-boundaries.test.ts` | Migration-registry verification and the no-`lowering`/no-`provider-gateway` import guard |
-| `config.test.ts`, `logger.test.ts` | Env config parsing (including allowed service accounts) and the leak-free structured log envelope |
+| `agent-controller-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
+| `formatter.test.ts` | The kept result, both bounds at their exact limit, stored images and blobs, the image limits, omission texts, image headers |
+| `static-boundaries.test.ts` | The no-`lowering`/no-`provider-gateway` import guard |
 
 If a PR changes the adapter registry, the installed Server resolver, the credential match or refresh path, the connection
-policy, the idempotency or manifest RPCs, the formatter table, or the error
+policy, the idempotency RPCs, the formatter table, or the error
 taxonomy in this package, it updates the matching section here and the named
 conformance suites.
 
 ## Boundaries
 
-Neither Gateway process writes `session_events`, `session_messages`, or
-`sessions.usage`; usage rides the `finish` event and Bridge commits it. The
+Neither part writes `session_events`, `session_messages`, or
+`sessions.usage`; usage rides the `finish` event and Agent Controller commits it. The
 gateway never chooses or replaces a model. `provider-gateway` contains no MCP
-branch; `mcp-connector` contains no lowering; neither touches sandboxes. The
-`provider-gateway` gRPC service also carries the shared
-`ProviderGatewayService.RunWeb` method but rejects it with `UNIMPLEMENTED`,
-because web execution is served by the independent `web-connector` Service and
-the Runtime Pod dials that port directly. A call arriving on the provider port
-is a misrouted client, not a deferred feature.
+branch; `mcp-connector` contains no lowering; neither touches sandboxes.
 
 ## Operations: platform provider keys
 
@@ -1081,14 +1456,12 @@ export ENGINE_VAULT_KEY='<64 hex chars>'
 ```
 
 Each CLI database command owns one SQL connection for its serial command and awaits
-native close before exiting. The single connection avoids unused pool handshakes
-that can leave Bun 1.3.14 close waiting after the write has committed. This is an
+native close before exiting. Bun 1.4.5 dials every connection of a pool at its
+first query; the single connection keeps a serial command from opening
+connections it never uses. This is an
 operator CLI setting; Gateway serving pools retain their own configuration.
 The entrypoint flushes its buffered stdout and stderr writers before exit so
 operator confirmations, help and redacted errors reach the caller.
-`TestPostgreSQLPlatformKeyCLINativeClose` runs the actual entrypoint against TLS
-PostgreSQL with spare handshakes held, checks the committed credential, and
-requires native close and process cleanup within the existing 35-second budget.
 
 ### CLI phase diagnostics
 
@@ -1207,56 +1580,45 @@ bun scripts/platform-key.ts disable \
 
 If a PR changes the credential resolution table, a lowering rule family, the
 stream event set, the error taxonomy, the key pool, the model catalog, or the
-attachment resolution in this folder, it updates the matching section here.
+media of a request in this folder, it updates the matching section here.
 
-## Workload identity configuration
+## Caller identity
 
-`TETRAL_MCP_CONNECTOR_ALLOWED_BRIDGE_SERVICE_ACCOUNTS` retains its existing name
-and accepts an explicit comma-separated list of `namespace/serviceaccount`
-identities, bounded to 16 entries and 4096 bytes. The deployed discovery callers are `tetral-system/bridge` and
-`tetral-system/job-runner`. Empty, duplicate, malformed and wildcard entries
-fail startup; namespace overrides remain supported. Discovery admission never
-grants `RunMcpTool`: that method admits only the configured Runtime identity
-and verifies its signed Session binding and reviewed Pod UID. Provider model
-execution likewise admits only Runtime. Provider Gateway has only the Bridge
-attachment methods; MCP has only the Bridge manifest and result methods.
-Configuration changes require a process restart.
-
-Provider Gateway and MCP Connector always run beside the mandatory routing
-sidecar, injected as a Kubernetes native sidecar. Kubernetes starts the
-application container only after that proxy has started, which supplies the
-start-after-proxy ordering; neither command has its own proxy wait or reads a
-transport-profile setting.
+`ListMcpTools` and `RunMcpTool` admit only the `runtime` role with one Runtime
+ID; `RunMcpTool` also verifies its signed Session binding against the Runtime ID
+the call names.
+Provider model execution likewise admits only a Runtime. Provider Gateway has
+only the Agent Controller attachment methods; MCP has only the Agent Controller result methods.
+The process verifies callers with `TETRAL_ROLE_PUBLIC_KEY` and calls Agent
+Controller with its one `TETRAL_ROLE_TOKEN`, of the role `gateway`, which Agent
+Controller allows those five calls and no other. Configuration changes require
+a process restart.
 
 ## Process diagnostics and database pools
 
-Provider Gateway and MCP Connector use the shared
+The process uses the shared
 [TypeScript diagnostic contract](../../internal/ts-observability/README.md).
 `TETRAL_LOG_LEVEL`, `TETRAL_LOG_MAX_RECORD_BYTES`,
 `TETRAL_LOG_SUMMARY_INTERVAL_MS`, `TETRAL_LOG_BURST`,
 `TETRAL_TRACE_SAMPLE_RATIO`, `TETRAL_DB_SLOW_QUERY_MS` and
 `OTEL_EXPORTER_OTLP_ENDPOINT` are restart-only controls.
-The default level is Info. Each package declares the events, operations and
-metric families it records in its `observability.json`
-(`packages/provider-gateway/observability.json`,
-`packages/mcp-connector/observability.json`); its logger refuses any other
-event.
+The default level is Info. One table, `observability.json` in this folder,
+declares the events, operations and metric families both parts record; the
+logger refuses any other event.
 
-Each process records one `service_pod` cold start. Provider Gateway ends
-`dependencies` once its dependency graph is built (SQL owner, schema
-verification, credential and provider clients) and its preview publisher has
-started, and `ready` when both listeners are bound and readiness opens. MCP Connector ends `dependencies` after its SQL
-owner, schema verification and TokenReview reviewer material are ready, and
-`ready` when both listeners are bound. Both gRPC servers continue the caller's
-trace from `traceparent` metadata, and both write it on their Bridge calls;
+The process records one `service` cold start. `dependencies` ends when the SQL
+owner and its schema verification, the credential and provider clients and the
+preview publisher are ready and both gRPC listeners are bound; `ready` when
+the operations listener is bound and readiness opens. Both gRPC servers continue the caller's
+trace from `traceparent` metadata, and both write it on their Agent Controller calls;
 calls to model providers and remote MCP servers carry no trace context. Safe builders retain fixed classifications and bounded
 identities; repeated degradation emits bounded summaries. Existing metrics expose
 drops and asynchronous stderr failures. Startup and shutdown finally blocks
 release diagnostic timers/listeners without waiting for stream flush.
 
-Each command attempts every acquired resource once after startup, listener,
-wait or shutdown failure. Provider and MCP stop admission, join producers and listeners, close owned
-clients, and close SQL last under their shared absolute deadline. A rejected earlier close does not skip
+The command attempts every acquired resource once after startup, listener,
+wait or shutdown failure. Both parts stop admission, join producers and listeners and close owned
+clients, and SQL closes last, under the one absolute deadline. A rejected earlier close does not skip
 later resources. Programmatic callers retain the original run failure, or the
 first cleanup failure after a successful run. Executable and signal boundaries
 emit fixed phase/class records, with the failure's text as `error.message`
@@ -1272,14 +1634,12 @@ The [Bun PostgreSQL pool owner](../../internal/ts-dbconnect/README.md) supplies
 `max` 10 connections, `idleTimeout` 30 seconds, `maxLifetime` 1800 seconds, a
 30-second `connectionTimeout` and `statementTimeoutMs` 30000 milliseconds. All
 five controls accept canonical positive
-safe integers. Missing values use defaults; Provider Gateway also treats explicit
-empty values as defaults, while MCP Connector rejects explicit empties.
-`TETRAL_DRAIN_TIMEOUT_MS` and `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`
-follow the same per-process rule: Provider Gateway treats an empty value as
-omitted, and MCP Connector rejects it. The pool values configure each owned SQL
-generation. Explicit database TLS requires both
-`TETRAL_DATABASE_TLS_CA_PATH` and `TETRAL_DATABASE_TLS_SERVER_NAME`, hostname
-verification, and a complete verified initial generation before readiness.
+safe integers. A missing or empty value uses the default;
+`TETRAL_DRAIN_TIMEOUT_MS` and `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS` follow
+the same rule. The pool values configure each owned SQL generation. Without a CA path the database address's `sslmode` decides; a CA
+path (`TETRAL_DATABASE_TLS_CA_PATH` with `TETRAL_DATABASE_TLS_SERVER_NAME`)
+forces verified TLS with hostname verification and a complete verified initial
+generation before readiness.
 Every actual awaited store operation, including transaction commit, stays inside
 the generation owner's `withSQL` callback. CA rotation follows the owner's
 [trust replacement policy](../../internal/ts-dbconnect/README.md#pool-generation-owner):
@@ -1292,8 +1652,9 @@ Go's independently owned pool policy remains distinct.
 
 ## Operation measurement
 
-Both metrics listeners export the additive seconds histograms
-`tetral_operation_duration_seconds{service,operation,outcome}` and, for the
+The metrics text holds the additive seconds histograms
+`tetral_operation_duration_seconds{service,operation,outcome}`, where
+`service` is the part's name, and, for the
 operations a table marks long, `tetral_long_operation_duration_seconds`, with the
 [shared bucket sets](../../internal/workload/README.md#metrics); a success
 records as `ok`, and `cancelled` and `timeout` are codes the operations that

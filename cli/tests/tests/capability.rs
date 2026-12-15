@@ -1,8 +1,3 @@
-//! The `tool_execution` that ready advertises from the App Server's own
-//! startup checks, with no test fragment: the protocol's full fragment on a
-//! host with a shell, and the file tools alone where neither `/bin/bash`
-//! nor `/bin/sh` exists.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -13,14 +8,11 @@ use tetral_tests::machine::{
 use tetral_tests::reference::ReferenceServer;
 use tetral_tests::socket_directory;
 
-/// The `tool_execution` of the first ready that `engine` received.
 fn advertised(engine: &ReferenceServer) -> Value {
     wait_for_received(engine, "ready", 1);
     engine.received("ready")[0]["body"]["capabilities"]["tool_execution"].clone()
 }
 
-/// The directories that hold `/bin/bash` and `/bin/sh`, which an empty file
-/// system over each hides.
 fn shell_directories() -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = ["/bin/bash", "/bin/sh"]
         .into_iter()

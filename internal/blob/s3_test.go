@@ -18,16 +18,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 )
 
 var _ blob.BlobStore = (*blob.S3BlobStore)(nil)
 
-// requestRecorder is a thread-safe log of HTTP requests an
-// httptest-driven S3 server received. Tests assert on captured
-// method/path/headers/body.
 type requestRecorder struct {
 	mu       sync.Mutex
 	requests []capturedRequest
@@ -38,57 +34,6 @@ type capturedRequest struct {
 	path    string
 	headers http.Header
 	body    []byte
-}
-
-type stubS3API struct {
-	putObject     func(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
-	getObject     func(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
-	headObject    func(context.Context, *s3.HeadObjectInput, ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
-	copyObject    func(context.Context, *s3.CopyObjectInput, ...func(*s3.Options)) (*s3.CopyObjectOutput, error)
-	deleteObject  func(context.Context, *s3.DeleteObjectInput, ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
-	listObjectsV2 func(context.Context, *s3.ListObjectsV2Input, ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
-}
-
-func (s stubS3API) PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
-	if s.putObject == nil {
-		panic("unexpected PutObject")
-	}
-	return s.putObject(ctx, in, opts...)
-}
-
-func (s stubS3API) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-	if s.getObject == nil {
-		panic("unexpected GetObject")
-	}
-	return s.getObject(ctx, in, opts...)
-}
-
-func (s stubS3API) HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
-	if s.headObject == nil {
-		panic("unexpected HeadObject")
-	}
-	return s.headObject(ctx, in, opts...)
-}
-
-func (s stubS3API) CopyObject(ctx context.Context, in *s3.CopyObjectInput, opts ...func(*s3.Options)) (*s3.CopyObjectOutput, error) {
-	if s.copyObject == nil {
-		panic("unexpected CopyObject")
-	}
-	return s.copyObject(ctx, in, opts...)
-}
-
-func (s stubS3API) DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
-	if s.deleteObject == nil {
-		panic("unexpected DeleteObject")
-	}
-	return s.deleteObject(ctx, in, opts...)
-}
-
-func (s stubS3API) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
-	if s.listObjectsV2 == nil {
-		panic("unexpected ListObjectsV2")
-	}
-	return s.listObjectsV2(ctx, in, opts...)
 }
 
 func (r *requestRecorder) record(req *http.Request) {
@@ -112,9 +57,6 @@ func (r *requestRecorder) snapshot() []capturedRequest {
 	return out
 }
 
-// newTestS3Server builds an httptest server that responds with the
-// supplied handler and a real *s3.Client pointed at it. Path-style
-// addressing is enabled so paths look like /<bucket>/<key>.
 func newTestS3Server(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *s3.Client) {
 	t.Helper()
 	server := httptest.NewServer(handler)
@@ -164,216 +106,39 @@ func TestS3BlobStorePutSendsIfNoneMatchAndCorrectBytes(t *testing.T) {
 	}
 }
 
-func TestS3BlobStorePutBuildsObjectInputWithCallerSuppliedSize(t *testing.T) {
-	const (
-		bucket       = "tetral-bucket"
-		key          = "skills/ws_a/skl_x/v1.tar.gz"
-		suppliedSize = int64(8675309)
-	)
-	body := []byte("archive bytes whose reader length differs from supplied size")
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		putObject: func(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			if got := aws.ToString(in.IfNoneMatch); got != "*" {
-				t.Errorf("IfNoneMatch = %q; want \"*\"", got)
-			}
-			if in.ContentLength == nil {
-				t.Fatal("ContentLength is nil; want caller-supplied size")
-			}
-			if got := aws.ToInt64(in.ContentLength); got != suppliedSize {
-				t.Errorf("ContentLength = %d; want caller-supplied size %d", got, suppliedSize)
-			}
-			gotBody, err := io.ReadAll(in.Body)
-			if err != nil {
-				t.Fatalf("reading Body: %v", err)
-			}
-			if !bytes.Equal(gotBody, body) {
-				t.Errorf("Body bytes = %q; want %q", gotBody, body)
-			}
-			return &s3.PutObjectOutput{}, nil
-		},
-	}, bucket)
-
-	if err := store.Put(context.Background(), key, bytes.NewReader(body), suppliedSize); err != nil {
-		t.Fatalf("Put: %v", err)
-	}
-	if int64(len(body)) == suppliedSize {
-		t.Fatalf("test setup invalid: body length equals supplied size")
-	}
-}
-
-func TestS3BlobStoreCompareAndSwapSendsExactIfMatch(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "default/session/thread/jobs/event.job"
-		etag   = "claim-etag"
-	)
-	body := []byte("completed job")
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		putObject: func(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			if got := aws.ToString(in.IfMatch); got != `"claim-etag"` {
-				t.Errorf("IfMatch = %q; want quoted ETag", got)
-			}
-			if in.IfNoneMatch != nil {
-				t.Errorf("IfNoneMatch = %q; want unset", aws.ToString(in.IfNoneMatch))
-			}
-			return &s3.PutObjectOutput{}, nil
-		},
-	}, bucket)
-	if err := store.CompareAndSwap(context.Background(), key, etag, bytes.NewReader(body), int64(len(body))); err != nil {
-		t.Fatalf("CompareAndSwap: %v", err)
-	}
-}
-
-func TestS3BlobStoreCopyObjectBuildsCreateOnlyProviderCopyInput(t *testing.T) {
-	const (
-		bucket         = "tetral-bucket"
-		sourceKey      = "files/default/a b/\u00e7.txt"
-		destinationKey = "/sandbox_test/workspace/data.csv"
-	)
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		copyObject: func(ctx context.Context, in *s3.CopyObjectInput, opts ...func(*s3.Options)) (*s3.CopyObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != destinationKey {
-				t.Errorf("Key = %q; want %q", got, destinationKey)
-			}
-			if got, want := aws.ToString(in.CopySource), "tetral-bucket/files/default/a%20b/%C3%A7.txt"; got != want {
-				t.Errorf("CopySource = %q; want %q", got, want)
-			}
-			if got := aws.ToString(in.IfNoneMatch); got != "*" {
-				t.Errorf("IfNoneMatch = %q; want \"*\"", got)
-			}
-			if in.MetadataDirective != types.MetadataDirectiveCopy {
-				t.Errorf("MetadataDirective = %q; want COPY", in.MetadataDirective)
-			}
-			return &s3.CopyObjectOutput{}, nil
-		},
-	}, bucket)
-
-	if err := store.CopyObject(context.Background(), sourceKey, destinationKey); err != nil {
-		t.Fatalf("CopyObject: %v", err)
-	}
-}
-
-func TestS3BlobStoreCopyObjectMissingSourceMapsToNotFound(t *testing.T) {
+func TestS3BlobStoreReadsTheExactInclusiveRangeAndTheSize(t *testing.T) {
+	const object = "0123456789abcdefghijklmnop"
+	rec := &requestRecorder{}
 	_, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut {
-			t.Fatalf("method = %s; want PUT", r.Method)
+		rec.record(r)
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", fmt.Sprint(len(object)))
+			w.WriteHeader(http.StatusOK)
+			return
 		}
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`<Error><Code>NoSuchKey</Code></Error>`))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 7-17/%d", len(object)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte(object[7:18]))
 	})
 	store := blob.NewS3BlobStoreFromAPI(client, "tetral-bucket")
 
-	err := store.CopyObject(context.Background(), "files/default/missing-object", "workspaces/default/sessions/sesn/resources/sesrsc/file")
-	if err == nil {
-		t.Fatal("expected NotFoundError for missing copy source")
-	}
-	if !errors.As(err, new(*blob.NotFoundError)) {
-		t.Fatalf("expected *blob.NotFoundError; got %T (%v)", err, err)
-	}
-}
-
-func TestS3BlobStoreCopyObjectDuplicateMapsPreconditionToTypedError(t *testing.T) {
-	_, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusPreconditionFailed)
-		_, _ = w.Write([]byte(`<Error><Code>PreconditionFailed</Code></Error>`))
-	})
-	store := blob.NewS3BlobStoreFromAPI(client, "tetral-bucket")
-
-	err := store.CopyObject(context.Background(), "files/default/object", "workspaces/default/sessions/sesn/resources/sesrsc/file")
-	if err == nil {
-		t.Fatal("expected DuplicateKeyError for destination collision")
-	}
-	if !errors.As(err, new(*blob.DuplicateKeyError)) {
-		t.Fatalf("expected *blob.DuplicateKeyError; got %T (%v)", err, err)
-	}
-}
-
-func TestS3BlobStoreCopyObjectNonTypedFailureDoesNotLeakProviderText(t *testing.T) {
-	const (
-		bucket           = "tetral-bucket"
-		providerSentinel = "provider-copy-body-do-not-leak"
-	)
-	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`<Error><Code>BadGateway</Code><Message>` + providerSentinel + ` ` + bucket + ` ` + testAccessSentinel + ` ` + testSecretSentinel + `</Message></Error>`))
-	})
-	store := blob.NewS3BlobStoreFromAPI(client, bucket)
-
-	err := store.CopyObject(context.Background(), "files/default/object", "workspaces/default/sessions/sesn/resources/sesrsc/file")
-	if err == nil {
-		t.Fatal("expected copy failure")
-	}
-	assertErrorExcludes(t, err, providerSentinel, server.URL, bucket, testAccessSentinel, testSecretSentinel)
-}
-
-func TestS3BlobStoreHeadObjectBuildsProviderInputWithoutBody(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "sandbox_test/resources/object.dat"
-	)
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		headObject: func(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			return &s3.HeadObjectOutput{ETag: aws.String(`"etag-value"`), ContentLength: aws.Int64(12)}, nil
-		},
-	}, bucket)
-
-	meta, err := store.HeadObject(context.Background(), key)
-	if err != nil {
-		t.Fatalf("HeadObject: %v", err)
-	}
-	if meta.ETag != "etag-value" || meta.SizeBytes != 12 {
-		t.Fatalf("HeadObject metadata = %+v; want normalized etag and size", meta)
-	}
-}
-
-func TestS3BlobStoreGetRangeBuildsExactInclusiveProviderRange(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "files/default/fobj_media"
-	)
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		getObject: func(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			if got := aws.ToString(in.Range); got != "bytes=7-17" {
-				t.Errorf("Range = %q; want bytes=7-17", got)
-			}
-			return &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("eleven bytes"))}, nil
-		},
-	}, bucket)
-
-	reader, err := store.GetRange(context.Background(), key, 7, 11)
+	reader, err := store.GetRange(context.Background(), "files/default/fobj_media", 7, 11)
 	if err != nil {
 		t.Fatalf("GetRange: %v", err)
 	}
-	defer func() { _ = reader.Close() }()
-	if body, err := io.ReadAll(reader); err != nil || string(body) != "eleven bytes" {
-		t.Fatalf("GetRange body = %q, %v; want eleven bytes", string(body), err)
+	body, err := io.ReadAll(reader)
+	_ = reader.Close()
+	if err != nil || string(body) != object[7:18] {
+		t.Fatalf("GetRange body = %q, %v; want %q", body, err, object[7:18])
+	}
+	meta, err := store.HeadObject(context.Background(), "files/default/fobj_media")
+	if err != nil || meta.SizeBytes != int64(len(object)) {
+		t.Fatalf("HeadObject = %+v, %v; want size %d", meta, err, len(object))
+	}
+	got := rec.snapshot()
+	if len(got) != 2 || got[0].method != http.MethodGet || got[0].path != "/tetral-bucket/files/default/fobj_media" || got[0].headers.Get("Range") != "bytes=7-17" ||
+		got[1].method != http.MethodHead || got[1].path != "/tetral-bucket/files/default/fobj_media" {
+		t.Fatalf("requests = %+v; want one GET of bytes=7-17 and one HEAD of the exact key", got)
 	}
 }
 
@@ -397,7 +162,7 @@ func TestS3BlobStoreHeadObjectMissingMapsToNotFound(t *testing.T) {
 
 func TestS3BlobStorePutDuplicateMaps412ToTypedError(t *testing.T) {
 	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		// Real S3 sends 412 PreconditionFailed on If-None-Match collision.
+
 		w.WriteHeader(http.StatusPreconditionFailed)
 		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>PreconditionFailed</Code><Message>conditional create failed</Message></Error>`))
 	})
@@ -415,7 +180,7 @@ func TestS3BlobStorePutDuplicateMaps412ToTypedError(t *testing.T) {
 
 func TestS3BlobStorePutDuplicateMaps409ConflictToTypedError(t *testing.T) {
 	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		// Some S3-compatible providers send 409 Conflict.
+
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>Conflict</Code><Message>already exists</Message></Error>`))
 	})
@@ -471,28 +236,6 @@ func TestS3BlobStoreDeleteSendsDeleteForExactKey(t *testing.T) {
 	}
 }
 
-func TestS3BlobStoreDeleteBuildsObjectInputWithExactKey(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "skills/ws/skl/v1.tar.gz"
-	)
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		deleteObject: func(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want exact cleanup key %q", got, key)
-			}
-			return &s3.DeleteObjectOutput{}, nil
-		},
-	}, bucket)
-
-	if err := store.Delete(context.Background(), key); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-}
-
 func TestS3BlobStoreDeleteNon404FailureDoesNotLeakProviderText(t *testing.T) {
 	const bucket = "tetral-bucket"
 	const providerSentinel = "provider-delete-body-do-not-leak"
@@ -525,96 +268,7 @@ func TestS3BlobStoreDeleteMissingMapsToNotFound(t *testing.T) {
 	}
 }
 
-func TestS3BlobStoreDeleteContextErrorIsPreserved(t *testing.T) {
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		deleteObject: func(context.Context, *s3.DeleteObjectInput, ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
-			return nil, context.Canceled
-		},
-	}, "tetral-bucket")
-
-	err := store.Delete(context.Background(), "skills/ws/skl/v1.tar.gz")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("Delete error = %T (%v); want context.Canceled", err, err)
-	}
-}
-
-func TestS3BlobStoreDeletePrefixListFailureDoesNotLeakProviderText(t *testing.T) {
-	const bucket = "tetral-bucket"
-	const providerSentinel = "provider-list-body-do-not-leak"
-	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`<Error><Code>BadGateway</Code><Message>` + providerSentinel + ` ` + bucket + ` ` + testSecretSentinel + `</Message></Error>`))
-	})
-	store := blob.NewS3BlobStoreFromAPI(client, bucket)
-
-	err := store.DeletePrefix(context.Background(), "skills/ws/skl/")
-	if err == nil {
-		t.Fatal("expected list failure")
-	}
-	assertErrorExcludes(t, err, providerSentinel, server.URL, bucket, testAccessSentinel, testSecretSentinel)
-}
-
-func TestS3BlobStoreDeletePrefixContextErrorIsPreserved(t *testing.T) {
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		listObjectsV2: func(context.Context, *s3.ListObjectsV2Input, ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
-			return nil, context.DeadlineExceeded
-		},
-	}, "tetral-bucket")
-
-	err := store.DeletePrefix(context.Background(), "skills/ws/skl/")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("DeletePrefix error = %T (%v); want context.DeadlineExceeded", err, err)
-	}
-}
-
-func TestS3BlobStoreListPrefixReturnsKeysWithoutDeleting(t *testing.T) {
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		listObjectsV2: func(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
-			if aws.ToString(in.Bucket) != "tetral-bucket" || aws.ToString(in.Prefix) != "workspaces/ws/sessions/sesn/resources/" {
-				t.Fatalf("ListObjectsV2 input = bucket=%q prefix=%q", aws.ToString(in.Bucket), aws.ToString(in.Prefix))
-			}
-			return &s3.ListObjectsV2Output{Contents: []types.Object{
-				{Key: aws.String("workspaces/ws/sessions/sesn/resources/a/file")},
-				{Key: aws.String("workspaces/ws/sessions/sesn/resources/b/file")},
-			}}, nil
-		},
-	}, "tetral-bucket")
-
-	keys, err := store.ListPrefix(context.Background(), "workspaces/ws/sessions/sesn/resources/")
-	if err != nil {
-		t.Fatalf("ListPrefix: %v", err)
-	}
-	if got := strings.Join(keys, ","); got != "workspaces/ws/sessions/sesn/resources/a/file,workspaces/ws/sessions/sesn/resources/b/file" {
-		t.Fatalf("keys = %q; want listed keys", got)
-	}
-}
-
-func TestS3BlobStoreDeletePrefixDeleteFailureDoesNotLeakProviderText(t *testing.T) {
-	const bucket = "tetral-bucket"
-	const providerSentinel = "provider-prefix-delete-body-do-not-leak"
-	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			w.Header().Set("Content-Type", "application/xml")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>` + bucket + `</Name><Prefix>skills/ws/skl/</Prefix><IsTruncated>false</IsTruncated><Contents><Key>skills/ws/skl/v1.tar.gz</Key></Contents></ListBucketResult>`))
-		case http.MethodDelete:
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte(`<Error><Code>InternalError</Code><Message>` + providerSentinel + ` ` + testAccessSentinel + ` ` + testSecretSentinel + `</Message></Error>`))
-		default:
-			t.Fatalf("unexpected method %s", r.Method)
-		}
-	})
-	store := blob.NewS3BlobStoreFromAPI(client, bucket)
-
-	err := store.DeletePrefix(context.Background(), "skills/ws/skl/")
-	if err == nil {
-		t.Fatal("expected prefix delete failure")
-	}
-	assertErrorExcludes(t, err, providerSentinel, server.URL, bucket, testAccessSentinel, testSecretSentinel)
-}
-
-func TestS3BlobStoreMinIOCopyDeleteAndPrefixIsolation(t *testing.T) {
+func TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey(t *testing.T) {
 	ctx := context.Background()
 	endpoint := os.Getenv("TETRAL_TEST_MINIO_ENDPOINT")
 	if endpoint == "" {
@@ -647,50 +301,24 @@ func TestS3BlobStoreMinIOCopyDeleteAndPrefixIsolation(t *testing.T) {
 		t.Fatalf("NewS3BlobStore: %v", err)
 	}
 
-	sourceKey := "files/ws_minio/object_a"
-	copiedKey := "workspaces/ws_minio/sessions/sesn_a/resources/sesrsc_a/file"
 	siblingKey := "workspaces/ws_minio/sessions/sesn_b/resources/sesrsc_b/file"
 	exactDeleteKey := "workspaces/ws_minio/sessions/sesn_a/resources/delete-exact/file"
 	for key, body := range map[string]string{
-		sourceKey:                 "canonical bytes",
-		siblingKey:                "sibling bytes",
-		exactDeleteKey:            "delete me",
-		"files/ws_minio/object_b": "other canonical",
+		siblingKey:     "sibling bytes",
+		exactDeleteKey: "delete me",
 	} {
 		if err := store.Put(ctx, key, strings.NewReader(body), int64(len(body))); err != nil {
 			t.Fatalf("Put %s: %v", key, err)
 		}
 	}
-	if err := store.CopyObject(ctx, sourceKey, copiedKey); err != nil {
-		t.Fatalf("CopyObject: %v", err)
-	}
-	body, err := store.Get(ctx, copiedKey)
-	if err != nil {
-		t.Fatalf("Get copied object: %v", err)
-	}
-	copiedBytes, err := io.ReadAll(body)
-	_ = body.Close()
-	if err != nil {
-		t.Fatalf("Read copied object: %v", err)
-	}
-	if string(copiedBytes) != "canonical bytes" {
-		t.Fatalf("copied object = %q; want canonical bytes", copiedBytes)
-	}
-
 	if err := store.Delete(ctx, exactDeleteKey); err != nil {
 		t.Fatalf("Delete exact key: %v", err)
 	}
 	if _, err := store.HeadObject(ctx, exactDeleteKey); !errors.As(err, new(*blob.NotFoundError)) {
 		t.Fatalf("HeadObject deleted exact key err = %T (%v); want NotFoundError", err, err)
 	}
-	if err := store.DeletePrefix(ctx, "workspaces/ws_minio/sessions/sesn_a/resources/"); err != nil {
-		t.Fatalf("DeletePrefix session A: %v", err)
-	}
-	if _, err := store.HeadObject(ctx, copiedKey); !errors.As(err, new(*blob.NotFoundError)) {
-		t.Fatalf("HeadObject deleted prefix key err = %T (%v); want NotFoundError", err, err)
-	}
 	if got, err := store.Get(ctx, siblingKey); err != nil {
-		t.Fatalf("sibling prefix was deleted: %v", err)
+		t.Fatalf("sibling key was deleted: %v", err)
 	} else {
 		_ = got.Close()
 	}
@@ -729,9 +357,7 @@ func TestS3BlobStoreGetNon404FailureDoesNotLeakProviderText(t *testing.T) {
 }
 
 func TestS3BlobStorePutErrorDoesNotLeakSecretsInTypedReturn(t *testing.T) {
-	// Even when the provider returns a body containing what looks like
-	// secret material, the typed *DuplicateKeyError surface contains
-	// no provider strings — the message is hard-coded.
+
 	server, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		_, _ = w.Write([]byte(`<Error><Code>PreconditionFailed</Code><Message>` + testSecretSentinel + `</Message></Error>`))
@@ -748,21 +374,20 @@ func TestS3BlobStorePutErrorDoesNotLeakSecretsInTypedReturn(t *testing.T) {
 	}
 }
 
-// TestBlobPackageImportsAreConfined ensures the blob package's only
-// non-stdlib imports are the AWS SDK family and smithy-go.
 func TestBlobPackageImportsAreConfined(t *testing.T) {
 	pkg, err := build.Default.Import("github.com/tetral-ai/tetral/internal/blob", "", 0)
 	if err != nil {
 		t.Fatalf("import internal/blob: %v", err)
 	}
 	allowed := map[string]bool{
-		"github.com/aws/aws-sdk-go-v2":                  true,
-		"github.com/aws/aws-sdk-go-v2/aws":              true,
-		"github.com/aws/aws-sdk-go-v2/config":           true,
-		"github.com/aws/aws-sdk-go-v2/credentials":      true,
-		"github.com/aws/aws-sdk-go-v2/service/s3":       true,
-		"github.com/aws/aws-sdk-go-v2/service/s3/types": true,
-		"github.com/aws/smithy-go":                      true,
+		"github.com/aws/aws-sdk-go-v2":                    true,
+		"github.com/aws/aws-sdk-go-v2/aws":                true,
+		"github.com/aws/aws-sdk-go-v2/aws/transport/http": true,
+		"github.com/aws/aws-sdk-go-v2/config":             true,
+		"github.com/aws/aws-sdk-go-v2/credentials":        true,
+		"github.com/aws/aws-sdk-go-v2/service/s3":         true,
+		"github.com/aws/aws-sdk-go-v2/service/s3/types":   true,
+		"github.com/aws/smithy-go":                        true,
 	}
 	for _, dep := range pkg.Imports {
 		if isStdlibImport(dep) {

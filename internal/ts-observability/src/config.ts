@@ -1,13 +1,10 @@
-/** Validated, restart-required process diagnostic controls. */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export interface DiagnosticConfig {
   readonly level: LogLevel;
   readonly maxRecordBytes: number;
   readonly summaryIntervalMs: number;
   readonly burst: number;
-  /** Root sampling ratio of the parent-based trace sampler, honoured exactly. */
   readonly traceSampleRatio: number;
-  /** OTLP/gRPC collector; undefined exports no span. */
   readonly traceEndpoint?: string | undefined;
   readonly dbSlowQueryMs: number;
 }
@@ -22,10 +19,8 @@ const traceSampleRatioPattern = /^(0|1)(\.[0-9]+)?$/;
 
 export type DiagnosticConfigResult =
   | { readonly ok: true; readonly config: DiagnosticConfig }
-  /** problem names the variable and its accepted values, never the supplied value. */
   | { readonly ok: false; readonly problem: string };
 
-/** Undefined/empty means default; a malformed recognized input fails startup without exposing its value. */
 export function parseDiagnosticConfigResult(env: Readonly<Record<string, string | undefined>>): DiagnosticConfigResult {
   const fail = (problem: string): DiagnosticConfigResult => ({ ok: false, problem });
   const level = env.TETRAL_LOG_LEVEL || diagnosticDefaults.level;
@@ -56,7 +51,6 @@ export function parseDiagnosticConfigResult(env: Readonly<Record<string, string 
   return { ok: true, config: Object.freeze({ level, maxRecordBytes, summaryIntervalMs, burst, traceSampleRatio, dbSlowQueryMs, ...(traceEndpoint === undefined ? {} : { traceEndpoint }) }) };
 }
 
-/** {@link parseDiagnosticConfigResult} for callers that report one generic configuration error. */
 export function parseDiagnosticConfig(env: Readonly<Record<string, string | undefined>>): DiagnosticConfig | undefined {
   const result = parseDiagnosticConfigResult(env);
   return result.ok ? result.config : undefined;

@@ -12,10 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Store is the persistence surface the Agent service needs. It is
-// intentionally transaction-scoped so Service owns validation,
-// lifecycle, no-op, and Skill-reference ordering while the concrete
-// PostgreSQL store owns only SQL primitives.
 type Store interface {
 	withWorkspaceTx(ctx context.Context, ws workspace.ID, fn func(Transaction) error) error
 	insertAgentSnapshot(ctx context.Context, tx Transaction, ws workspace.ID, agentID string, cfg AgentConfig, canonicalBytes []byte, configHash string, createdAt time.Time) (string, error)
@@ -42,17 +38,8 @@ type Transaction interface {
 	}
 }
 
-// SkillReferenceResolver keeps custom Skill validation inside the Agent write
-// transaction while the Skill service owns reference lookup semantics.
-type SkillReferenceResolver interface {
-	ValidateAgentSkillReferences(ctx context.Context, tx Transaction, workspaceID string, refs []SkillReference) error
-}
-
-// Service owns Agent business behavior and coordinates Store
-// persistence with transaction-aware Skill reference validation.
 type Service struct {
 	store           Store
-	resolver        SkillReferenceResolver
 	pageTokenSecret []byte
 }
 
@@ -64,13 +51,8 @@ func WithPageTokenSecret(secret []byte) ServiceOption {
 	}
 }
 
-// NewService constructs an Agent service. A nil resolver is fail-closed
-// for non-empty skills[] while still accepting skills-free Agents.
-func NewService(store Store, resolver SkillReferenceResolver, options ...ServiceOption) *Service {
-	if resolver == nil {
-		resolver = unavailableSkillReferenceResolver{}
-	}
-	service := &Service{store: store, resolver: resolver}
+func NewService(store Store, options ...ServiceOption) *Service {
+	service := &Service{store: store}
 	for _, option := range options {
 		option(service)
 	}
@@ -98,23 +80,20 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateAge
 	if err != nil {
 		return nil, err
 	}
-	canonicalBytes, configHash, err := Canonicalize(cfg)
-	if err != nil {
-		return nil, err
-	}
-	skillRefs, err := decodeSkillReferences(cfg.Skills)
-	if err != nil {
-		return nil, err
-	}
 
 	now := storage.Now()
 	agentID := id.New("agent_")
 	var versionID string
 	if err := s.store.withWorkspaceTx(ctx, ws, func(tx Transaction) error {
-		if err := s.resolver.ValidateAgentSkillReferences(ctx, tx, string(ws), skillRefs); err != nil {
+		multiagent, err := pinMultiagent(ctx, s.versionReader(tx, ws), mergeMultiagent(cfg.Multiagent, request.multiagent), cfg.Name)
+		if err != nil {
 			return err
 		}
-		var err error
+		cfg.Multiagent = multiagent
+		canonicalBytes, configHash, err := Canonicalize(cfg)
+		if err != nil {
+			return err
+		}
 		versionID, err = s.store.insertAgentSnapshot(ctx, tx, ws, agentID, cfg, canonicalBytes, configHash, now)
 		return err
 	}); err != nil {
@@ -232,9 +211,14 @@ func (s *Service) UpdatePatch(ctx context.Context, ws workspace.ID, agentID stri
 		if err != nil {
 			return err
 		}
+		multiagent, err := patch.multiagentRequest()
+		if err != nil {
+			return err
+		}
 		result, err = s.updateCurrentLocked(ctx, tx, ws, current, UpdateAgentRequest{
 			Version:     patch.Version,
 			AgentConfig: materialized,
+			multiagent:  multiagent,
 		})
 		return err
 	})
@@ -262,15 +246,12 @@ func (s *Service) updateCurrentLocked(ctx context.Context, tx Transaction, ws wo
 	if err != nil {
 		return nil, err
 	}
+	cfg.Multiagent, err = pinMultiagent(ctx, s.versionReader(tx, ws), mergeMultiagent(cfg.Multiagent, request.multiagent), cfg.Name)
+	if err != nil {
+		return nil, err
+	}
 	targetBytes, targetHash, err := Canonicalize(cfg)
 	if err != nil {
-		return nil, err
-	}
-	skillRefs, err := decodeSkillReferences(cfg.Skills)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.resolver.ValidateAgentSkillReferences(ctx, tx, string(ws), skillRefs); err != nil {
 		return nil, err
 	}
 
@@ -296,15 +277,6 @@ func (s *Service) updateCurrentLocked(ctx context.Context, tx Transaction, ws wo
 		CreatedAt:   current.Agent.CreatedAt,
 		UpdatedAt:   updatedAt,
 	}, nil
-}
-
-type unavailableSkillReferenceResolver struct{}
-
-func (unavailableSkillReferenceResolver) ValidateAgentSkillReferences(_ context.Context, _ Transaction, _ string, refs []SkillReference) error {
-	if len(refs) > 0 {
-		return &ValidationError{Message: "skills[] is not yet supported on this Engine instance"}
-	}
-	return nil
 }
 
 func (s *Service) GetVersion(ctx context.Context, ws workspace.ID, agentID string, version int) (*Agent, error) {
@@ -394,4 +366,26 @@ func (s *Service) Archive(ctx context.Context, ws workspace.ID, agentID string) 
 		return nil, err
 	}
 	return result, nil
+}
+
+func (s *Service) versionReader(tx Transaction, ws workspace.ID) agentVersionReader {
+	return transactionVersionReader{store: s.store, tx: tx, ws: ws}
+}
+
+type transactionVersionReader struct {
+	store Store
+	tx    Transaction
+	ws    workspace.ID
+}
+
+func (reader transactionVersionReader) currentAgent(ctx context.Context, agentID string) (*Agent, error) {
+	stored, err := reader.store.loadCurrentAgent(ctx, reader.tx, reader.ws, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return stored.Agent, nil
+}
+
+func (reader transactionVersionReader) agentVersion(ctx context.Context, agentID string, version int) (*Agent, error) {
+	return reader.store.loadAgentVersion(ctx, reader.tx, reader.ws, agentID, version)
 }

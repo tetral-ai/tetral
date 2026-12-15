@@ -42,22 +42,57 @@ type Config struct {
 	Register              func(*grpc.Server)
 	OnServing             func()
 	ShutdownTimeout       time.Duration
-	// CancelJoinTimeout reports a forced-cancellation overrun. Run still joins
-	// handlers before returning so callers can safely close their dependencies.
+	LongWaits             []string
+
 	CancelJoinTimeout time.Duration
 	Logger            *slog.Logger
 	Metrics           *workload.GRPCMetrics
 	ServerOptions     []grpc.ServerOption
 }
 
-// ErrCancelJoinTimeout reports a forced drain that joined after its budget.
 var ErrCancelJoinTimeout = errors.New("internal grpc cancellation join exceeded its budget")
+
+var errServerStopping = errors.New("the server is stopping")
+
+type longWaits struct {
+	methods  map[string]bool
+	stopping context.Context
+	stop     context.CancelFunc
+}
+
+func newLongWaits(methods []string) *longWaits {
+	waits := &longWaits{methods: map[string]bool{}}
+	for _, method := range methods {
+		waits.methods[method] = true
+	}
+	waits.stopping, waits.stop = context.WithCancel(context.Background()) //nolint:gosec
+	return waits
+}
+
+func (w *longWaits) interceptor() grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if !w.methods[info.FullMethod] {
+			return handler(ctx, req)
+		}
+		waiting, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		release := context.AfterFunc(w.stopping, func() { cancel(errServerStopping) })
+		defer release()
+		answer, err := handler(waiting, req)
+		if err != nil && ctx.Err() == nil && errors.Is(context.Cause(waiting), errServerStopping) {
+			return nil, status.Error(codes.Unavailable, "the server is stopping; send the call again")
+		}
+		return answer, err
+	}
+}
 
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Logger == nil {
 		cfg.Logger = workload.ComponentLogger(cfg.ServiceName)
 	}
-	server, healthServer, err := buildServer(cfg)
+	waits := newLongWaits(cfg.LongWaits)
+	defer waits.stop()
+	server, healthServer, err := buildServer(cfg, waits)
 	if err != nil {
 		return err
 	}
@@ -81,12 +116,10 @@ func Run(ctx context.Context, cfg Config) error {
 	select {
 	case <-ctx.Done():
 		workload.BeginProcessShutdown(ctx)
-		// Report NOT_SERVING before GracefulStop begins so health watchers and the
-		// readiness layer observe the drain honestly: GracefulStop keeps accepting the
-		// already-open Watch streams, so a stale SERVING status would otherwise linger
-		// for the entire drain window.
+
 		drainStarted := time.Now()
 		healthServer.SetServingStatus("", healthv1.HealthCheckResponse_NOT_SERVING)
+		waits.stop()
 		stopped := make(chan struct{})
 		go func() {
 			server.GracefulStop()
@@ -119,8 +152,6 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 }
 
-// Stop cancels transports and, with WaitForHandlers, waits for every handler.
-// Budget exhaustion is observable while ownership stays with Run until join.
 func forceStopAndJoin(server *grpc.Server, cfg Config) error {
 	stopped := make(chan struct{})
 	go func() { server.Stop(); close(stopped) }()
@@ -150,21 +181,12 @@ func forceStopAndJoin(server *grpc.Server, cfg Config) error {
 	}
 }
 
-// NewServer builds the authenticated server without binding; the caller serves
-// its own listener. Run is the composition that binds and serves.
 func NewServer(cfg Config) (*grpc.Server, error) {
-	server, _, err := NewServerWithHealth(cfg)
+	server, _, err := buildServer(cfg, newLongWaits(nil))
 	return server, err
 }
 
-// NewServerWithHealth exposes the readiness owner to services that coordinate
-// admission and resource joins themselves. Health changes before graceful drain.
-// It never binds; the caller serves its own listener.
-func NewServerWithHealth(cfg Config) (*grpc.Server, *health.Server, error) {
-	return buildServer(cfg)
-}
-
-func buildServer(cfg Config) (*grpc.Server, *health.Server, error) {
+func buildServer(cfg Config, waits *longWaits) (*grpc.Server, *health.Server, error) {
 	if cfg.ServiceName == "" {
 		return nil, nil, fmt.Errorf("service name is required")
 	}
@@ -179,7 +201,7 @@ func buildServer(cfg Config) (*grpc.Server, *health.Server, error) {
 	}
 	options := append(SessionRPCServerOptions(),
 		grpc.WaitForHandlers(true),
-		grpc.ChainUnaryInterceptor(recoveryUnaryInterceptor(cfg.Logger, cfg.Metrics), authUnaryInterceptor(cfg)),
+		grpc.ChainUnaryInterceptor(recoveryUnaryInterceptor(cfg.Logger, cfg.Metrics), authUnaryInterceptor(cfg), waits.interceptor()),
 		grpc.ChainStreamInterceptor(recoveryStreamInterceptor(cfg.Logger, cfg.Metrics), authStreamInterceptor(cfg)),
 	)
 	options = append(options, cfg.ServerOptions...)
@@ -200,7 +222,6 @@ func buildServer(cfg Config) (*grpc.Server, *health.Server, error) {
 	return server, healthServer, nil
 }
 
-// listenerFor binds only for Run, which serves and closes what it binds.
 func listenerFor(cfg Config) (net.Listener, error) {
 	if cfg.Listener != nil {
 		return cfg.Listener, nil
@@ -212,12 +233,6 @@ func listenerFor(cfg Config) (net.Listener, error) {
 	return workload.ListenTCP(cfg.Listen, address)
 }
 
-// authUnaryInterceptor and authStreamInterceptor own each call's recording:
-// a server span that continues the caller's traceparent, the request's
-// workspace, Session and thread as correlation fields (a stream's from its
-// first message), one duration sample and one DEBUG record, a failed call
-// included. The component that handles a failure records it; a
-// ResourceExhausted refusal is counted at its pressure point.
 func authUnaryInterceptor(cfg Config) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		started := time.Now()
@@ -234,11 +249,11 @@ func authUnaryInterceptor(cfg Config) grpc.UnaryServerInterceptor {
 			return nil, err
 		}
 		if err := authorizeMethod(cfg, identity, info.FullMethod); err != nil {
-			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 			return nil, err
 		}
 		response, err := handler(auth.ContextWithIdentity(ctx, identity), req)
-		logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+		logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 		return response, err
 	}
 }
@@ -259,7 +274,7 @@ func authStreamInterceptor(cfg Config) grpc.StreamServerInterceptor {
 			return err
 		}
 		if err := authorizeMethod(cfg, identity, info.FullMethod); err != nil {
-			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 			return err
 		}
 		wrapped := &identityServerStream{
@@ -268,7 +283,7 @@ func authStreamInterceptor(cfg Config) grpc.StreamServerInterceptor {
 			ctx:          auth.ContextWithIdentity(ctx, identity),
 		}
 		err = handler(srv, wrapped)
-		logBoundary(withFields(ctx, wrapped.requestFields()), span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+		logBoundary(withFields(ctx, wrapped.requestFields()), span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 		return err
 	}
 }
@@ -280,8 +295,6 @@ func incomingTraceparent(ctx context.Context) string {
 	return ""
 }
 
-// requestCorrelationFields maps the request fields that name a workspace,
-// Session or thread to their correlation field names.
 var requestCorrelationFields = map[protoreflect.Name]string{"workspace_id": "workspace.id", "session_id": "session.id", "thread_id": "thread.id"}
 
 func withRequestFields(ctx context.Context, req any) context.Context {
@@ -320,31 +333,9 @@ func withFields(ctx context.Context, fields []slog.Attr) context.Context {
 
 func authorizeMethod(cfg Config, identity auth.Identity, method string) error {
 	if cfg.MethodAuthorizer == nil {
-		return nil
+		return auth.PermissionDenied()
 	}
 	return cfg.MethodAuthorizer(identity, method)
-}
-
-func MetricsUnaryInterceptor(metrics *workload.GRPCMetrics) grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		started := time.Now()
-		response, err := handler(ctx, req)
-		if metrics != nil {
-			metrics.ObserveGRPCRequest(info.FullMethod, statusName(status.Code(err)), time.Since(started))
-		}
-		return response, err
-	}
-}
-
-func MetricsStreamInterceptor(metrics *workload.GRPCMetrics) grpc.StreamServerInterceptor {
-	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		started := time.Now()
-		err := handler(srv, stream)
-		if metrics != nil {
-			metrics.ObserveGRPCRequest(info.FullMethod, statusName(status.Code(err)), time.Since(started))
-		}
-		return err
-	}
 }
 
 func recoveryUnaryInterceptor(logger *slog.Logger, metrics *workload.GRPCMetrics) grpc.UnaryServerInterceptor {
@@ -406,9 +397,6 @@ func recoveryStreamInterceptor(logger *slog.Logger, metrics *workload.GRPCMetric
 	}
 }
 
-// identityServerStream gives the handler the caller's identity and, once the
-// first message arrives, that message's correlation fields; the mutex orders
-// RecvMsg's update against a Context call from another goroutine.
 type identityServerStream struct {
 	grpc.ServerStream
 	span     *workload.Span
@@ -463,7 +451,7 @@ func logBoundary(ctx context.Context, span *workload.Span, logger *slog.Logger, 
 			slog.String("component", "internal-grpc"),
 			slog.String("grpc.method", method),
 			slog.String("grpc.code", statusName(code)),
-			slog.String("caller.service_account", caller),
+			slog.String("caller.role", caller),
 			slog.Int64("duration.ms", elapsed.Milliseconds()),
 		}
 		if code == codes.OK {

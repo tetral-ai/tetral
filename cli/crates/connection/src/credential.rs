@@ -1,9 +1,3 @@
-//! Credential renewal: the fetch of the pending credential that
-//! `credential.renew` names, the check of its answer and its replacement of
-//! `credentials.json`. The Connection owner runs a renewal through these
-//! steps (`owner`) and then resumes its stream with the new credential,
-//! which every request carries once Engine confirms the resume.
-
 use std::time::Duration;
 
 use protocol::bootstrap::{Bootstrap, BootstrapKey, ServerUrl};
@@ -19,29 +13,25 @@ use crate::ready;
 
 pub(crate) const CREDENTIAL_PATH: &str = "/v1/client/credential";
 
-/// The code recorded for a `2xx` answer that fails its schema or names
-/// another credential, which counts as no credential.
 pub(crate) const INVALID_RESPONSE: &str = "invalid_response";
 
-/// Where the held connection's renewal stands.
 pub(crate) enum Renewal {
-    /// The fetch of `credential_id`, whose body, `message_id` included, is
-    /// sent again after a network failure, a timeout or a `5xx`.
     Fetching {
         credential_id: Id,
         body: Vec<u8>,
         backoff: Backoff,
         retry_at: Option<Duration>,
     },
-    /// The fetched credential being written by the task tagged `tag`.
-    Persisting { credential: Credential, tag: u64 },
-    /// Resume attempts with the written credential, from the first until
-    /// `connected` or the connection's end.
-    Switching { credential: Credential },
+    Persisting {
+        credential: Credential,
+        tag: u64,
+    },
+    Switching {
+        credential: Credential,
+    },
 }
 
 impl Renewal {
-    /// The credential this renewal is about.
     pub(crate) fn credential_id(&self) -> &Id {
         match self {
             Renewal::Fetching { credential_id, .. } => credential_id,
@@ -52,8 +42,6 @@ impl Renewal {
     }
 }
 
-/// The fetch's body for `credential_id` on `connection`, once it passes its
-/// own decoder.
 pub(crate) fn request(connection: &Id, message_id: &Id, credential_id: &Id) -> Option<Vec<u8>> {
     let request = CredentialRequest {
         protocol_version: ProtocolVersion::default(),
@@ -64,9 +52,6 @@ pub(crate) fn request(connection: &Id, message_id: &Id, credential_id: &Id) -> O
     ready::checked(&request, connection, message_id)
 }
 
-/// The credential of a `2xx` answer, when it passes the schema, its key
-/// with the `tetral_ck_` prefix included, and names `requested`; otherwise
-/// the sentence of the check it failed, which quotes nothing of the answer.
 pub(crate) fn fetched(body: &[u8], requested: &Id) -> Result<Credential, &'static str> {
     let response: CredentialResponse = protocol::decode(body)
         .map_err(|_| "the answer does not match the credential answer's schema")?;
@@ -80,8 +65,6 @@ pub(crate) fn fetched(body: &[u8], requested: &Id) -> Result<Credential, &'stati
     })
 }
 
-/// Records a fetch that Engine refused and that is never sent again; the
-/// current credential stays.
 pub(crate) fn rejected(credential_id: &Id, code: &'static str) {
     observe::warn!(
         "credential.renewal_rejected",
@@ -90,8 +73,6 @@ pub(crate) fn rejected(credential_id: &Id, code: &'static str) {
     );
 }
 
-/// Records a fetch whose answer failed the CLI's own check, with the
-/// check's sentence; the fetch is never sent again.
 pub(crate) fn answer_refused(credential_id: &Id, check: &'static str) {
     observe::warn!(
         "credential.renewal_rejected",
@@ -101,9 +82,6 @@ pub(crate) fn answer_refused(credential_id: &Id, check: &'static str) {
     );
 }
 
-/// Replaces `credentials.json` with `credential` and the bootstrap's
-/// `server_url` and `instance_id`. A failure is recorded; once it comes
-/// after the rename, the file already holds the new credential.
 pub(crate) fn persist(
     root: &StateRoot,
     server_url: &str,

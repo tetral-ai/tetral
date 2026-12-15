@@ -1,5 +1,3 @@
-//! The declared table of every event and metric family the CLI records.
-
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -8,26 +6,18 @@ use serde::Deserialize;
 use crate::record::{CORRELATION_FIELDS, RECORD_FIELDS};
 
 const CATALOGUE_JSON: &str = include_str!("../../../observability.json");
-/// The longest event name the catalogue accepts; a record's `event` value is
-/// held to it whatever the string limit.
 pub(crate) const EVENT_NAME_MAX_BYTES: usize = 128;
-/// The record that a release build writes in place of an undeclared one, and
-/// its one field, the rejected record's event.
 pub(crate) const INVALID_EVENT: &str = "diagnostic.invalid_event";
 pub(crate) const ORIGINAL_EVENT_FIELD: &str = "event.original";
 
-/// The duration buckets, in seconds, of a histogram of requests.
 pub const REQUEST_BUCKETS: [f64; 11] = [
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
 ];
 
-/// The duration buckets, in seconds, of a histogram of long operations.
 pub const LONG_OPERATION_BUCKETS: [f64; 12] = [
     0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0,
 ];
 
-/// The identities of the protocol's vocabulary. Neither these nor the
-/// correlation fields, written with `_` for `.`, ever label a metric.
 const IDENTITY_LABELS: &[&str] = &[
     "sandbox_id",
     "instance_id",
@@ -102,19 +92,14 @@ pub struct FieldSpec {
     pub values: Vec<String>,
 }
 
-/// The value types a record field can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FieldKind {
     Integer,
     Boolean,
-    /// One of the field's declared `values`.
     Enum,
-    /// A duration in milliseconds, in a field whose name ends in `_ms`.
     Ms,
-    /// An opaque protocol identity.
     Identity,
-    /// The name of an event, following the catalogue's name rule.
     #[serde(rename = "event_name")]
     EventName,
 }
@@ -125,24 +110,18 @@ pub struct ErrorSpec {
     pub code: String,
     pub class: String,
     pub message_safe: String,
-    /// Whether a failure of this code carries its cause, a `Cause`, in
-    /// `error.message`.
     #[serde(default)]
     pub cause: bool,
-    /// For a code without a cause, the source of the failure's only text.
     #[serde(default)]
     pub no_cause: Option<NoCauseSource>,
 }
 
-/// The sources whose text is never a cause: what the work of a Session
-/// produced, and what Engine answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoCauseSource {
     CommandOutput,
     ToolOutput,
     McpServerResponse,
-    RemoteGitOutput,
     EngineResponse,
 }
 
@@ -193,7 +172,6 @@ pub enum CatalogueError {
     Metric(String, &'static str),
 }
 
-/// The CLI's catalogue, `cli/observability.json`, parsed once.
 pub fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
     CATALOGUE.get_or_init(|| {
@@ -202,7 +180,6 @@ pub fn catalogue() -> &'static Catalogue {
 }
 
 impl Catalogue {
-    /// Parses a catalogue and checks it against the record and metric rules.
     pub fn parse(text: &str) -> Result<Catalogue, CatalogueError> {
         let catalogue: Catalogue =
             serde_json::from_str(text).map_err(|error| CatalogueError::Shape(error.to_string()))?;
@@ -383,9 +360,6 @@ fn check_metric(metric: &MetricSpec, families: &HashSet<&str>) -> Result<(), Cat
     check_pressure_point(metric, families)
 }
 
-/// The series of a pressure point: their types, and the siblings each one
-/// needs. A counter ends in `_total` and a histogram in its unit, so every
-/// `_queued` and `_limit` series that gets here is a gauge.
 fn check_pressure_point(
     metric: &MetricSpec,
     families: &HashSet<&str>,
@@ -436,8 +410,6 @@ mod tests {
     type Labels = &'static [(&'static str, &'static [&'static str])];
     type Family<'a> = (&'a str, &'a str, Vec<(&'a str, Vec<&'a str>)>);
 
-    /// The CLI's local metric families with their types, labels and label
-    /// values, fixed here so that the catalogue cannot drift from them.
     const LOCAL_METRICS: &[(&str, &str, Labels)] = &[
         (
             "tetral_connection_state",

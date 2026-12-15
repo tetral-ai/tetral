@@ -4,8 +4,8 @@ This package is the TypeScript half of Engine's observability library. It owns
 process JSON records, severity filtering, bounded repeated-event state,
 diagnostic configuration, observability tables, operation and cold-start
 metrics, pressure points, tracing and the production stderr adapter. Provider
-Gateway, MCP Connector and Runtime keep their safe event builders, their tables
-and their operational meaning in their own packages.
+Gateway and MCP Connector keep their safe event builders, their tables and
+their operational meaning in their own packages.
 
 Every TypeScript service records by the Go library's
 [recording rules](../workload/README.md#recording-rules), with the same names,
@@ -16,12 +16,11 @@ Entry points:
 | Import | Contents |
 | --- | --- |
 | `@tetral/ts-observability` | Logger, configuration, tables, telemetry, observations, metrics, pressure points, cold starts, trace propagation |
-| `@tetral/ts-observability/effect` | `ObservabilityLive` and `observabilityLayer(telemetry)` for Effect programs |
 | `@tetral/ts-observability/test-support/recording-telemetry` | Test-only telemetry that keeps records and ended spans in memory |
-| `@tetral/ts-observability/test-support/executable-shutdown` | Test-only executable shutdown driver |
-| `@tetral/ts-observability/test-support/handled-failure-record.json` | The field names of one handled failure record, which the Go and TypeScript library tests both compare their records with |
-| `@tetral/ts-observability/test-support/cause-shaping.json` | Causes and their shaped form, which the Go and TypeScript entries are both tested with |
-| `@tetral/ts-observability/test-support/go-typescript-rules.json` | One row per rule the two libraries once applied differently, with the result both must give |
+| `@tetral/ts-observability/test-support/handled-failure-record.json` | The field names of one handled failure record, which the Go, TypeScript and Rust library tests all compare their records with |
+| `@tetral/ts-observability/test-support/cause-shaping.json` | Causes and their shaped form, which the Go, TypeScript and Rust entries are all tested with |
+| `@tetral/ts-observability/test-support/go-typescript-rules.json` | One row per rule the Go and TypeScript libraries once applied differently, with the result both, and the Rust library, must give |
+| `@tetral/ts-observability/test-support/redaction.json` | One field per row and the field the record then carries, which the TypeScript and Rust field rules are both tested with |
 
 `parseWorkloadResourceConfig` preserves each service's existing required
 environment/version validation and maximum length; it reads only its supplied
@@ -50,7 +49,7 @@ The sample ratio is honoured exactly: `0` samples no root trace. The
 slow-statement threshold has the same meaning and default in Go and TypeScript;
 it is a warning threshold, not a query timeout. TypeScript accepts positive
 safe integers, while Go's millisecond-to-duration conversion supports at most
-`9223372036854`. Helm uses that narrower shared range. Values within the common
+`9223372036854`. Values within the common
 range retain the same meaning; acceptance above it differs by runtime.
 
 ## Records
@@ -122,12 +121,12 @@ code and the shaping of the text. A site spreads
 `causeOf(error)` or `noCause`; the logger adds the class and the safe text the
 event declares for the code and writes the cause as `error.message`.
 `causeOf` reads an error's message followed by the messages of its `cause`
-chain, and never throws. `Observation#endHandled` and the Effect logger build
-their records the same way. A site that reads a configured or mounted file
-passes its error through `withoutPath(error)`, which leaves the path a file
-system error names out of its message. The database CA read of
-`ts-dbconnect` (`readTrust`) removes the path the same way in its own two
-lines, because that package has no dependencies.
+chain, and never throws. `Observation#endHandled` builds its records the same
+way. A site that reads a configured or mounted file passes its error through
+`withoutPath(error)`, which leaves the path a file system error names out of
+its message. The database CA read of `ts-dbconnect` (`readTrust`) removes the
+path the same way in its own two lines, because that package has no
+dependencies.
 
 Under `NODE_ENV=test` the logger throws `FailureRecordError`, and throws it
 again on a microtask, for a failure record built without the entry, a code its
@@ -136,14 +135,12 @@ cause for a code declared with one, whatever level is set; its message names
 the event, the code, the rule and a site, and the `ruleFailure` option
 receives the error instead. The site is the file and line of the first stack
 frame that is neither the library's nor the runtime's own, which is the call
-that wrote the record. A write in tail position leaves no frame, so its
-caller is named, or `an unknown site` when only runtime frames remain; a
-record written through the Effect logger names the Effect runtime that ran
-it. A failure through the entry on an event the service does not
-declare fails the same way. Otherwise a record outside the entry, an
-undeclared code and an undeclared event become `diagnostic.invalid_event`, a
-cause the code declares it has not is dropped, and a record that lacks its
-cause is written as it is.
+that wrote the record. A write in tail position leaves no frame, so its caller
+is named, or `an unknown site` when only runtime frames remain. A failure
+through the entry on an event the service does not declare fails the same way.
+Otherwise a record outside the entry, an undeclared code and an undeclared
+event become `diagnostic.invalid_event`, a cause the code declares it has not
+is dropped, and a record that lacks its cause is written as it is.
 A logger given no table writes the code and the cause it is given.
 
 ## Declarations
@@ -257,20 +254,6 @@ label), and its record carries the status text the handler answered as
 HTTP clients get no instrumentation, so no call to a model provider, a remote
 MCP server or GitHub carries trace context.
 
-## Effect programs
-
-`ObservabilityLive` is a layer over the installed telemetry that replaces
-Effect's loggers, its tracer logger included, with one logger writing this
-package's records, and installs a tracer backed by `@effect/opentelemetry` on
-the telemetry's tracer. A log message's first part is the event name, checked
-against the table; log annotations are the record's fields; a failure cause
-adds the tuple the event declares for the failure's `errorCode`, or for
-`operation_failed` without one, and the failure's text as the cause. `Fatal` records as `ERROR` and
-`Trace` as `DEBUG`. Effect spans keep only attributes the field rules admit and
-drop every event, recorded exception and status message; a failed span carries
-`error.class` and `error.code`. The program's workspace provides `effect` and
-`@effect/opentelemetry` 4.0.0-beta.103.
-
 ## Stream ownership
 
 `createTetralJsonLogger` accepts a prompt `write` adapter. False rejects a record;
@@ -312,7 +295,7 @@ claim that an unjoined business operation completed.
 ## Operation histograms
 
 `OperationMetricsRegistry` is the process-local histogram utility used by the
-owning Gateway/MCP/Runtime registries. It opens no listener. Each owner supplies
+owning Gateway and MCP registries. It opens no listener. Each owner supplies
 its static operation domain and its table; other operation input shares
 `unknown_method`, and an operation the table marks long goes to
 `tetral_long_operation_duration_seconds`. The service is a fixed workload name
@@ -328,8 +311,9 @@ counters. Histogram rendering is read-only and observer failures remain
 business-independent.
 
 `observeShutdown` records a completed owning phase in that same registry and
-emits `workload.shutdown.phase_completed` through the existing logger. Its
-closed `operation`/`outcome`, exact `duration.seconds` and per-operation/outcome
+emits `workload.shutdown.phase_completed` through the existing logger, with
+the registry's service as the record's `component`, so that two owners in one
+process are told apart. Its closed `operation`/`outcome`, exact `duration.seconds` and per-operation/outcome
 `metric.observation.count` survive field filtering. Resource fields remain
 logger-owned, including `service.instance.id` and `process.pid`. The record is
 emitted at phase completion before command diagnostic cleanup; a drain cutoff
@@ -349,17 +333,7 @@ phase record never proves that all process cleanup completed.
 Shared contract tests run through Provider Gateway's selected unit-test entry:
 `shared-observability` covers the logger and configuration, `shared-telemetry`
 the record shape against Go's, the UTF-8 bound, observation outcomes, gRPC
-server spans, the span queue, cold starts and pressure points. Runtime's
-tests cover the Effect layer and trace continuity from its Gateway client into
-a Gateway server span; its real HTTP metrics test also exercises asynchronous
-stream failure. The owning service packages typecheck and bundle these file
-dependencies. Their selected command-failure tests exercise real Bun executable
-and signal exits, acquired-resource cleanup, and diagnostic backpressure.
-Their `shutdown-process` tests run each service's own command fixture through
-the `executable-shutdown` driver. Held work under a normal, silent or throwing
-diagnostic sink, triggered respectively by SIGTERM, SIGINT and command finally,
-must exit nonzero between 50 ms before and two seconds after the fixture's
-application budget elapses, without a join, dependency close or handoff; only
-the normal sink reports the deadline diagnostic. A cooperative run must exit
-zero after the service's expected joins and before dependency close. The driver
-module documents the fixture arguments and event lines.
+server spans, the span queue, cold starts and pressure points. The owning
+service packages typecheck and bundle these file dependencies. The gateway
+process's start, a failed start and its stop under a held channel are run for
+real by the whole-system tests ([integration](../../integration/README.md)).

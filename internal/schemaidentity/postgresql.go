@@ -1,21 +1,14 @@
-// Package schemaidentity owns PostgreSQL version identities shared by migration,
-// readiness and release code. It has no database, driver or DDL dependencies.
 package schemaidentity
 
 const (
-	PostgreSQLSchemaVersionOneChecksum = "912fd05e7bef3c1b3014a73522f67bae4be93d6759e2a598868dec384427492c"
+	PostgreSQLSchemaVersionOneChecksum = "adaef29ce3eb6260895dde33ee164084db0c4be76cf9f0046e169c313bfa7792"
 )
 
-// Identity binds a schema version to the checksum of its ordered migration DDL.
 type Identity struct {
 	Version  int64
 	Checksum string
 }
 
-// History returns a detached, ordered copy of the registered schema identities,
-// currently the single fresh-install baseline. Storage pins its registry to
-// PostgreSQLSchemaVersionOneChecksum and verifies its DDL checksum; release
-// metadata and the Gateway schema mirror check consume this list.
 func History() []Identity {
 	return []Identity{{Version: 1, Checksum: PostgreSQLSchemaVersionOneChecksum}}
 }

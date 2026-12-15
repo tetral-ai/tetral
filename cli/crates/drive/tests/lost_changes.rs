@@ -1,6 +1,3 @@
-//! `lost_changes` entries and their fitting into the 65,536 bytes of the
-//! `session-status` report that carries them.
-
 use drive::lost_changes::{BODY_MAX_BYTES, entries, fit};
 use protocol::connection::{LostChange, LostChanges, SessionOutcome, SessionStatus};
 use protocol::id::Id;
@@ -9,7 +6,6 @@ fn id(text: &str) -> Id {
     Id::new(text).unwrap()
 }
 
-/// The `closed` report of a close, carrying `lost_changes`.
 fn closed(lost_changes: Option<&LostChanges>) -> SessionStatus {
     SessionStatus {
         connection_id: id("conn_a"),
@@ -38,12 +34,10 @@ fn fitted(entries: &[LostChange]) -> Vec<LostChange> {
 
 #[test]
 fn two_drives_of_100_long_paths_fit_entry_after_entry() {
-    // Segments stay within 255 bytes.
     let path = |index: usize| {
         let name = format!("{index:03}/{}/", vec!["p".repeat(250); 3].join("/"));
         format!("{name}{}", "p".repeat(1_000 - name.len()))
     };
-    // A later entry with a short path gets no path either.
     let abandoned = ["drive_b", "drive_a"]
         .into_iter()
         .flat_map(|drive| (0..100).map(move |index| (drive.to_owned(), path(index))))
@@ -58,7 +52,6 @@ fn two_drives_of_100_long_paths_fit_entry_after_entry() {
     let kept = fitted[0].paths.len();
     assert!(kept > 0 && kept < 100, "{kept}");
     assert_eq!(&fitted[0].paths[..], &entries[0].paths[..kept]);
-    // The next path would not fit.
     let mut more = fitted.clone();
     more[0].paths.0.push(entries[0].paths[kept].clone());
     assert!(size(Some(&protocol::field::List(more))) > BODY_MAX_BYTES);

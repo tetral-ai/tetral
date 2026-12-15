@@ -9,16 +9,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/encryption"
 
-	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/vault"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 const testVaultKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -30,7 +30,7 @@ func newVaultTestRouter(t *testing.T) http.Handler {
 func newVaultTestRouterWithVaultOptions(t *testing.T, options ...vault.ServiceOption) http.Handler {
 	t.Helper()
 	db := newTestDBFromStorage(t)
-	enc, err := vault.NewEncryptor(testVaultKey)
+	enc, err := encryption.NewAES256GCMEncryptor(testVaultKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func newVaultTestRouterWithVaultOptions(t *testing.T, options ...vault.ServiceOp
 func newVaultAuthTestRouter(t *testing.T) (http.Handler, *authTestEnv) {
 	t.Helper()
 	env := newAuthTestEnv(t)
-	enc, err := vault.NewEncryptor(testVaultKey)
+	enc, err := encryption.NewAES256GCMEncryptor(testVaultKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,6 @@ func vaultRequest(t *testing.T, router http.Handler, method string, path string,
 		setAuthHeader(request)
 	} else {
 		request.Header.Set("x-api-key", key)
-		addSDKBetaQueryMarker(request)
 	}
 	router.ServeHTTP(recorder, request)
 	return recorder
@@ -215,30 +214,30 @@ func listCredentialIDsViaHTTP(t *testing.T, router http.Handler, key string, tar
 	return ids
 }
 
-type credentialListHTTPPage struct {
+type listHTTPPage struct {
 	IDs      []string
 	NextPage *string
 }
 
-func listCredentialPageViaHTTP(t *testing.T, router http.Handler, key string, target string) credentialListHTTPPage {
+func listPageViaHTTP(t *testing.T, router http.Handler, key string, target string) listHTTPPage {
 	t.Helper()
 	recorder := vaultRequest(t, router, http.MethodGet, target, key, "")
 	if recorder.Code != http.StatusOK {
-		t.Fatalf("list credentials status = %d body=%s", recorder.Code, recorder.Body.String())
+		t.Fatalf("list %s = %d body=%s", target, recorder.Code, recorder.Body.String())
 	}
 	var topLevel map[string]json.RawMessage
 	if err := json.Unmarshal(recorder.Body.Bytes(), &topLevel); err != nil {
-		t.Fatalf("decode credential list keys: %v", err)
+		t.Fatalf("decode the list keys: %v", err)
 	}
 	if _, ok := topLevel["data"]; !ok {
-		t.Fatalf("credential list response missing data: %s", recorder.Body.String())
+		t.Fatalf("list answer without data: %s", recorder.Body.String())
 	}
 	if _, ok := topLevel["next_page"]; !ok {
-		t.Fatalf("credential list response missing next_page: %s", recorder.Body.String())
+		t.Fatalf("list answer without next_page: %s", recorder.Body.String())
 	}
 	for _, removedKey := range []string{"has_more", "after_id", "before_id"} {
 		if _, ok := topLevel[removedKey]; ok {
-			t.Fatalf("credential list response included removed %s: %s", removedKey, recorder.Body.String())
+			t.Fatalf("list answer with the removed %s: %s", removedKey, recorder.Body.String())
 		}
 	}
 	var response struct {
@@ -248,13 +247,13 @@ func listCredentialPageViaHTTP(t *testing.T, router http.Handler, key string, ta
 		NextPage *string `json:"next_page"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode credential list: %v", err)
+		t.Fatalf("decode the list: %v", err)
 	}
 	ids := make([]string, 0, len(response.Data))
 	for _, item := range response.Data {
 		ids = append(ids, item.ID)
 	}
-	return credentialListHTTPPage{IDs: ids, NextPage: response.NextPage}
+	return listHTTPPage{IDs: ids, NextPage: response.NextPage}
 }
 
 func requireIDs(t *testing.T, got []string, want ...string) {
@@ -267,92 +266,6 @@ func requireIDs(t *testing.T, got []string, want ...string) {
 			t.Fatalf("ids = %v; want %v", got, want)
 		}
 	}
-}
-
-type recordingVaultStore struct {
-	listOptions vault.ListOptions
-	listCalled  bool
-	listResult  vault.VaultListResult
-	getCalled   bool
-	getVaultID  string
-	getErr      error
-}
-
-func (s *recordingVaultStore) Create(context.Context, workspace.ID, vault.CreateVaultRequest) (*vault.Vault, error) {
-	return nil, nil
-}
-
-func (s *recordingVaultStore) Get(_ context.Context, _ workspace.ID, vaultID string) (*vault.Vault, error) {
-	s.getCalled = true
-	s.getVaultID = vaultID
-	if s.getErr != nil {
-		return nil, s.getErr
-	}
-	return &vault.Vault{ID: "vlt_test", Type: "vault"}, nil
-}
-
-func (s *recordingVaultStore) List(_ context.Context, _ workspace.ID, options vault.ListOptions) (vault.VaultListResult, error) {
-	s.listCalled = true
-	s.listOptions = options
-	return s.listResult, nil
-}
-
-func (s *recordingVaultStore) Update(context.Context, workspace.ID, string, vault.VaultPatch) (*vault.Vault, error) {
-	return &vault.Vault{ID: "vlt_test", Type: "vault", DisplayName: "updated"}, nil
-}
-
-func (s *recordingVaultStore) Archive(context.Context, workspace.ID, string) (*vault.Vault, error) {
-	now := time.Now().UTC()
-	return &vault.Vault{ID: "vlt_test", Type: "vault", DisplayName: "archived", ArchivedAt: &now}, nil
-}
-
-func (s *recordingVaultStore) Delete(_ context.Context, _ workspace.ID, vaultID string) (*vault.DeleteResult, error) {
-	return &vault.DeleteResult{ID: vaultID, Type: "vault_deleted"}, nil
-}
-
-type recordingCredentialStore struct {
-	listOptions  vault.ListOptions
-	listCalled   bool
-	listVaultID  string
-	listResult   vault.CredentialListResult
-	createCalled bool
-}
-
-func (s *recordingCredentialStore) Create(context.Context, workspace.ID, string, vault.CreateCredentialRequest) (*vault.CredentialMetadata, error) {
-	s.createCalled = true
-	return nil, nil
-}
-
-func (s *recordingCredentialStore) GetMetadata(context.Context, workspace.ID, string, string) (*vault.CredentialMetadata, error) {
-	return nil, nil
-}
-
-func (s *recordingCredentialStore) GetSecret(context.Context, workspace.ID, string, string) (*vault.CredentialMetadata, *vault.CredentialAuth, error) {
-	return &vault.CredentialMetadata{ID: "cred_test", Type: "vault_credential", VaultID: "vlt_test"}, &vault.CredentialAuth{Type: "mcp_oauth", MCPServerURL: "https://example.com/mcp", AccessToken: "oauth-access"}, nil
-}
-
-func (s *recordingCredentialStore) List(_ context.Context, _ workspace.ID, vaultID string, options vault.ListOptions) (vault.CredentialListResult, error) {
-	s.listCalled = true
-	s.listVaultID = vaultID
-	s.listOptions = options
-	return s.listResult, nil
-}
-
-func (s *recordingCredentialStore) Update(context.Context, workspace.ID, string, string, vault.CredentialPatch) (*vault.CredentialMetadata, error) {
-	return &vault.CredentialMetadata{ID: "cred_test", Type: "vault_credential", VaultID: "vlt_test", Auth: vault.CredentialAuthPublic{Type: "static_bearer", MCPServerURL: "https://example.com/mcp"}}, nil
-}
-
-func (s *recordingCredentialStore) UpdateWithLockedCredential(context.Context, workspace.ID, string, string, vault.LockedCredentialPatchFunc) (*vault.CredentialMetadata, error) {
-	return &vault.CredentialMetadata{ID: "cred_test", Type: "vault_credential", VaultID: "vlt_test", Auth: vault.CredentialAuthPublic{Type: "mcp_oauth", MCPServerURL: "https://example.com/mcp"}}, nil
-}
-
-func (s *recordingCredentialStore) Archive(context.Context, workspace.ID, string, string) (*vault.CredentialMetadata, error) {
-	now := time.Now().UTC()
-	return &vault.CredentialMetadata{ID: "cred_test", Type: "vault_credential", VaultID: "vlt_test", ArchivedAt: &now, Auth: vault.CredentialAuthPublic{Type: "static_bearer", MCPServerURL: "https://example.com/mcp"}}, nil
-}
-
-func (s *recordingCredentialStore) Delete(_ context.Context, _ workspace.ID, _ string, credentialID string) (*vault.DeleteResult, error) {
-	return &vault.DeleteResult{ID: credentialID, Type: "vault_credential_deleted"}, nil
 }
 
 type recordingMCPOAuthValidator struct {
@@ -381,16 +294,8 @@ func (v *recordingMCPOAuthValidator) Validate(_ context.Context, input vault.MCP
 	}, nil
 }
 
-func newVaultHandlerRouterForListTests(t *testing.T, vaults *recordingVaultStore, credentials *recordingCredentialStore) http.Handler {
-	t.Helper()
-	vaultHandler := httpapi.NewVaultHandler(vault.NewService(vaults, credentials))
-	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_test"), nil
-	})
-	return httpapi.NewRouter(nil, "", httpapi.WithAuthenticator(authenticator), httpapi.WithVaultHandler(vaultHandler))
-}
-
 func TestCreateVaultValid(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	body := `{"display_name":"my vault"}`
@@ -413,72 +318,8 @@ func TestCreateVaultValid(t *testing.T) {
 	}
 }
 
-func TestListVaultsUsesPageOptionsAndNextPageEnvelope(t *testing.T) {
-	nextPage := "next-token"
-	vaults := &recordingVaultStore{
-		listResult: vault.VaultListResult{
-			Data:     []*vault.Vault{{ID: "vlt_one", Type: "vault"}},
-			NextPage: &nextPage,
-		},
-	}
-	credentials := &recordingCredentialStore{}
-	router := newVaultHandlerRouterForListTests(t, vaults, credentials)
-
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/vaults?limit=7&page=current-token&include_archived=true", nil)
-	setAuthHeader(request)
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
-	}
-	if !vaults.listCalled {
-		t.Fatal("vault list store was not called")
-	}
-	if vaults.listOptions.Limit != 7 || vaults.listOptions.Page != "current-token" || !vaults.listOptions.IncludeArchived {
-		t.Fatalf("vault list options = %+v", vaults.listOptions)
-	}
-	var response map[string]any
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatal(err)
-	}
-	if response["next_page"] != nextPage {
-		t.Fatalf("next_page = %v; want %q", response["next_page"], nextPage)
-	}
-	if _, ok := response["has"+"_"+"more"]; ok {
-		t.Fatal("list response included removed cursor boolean")
-	}
-}
-
-func TestListVaultsRejectsMalformedPageQuery(t *testing.T) {
-	cases := []string{
-		"/v1/vaults?limit=0",
-		"/v1/vaults?limit=abc",
-		"/v1/vaults?include_archived=maybe",
-		"/v1/vaults?cursor=vlt_one",
-		"/v1/vaults?limit=1&limit=2",
-	}
-	for _, target := range cases {
-		t.Run(target, func(t *testing.T) {
-			vaults := &recordingVaultStore{}
-			router := newVaultHandlerRouterForListTests(t, vaults, &recordingCredentialStore{})
-
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, target, nil)
-			setAuthHeader(request)
-			router.ServeHTTP(recorder, request)
-
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("expected 400, got %d: %s", recorder.Code, recorder.Body.String())
-			}
-			if vaults.listCalled {
-				t.Fatal("store must not be called for invalid query")
-			}
-		})
-	}
-}
-
 func TestVaultCreateUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	cases := []struct {
@@ -518,30 +359,8 @@ func TestVaultCreateUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 	}
 }
 
-func TestGetVaultExisting(t *testing.T) {
-	router := newVaultTestRouter(t)
-
-	createRec := httptest.NewRecorder()
-	createReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"test"}`))
-	createReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createReq)
-	router.ServeHTTP(createRec, createReq)
-
-	var created map[string]any
-	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
-	vaultID := created["id"].(string)
-
-	getRec := httptest.NewRecorder()
-	getReq := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vaultID, nil)
-	setAuthHeader(getReq)
-	router.ServeHTTP(getRec, getReq)
-
-	if getRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", getRec.Code)
-	}
-}
-
 func TestDeleteVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createRec := httptest.NewRecorder()
@@ -581,6 +400,7 @@ func TestDeleteVault(t *testing.T) {
 }
 
 func TestUpdateAndArchiveVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createRec := httptest.NewRecorder()
@@ -608,7 +428,6 @@ func TestUpdateAndArchiveVault(t *testing.T) {
 		t.Fatalf("updated vault = %+v", updated)
 	}
 
-	// A vault always has a name, as its creation requires.
 	for _, body := range []string{`{"display_name":null}`, `{"display_name":""}`} {
 		noNameRec := vaultRequest(t, outside(router), http.MethodPost, "/v1/vaults/"+vaultID, "", body)
 		if noNameRec.Code != http.StatusBadRequest || !strings.Contains(noNameRec.Body.String(), `"invalid_request_error"`) {
@@ -636,6 +455,7 @@ func TestUpdateAndArchiveVault(t *testing.T) {
 }
 
 func TestVaultAndCredentialUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"strict-update-vault"}`)
@@ -666,7 +486,7 @@ func TestVaultAndCredentialUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 	recorder = vaultRequest(t, outside(router), http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", "", oversized)
 	assertVaultHTTPError(t, recorder, http.StatusRequestEntityTooLarge, "request_too_large")
 
-	const nestedUpdateSecret = "nested-update-secret" //nolint:gosec // G101: synthetic test sentinel, not a real secret
+	const nestedUpdateSecret = "nested-update-secret" //nolint:gosec
 	credentialUpdateCases := []struct {
 		name      string
 		body      string
@@ -691,9 +511,9 @@ func TestVaultAndCredentialUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 }
 
 func TestCreateCredentialValid(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
-	// Create vault first.
 	createVaultRec := httptest.NewRecorder()
 	createVaultReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"cred-vault"}`))
 	createVaultReq.Header.Set("Content-Type", "application/json")
@@ -725,6 +545,7 @@ func TestCreateCredentialValid(t *testing.T) {
 }
 
 func TestCreateCredentialRejectsWrongVariantFieldsWithoutEcho(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -738,7 +559,7 @@ func TestCreateCredentialRejectsWrongVariantFieldsWithoutEcho(t *testing.T) {
 
 	const wrongVariantSecret = "wrong-variant-secret"
 	const staticBearerSecret = "sk-wrong-variant-test"
-	body := `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://example.com/mcp","token":"` + staticBearerSecret + `","access_token":"` + wrongVariantSecret + `"}}` //nolint:gosec // G101: synthetic test sentinels
+	body := `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://example.com/mcp","token":"` + staticBearerSecret + `","access_token":"` + wrongVariantSecret + `"}}` //nolint:gosec
 	createCredRec := httptest.NewRecorder()
 	createCredReq := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", strings.NewReader(body))
 	createCredReq.Header.Set("Content-Type", "application/json")
@@ -754,6 +575,7 @@ func TestCreateCredentialRejectsWrongVariantFieldsWithoutEcho(t *testing.T) {
 }
 
 func TestCredentialCreateStrictBodyAndConflict(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -812,9 +634,9 @@ func TestCredentialCreateStrictBodyAndConflict(t *testing.T) {
 }
 
 func TestGetCredentialWriteOnly(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
-	// Create vault + credential.
 	createVaultRec := httptest.NewRecorder()
 	createVaultReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"wo-vault"}`))
 	createVaultReq.Header.Set("Content-Type", "application/json")
@@ -836,7 +658,6 @@ func TestGetCredentialWriteOnly(t *testing.T) {
 	_ = json.Unmarshal(createCredRec.Body.Bytes(), &credObj)
 	credID := credObj["id"].(string)
 
-	// GET credential — must NOT contain secret fields.
 	getRec := httptest.NewRecorder()
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vaultID+"/credentials/"+credID, nil)
 	setAuthHeader(getReq)
@@ -867,138 +688,74 @@ func TestGetCredentialWriteOnly(t *testing.T) {
 	}
 }
 
-func TestListCredentials(t *testing.T) {
+func TestListVaultsPagesThroughTheRealRoute(t *testing.T) {
+	t.Parallel()
+	router, env := newVaultAuthTestRouter(t)
+	created := make([]string, 0, 3)
+	for i := 0; i < 3; i++ {
+		created = append(created, createVaultViaHTTP(t, router, env.envKey, fmt.Sprintf(`{"display_name":"vault-page-%d"}`, i)))
+	}
+	if archived := vaultRequest(t, router, http.MethodPost, "/v1/vaults/"+created[1]+"/archive", env.envKey, ""); archived.Code != http.StatusOK {
+		t.Fatalf("archive vault = %d %s", archived.Code, archived.Body.String())
+	}
+
+	first := listPageViaHTTP(t, router, env.envKey, "/v1/vaults?limit=1")
+	requireIDs(t, first.IDs, created[0])
+	if first.NextPage == nil {
+		t.Fatal("the first vault page has no next_page")
+	}
+	second := listPageViaHTTP(t, router, env.envKey, "/v1/vaults?limit=1&page="+*first.NextPage)
+	requireIDs(t, second.IDs, created[2])
+	if second.NextPage != nil {
+		t.Fatalf("the last vault page next_page = %q; want none", *second.NextPage)
+	}
+	requireIDs(t, listPageViaHTTP(t, router, env.envKey, "/v1/vaults?include_archived=true").IDs, created...)
+	changedFilter := vaultRequest(t, outside(router), http.MethodGet, "/v1/vaults?limit=1&include_archived=true&page="+*first.NextPage, env.envKey, "")
+	assertVaultHTTPError(t, changedFilter, http.StatusBadRequest, "invalid_request_error")
+}
+
+func TestMalformedVaultRequestsAreRefusedBeforeTheParentVaultIsRead(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
-
-	createVaultRec := httptest.NewRecorder()
-	createVaultReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"list-vault"}`))
-	createVaultReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createVaultReq)
-	router.ServeHTTP(createVaultRec, createVaultReq)
-
-	var vaultObj map[string]any
-	_ = json.Unmarshal(createVaultRec.Body.Bytes(), &vaultObj)
-	vaultID := vaultObj["id"].(string)
-
-	for i := 0; i < 2; i++ {
-		body := staticBearerCredentialBody("cred"+string(rune('a'+i)), "sk-list-"+string(rune('a'+i)))
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		setAuthHeader(req)
-		router.ServeHTTP(rec, req)
+	live := createVaultViaHTTP(t, router, "", `{"display_name":"parent"}`)
+	refused := outside(router)
+	for _, parent := range []string{live, "vlt_nonexistent"} {
+		for _, query := range []string{"limit=abc", "limit=0", "limit=1&limit=2", "cursor=cred_one", "include_archived=maybe"} {
+			assertVaultHTTPError(t, vaultRequest(t, refused, http.MethodGet, "/v1/vaults/"+parent+"/credentials?"+query, "", ""), http.StatusBadRequest, "invalid_request_error")
+		}
+	}
+	for _, query := range []string{"limit=abc", "limit=0", "limit=1&limit=2", "cursor=vlt_one", "include_archived=maybe"} {
+		assertVaultHTTPError(t, vaultRequest(t, refused, http.MethodGet, "/v1/vaults?"+query, "", ""), http.StatusBadRequest, "invalid_request_error")
 	}
 
-	listRec := httptest.NewRecorder()
-	listReq := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vaultID+"/credentials", nil)
-	setAuthHeader(listReq)
-	router.ServeHTTP(listRec, listReq)
-
-	if listRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", listRec.Code)
-	}
-
-	var response struct {
-		Data []any `json:"data"`
-	}
-	_ = json.Unmarshal(listRec.Body.Bytes(), &response)
-	if len(response.Data) != 2 {
-		t.Errorf("expected 2 credentials, got %d", len(response.Data))
-	}
-}
-
-func TestListCredentialsUsesParentBoundPageOptionsAndNextPageEnvelope(t *testing.T) {
-	nextPage := "credential-token"
-	vaults := &recordingVaultStore{}
-	credentials := &recordingCredentialStore{
-		listResult: vault.CredentialListResult{
-			Data: []*vault.Credential{{
-				ID:      "cred_one",
-				Type:    "vault_credential",
-				VaultID: "vlt_parent",
-				Auth:    vault.CredentialAuthPublic{Type: "static_bearer", MCPServerURL: "https://example.com/mcp"},
-			}},
-			NextPage: &nextPage,
-		},
-	}
-	router := newVaultHandlerRouterForListTests(t, vaults, credentials)
-
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/vaults/vlt_parent/credentials?limit=3&page=current-token", nil)
-	setAuthHeader(request)
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
-	}
-	if !credentials.listCalled {
-		t.Fatal("credential list store was not called")
-	}
-	if credentials.listVaultID != "vlt_parent" {
-		t.Fatalf("credential list vault id = %q", credentials.listVaultID)
-	}
-	if credentials.listOptions.Limit != 3 || credentials.listOptions.Page != "current-token" || credentials.listOptions.IncludeArchived {
-		t.Fatalf("credential list options = %+v", credentials.listOptions)
-	}
-	var response map[string]any
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatal(err)
-	}
-	if response["next_page"] != nextPage {
-		t.Fatalf("next_page = %v; want %q", response["next_page"], nextPage)
-	}
-	if _, ok := response["has"+"_"+"more"]; ok {
-		t.Fatal("credential list response included removed cursor boolean")
-	}
-}
-
-func TestListCredentialsRejectsMalformedQueryBeforeParentLookup(t *testing.T) {
-	cases := []struct {
-		name   string
-		target string
+	const unknownTopLevelSecret = "unknown-top-level-secret"
+	const unknownNestedSecret = "unknown-nested-secret" //nolint:gosec
+	const trailingSecret = "trailing-secret"
+	const rawURLSecret = "raw-url-secret" //nolint:gosec
+	rawURL := "https://user:" + rawURLSecret + "@example.com/mcp"
+	for _, tc := range []struct {
+		name      string
+		body      string
+		forbidden []string
 	}{
-		{name: "non numeric limit", target: "/v1/vaults/vlt_parent/credentials?limit=abc"},
-		{name: "non positive limit", target: "/v1/vaults/vlt_parent/credentials?limit=0"},
-		{name: "duplicate limit", target: "/v1/vaults/vlt_parent/credentials?limit=1&limit=2"},
-		{name: "unknown parameter", target: "/v1/vaults/vlt_parent/credentials?cursor=cred_one"},
-		{name: "invalid include archived", target: "/v1/vaults/vlt_parent/credentials?include_archived=maybe"},
+		{"unknown top-level field", `{"display_name":"LLM Key","unexpected":"` + unknownTopLevelSecret + `","auth":{"type":"static_bearer","mcp_server_url":"https://strict-missing-vault.example.com/mcp","token":"sk-unknown-top-level"}}`, []string{unknownTopLevelSecret, "sk-unknown-top-level"}},
+		{"unknown nested auth field", `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://strict-missing-vault.example.com/mcp","token":"sk-unknown-nested","unexpected":"` + unknownNestedSecret + `"}}`, []string{unknownNestedSecret, "sk-unknown-nested"}},
+		{"trailing JSON value", `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://strict-missing-vault.example.com/mcp","token":"sk-trailing"}} {"secret":"` + trailingSecret + `"}`, []string{trailingSecret, "sk-trailing"}},
+		{"raw userinfo URL", `{"display_name":"MCP","auth":{"type":"static_bearer","mcp_server_url":"` + rawURL + `","token":"static-userinfo-secret"}}`, []string{rawURL, rawURLSecret, "static-userinfo-secret"}},
+	} {
+		recorder := vaultRequest(t, refused, http.MethodPost, "/v1/vaults/vlt_nonexistent/credentials", "", tc.body)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s in a missing vault = %d %s; want 400 before the vault is read", tc.name, recorder.Code, recorder.Body.String())
+		}
+		assertVaultHTTPError(t, recorder, http.StatusBadRequest, "invalid_request_error", tc.forbidden...)
 	}
-
-	parentStates := []struct {
-		name   string
-		getErr error
-	}{
-		{name: "existing parent"},
-		{name: "missing parent", getErr: &vault.NotFoundError{Message: "vault vlt_parent not found"}},
-	}
-
-	for _, parentState := range parentStates {
-		t.Run(parentState.name, func(t *testing.T) {
-			for _, tc := range cases {
-				t.Run(tc.name, func(t *testing.T) {
-					vaults := &recordingVaultStore{getErr: parentState.getErr}
-					credentials := &recordingCredentialStore{}
-					router := newVaultHandlerRouterForListTests(t, vaults, credentials)
-
-					recorder := httptest.NewRecorder()
-					request := httptest.NewRequest(http.MethodGet, tc.target, nil)
-					setAuthHeader(request)
-					router.ServeHTTP(recorder, request)
-
-					assertVaultHTTPError(t, recorder, http.StatusBadRequest, "invalid_request_error")
-					if vaults.getCalled {
-						t.Fatal("parent vault lookup ran before list query validation")
-					}
-					if credentials.listCalled {
-						t.Fatal("credential list store was called after rejected query")
-					}
-				})
-			}
-		})
-	}
+	missing := vaultRequest(t, router, http.MethodPost, "/v1/vaults/vlt_nonexistent/credentials", "", staticBearerCredentialBody("LLM Key", "sk-valid-missing-vault"))
+	assertVaultHTTPError(t, missing, http.StatusNotFound, "not_found_error", "sk-valid-missing-vault")
+	requireIDs(t, listCredentialIDsViaHTTP(t, router, "", "/v1/vaults/"+live+"/credentials"))
 }
 
 func TestListCredentialsPaginationUsesRealAuthenticatedRoute(t *testing.T) {
+	t.Parallel()
 	router, env := newVaultAuthTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"credential-pagination"}`)
 	otherVaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"other-credential-pagination"}`)
@@ -1017,17 +774,17 @@ func TestListCredentialsPaginationUsesRealAuthenticatedRoute(t *testing.T) {
 		t.Fatalf("archive credential status = %d body=%s", archiveRecorder.Code, archiveRecorder.Body.String())
 	}
 
-	first := listCredentialPageViaHTTP(t, router, env.envKey, "/v1/vaults/"+vaultID+"/credentials?limit=1")
+	first := listPageViaHTTP(t, router, env.envKey, "/v1/vaults/"+vaultID+"/credentials?limit=1")
 	requireIDs(t, first.IDs, created[0])
 	if first.NextPage == nil {
 		t.Fatal("first credential page must return next_page")
 	}
-	second := listCredentialPageViaHTTP(t, router, env.envKey, "/v1/vaults/"+vaultID+"/credentials?limit=1&page="+*first.NextPage)
+	second := listPageViaHTTP(t, router, env.envKey, "/v1/vaults/"+vaultID+"/credentials?limit=1&page="+*first.NextPage)
 	requireIDs(t, second.IDs, created[2])
 	if second.NextPage != nil {
 		t.Fatalf("second credential page next_page = %q; want nil", *second.NextPage)
 	}
-	withArchived := listCredentialPageViaHTTP(t, router, env.envKey, "/v1/vaults/"+vaultID+"/credentials?include_archived=true")
+	withArchived := listPageViaHTTP(t, router, env.envKey, "/v1/vaults/"+vaultID+"/credentials?include_archived=true")
 	requireIDs(t, withArchived.IDs, created[0], created[1], created[2])
 
 	changedParentRecorder := vaultRequest(t, router, http.MethodGet, "/v1/vaults/"+otherVaultID+"/credentials?limit=1&page="+*first.NextPage, env.envKey, "")
@@ -1037,6 +794,7 @@ func TestListCredentialsPaginationUsesRealAuthenticatedRoute(t *testing.T) {
 }
 
 func TestVaultAndCredentialHTTPArchivedFilteringAndWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	router, env := newVaultAuthTestRouter(t)
 
 	liveVaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"live-vault"}`)
@@ -1052,6 +810,7 @@ func TestVaultAndCredentialHTTPArchivedFilteringAndWorkspaceIsolation(t *testing
 	credentialVaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"credential-list-vault"}`)
 	activeCredentialID := createCredentialViaHTTP(t, router, env.envKey, credentialVaultID, staticBearerCredentialBody("active-credential", "sk-active-list"))
 	archivedCredentialID := createCredentialViaHTTP(t, router, env.envKey, credentialVaultID, staticBearerCredentialBody("archived-credential", "sk-archived-list"))
+	requireIDs(t, listCredentialIDsViaHTTP(t, router, env.envKey, "/v1/vaults/"+credentialVaultID+"/credentials"), activeCredentialID, archivedCredentialID)
 	archiveCredentialRec := vaultRequest(t, router, http.MethodPost, "/v1/vaults/"+credentialVaultID+"/credentials/"+archivedCredentialID+"/archive", env.envKey, "")
 	if archiveCredentialRec.Code != http.StatusOK {
 		t.Fatalf("archive credential status = %d body=%s", archiveCredentialRec.Code, archiveCredentialRec.Body.String())
@@ -1082,6 +841,7 @@ func TestVaultAndCredentialHTTPArchivedFilteringAndWorkspaceIsolation(t *testing
 }
 
 func TestDeleteCredential(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -1132,6 +892,7 @@ func TestDeleteCredential(t *testing.T) {
 }
 
 func TestUpdateAndArchiveCredential(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -1205,6 +966,7 @@ func TestUpdateAndArchiveCredential(t *testing.T) {
 }
 
 func TestCredentialUpdateRotatesMutableAuthFieldsWithoutTypeThroughHTTP(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"partial-update-vault"}`)
 
@@ -1248,6 +1010,7 @@ func TestCredentialUpdateRotatesMutableAuthFieldsWithoutTypeThroughHTTP(t *testi
 }
 
 func TestCredentialUpdateRejectsEmptyOAuthPublicFieldsThroughHTTP(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"empty-oauth-public-vault"}`)
 	oauthID := createCredentialViaHTTP(t, router, "", vaultID, `{"display_name":"oauth","auth":{"type":"mcp_oauth","mcp_server_url":"https://oauth-empty-public.example.com/mcp","access_token":"oauth-original","expires_at":"2026-05-04T06:00:00Z","refresh":{"refresh_token":"refresh-original","client_id":"client-original","token_endpoint":"https://oauth-empty-public-auth.example.com/token","scope":"read","token_endpoint_auth":{"type":"client_secret_basic","client_secret":"client-original-secret"}}}}`)
@@ -1274,6 +1037,7 @@ func TestCredentialUpdateRejectsEmptyOAuthPublicFieldsThroughHTTP(t *testing.T) 
 }
 
 func TestCredentialUpdateRejectsImmutableArchivedAndDisplayNameThroughHTTP(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"immutable-vault"}`)
 
@@ -1386,6 +1150,7 @@ func TestCredentialUpdateRejectsImmutableArchivedAndDisplayNameThroughHTTP(t *te
 }
 
 func TestCredentialHTTPMCPActiveCap(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"mcp-cap-vault"}`)
 
@@ -1446,24 +1211,24 @@ func TestCredentialSecretSentinelsDoNotAppearInRouterResponsesOrLogs(t *testing.
 		return created.ID
 	}
 
-	const primaryStaticCreateSecret = "router-primary-static-create-secret" //nolint:gosec // G101: synthetic test sentinel
-	const staticBearerCreateSecret = "router-static-bearer-create-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccessCreateSecret = "router-oauth-access-create-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const oauthRefreshCreateSecret = "router-oauth-refresh-create-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthClientCreateSecret = "router-oauth-client-create-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const primaryStaticUpdateSecret = "router-primary-static-update-secret" //nolint:gosec // G101: synthetic test sentinel
-	const staticBearerUpdateSecret = "router-static-bearer-update-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccessUpdateSecret = "router-oauth-access-update-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const oauthRefreshUpdateSecret = "router-oauth-refresh-update-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthClientUpdateSecret = "router-oauth-client-update-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const rawURLSecret = "router-raw-url-secret"                            //nolint:gosec // G101: synthetic test sentinel
-	const rawURLTokenSecret = "router-raw-url-token-secret"                 //nolint:gosec // G101: synthetic test sentinel
-	const duplicateSecretOne = "router-duplicate-create-secret-one"         //nolint:gosec // G101: synthetic test sentinel
-	const duplicateSecretTwo = "router-duplicate-create-secret-two"         //nolint:gosec // G101: synthetic test sentinel
-	const capRejectSecret = "router-mcp-cap-reject-secret"                  //nolint:gosec // G101: synthetic test sentinel
-	const immutableCreateSecret = "router-immutable-create-secret"          //nolint:gosec // G101: synthetic test sentinel
-	const immutableRejectSecret = "router-immutable-reject-secret"          //nolint:gosec // G101: synthetic test sentinel
-	const archivedUpdateRejectSecret = "router-archived-update-secret"      //nolint:gosec // G101: synthetic test sentinel
+	const primaryStaticCreateSecret = "router-primary-static-create-secret" //nolint:gosec
+	const staticBearerCreateSecret = "router-static-bearer-create-secret"   //nolint:gosec
+	const oauthAccessCreateSecret = "router-oauth-access-create-secret"     //nolint:gosec
+	const oauthRefreshCreateSecret = "router-oauth-refresh-create-secret"   //nolint:gosec
+	const oauthClientCreateSecret = "router-oauth-client-create-secret"     //nolint:gosec
+	const primaryStaticUpdateSecret = "router-primary-static-update-secret" //nolint:gosec
+	const staticBearerUpdateSecret = "router-static-bearer-update-secret"   //nolint:gosec
+	const oauthAccessUpdateSecret = "router-oauth-access-update-secret"     //nolint:gosec
+	const oauthRefreshUpdateSecret = "router-oauth-refresh-update-secret"   //nolint:gosec
+	const oauthClientUpdateSecret = "router-oauth-client-update-secret"     //nolint:gosec
+	const rawURLSecret = "router-raw-url-secret"                            //nolint:gosec
+	const rawURLTokenSecret = "router-raw-url-token-secret"                 //nolint:gosec
+	const duplicateSecretOne = "router-duplicate-create-secret-one"         //nolint:gosec
+	const duplicateSecretTwo = "router-duplicate-create-secret-two"         //nolint:gosec
+	const capRejectSecret = "router-mcp-cap-reject-secret"                  //nolint:gosec
+	const immutableCreateSecret = "router-immutable-create-secret"          //nolint:gosec
+	const immutableRejectSecret = "router-immutable-reject-secret"          //nolint:gosec
+	const archivedUpdateRejectSecret = "router-archived-update-secret"      //nolint:gosec
 	rawSecretURL := "https://user:" + rawURLSecret + "@router-raw.example.com/mcp"
 
 	primaryStaticID := credentialIDFromResponse("primary_static create", record("primary_static create", http.MethodPost, "/v1/vaults/"+vaultID+"/credentials",
@@ -1542,6 +1307,7 @@ func TestCredentialSecretSentinelsDoNotAppearInRouterResponsesOrLogs(t *testing.
 }
 
 func TestCreateCredentialRejectsUnsupportedAuthVariant(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -1576,14 +1342,15 @@ func TestCreateCredentialRejectsUnsupportedAuthVariant(t *testing.T) {
 }
 
 func TestCreateCredentialAcceptsProviderAuthVariants(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"provider-vault"}`)
 
-	const apiKeySecret = "provider-api-key-http-secret"       //nolint:gosec // G101: synthetic test sentinel
-	const apiKeyRotated = "provider-api-key-http-rotated"     //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccess = "provider-oauth-http-access"          //nolint:gosec // G101: synthetic test sentinel
-	const oauthRefresh = "provider-oauth-http-refresh"        //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccessRotated = "provider-oauth-http-access-2" //nolint:gosec // G101: synthetic test sentinel
+	const apiKeySecret = "provider-api-key-http-secret"       //nolint:gosec
+	const apiKeyRotated = "provider-api-key-http-rotated"     //nolint:gosec
+	const oauthAccess = "provider-oauth-http-access"          //nolint:gosec
+	const oauthRefresh = "provider-oauth-http-refresh"        //nolint:gosec
+	const oauthAccessRotated = "provider-oauth-http-access-2" //nolint:gosec
 	const oauthRefreshRotated = "provider-oauth-http-refresh-2"
 
 	apiKeyRec := vaultRequest(t, router, http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", "", `{
@@ -1658,6 +1425,7 @@ func TestCreateCredentialAcceptsProviderAuthVariants(t *testing.T) {
 }
 
 func TestCreateCredentialAcceptsMCPOAuthWithoutVendor(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -1698,13 +1466,72 @@ func TestCreateCredentialAcceptsMCPOAuthWithoutVendor(t *testing.T) {
 	}
 }
 
+type heldMCPOAuthValidator struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (v *heldMCPOAuthValidator) Validate(ctx context.Context, input vault.MCPOAuthValidationInput) (vault.MCPOAuthValidationResult, error) {
+	v.calls.Add(1)
+	v.entered <- struct{}{}
+	<-v.release
+	return (&recordingMCPOAuthValidator{}).Validate(ctx, input)
+}
+
+func TestAWorkspaceValidatesTwoCredentialsAtOnceAndTenInAMinuteAndARefusedValidationCallsNoServer(t *testing.T) {
+	t.Parallel()
+	validator := &heldMCPOAuthValidator{entered: make(chan struct{}, 64), release: make(chan struct{})}
+	router := newVaultTestRouterWithVaultOptions(t, vault.WithMCPOAuthValidator(validator))
+	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"limited-validation"}`)
+	credential := func(host string) string {
+		return createCredentialViaHTTP(t, router, "", vaultID, `{"auth":{"type":"mcp_oauth","mcp_server_url":"https://`+host+`.example.com/mcp","access_token":"limited-validation-token","expires_at":"2099-01-01T00:00:00Z"}}`)
+	}
+	credentials := []string{credential("first"), credential("second"), credential("third")}
+	validate := func(credentialID string) *httptest.ResponseRecorder {
+		return vaultRequest(t, router, http.MethodPost, "/v1/vaults/"+vaultID+"/credentials/"+credentialID+"/mcp_oauth_validate", "", "")
+	}
+	refused := func(recorder *httptest.ResponseRecorder) bool {
+		return recorder.Code == http.StatusTooManyRequests && recorder.Header().Get("Retry-After") == "60" &&
+			strings.Contains(recorder.Body.String(), `"type":"rate_limit_error"`) && strings.Contains(recorder.Body.String(), "credential validation rate exceeded; retry after 60 seconds")
+	}
+
+	running := make(chan int, 2)
+	for _, credentialID := range credentials[:2] {
+		go func() { running <- validate(credentialID).Code }()
+	}
+	<-validator.entered
+	<-validator.entered
+	if third := validate(credentials[2]); !refused(third) || validator.calls.Load() != 2 {
+		t.Fatalf("a third validation beside two running ones: %d %s after %d calls of a server; want 429 rate_limit_error with Retry-After 60 and still 2 calls", third.Code, third.Body.String(), validator.calls.Load())
+	}
+	close(validator.release)
+	if first, second := <-running, <-running; first != http.StatusOK || second != http.StatusOK {
+		t.Fatalf("the two running validations ended %d and %d; want both 200", first, second)
+	}
+
+	for index := range httpapi.CredentialValidationsPerMinuteOfAWorkspace - 2 {
+		if answered := validate(credentials[index%3]); answered.Code != http.StatusOK {
+			t.Fatalf("validation %d of the minute: %d %s; want 200", index+3, answered.Code, answered.Body.String())
+		}
+	}
+	before := vaultRequest(t, router, http.MethodGet, "/v1/vaults/"+vaultID+"/credentials/"+credentials[0], "", "").Body.String()
+	if eleventh := validate(credentials[0]); !refused(eleventh) || validator.calls.Load() != httpapi.CredentialValidationsPerMinuteOfAWorkspace {
+		t.Fatalf("validation 11 of the minute: %d %s after %d calls of a server; want 429 rate_limit_error and %d calls", eleventh.Code, eleventh.Body.String(), validator.calls.Load(), httpapi.CredentialValidationsPerMinuteOfAWorkspace)
+	}
+	if after := vaultRequest(t, router, http.MethodGet, "/v1/vaults/"+vaultID+"/credentials/"+credentials[0], "", "").Body.String(); after != before {
+		t.Fatalf("the refused validation changed the credential from %s to %s", before, after)
+	}
+}
+
 func TestValidateMCPOAuthCredentialRouteReturnsScrubbedDiagnostic(t *testing.T) {
+	t.Parallel()
 	validator := &recordingMCPOAuthValidator{}
 	router := newVaultTestRouterWithVaultOptions(t, vault.WithMCPOAuthValidator(validator))
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"validation-vault"}`)
-	const accessSecret = "validation-route-access-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const refreshSecret = "validation-route-refresh-secret" //nolint:gosec // G101: synthetic test sentinel
-	const clientSecret = "validation-route-client-secret"   //nolint:gosec // G101: synthetic test sentinel
+	const accessSecret = "validation-route-access-secret"   //nolint:gosec
+	const refreshSecret = "validation-route-refresh-secret" //nolint:gosec
+	const clientSecret = "validation-route-client-secret"   //nolint:gosec
 	credentialID := createCredentialViaHTTP(t, router, "", vaultID,
 		`{"display_name":"oauth","auth":{"type":"mcp_oauth","mcp_server_url":"https://validation-route.example.com/mcp","access_token":"`+accessSecret+`","refresh":{"refresh_token":"`+refreshSecret+`","client_id":"client-123","token_endpoint":"https://tokens.validation-route.example.com/oauth","token_endpoint_auth":{"type":"client_secret_post","client_secret":"`+clientSecret+`"}}}}`)
 
@@ -1758,6 +1585,7 @@ func TestValidateMCPOAuthCredentialRouteReturnsScrubbedDiagnostic(t *testing.T) 
 }
 
 func TestValidateMCPOAuthCredentialRouteRejectsNonOAuthCredential(t *testing.T) {
+	t.Parallel()
 	validator := &recordingMCPOAuthValidator{}
 	router := newVaultTestRouterWithVaultOptions(t, vault.WithMCPOAuthValidator(validator))
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"validation-vault"}`)
@@ -1771,6 +1599,7 @@ func TestValidateMCPOAuthCredentialRouteRejectsNonOAuthCredential(t *testing.T) 
 }
 
 func TestVaultArchiveMissingVaultIsNotFound(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	recorder := httptest.NewRecorder()
@@ -1784,6 +1613,7 @@ func TestVaultArchiveMissingVaultIsNotFound(t *testing.T) {
 }
 
 func TestCreateCredentialMissingVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	body := staticBearerCredentialBody("LLM Key", "sk-test")
@@ -1799,73 +1629,8 @@ func TestCreateCredentialMissingVault(t *testing.T) {
 	}
 }
 
-func TestCreateCredentialMissingVaultStrictDecodePrecedesParentLookup(t *testing.T) {
-	vaults := &recordingVaultStore{
-		getErr: &vault.NotFoundError{Message: "vault vlt_nonexistent not found"},
-	}
-	credentials := &recordingCredentialStore{}
-	router := newVaultHandlerRouterForListTests(t, vaults, credentials)
-
-	const unknownTopLevelSecret = "unknown-top-level-secret"
-	const unknownNestedSecret = "unknown-nested-secret" //nolint:gosec // G101: synthetic test sentinel
-	const trailingSecret = "trailing-secret"
-	const rawURLSecret = "raw-url-secret" //nolint:gosec // G101: synthetic test sentinel
-	rawURL := "https://user:" + rawURLSecret + "@example.com/mcp"
-
-	cases := []struct {
-		name      string
-		body      string
-		forbidden []string
-	}{
-		{
-			name:      "unknown top-level field",
-			body:      `{"display_name":"LLM Key","unexpected":"` + unknownTopLevelSecret + `","auth":{"type":"static_bearer","mcp_server_url":"https://strict-missing-vault.example.com/mcp","token":"sk-unknown-top-level"}}`,
-			forbidden: []string{unknownTopLevelSecret, "sk-unknown-top-level"},
-		},
-		{
-			name:      "unknown nested auth field",
-			body:      `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://strict-missing-vault.example.com/mcp","token":"sk-unknown-nested","unexpected":"` + unknownNestedSecret + `"}}`,
-			forbidden: []string{unknownNestedSecret, "sk-unknown-nested"},
-		},
-		{
-			name:      "trailing JSON value",
-			body:      `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://strict-missing-vault.example.com/mcp","token":"sk-trailing"}} {"secret":"` + trailingSecret + `"}`,
-			forbidden: []string{trailingSecret, "sk-trailing"},
-		},
-		{
-			name:      "raw userinfo URL",
-			body:      `{"display_name":"MCP","auth":{"type":"static_bearer","mcp_server_url":"` + rawURL + `","token":"static-userinfo-secret"}}`,
-			forbidden: []string{rawURL, rawURLSecret, "static-userinfo-secret"},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			vaults.getCalled = false
-			credentials.createCalled = false
-			recorder := vaultRequest(t, router, http.MethodPost, "/v1/vaults/vlt_nonexistent/credentials", "", tc.body)
-			assertVaultHTTPError(t, recorder, http.StatusBadRequest, "invalid_request_error", tc.forbidden...)
-			if vaults.getCalled {
-				t.Fatal("parent vault lookup ran before strict body decoding")
-			}
-			if credentials.createCalled {
-				t.Fatal("credential create ran after rejected body")
-			}
-		})
-	}
-
-	validBody := staticBearerCredentialBody("LLM Key", "sk-valid-missing-vault")
-	recorder := vaultRequest(t, router, http.MethodPost, "/v1/vaults/vlt_nonexistent/credentials", "", validBody)
-	assertVaultHTTPError(t, recorder, http.StatusNotFound, "not_found_error", "sk-valid-missing-vault")
-	if !vaults.getCalled {
-		t.Fatal("valid missing-vault request did not check parent vault")
-	}
-	if credentials.createCalled {
-		t.Fatal("credential create ran for missing parent vault")
-	}
-}
-
 func TestListCredentialsMissingVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	recorder := httptest.NewRecorder()
@@ -1880,6 +1645,7 @@ func TestListCredentialsMissingVault(t *testing.T) {
 }
 
 func TestCredentialArchiveMissingCredentialIsNotFound(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	recorder := httptest.NewRecorder()

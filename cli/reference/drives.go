@@ -15,17 +15,12 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference/wire"
 )
 
-// driveCall is one drive transfer request on its way through the check
-// order of `protocol/README.md`, "Drive transfer", "Common rules".
 type driveCall struct {
 	endpoint wire.DriveTransferEndpoint
 	entry    requestLog
-	// tooLarge is set for a commit whose body passed its limit.
 	tooLarge bool
-	// shape is what step 1 found wrong, read from the request alone.
-	shape error
-	// write is set for the endpoints that need read_write access.
-	write bool
+	shape    error
+	write    bool
 
 	conn     *connection
 	binding  *binding
@@ -33,9 +28,6 @@ type driveCall struct {
 	injected *fault
 }
 
-// driveParams reads a drive transfer request's path parameters, and from its
-// query the members that names lists, as one JSON object of strings for
-// package wire to decode.
 func driveParams(request *http.Request, names ...string) (path, query []byte) {
 	pathValues := map[string]string{"drive_id": request.PathValue("drive_id")}
 	if hash := request.PathValue("sha256"); hash != "" {
@@ -52,7 +44,6 @@ func driveParams(request *http.Request, names ...string) (path, query []byte) {
 	return path, query
 }
 
-// newDriveCall starts a call's log entry from the request's parameters.
 func newDriveCall(request *http.Request, endpoint wire.DriveTransferEndpoint, connectionID, bindingID wire.ID) *driveCall {
 	return &driveCall{endpoint: endpoint, entry: requestLog{
 		Method: request.Method, Endpoint: string(endpoint), Traceparent: request.Header.Get("traceparent"),
@@ -61,12 +52,6 @@ func newDriveCall(request *http.Request, endpoint wire.DriveTransferEndpoint, co
 	}}
 }
 
-// admitDrive runs a drive transfer request through a `hold_request`,
-// authentication, a commit's body limit, step 1 (shape), an error answer
-// that the answer control set, step 2 (connection), step 3 (binding) and
-// step 4 (drive access); decide then runs step 5 and what the endpoint
-// needs of the store, all under mu. The first refusal answers the request
-// and admitDrive returns false.
 func (server *Server) admitDrive(w http.ResponseWriter, request *http.Request, call *driveCall, decide func() *refusal) bool {
 	name, entry := string(call.endpoint), &call.entry
 	server.mu.Lock()
@@ -111,8 +96,6 @@ func (server *Server) admitDrive(w http.ResponseWriter, request *http.Request, c
 	return true
 }
 
-// logDrive enters an admitted call in the request log and, for a `delay` or
-// `withhold` of the answer control, holds its answer.
 func (server *Server) logDrive(call *driveCall, status int) *heldAnswer {
 	server.mu.Lock()
 	defer server.mu.Unlock()
@@ -130,8 +113,6 @@ func (server *Server) logDrive(call *driveCall, status int) *heldAnswer {
 	return hold
 }
 
-// answerDrive answers an admitted call with a JSON message, which check has
-// decoded with package wire against its request.
 func (server *Server) answerDrive(w http.ResponseWriter, request *http.Request, call *driveCall, message any, check func(body []byte) error) {
 	body, err := wire.Encode(message)
 	if err == nil {
@@ -144,8 +125,6 @@ func (server *Server) answerDrive(w http.ResponseWriter, request *http.Request, 
 	server.deliver(w, request, answer{status: http.StatusOK, body: body}, call.injected, server.logDrive(call, http.StatusOK))
 }
 
-// unimplemented answers 500 to a request that the store cannot answer
-// within the contract, and records it for the state control.
 func (server *Server) unimplemented(w http.ResponseWriter, call *driveCall, reason string) {
 	server.mu.Lock()
 	server.fail(fmt.Sprintf("%s of drive %s: %s", call.endpoint, call.entry.DriveID, reason))
@@ -196,7 +175,6 @@ func (server *Server) listChanges(w http.ResponseWriter, request *http.Request) 
 	query, err := wire.Decode[wire.ListChangesQuery](encoded)
 	call := newDriveCall(request, wire.ListChanges, query.ConnectionID, query.BindingID)
 	call.entry.Query, call.shape = queryLog(encoded), firstError(shape, err)
-	// Without after_index the page starts after the whole commit.
 	after := func(record wire.ChangeRecord) bool {
 		seq := query.AfterSeq.Value()
 		if !query.AfterIndex.Set {
@@ -265,8 +243,6 @@ func (server *Server) commit(w http.ResponseWriter, request *http.Request) {
 	})
 }
 
-// computerID names the computer of a Session on an instance, the writer of
-// the versions its commits make.
 func computerID(instanceID, sessionID string) string {
 	return "computer_" + instanceID + "_" + sessionID
 }
@@ -277,8 +253,6 @@ func (server *Server) uploadContent(w http.ResponseWriter, request *http.Request
 	query, err := wire.Decode[wire.CommonQuery](encoded)
 	call := newDriveCall(request, wire.UploadContent, query.ConnectionID, query.BindingID)
 	call.entry.Query, call.write = queryLog(encoded), true
-	// A missing Content-Length and one over the file limit are refused in
-	// step 5; any other fault of the headers is one of shape.
 	declared := request.Header.Get("Content-Length")
 	headerValues := map[string]string{"Content-Type": request.Header.Get("Content-Type"), "Content-Length": declared}
 	if declared == "" {
@@ -309,7 +283,6 @@ func (server *Server) uploadContent(w http.ResponseWriter, request *http.Request
 	content := bytes.NewBuffer(make([]byte, 0, headers.ContentLength.Value()))
 	digest := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(content, digest), server.throttled(request, string(wire.UploadContent))); err != nil {
-		// The client went away inside the body: there is nobody to answer.
 		return
 	}
 	call.entry.BodySHA256, call.entry.BodyBytes = hex.EncodeToString(digest.Sum(nil)), content.Len()
@@ -335,7 +308,6 @@ func (server *Server) downloadContent(w http.ResponseWriter, request *http.Reque
 	query, err := wire.Decode[wire.CommonQuery](encoded)
 	call := newDriveCall(request, wire.DownloadContent, query.ConnectionID, query.BindingID)
 	call.entry.Query = queryLog(encoded)
-	// A Range of more than one range is well formed and never satisfiable.
 	var ranges []wire.ByteRange
 	asked, hasRange := request.Header.Get("Range"), request.Header.Get("Range") != ""
 	var rangeErr error
@@ -404,9 +376,6 @@ func (server *Server) downloadContent(w http.ResponseWriter, request *http.Reque
 	server.writeContent(w, request, content.reader(first, last-first+1))
 }
 
-// writeContent writes a download's content, at the pace of a `throttle` that
-// the answer control set for downloads: bytes_per_second for each second of
-// the clock since the answer began, so that a clock held still stalls it.
 func (server *Server) writeContent(w http.ResponseWriter, request *http.Request, content io.Reader) {
 	server.mu.Lock()
 	throttle := server.takeFault(string(wire.DownloadContent), "", "", request.PathValue("drive_id"), request.PathValue("sha256"), true)
@@ -453,8 +422,6 @@ func (server *Server) writeContent(w http.ResponseWriter, request *http.Request,
 	}
 }
 
-// throttled is the request's body, read at the pace of a `throttle` that the
-// answer control set for the endpoint.
 func (server *Server) throttled(request *http.Request, endpoint string) io.Reader {
 	server.mu.Lock()
 	defer server.mu.Unlock()
@@ -467,9 +434,6 @@ func (server *Server) throttled(request *http.Request, endpoint string) io.Reade
 	return &throttledBody{server: server, request: request, start: server.clock.Now(), rate: throttle.BytesPerSecond, read: read}
 }
 
-// driveSync accepts a drive sync report: its binding is the connection's and
-// of the report's Session, and its `task_id`, when it has one, names a task
-// that was issued for that Session on any connection of the instance.
 func (server *Server) driveSync(w http.ResponseWriter, request *http.Request) {
 	server.serve(w, request, endpoint{
 		name: "drive-sync", maxBytes: wire.DriveSyncReportJSONBytes, replayable: true,
@@ -501,8 +465,6 @@ func (server *Server) driveSync(w http.ResponseWriter, request *http.Request) {
 	})
 }
 
-// issuedTask says whether a tool instruction of the Session with taskID was
-// issued on any connection of the instance.
 func (server *Server) issuedTask(owner *instance, sessionID, taskID string) bool {
 	for _, conn := range server.connections {
 		if conn.instance != owner {
@@ -517,7 +479,6 @@ func (server *Server) issuedTask(owner *instance, sessionID, taskID string) bool
 	return false
 }
 
-// queryLog is a decoded query as the request log holds it.
 func queryLog(encoded []byte) map[string]string {
 	var query map[string]string
 	_ = json.Unmarshal(encoded, &query)

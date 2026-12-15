@@ -1,5 +1,3 @@
-// Package database owns the machine-readable PostgreSQL tenant and
-// policy contract shared by Go services, Bun services, and test infrastructure.
 package database
 
 import (
@@ -20,11 +18,33 @@ func PostgreSQLContractDigest() string {
 }
 
 type PostgreSQL struct {
-	Version                   int      `json:"version"`
-	WorkspaceTables           []string `json:"workspace_tables"`
-	AppendOnlyWorkspaceTables []string `json:"append_only_workspace_tables"`
-	GlobalTables              []string `json:"global_tables"`
-	SpecialPolicies           []Policy `json:"special_policies"`
+	Version                   int          `json:"version"`
+	WorkspaceTables           []string     `json:"workspace_tables"`
+	AppendOnlyWorkspaceTables []string     `json:"append_only_workspace_tables"`
+	GlobalTables              []string     `json:"global_tables"`
+	SpecialPolicies           []Policy     `json:"special_policies"`
+	Columns                   []Column     `json:"columns"`
+	Constraints               []Constraint `json:"constraints"`
+}
+
+type Column struct {
+	Table     string `json:"table"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	NotNull   bool   `json:"not_null"`
+	Default   string `json:"default,omitempty"`
+	Identity  string `json:"identity,omitempty"`
+	Generated string `json:"generated,omitempty"`
+}
+
+func (c Column) FilledByTheDatabase() bool {
+	return !c.NotNull || c.Default != "" || c.Identity != "" || c.Generated != ""
+}
+
+type Constraint struct {
+	Table      string `json:"table"`
+	Name       string `json:"name"`
+	Definition string `json:"definition"`
 }
 
 type Policy struct {
@@ -72,6 +92,22 @@ func LoadPostgreSQL() (PostgreSQL, error) {
 			return PostgreSQL{}, fmt.Errorf("PostgreSQL contract contains duplicate policy %q", policy.Name)
 		}
 		policies[key] = true
+	}
+	columns := map[string]bool{}
+	for _, column := range contract.Columns {
+		key := column.Table + "\x00" + column.Name
+		if tables[column.Table] == "" || column.Name == "" || column.Type == "" || columns[key] {
+			return PostgreSQL{}, fmt.Errorf("PostgreSQL contract contains an invalid or repeated column %q", column.Name)
+		}
+		columns[key] = true
+	}
+	constraints := map[string]bool{}
+	for _, constraint := range contract.Constraints {
+		key := constraint.Table + "\x00" + constraint.Name
+		if tables[constraint.Table] == "" || constraint.Name == "" || constraint.Definition == "" || constraints[key] {
+			return PostgreSQL{}, fmt.Errorf("PostgreSQL contract contains an invalid or repeated constraint %q", constraint.Name)
+		}
+		constraints[key] = true
 	}
 	return contract, nil
 }

@@ -1,16 +1,3 @@
-//! Session preparation of `tetral server run` against the reference control
-//! server, as separate processes over real HTTP and SSE with real
-//! directories and symbolic links, each on its own controlled clock: the
-//! failure of each check and what a preparation creates or never creates, a
-//! repeated or changed preparation, the bindings of two App Servers and of
-//! ended connections, the record and probe limits, and a held probe under
-//! heartbeats and shutdown.
-//!
-//! Besides the counters that `tetral_tests::machine` names, the App Server
-//! reports the test seam counter `probe.spawn` for each directory probe it
-//! starts, and each probe waits at the barrier `probe.started` after its
-//! input is written and before its result is read and it is reaped.
-
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -33,7 +20,6 @@ use tetral_tests::socket_directory;
 const PROBE_STARTED: &str = "probe.started";
 const PROBE_SPAWN: &str = "probe.spawn";
 
-/// A `session.prepare` payload with no drives and no repositories.
 fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
     json!({
         "session_id": session,
@@ -41,11 +27,9 @@ fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
         "cwd": cwd,
         "drives": [],
         "drive_exclude": [],
-        "repositories": [],
     })
 }
 
-/// Issues `session.close` and gives its `message_id`.
 fn close(engine: &ReferenceServer, session: &str, binding: &str) -> String {
     let issued = engine.control(
         "close",
@@ -57,7 +41,6 @@ fn close(engine: &ReferenceServer, session: &str, binding: &str) -> String {
     issued["message_id"].as_str().unwrap().to_owned()
 }
 
-/// The names in `directory`, sorted.
 fn listing(directory: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(directory)
         .unwrap()
@@ -77,8 +60,6 @@ fn directory_with_marker(path: PathBuf) -> PathBuf {
 fn each_failed_check_reports_its_code_and_creates_nothing_and_a_valid_link_prepares_its_target() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
-    // The case of the link through /var needs the App Server's root below
-    // /var: on macOS the user's temporary directory, wherever TMPDIR points.
     let directory = if cfg!(target_os = "macos") {
         let named = std::process::Command::new("getconf")
             .arg("DARWIN_USER_TEMP_DIR")
@@ -186,7 +167,6 @@ fn each_failed_check_reports_its_code_and_creates_nothing_and_a_valid_link_prepa
     let mut case =
         record.case("a project reached through /tmp and the link into the root through /var");
     if cfg!(target_os = "macos") {
-        // macOS's /tmp and /var are links into /private.
         let through_tmp = tempfile::tempdir_in("/tmp").unwrap();
         let message_id = prepare(&engine, &payload("sess_tmp", "bind_1", through_tmp.path()));
         let canonical = Path::new("/private").join(through_tmp.path().strip_prefix("/").unwrap());
@@ -231,7 +211,6 @@ fn each_failed_check_reports_its_code_and_creates_nothing_and_a_valid_link_prepa
 
     let mut case = record.case("a link to a directory whose name is not UTF-8");
     if cfg!(target_os = "linux") {
-        // Their own directory keeps the name out of the later listings of `base`.
         let holder = base.join("not_utf8");
         let latin1 = holder.join(OsStr::from_bytes(b"caf\xe9"));
         fs::create_dir_all(&latin1).unwrap();
@@ -486,8 +465,6 @@ fn a_probe_result_after_a_new_connection_changes_no_binding_and_a_resumed_stream
     machine.seams.wait_until_waiting(PROBE_STARTED, 8);
     new_connection(&engine, &machine);
     machine.seams.release_one(PROBE_STARTED);
-    // A slot comes back only once a probe of the old connection is reaped,
-    // after its owner took the result.
     let late = prepare(&engine, &payload("sess_9", "bind_1", &project));
     machine.seams.wait_for_count(PROBE_SPAWN, 9);
     for index in 1..=8 {
@@ -511,8 +488,6 @@ fn a_probe_result_after_a_new_connection_changes_no_binding_and_a_resumed_stream
     let events = engine.requests("events").len();
     engine.control("break_stream", json!({ "instance_id": INSTANCE }));
     machine.wait_for("resuming");
-    // The reconnect backoff's second wait, 2 seconds and at most 20% of
-    // jitter, since no heartbeat has confirmed the new connection.
     machine.seams.advance(seconds(2.4));
     wait_until("the resume", || engine.requests("events").len() > events);
     machine.wait_for("online");
@@ -564,8 +539,6 @@ fn a_waiting_preparation_spawns_only_once_a_probe_is_reaped_and_never_once_close
     machine.seams.release_one(PROBE_STARTED);
     machine.seams.wait_for_count(PROBE_SPAWN, 9);
     machine.seams.wait_until_waiting(PROBE_STARTED, 8);
-    // A pass of the barrier goes to any of the waiting probes, the ninth's
-    // included once it has spawned.
     let reaped = |count: usize| {
         wait_until(&format!("{count} reaped probes reported"), || {
             held.iter()
@@ -624,8 +597,6 @@ fn a_freed_probe_slot_goes_to_the_longest_waiting_preparation() {
     machine.seams.release_one(PROBE_STARTED);
     machine.seams.wait_for_count(PROBE_SPAWN, 9);
     machine.seams.wait_until_waiting(PROBE_STARTED, 8);
-    // The probe that took the slot runs out its limit, and the preparation
-    // still waiting runs out its wait, at the same time.
     machine.seams.advance(seconds(5.0));
     assert_eq!(outcome(&engine, &ninth), failed("cwd_check_timeout"));
     assert_eq!(outcome(&engine, &tenth), failed("resource_exhausted"));
@@ -658,10 +629,6 @@ fn eight_probes_held_for_five_seconds_time_out_and_keep_their_slots_until_reaped
     machine.seams.wait_until_waiting(PROBE_STARTED, 8);
     let ninth = prepare(&engine, &payload("sess_9", "bind_1", &project));
     quiesce(&machine, 9);
-    // Each Session binding owner acts on its passed probe deadline before
-    // it answers the listing, and the Connection owner has settled on the
-    // clock's time, so the listing shows both the probes and the waiting
-    // preparation as of 4.999 seconds.
     machine.advance(seconds(4.999));
     for index in 1..=9 {
         assert_eq!(
@@ -757,7 +724,6 @@ fn a_held_probe_blocks_neither_heartbeats_nor_the_shutdown() {
     machine.seams.hold(PROBE_STARTED);
     let held = prepare(&engine, &payload("sess_held", "bind_1", &project));
     machine.seams.wait_until_waiting(PROBE_STARTED, 1);
-    // The ready ACK made the first grant; each heartbeat's ACK makes one.
     for (heartbeat, grants) in (1..=4).zip(2..) {
         engine.advance(seconds(15.0));
         wait_for_received(&engine, "heartbeat", heartbeat);
@@ -784,7 +750,7 @@ fn a_held_probe_blocks_neither_heartbeats_nor_the_shutdown() {
         app_server, seams, ..
     } = machine;
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object()["connection_state"], "stopped");
     assert_eq!(seams.count("shutdown.waiting"), 1);
@@ -852,8 +818,6 @@ fn get_sessions_lists_a_staged_preparation_and_the_error_of_a_failed_one() {
     case.pass();
 }
 
-/// Writes a `session.prepare` with `payload` on the instance's stream under
-/// `message_id`, issuing nothing.
 fn send_prepare(engine: &ReferenceServer, machine: &Machine, message_id: &str, payload: &Value) {
     send(
         engine,
@@ -955,8 +919,6 @@ fn a_new_binding_finds_no_room_in_a_replay_ledger_with_only_its_reserve_free() {
     let mut case = record.case("4,032 closes recorded, then a preparation of a new binding");
     let machine = online_machine(&mut case, &engine, &base.join("machine"));
     let connection_id = machine.status()["connection_id"].clone();
-    // The ledger's 4,096 entries less its 64 reserved ones; closes that
-    // Engine never issued stay recorded, since Engine refuses their reports.
     let filling = 4_032;
     for index in 0..filling {
         send(
@@ -990,10 +952,6 @@ fn a_preparation_addressed_to_an_earlier_connection_fails_with_stale_connection(
 
     let mut case = record.case("a session.prepare naming the connection before the current one");
     let machine = online_machine(&mut case, &engine, &base.join("machine"));
-    // The second connection's ready ACK is withheld, so that the copy naming
-    // the first connection waits in staging while Engine issues the same
-    // message_id on the second; the report then answers an issued
-    // instruction and is accepted.
     answer_fault(
         &engine,
         json!({ "endpoint": "ready", "count": 1, "action": "withhold" }),

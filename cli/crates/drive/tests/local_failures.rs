@@ -1,5 +1,3 @@
-//! Local storage failures are recorded at the Drive owner with correlation;
-//! SQLite errors do not become successful settlement or lose pending writes.
 mod support;
 
 use drive::state::Write;

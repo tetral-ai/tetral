@@ -61,6 +61,11 @@ bounded observer.
   pauses only while that candidate connects and verifies. If the server does
   not yet present such a chain, the store is unavailable until it does; the
   removed CA is not kept in use.
+- **A server that stopped taking writes.** Work that fails with `25006`,
+  `57P03`, or `0A000` whose message says `during recovery` makes the owner
+  build and verify a new generation and drain the one that got the answer, at
+  most once in 5 seconds and never beside another replacement. The work's own
+  failure is thrown as it was.
 - **Invalid updates.** A malformed bundle, a non-CA certificate, a
   not-yet-valid anchor or a bundle without a currently valid anchor leaves the
   active generation in place and reports failure. It cannot broaden trust.
@@ -71,8 +76,6 @@ bounded observer.
   most two pools: the candidate and the generation that is draining. An update
   observed during a replacement is re-read after the old pool closes; a trust
   removal observed then takes effect at that point, within the drain bound.
-  The aggregate connection budget (`deploy/helm/connection_budget_test.go`)
-  counts both generations for each Bun process.
 - **Drain.** A replaced or retired generation waits for its admitted work up to
   the drain bound, then closes.
 - **Expiry.** `withSQL` refuses new work once the latest retained anchor of
@@ -93,3 +96,6 @@ bounded observer.
   waits for a pool's close one second past the time it gave the pool and then
   goes on, so a close the driver never settles holds neither a failed startup
   nor a replacement nor `close()`.
+- **Stats.** `stats()` gives the generations held (two while one replaces
+  another), the operations that hold a generation, waiting for a connection
+  included, and the connections the held generations may open together.

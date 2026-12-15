@@ -11,8 +11,6 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference"
 )
 
-// runMainVariable makes the test binary run main instead of its tests, so
-// that a test starts tetral-reference as a process of its own.
 const runMainVariable = "TETRAL_REFERENCE_RUN_MAIN"
 
 func TestMain(m *testing.M) {

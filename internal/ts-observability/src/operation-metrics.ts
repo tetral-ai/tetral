@@ -3,10 +3,9 @@ import type { Declarations } from "./declarations.js";
 import { MetricRegistry, renderMetrics } from "./metric-registry.js";
 import type { Histogram, MetricSample } from "./metric-registry.js";
 
-/** Minimal scalar record emitted at the completed owning shutdown boundary. */
 export type ShutdownPhaseLogRecord = {
   readonly event: "workload.shutdown.phase_completed";
-  readonly component: "workload";
+  readonly component: OperationService;
   readonly operation: string;
   readonly outcome: string;
   readonly "duration.seconds": number;
@@ -15,21 +14,8 @@ export type ShutdownPhaseLogRecord = {
 export type ShutdownPhaseLogger = { readonly info: (record: ShutdownPhaseLogRecord) => void };
 
 export type OperationService = "provider-gateway" | "mcp-connector" | "agent-runtime";
-/**
- * `success` is accepted from existing callers and recorded as `ok`. The
- * recorded domain is `observe`'s: `ok`, `rejected`, `error` or a code the
- * operation declares, so any other outcome counts as `error`.
- */
 export type OperationOutcome = "ok" | "success" | "error" | "cancelled" | "rejected" | "timeout" | "duplicate" | "stale" | "failed";
 
-/**
- * Duration histograms of one service's owned operations: an operation its
- * table marks long goes to `tetral_long_operation_duration_seconds` with the
- * long-operation buckets, every other one to
- * `tetral_operation_duration_seconds` with the request buckets. Each owning
- * constructor supplies its static operation domain; other inputs share
- * `unknown_method`.
- */
 export class OperationMetricsRegistry {
   readonly #registry: MetricRegistry;
   readonly #request: Histogram;
@@ -50,15 +36,14 @@ export class OperationMetricsRegistry {
     this.#record(operation, outcome, durationSeconds);
   }
 
-  /** The owning phase has completed; stderr can outlive the metrics listener. */
   observeShutdown(operation: string, outcome: OperationOutcome, durationSeconds: number, logger?: ShutdownPhaseLogger): void {
     const recorded = this.#record(operation, outcome, durationSeconds);
     if (recorded === undefined) return;
     try {
-      logger?.info({ event: "workload.shutdown.phase_completed", component: "workload",
+      logger?.info({ event: "workload.shutdown.phase_completed", component: this.service,
         operation: recorded.operation, outcome: recorded.outcome,
         "duration.seconds": durationSeconds, "metric.observation.count": recorded.count });
-    } catch { /* Diagnostic delivery cannot change the owning shutdown result. */ }
+    } catch {  }
   }
 
   collect(): MetricSample[] { return this.#registry.collect(); }

@@ -1,0 +1,780 @@
+{
+ "states": {
+  "none": "the thread has no stored summary that is neither swapped nor void, no request row of a summary kind is `open`, no background summary request runs, and no write of a summary is unconfirmed",
+  "background_running": "the database holds nothing of it: a background summary request runs as a task of the thread's Scope in the memory of the pod that holds the thread",
+  "store_unconfirmed": "the memory of the pod holds a usable reply of a background summary request, and the retry policy of its `StoreSummary` is exhausted; the database holds the summary or does not",
+  "void_unconfirmed": "the memory of the pod holds the decision to void the thread's stored summary, with its reason, and the retry policy of its `VoidSummary` is exhausted; the database holds the summary as stored or as void",
+  "record_unconfirmed": "the memory of the pod holds the times, the usage and the failure of a background summary request that ended without a usable reply, and the retry policy of its `RecordModelRequestSpans` is exhausted; the database holds the request's spans or nothing of it",
+  "stored_background": "a stored summary marked `background` that is neither swapped nor void, with no void of it unconfirmed",
+  "sync_open": "a request row of a summary kind is `open`: a synchronous summary request of the thread's turn",
+  "stored_sync": "a stored summary marked `sync` that is neither swapped nor void, with no void of it unconfirmed"
+ },
+ "events": {
+  "before_request": "the thread is about to send a model request (CP-2)",
+  "reply_usable": "the summary request ends with a usable reply",
+  "reply_failed": "the summary request ends without a usable reply",
+  "turn_end": "the thread's turn ends, or pauses with `requires_action`",
+  "interrupt": "the commit of an interrupt of the thread",
+  "pod_loss": "the loss of the thread's Runtime pod",
+  "scope_closes": "the thread's Scope closes: the thread leaves memory, its pod drains, or its Session is released or archived",
+  "custody_lost": "Bridge answers a write of the thread `stale`",
+  "delete": "the deletion of the Session"
+ },
+ "cells": [
+  {
+   "event": "before_request",
+   "state": "none",
+   "when": "compaction is due (CP-1) and has something to shorten (CP-3)",
+   "reachable": true,
+   "to": "sync_open"
+  },
+  {
+   "event": "before_request",
+   "state": "none",
+   "when": "compaction is not due and the conditions of CP-9 hold",
+   "reachable": true,
+   "to": "background_running"
+  },
+  {
+   "event": "before_request",
+   "state": "none",
+   "when": "neither holds",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "background_running",
+   "when": "compaction is not due",
+   "reachable": true,
+   "to": "background_running"
+  },
+  {
+   "event": "before_request",
+   "state": "background_running",
+   "when": "compaction is due",
+   "reachable": true,
+   "to": "background_running"
+  },
+  {
+   "event": "before_request",
+   "state": "store_unconfirmed",
+   "when": "Bridge answers the resend `stored` or `duplicate`",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "before_request",
+   "state": "store_unconfirmed",
+   "when": "the resend passes its deadline, and Bridge committed it or an earlier attempt",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "before_request",
+   "state": "store_unconfirmed",
+   "when": "the resend passes its deadline, and Bridge committed no attempt",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "void_unconfirmed",
+   "when": "Bridge answers the resend `voided` or `duplicate`, or the resend passes its deadline after Bridge committed an attempt",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "void_unconfirmed",
+   "when": "the resend passes its deadline, Bridge committed no attempt, and the summary is a background one",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "before_request",
+   "state": "void_unconfirmed",
+   "when": "the resend passes its deadline, Bridge committed no attempt, and the summary is a synchronous one",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "before_request",
+   "state": "record_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_background",
+   "when": "Bridge answers `committed` or `duplicate`",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_background",
+   "when": "the kept part is over the limit of CP-11, the rebuild fails, or Bridge answers `entry_changed`; and the `VoidSummary` is answered",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_background",
+   "when": "the retry policy of that `VoidSummary` is exhausted",
+   "reachable": true,
+   "to": "void_unconfirmed"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_background",
+   "when": "`CommitCompaction` is answered `conflict` or passes its deadline, and Bridge committed the swap",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_background",
+   "when": "`CommitCompaction` is answered `conflict` or passes its deadline, and Bridge did not commit the swap",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "before_request",
+   "state": "sync_open",
+   "reachable": false,
+   "why": "the turn waits for the open summary request"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_sync",
+   "when": "Bridge answers `committed` or `duplicate`",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_sync",
+   "when": "Bridge answers `entry_changed` to the first synchronous summary of the attempt, and the `VoidSummary` is answered",
+   "reachable": true,
+   "to": "sync_open"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_sync",
+   "when": "Bridge answers `entry_changed` to the second synchronous summary of the attempt, and the `VoidSummary` is answered",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_sync",
+   "when": "the retry policy of the `VoidSummary` of the first `entry_changed` is exhausted",
+   "reachable": true,
+   "to": "void_unconfirmed"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_sync",
+   "when": "the rebuild fails",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_sync",
+   "when": "`CommitCompaction` is answered `conflict` or passes its deadline, and Bridge committed the swap",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "before_request",
+   "state": "stored_sync",
+   "when": "`CommitCompaction` is answered `conflict` or passes its deadline, and Bridge did not commit the swap",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "reply_usable",
+   "state": "none",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_usable",
+   "state": "background_running",
+   "when": "Bridge answers `stored` or `duplicate`",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "reply_usable",
+   "state": "background_running",
+   "when": "the retry policy of the `StoreSummary` is exhausted",
+   "reachable": true,
+   "to": "store_unconfirmed"
+  },
+  {
+   "event": "reply_usable",
+   "state": "background_running",
+   "when": "Bridge answers `summary_exists`",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "reply_usable",
+   "state": "store_unconfirmed",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_usable",
+   "state": "void_unconfirmed",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_usable",
+   "state": "record_unconfirmed",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_usable",
+   "state": "stored_background",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_usable",
+   "state": "sync_open",
+   "when": "",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "reply_usable",
+   "state": "stored_sync",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_failed",
+   "state": "none",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_failed",
+   "state": "background_running",
+   "when": "the first unusable reply of the attempt",
+   "reachable": true,
+   "to": "background_running"
+  },
+  {
+   "event": "reply_failed",
+   "state": "background_running",
+   "when": "the request that ends the attempt has ended, and Bridge answers its record",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "reply_failed",
+   "state": "background_running",
+   "when": "the retry policy of the `RecordModelRequestSpans` is exhausted",
+   "reachable": true,
+   "to": "record_unconfirmed"
+  },
+  {
+   "event": "reply_failed",
+   "state": "store_unconfirmed",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_failed",
+   "state": "void_unconfirmed",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_failed",
+   "state": "record_unconfirmed",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_failed",
+   "state": "stored_background",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "reply_failed",
+   "state": "sync_open",
+   "when": "a failure that [thread and turn](thread-turn.md), TT-F1, makes retryable, and `retryBudgets.compaction` admits a retry",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "reply_failed",
+   "state": "sync_open",
+   "when": "a \"too long\" answer, the first to the fourth of the attempt",
+   "reachable": true,
+   "to": "sync_open"
+  },
+  {
+   "event": "reply_failed",
+   "state": "sync_open",
+   "when": "the first unusable reply of the attempt",
+   "reachable": true,
+   "to": "sync_open"
+  },
+  {
+   "event": "reply_failed",
+   "state": "sync_open",
+   "when": "a failure that terminates its thread ([thread and turn](thread-turn.md), TT-F2), other than a \"too long\" answer",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "reply_failed",
+   "state": "sync_open",
+   "when": "any other end: a retryable failure with the budget spent, a failure that admits no retry and ends its thread idle (TT-F1), a fifth \"too long\" answer, a second unusable reply, a reply at its output limit, a reply that the content filter blocks",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "reply_failed",
+   "state": "stored_sync",
+   "reachable": false,
+   "why": "no summary request runs"
+  },
+  {
+   "event": "turn_end",
+   "state": "none",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "turn_end",
+   "state": "background_running",
+   "when": "",
+   "reachable": true,
+   "to": "background_running"
+  },
+  {
+   "event": "turn_end",
+   "state": "store_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "store_unconfirmed"
+  },
+  {
+   "event": "turn_end",
+   "state": "void_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "void_unconfirmed"
+  },
+  {
+   "event": "turn_end",
+   "state": "record_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "record_unconfirmed"
+  },
+  {
+   "event": "turn_end",
+   "state": "stored_background",
+   "when": "",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "turn_end",
+   "state": "sync_open",
+   "reachable": false,
+   "why": "the turn waits for the open summary request and cannot end before the request ends"
+  },
+  {
+   "event": "turn_end",
+   "state": "stored_sync",
+   "when": "",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "interrupt",
+   "state": "none",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "interrupt",
+   "state": "background_running",
+   "when": "",
+   "reachable": true,
+   "to": "background_running"
+  },
+  {
+   "event": "interrupt",
+   "state": "store_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "store_unconfirmed"
+  },
+  {
+   "event": "interrupt",
+   "state": "void_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "void_unconfirmed"
+  },
+  {
+   "event": "interrupt",
+   "state": "record_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "record_unconfirmed"
+  },
+  {
+   "event": "interrupt",
+   "state": "stored_background",
+   "when": "",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "interrupt",
+   "state": "sync_open",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "interrupt",
+   "state": "stored_sync",
+   "when": "",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "pod_loss",
+   "state": "none",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "pod_loss",
+   "state": "background_running",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "pod_loss",
+   "state": "store_unconfirmed",
+   "when": "Bridge committed an attempt of the `StoreSummary`",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "pod_loss",
+   "state": "store_unconfirmed",
+   "when": "Bridge committed no attempt",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "pod_loss",
+   "state": "void_unconfirmed",
+   "when": "Bridge committed an attempt of the `VoidSummary`",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "pod_loss",
+   "state": "void_unconfirmed",
+   "when": "Bridge committed no attempt, and the summary is a background one",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "pod_loss",
+   "state": "void_unconfirmed",
+   "when": "Bridge committed no attempt, and the summary is a synchronous one",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "pod_loss",
+   "state": "record_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "pod_loss",
+   "state": "stored_background",
+   "when": "",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "pod_loss",
+   "state": "sync_open",
+   "when": "`retryBudgets.compaction` admits a retry",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "pod_loss",
+   "state": "sync_open",
+   "when": "the budget is spent",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "pod_loss",
+   "state": "stored_sync",
+   "when": "",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "scope_closes",
+   "state": "none",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "scope_closes",
+   "state": "background_running",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "scope_closes",
+   "state": "store_unconfirmed",
+   "when": "Bridge commits the attempt, or had committed an earlier one",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "scope_closes",
+   "state": "store_unconfirmed",
+   "when": "no attempt is committed",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "scope_closes",
+   "state": "void_unconfirmed",
+   "when": "Bridge commits the attempt, or had committed an earlier one",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "scope_closes",
+   "state": "void_unconfirmed",
+   "when": "no attempt is committed, and the summary is a background one",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "scope_closes",
+   "state": "void_unconfirmed",
+   "when": "no attempt is committed, and the summary is a synchronous one",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "scope_closes",
+   "state": "record_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "scope_closes",
+   "state": "stored_background",
+   "when": "",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "scope_closes",
+   "state": "sync_open",
+   "when": "",
+   "reachable": true,
+   "to": "sync_open"
+  },
+  {
+   "event": "scope_closes",
+   "state": "stored_sync",
+   "when": "",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "custody_lost",
+   "state": "none",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "custody_lost",
+   "state": "background_running",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "custody_lost",
+   "state": "store_unconfirmed",
+   "when": "Bridge had committed an attempt of the `StoreSummary`",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "custody_lost",
+   "state": "store_unconfirmed",
+   "when": "Bridge had committed no attempt",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "custody_lost",
+   "state": "void_unconfirmed",
+   "when": "Bridge had committed an attempt of the `VoidSummary`",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "custody_lost",
+   "state": "void_unconfirmed",
+   "when": "Bridge had committed no attempt, and the summary is a background one",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "custody_lost",
+   "state": "void_unconfirmed",
+   "when": "Bridge had committed no attempt, and the summary is a synchronous one",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "custody_lost",
+   "state": "record_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "custody_lost",
+   "state": "stored_background",
+   "when": "",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "custody_lost",
+   "state": "sync_open",
+   "when": "",
+   "reachable": true,
+   "to": "sync_open"
+  },
+  {
+   "event": "custody_lost",
+   "state": "stored_sync",
+   "when": "",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "delete",
+   "state": "none",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "delete",
+   "state": "background_running",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "delete",
+   "state": "store_unconfirmed",
+   "when": "Bridge had committed an attempt of the `StoreSummary`",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "delete",
+   "state": "store_unconfirmed",
+   "when": "Bridge had committed no attempt",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "delete",
+   "state": "void_unconfirmed",
+   "when": "Bridge had committed an attempt of the `VoidSummary`",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "delete",
+   "state": "void_unconfirmed",
+   "when": "Bridge had committed no attempt, and the summary is a background one",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "delete",
+   "state": "void_unconfirmed",
+   "when": "Bridge had committed no attempt, and the summary is a synchronous one",
+   "reachable": true,
+   "to": "stored_sync"
+  },
+  {
+   "event": "delete",
+   "state": "record_unconfirmed",
+   "when": "",
+   "reachable": true,
+   "to": "none"
+  },
+  {
+   "event": "delete",
+   "state": "stored_background",
+   "when": "",
+   "reachable": true,
+   "to": "stored_background"
+  },
+  {
+   "event": "delete",
+   "state": "sync_open",
+   "reachable": false,
+   "why": "a Session with a running thread is not deleted"
+  },
+  {
+   "event": "delete",
+   "state": "stored_sync",
+   "when": "",
+   "reachable": true,
+   "to": "stored_sync"
+  }
+ ]
+}

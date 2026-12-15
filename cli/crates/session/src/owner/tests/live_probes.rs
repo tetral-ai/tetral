@@ -1,5 +1,3 @@
-//! Linux process evidence runs in its own test subprocess: making the shared
-//! test runner a child subreaper would change unrelated tests' child ownership.
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::time::Instant;
@@ -48,8 +46,6 @@ fn ending_a_preparation_terminates_and_reaps_its_live_probe_tree() {
     }
 }
 
-// Own only these two fixture PIDs. On assertion failure, kill and reap any
-// still-owned child before the isolated subreaper exits. Never waitpid(-1).
 struct Children(Vec<Pid>);
 impl Children {
     fn reaped(&mut self, pid: Pid) {
@@ -83,8 +79,6 @@ async fn check_end(reason: &str) {
     );
     let python = String::from_utf8(python.stdout).unwrap();
     let program = directory.path().join("probe");
-    // Each process holds stdout open and waits on a private handshake socket.
-    // A direct-child-only kill leaves the descendant alive and blocks EOF.
     std::fs::write(
         &program,
         format!(
@@ -201,9 +195,6 @@ os._exit(0)
         "the direct child was already reaped before completion"
     );
     children.reaped(parent);
-    // EOF proves its descriptors closed, but Linux can still be finishing
-    // do_exit before the descendant becomes waitable. Observe that transition
-    // directly; only the direct child must already be reaped at ProbeDone.
     let status = tokio::time::timeout(LIMIT, async {
         loop {
             if let Some((_, status)) = waitpid(Some(descendant), WaitOptions::NOHANG).unwrap() {

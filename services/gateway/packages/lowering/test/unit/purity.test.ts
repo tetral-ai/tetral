@@ -1,4 +1,3 @@
-// Layer 1: the lowering package's names, read in process.
 import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -7,10 +6,6 @@ import * as ts from "typescript";
 const workspace = join(import.meta.dir, "../../../..");
 const source = join(workspace, "packages/lowering/src");
 
-// Lowering is pure: it turns one value into another. Every name it uses is
-// declared by itself, by the protocol package, by the protobuf codec of the
-// generated messages or by the language. Of what a runtime declares it uses
-// the text codecs and their error, never the network, the process or a file.
 const pureRuntimeNames = new Set(["DOMException", "TextDecoder", "TextEncoder"]);
 
 test("lowering uses no name that a runtime declares, the text codecs apart", () => {
@@ -42,7 +37,6 @@ test("lowering uses no name that a runtime declares, the text codecs apart", () 
   for (const path of files) {
     const file = program.getSourceFile(path)!;
     const name = relative(workspace, path);
-    // A name nothing declares is a runtime's too: its types are not loaded here.
     for (const diagnostic of program.getSemanticDiagnostics(file)) {
       foreign.add(`${name}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`);
     }

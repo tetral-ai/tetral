@@ -1,9 +1,3 @@
-//! The fitting of `drive_sync` against the contract's boundary cases of
-//! `protocol/tool-execution-v1.fixtures.json`'s `terminal_with_drive_sync`,
-//! and the placement of mount failures and downloads in the answers of a
-//! drive sync's `DriveSyncPort`: each output is validated as a result's
-//! `drive_sync` by the protocol types.
-
 mod support;
 
 use drive::outcome::{Facts, MAX_BYTES, fit};
@@ -29,7 +23,6 @@ fn named(name: &str) -> Value {
         .clone()
 }
 
-/// The fixture's `drive_sync` as facts.
 fn facts() -> Facts {
     let outcome: DriveSyncOutcome =
         serde_json::from_value(fixture()["result"]["drive_sync"].clone()).unwrap();
@@ -49,12 +42,10 @@ fn rejection(path: String) -> DriveRejection {
     }
 }
 
-/// `outcome` is valid as the fixture result's `drive_sync`; its size.
 fn valid(outcome: &DriveSyncOutcome) -> usize {
     valid_in("terminal_with_drive_sync", outcome)
 }
 
-/// `outcome` is valid as the `drive_sync` of the fixture `name`'s result.
 fn valid_in(name: &str, outcome: &DriveSyncOutcome) -> usize {
     let mut value = named(name);
     value["result"]["drive_sync"] = serde_json::to_value(outcome).unwrap();
@@ -68,7 +59,6 @@ const PREFIX: &str = "/tetral/sessions/id_session_id/drives/id_drive_id/";
 #[test]
 fn rejections_past_one_hundred_are_counted_in_the_total() {
     let mut input = facts();
-    // In reverse, so the first 100 in path order are the ones kept.
     input.rejected = (0..150)
         .rev()
         .map(|index| rejection(format!("{PREFIX}r{index:03}")))
@@ -95,8 +85,6 @@ fn an_outcome_of_exactly_64_kib_is_kept_whole_and_one_byte_more_is_cut_with_tota
     input.rejected[0] = rejection(format!("{path}x"));
     let cut = fit(input).drive_sync.unwrap();
     assert!(valid(&cut) <= MAX_BYTES);
-    // The prefix keeps the rejection; the `not_synced` entry gives way to
-    // its total.
     assert_eq!(cut.rejected.len(), 1);
     assert_eq!(cut.rejected_total, None);
     assert!(cut.not_synced.is_empty());
@@ -113,8 +101,6 @@ fn one_hundred_long_paths_keep_the_longest_prefix_that_fits() {
     input.rejected = (0..100).map(|index| rejection(long_path(index))).collect();
     let outcome = fit(input.clone()).drive_sync.unwrap();
     assert!(valid(&outcome) <= MAX_BYTES);
-    // `drive_sync_long_paths_cut_to_fit`: the most entries whose outcome,
-    // with its total, fits.
     let kept = outcome.rejected.len();
     assert!(kept < 100);
     assert_eq!(outcome.rejected_total.map(|total| total.get()), Some(100));
@@ -207,8 +193,6 @@ fn point(first: bool, running: bool) -> protocol::ports::DriveSyncPoint {
     }
 }
 
-/// A Session whose drive's mount check fails; with `listed`, the drive is
-/// also listed and served, as by an earlier mount.
 async fn failing_session(env: &support::Env, session: &str, listed: bool) -> support::Session {
     let session = env
         .session(session, drive::state::Write::default(), listed)
@@ -252,7 +236,6 @@ async fn mount_failures_reach_only_the_first_result_and_downloads_only_running_o
         })
         .await;
     assert_eq!(checked.drive_sync, None);
-    // A stdin reply before the first report gets none of its failures.
     let reply = port
         .sync_point(point(false, true))
         .await

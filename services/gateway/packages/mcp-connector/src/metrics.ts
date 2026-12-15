@@ -1,24 +1,11 @@
 import { OperationMetricsRegistry, operationMetricsText } from "@tetral/ts-observability";
 import { mcpConnectorDeclarations } from "./logger.js";
-/**
- * @packageDocumentation
- *
- * Owns the MCP connector's in-memory counters, gauge, latency sums, and
- * Prometheus text rendering. It guards monotonic event counts, deterministic
- * label ordering, and escaped label values while retaining no request bodies,
- * credentials, or result content. The service
- * shell records terminal calls and manifest activity, the MCP client reports
- * credential refresh outcomes through process wiring, and the operations
- * listener publishes the rendered snapshot.
- */
 
-/** Enumerates the bounded outcomes recorded for credential refresh attempts. */
 export type McpConnectorRefreshAttemptOutcome = "success" | "failed";
 
-/** Carries one terminal MCP tool-call observation into the metrics registry. */
 export interface McpConnectorRunToolMetric {
   readonly tool: string;
-  readonly status: "completed" | "tool_error" | "runtime_error" | "unspecified";
+  readonly status: "completed" | "runtime_error" | "unspecified";
   readonly errorKind: string;
   readonly durationSeconds: number;
 }
@@ -35,19 +22,16 @@ type RunToolBucket = {
   latencySum: number;
 };
 
-/** Aggregates connector metrics in memory and renders their Prometheus form. */
 export class McpConnectorMetricsRegistry {
   readonly operations = new OperationMetricsRegistry("mcp-connector", ["RunMcpTool", "ListMcpTools", "shutdown_drain", "shutdown_cancel_join"], mcpConnectorDeclarations);
   readonly #runToolBuckets = new Map<string, RunToolBucket>();
   #sessionsActive = 0;
-  #manifestRefreshes = 0;
   #refreshAttempts: Record<McpConnectorRefreshAttemptOutcome, number> = {
     success: 0,
     failed: 0,
   };
 
-  /** Records one terminal call and clamps a negative duration before adding it to the latency sum. */
-  recordRunTool(input: McpConnectorRunToolMetric): void {
+    recordRunTool(input: McpConnectorRunToolMetric): void {
     const labels = {
       tool: input.tool,
       status: input.status,
@@ -61,23 +45,19 @@ export class McpConnectorMetricsRegistry {
     this.#runToolBuckets.set(key, bucket);
   }
 
-  /** Truncates and clamps a finite active-session count; callers supply finite observations. */
-  setSessionsActive(count: number): void {
+    setSessionsActive(count: number): void {
     this.#sessionsActive = Math.max(0, Math.trunc(count));
   }
 
-  /** Records one initial or notification-driven MCP manifest listing. */
-  recordManifestRefresh(): void {
-    this.#manifestRefreshes += 1;
-  }
-
-  /** Records the outcome of one attempted MCP credential refresh. */
-  recordRefreshAttempt(outcome: McpConnectorRefreshAttemptOutcome): void {
+    recordRefreshAttempt(outcome: McpConnectorRefreshAttemptOutcome): void {
     this.#refreshAttempts[outcome] += 1;
   }
 
-  /** Renders a deterministic Prometheus text snapshot of the current registry. */
-  render(): string {
+    render(): string {
+    return this.renderOwn() + operationMetricsText(this.operations);
+  }
+
+  renderOwn(): string {
     const lines: string[] = [
       "# HELP mcpconnector_calls_total MCP connector tool calls by tool, status, and error kind.",
       "# TYPE mcpconnector_calls_total counter",
@@ -98,15 +78,12 @@ export class McpConnectorMetricsRegistry {
       "# HELP mcpconnector_sessions_active Active MCP connector SDK sessions.",
       "# TYPE mcpconnector_sessions_active gauge",
       `mcpconnector_sessions_active ${this.#sessionsActive}`,
-      "# HELP mcpconnector_manifest_refreshes_total MCP manifest refreshes from initial list and tools/list_changed.",
-      "# TYPE mcpconnector_manifest_refreshes_total counter",
-      `mcpconnector_manifest_refreshes_total ${this.#manifestRefreshes}`,
       "# HELP mcpconnector_refresh_attempts_total MCP OAuth refresh attempts by outcome.",
       "# TYPE mcpconnector_refresh_attempts_total counter",
       `mcpconnector_refresh_attempts_total{outcome="success"} ${this.#refreshAttempts.success}`,
       `mcpconnector_refresh_attempts_total{outcome="failed"} ${this.#refreshAttempts.failed}`,
     );
-    return `${lines.join("\n")}\n${operationMetricsText(this.operations)}`;
+    return `${lines.join("\n")}\n`;
   }
 }
 

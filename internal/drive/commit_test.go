@@ -12,9 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// Two commits of one path with the same base, one through each service's pool,
-// race 100 times. The drive lock must decide them one after the other: one
-// gets a new version and the other a conflict naming it.
 func TestConcurrentCommitsOfOnePathAcceptExactlyOne(t *testing.T) {
 	f := newFixture(t)
 	driveID := f.newDrive(drive.Settings{})
@@ -119,16 +116,14 @@ func TestCommitPathRules(t *testing.T) {
 		})
 	}
 
-	// Rules 7 to 9 see the changes decided before the path in its own commit:
-	// deletions first, then the earlier writes, each a new file.
 	for _, tc := range []struct {
 		name     string
 		existing []string
 		deleted  []string
-		stale    bool // the deletions carry a base the files do not have
+		stale    bool
 		earlier  []string
 		path     string
-		rule     string // "" for an accepted write
+		rule     string
 	}{
 		{name: "case-folded twin written earlier", earlier: []string{"report.md"}, path: "Report.md", rule: "another file's path equals this path under case folding"},
 		{name: "file written earlier at a folder", earlier: []string{"a/b"}, path: "a/b/c", rule: "a file exists at a folder of this path"},
@@ -308,15 +303,13 @@ func TestCommitDecisionRules(t *testing.T) {
 	})
 }
 
-// The database is reached over the network, so a commit's statements must
-// not grow with its changes.
 func TestCommitStatementsDoNotGrowWithItsChanges(t *testing.T) {
 	f := newFixture(t)
 	for _, tc := range []struct {
 		name       string
-		newVersion bool         // each change makes a new version
-		reason     drive.Reason // why each change is rejected, if it is
-		capped     bool         // the drive's max_files is the existing files' count
+		newVersion bool
+		reason     drive.Reason
+		capped     bool
 		changes    func(paths []string, sha, other string) []drive.Change
 	}{
 		{"new files", true, "", false, func(paths []string, sha, _ string) []drive.Change {
@@ -424,8 +417,6 @@ func TestCommitStatementsDoNotGrowWithItsChanges(t *testing.T) {
 	}
 }
 
-// commitDirect commits without the usage check, for fixtures that set the
-// Workspace row by hand.
 func commitDirect(t *testing.T, f *fixture, driveID string, change drive.Change) drive.ChangeResult {
 	t.Helper()
 	result, err := f.api.Commit(f.ctx, f.ws, driveID, apiWriter, drive.ModeMachine, []drive.Change{change})

@@ -44,7 +44,7 @@ func TestGeneratedKeysAreDistinctAndOnlyTheirDigestsAreStored(t *testing.T) {
 		issued     ConnectionKey
 	)
 	if err := client.WithWorkspaceTx(ctx, string(ws), "instance.test_keys", func(tx *dbconnect.Tx) error {
-		registered, err := CreateUserInstance(ctx, tx, ws, "keys")
+		registered, err := CreatePersistentInstance(ctx, tx, ws, "keys", IsolationSandboxed)
 		if err != nil {
 			return err
 		}

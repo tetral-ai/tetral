@@ -289,121 +289,6 @@
       ],
       "additionalProperties": true
     },
-    "Checkout": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "type": {
-          "enum": [
-            "branch",
-            "commit"
-          ]
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": true,
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "type"
-            ],
-            "properties": {
-              "type": {
-                "const": "branch"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "name"
-            ],
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1
-              },
-              "sha": {
-                "$ref": "#/$defs/Absent"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "type"
-            ],
-            "properties": {
-              "type": {
-                "const": "commit"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "sha"
-            ],
-            "properties": {
-              "sha": {
-                "$ref": "#/$defs/CommitSha"
-              },
-              "name": {
-                "$ref": "#/$defs/Absent"
-              }
-            }
-          }
-        }
-      ]
-    },
-    "GitIdentity": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "email": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "email"
-      ],
-      "additionalProperties": true
-    },
-    "Repository": {
-      "type": "object",
-      "properties": {
-        "url": {
-          "type": "string",
-          "minLength": 1
-        },
-        "checkout": {
-          "$ref": "#/$defs/Checkout"
-        },
-        "path": {
-          "$ref": "#/$defs/AbsolutePath"
-        },
-        "git_identity": {
-          "$ref": "#/$defs/GitIdentity"
-        },
-        "authorization_token": {
-          "$ref": "#/$defs/Absent"
-        }
-      },
-      "required": [
-        "url",
-        "checkout",
-        "path",
-        "git_identity"
-      ],
-      "additionalProperties": true
-    },
     "SessionPreparePayload": {
       "type": "object",
       "properties": {
@@ -430,15 +315,6 @@
           "items": {
             "$ref": "#/$defs/DriveExclude"
           }
-        },
-        "repositories": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Repository"
-          }
-        },
-        "ticket": {
-          "$ref": "#/$defs/Absent"
         }
       },
       "required": [
@@ -446,32 +322,10 @@
         "binding_id",
         "cwd",
         "drives",
-        "drive_exclude",
-        "repositories"
+        "drive_exclude"
       ],
       "additionalProperties": true,
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "create_cwd"
-            ],
-            "properties": {
-              "create_cwd": {
-                "const": true
-              }
-            }
-          },
-          "else": {
-            "properties": {
-              "repositories": {
-                "maxItems": 0
-              }
-            }
-          }
-        }
-      ],
-      "description": "Only a cloud computer (create_cwd: true) has repositories. Unique drive_id in drives and unique repository path are semantic checks."
+      "description": "Unique drive_id in drives is a semantic check."
     },
     "SessionClosePayload": {
       "type": "object",
@@ -1038,10 +892,7 @@
             "stale_connection",
             "binding_conflict",
             "cleanup_pending",
-            "resource_exhausted",
-            "repository_path_exists",
-            "repository_path_forbidden",
-            "repository_preparation_failed"
+            "resource_exhausted"
           ]
         },
         "message": {
@@ -1054,49 +905,11 @@
       ],
       "additionalProperties": true
     },
-    "RepositoryFailure": {
-      "type": "object",
-      "properties": {
-        "url": {
-          "type": "string",
-          "minLength": 1
-        },
-        "path": {
-          "$ref": "#/$defs/AbsolutePath"
-        },
-        "cause": {
-          "enum": [
-            "clone",
-            "not_found",
-            "authentication",
-            "forbidden",
-            "checkout"
-          ]
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "url",
-        "path",
-        "cause",
-        "message"
-      ],
-      "additionalProperties": true
-    },
     "DriveMountFailures": {
       "type": "array",
       "minItems": 1,
       "items": {
         "$ref": "tool-execution-v1.schema.json#/$defs/DriveMountFailure"
-      }
-    },
-    "RepositoryFailures": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/RepositoryFailure"
       }
     },
     "SessionStatus": {
@@ -1162,9 +975,6 @@
               "drive_mount_failures": {
                 "$ref": "#/$defs/DriveMountFailures"
               },
-              "repository_failures": {
-                "$ref": "#/$defs/RepositoryFailures"
-              },
               "error": {
                 "$ref": "#/$defs/Absent"
               },
@@ -1202,9 +1012,6 @@
               "drive_mount_failures": {
                 "$ref": "#/$defs/Absent"
               },
-              "repository_failures": {
-                "$ref": "#/$defs/Absent"
-              },
               "lost_changes": {
                 "$ref": "#/$defs/Absent"
               },
@@ -1239,9 +1046,6 @@
               "drive_mount_failures": {
                 "$ref": "#/$defs/Absent"
               },
-              "repository_failures": {
-                "$ref": "#/$defs/Absent"
-              },
               "cleanup_failures": {
                 "$ref": "#/$defs/CleanupFailures"
               }
@@ -1273,9 +1077,6 @@
               "error": {
                 "$ref": "#/$defs/Absent"
               },
-              "repository_failures": {
-                "$ref": "#/$defs/Absent"
-              },
               "cleanup_failures": {
                 "$ref": "#/$defs/Absent"
               }
@@ -1283,7 +1084,7 @@
           }
         }
       ],
-      "description": "POST /v1/client/session-status. prepared and failed answer session.prepare, closed answers session.close, and applied answers session.drives. A drive_id appears at most once in drive_mount_failures and a path at most once in repository_failures (semantic checks)."
+      "description": "POST /v1/client/session-status. prepared and failed answer session.prepare, closed answers session.close, and applied answers session.drives. A drive_id appears at most once in drive_mount_failures (a semantic check)."
     },
     "McpServerInfo": {
       "type": [
@@ -1497,49 +1298,6 @@
       ],
       "additionalProperties": true
     },
-    "GitTicketRequest": {
-      "type": "object",
-      "properties": {
-        "protocol_version": {
-          "const": 1
-        },
-        "connection_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "message_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "binding_id": {
-          "$ref": "#/$defs/Id"
-        }
-      },
-      "required": [
-        "protocol_version",
-        "connection_id",
-        "message_id",
-        "binding_id"
-      ],
-      "additionalProperties": true
-    },
-    "GitTicketResponse": {
-      "type": "object",
-      "properties": {
-        "git_proxy_url": {
-          "description": "An https origin with no path and no trailing slash.",
-          "type": "string",
-          "pattern": "^https://[^/?#@\\s]+$"
-        },
-        "ticket": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "git_proxy_url",
-        "ticket"
-      ],
-      "additionalProperties": true
-    },
     "GrantAcknowledgement": {
       "description": "The ready or heartbeat ACK.",
       "allOf": [
@@ -1638,12 +1396,6 @@
     },
     {
       "$ref": "#/$defs/CredentialResponse"
-    },
-    {
-      "$ref": "#/$defs/GitTicketRequest"
-    },
-    {
-      "$ref": "#/$defs/GitTicketResponse"
     },
     {
       "$ref": "#/$defs/GrantAcknowledgement"

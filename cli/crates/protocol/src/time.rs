@@ -1,12 +1,7 @@
-//! RFC 3339 times in UTC, the only time form on the wire.
-
 use std::time::{Duration, SystemTime};
 
 use crate::field::{Text, TextRule};
 
-/// `YYYY-MM-DDTHH:MM:SS[.fraction]Z` naming a time that exists: month 1 to
-/// 12, a day of that month, hour at most 23, minute at most 59 and second at
-/// most 60, for a leap second.
 pub type Rfc3339Utc = Text<Utc>;
 
 pub enum Utc {}
@@ -56,9 +51,6 @@ impl TextRule for Utc {
     }
 }
 
-/// The system time that `time` names; a leap second reads as the first
-/// second of the next minute, and digits of the fraction past nanoseconds
-/// are dropped.
 pub fn system_time(time: &Rfc3339Utc) -> SystemTime {
     let text = time.as_str();
     let number = |range: std::ops::Range<usize>| -> i64 {
@@ -83,7 +75,6 @@ pub fn system_time(time: &Rfc3339Utc) -> SystemTime {
     whole + Duration::from_nanos(u64::from(nanos))
 }
 
-/// The days from 1970-01-01 to a date of the proleptic Gregorian calendar.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);

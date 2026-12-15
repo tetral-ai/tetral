@@ -1,10 +1,3 @@
-//! Layer 2. What the real App Server keeps of a Session's drives across
-//! idle time, its own restarts and ended connections, against the reference
-//! control server and through real mounts: the Session's local data until
-//! its close, a change not yet committed until its commit, a rejection not
-//! yet acknowledged until its acknowledgement, and the bytes of a download
-//! its connection's end cut short until the next read.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -17,9 +10,11 @@ use tetral_tests::tasks::{BINDING, SESSION};
 
 const SECOND: Duration = Duration::from_secs(1);
 
-/// Prepares the Session again as `binding` with the drive, as the server
-/// does on a new connection.
 fn prepared_again(machine: &DriveMachine, binding: &str) {
+    // This is the first instruction on the new connection. A killed process
+    // may never have consumed the previous connection's last report answer.
+    let seams = &machine.machine().seams;
+    let acked = seams.count("connection.final_acked");
     let issued = machine.prepare_with(
         SESSION,
         binding,
@@ -29,10 +24,9 @@ fn prepared_again(machine: &DriveMachine, binding: &str) {
     );
     let report = machine.session_report(&issued);
     assert_eq!(report["status"], "prepared", "{report}");
-    machine.answers_settled();
+    seams.wait_for_count("connection.final_acked", acked + 1);
 }
 
-/// The requests of `endpoint` the server has answered for the drive.
 fn sent(machine: &DriveMachine, endpoint: &str) -> Vec<Value> {
     drives::requests(&machine.engine, endpoint, DRIVE)
 }
@@ -41,7 +35,7 @@ fn sent(machine: &DriveMachine, endpoint: &str) -> Vec<Value> {
 fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until_its_close() {
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "a Session that read a file, left idle for a minute, across a kill of the App Server, a stop by SIGTERM and the end of its connection",
+        "a Session that read a file, left idle for a minute, across a kill before the next read's terminal report was acknowledged, a stop by SIGTERM and the end of its connection",
     );
     let mut machine = DriveMachine::start_seeded(&mut case, &[(DRIVE, READ_WRITE)], |engine| {
         commit(engine, DRIVE, &[write("f.txt", "first")]);
@@ -49,8 +43,6 @@ fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until
     let read = format!("cat {}", in_drive(DRIVE, "f.txt"));
     assert_eq!(machine.output(&read), "first");
     let data = machine.root.join("sessions").join(SESSION);
-    // The data that stays includes the file's content: no read after the
-    // first downloads it again.
     let stays = |machine: &DriveMachine, binding: &str, task: &str| {
         assert!(data.exists(), "the Session's data is gone");
         let terminal = machine.run_in(SESSION, binding, task, &read);
@@ -59,8 +51,12 @@ fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until
     };
     machine.advance(Duration::from_secs(60));
     std::thread::sleep(PAUSE);
+    answer_fault(
+        &machine.engine,
+        json!({"endpoint": "tool-status", "action": "withhold"}),
+    );
     stays(&machine, BINDING, "after_idle");
-    machine.kill_and_restart(|_| {});
+    machine.kill_and_restart(|tasks| tasks.release_answers());
     assert!(
         data.exists(),
         "the Session's data is gone after the restart"
@@ -85,8 +81,6 @@ fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until
     std::fs::write(mount.join("f.txt"), "agent").unwrap();
     std::fs::write(mount.join("new.txt"), "new").unwrap();
     commit(&machine.engine, DRIVE, &[write("f.txt", "developer")]);
-    // No task runs: the changes wait for a sync point, also past the two
-    // seconds after which a running task's write is uploaded.
     for _ in 0..3 {
         machine.step(SECOND);
     }
@@ -112,9 +106,6 @@ fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until
         "{report}"
     );
     wait_until("the Session's data deleted", || !data.exists());
-    // No commit was sent before the close. Its commits hold both changes,
-    // the rewrite on the content the Session had read; the drive refuses
-    // that one as a conflict.
     let mut changes: Vec<Value> = drives::commits(&machine.engine, DRIVE)
         .iter()
         .flat_map(|commit| commit.as_array().unwrap().clone())
@@ -144,9 +135,6 @@ fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until
     case.pass();
 }
 
-/// Runs a command that writes `path` while every upload is answered `503`,
-/// and gives its result, which comes with the 30th second after its exit
-/// and lists the file as uploading.
 fn written_while_uploads_fail(machine: &DriveMachine, binding: &str, path: &str) {
     answer_fault(
         &machine.engine,
@@ -184,19 +172,13 @@ fn written_while_uploads_fail(machine: &DriveMachine, binding: &str, path: &str)
                 .is_some_and(|listed| listed.ends_with(&format!("/drives/{DRIVE}/{path}"))),
         "{terminal}"
     );
-    // A change of no command: no task's report covers it.
     std::fs::write(machine.mount(DRIVE).join(outside(path)), outside(path)).unwrap();
 }
 
-/// The file [`written_while_uploads_fail`] writes outside any command
-/// beside `path`.
 fn outside(path: &str) -> String {
     format!("outside-{path}")
 }
 
-/// With uploads still failing, a command of `binding` ends with the clock
-/// standing and without the pending files; once uploads pass, `path` and
-/// the file written outside any command are committed with no tool call.
 fn committed_after_the_loss(machine: &DriveMachine, binding: &str, path: &str) {
     let commits = drives::commits(&machine.engine, DRIVE).len();
     let next = machine.run_in(SESSION, binding, &format!("after_{path}"), "true");
@@ -287,9 +269,6 @@ fn a_change_not_yet_committed_outlives_its_connection_a_kill_and_a_kill_before_i
         Duration::from_secs(60),
         || drives::commits(&machine.engine, DRIVE).len() == commits + 3,
     );
-    // Sent again unchanged, the first commit is the one the server applied;
-    // the rewrite's commit then names the content it replaced. Sent as one
-    // new commit, the rewrite would name no base and be rejected.
     let all = drives::commits(&machine.engine, DRIVE);
     assert_eq!(all[commits], all[commits + 1], "{all:?}");
     assert_eq!(
@@ -314,7 +293,6 @@ fn a_change_not_yet_committed_outlives_its_connection_a_kill_and_a_kill_before_i
     case.pass();
 }
 
-/// The drive sync reports the server has received.
 fn drive_sync_reports(machine: &DriveMachine) -> Vec<Value> {
     machine
         .engine
@@ -343,8 +321,6 @@ fn a_rejection_after_its_commands_result_is_reported_again_after_a_kill_until_ac
         &machine.engine,
         json!({"endpoint": "drive-sync", "action": "drop", "count": 1000}),
     );
-    // Another writer's file of the same name: the command's write names no
-    // content it replaces.
     commit(&machine.engine, DRIVE, &[write("n.txt", "theirs")]);
     machine.advance_until(
         "the report of the rejection",
@@ -357,8 +333,6 @@ fn a_rejection_after_its_commands_result_is_reported_again_after_a_kill_until_ac
         .as_array()
         .cloned()
         .unwrap_or_default();
-    // A Mac's mount does not learn the writing process, so a change records
-    // no task there and its rejection is reported without one.
     let task = if cfg!(target_os = "linux") {
         json!("write_n.txt")
     } else {
@@ -420,15 +394,11 @@ fn a_rejection_after_its_commands_result_is_reported_again_after_a_kill_until_ac
     case.pass();
 }
 
-/// A process outside the CLI, killed once the test is over, however it
-/// ends. A process that waits in a read of the mount ends only with the
-/// mount, so nothing waits for it here.
 #[cfg(target_os = "linux")]
 struct Outside(std::process::Child);
 
 #[cfg(target_os = "linux")]
 impl Outside {
-    /// Runs `dd` with `arguments` outside the CLI, its stderr kept.
     fn dd(arguments: &[String]) -> Outside {
         Outside(
             std::process::Command::new("dd")
@@ -444,7 +414,6 @@ impl Outside {
         self.0.try_wait().unwrap().is_none()
     }
 
-    /// The exit code and stderr of the process once it has ended.
     fn ended(mut self) -> (Option<i32>, String) {
         use std::io::Read;
         let status = self.0.wait().unwrap();
@@ -466,11 +435,9 @@ impl Drop for Outside {
     }
 }
 
-// `O_DIRECT` reads pass the kernel's page cache, so each asks the mount.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_connections_end_fails_the_reads_waiting_for_a_download_and_the_next_read_resumes_it() {
-    /// The bytes of the download that arrive before it is held.
     const PARTIAL: u64 = (1 << 20) + 4097;
     const EIO: &str = "Input/output error";
     let record = tetral_tests::record!();
@@ -514,7 +481,6 @@ fn a_connections_end_fails_the_reads_waiting_for_a_download_and_the_next_read_re
         "iflag=direct".to_owned(),
     ]);
     wait_until("the download begun", || passed().is_some());
-    // The server writes the content by its own clock: one second's worth.
     machine.engine.advance(SECOND);
     wait_until("the first bytes of the download", || {
         passed() == Some(PARTIAL)
@@ -527,7 +493,6 @@ fn a_connections_end_fails_the_reads_waiting_for_a_download_and_the_next_read_re
         "seek=1024".to_owned(),
         "conv=notrunc".to_owned(),
     ]);
-    // Both processes wait by the App Server's clock as well.
     for _ in 0..2 {
         machine.step(SECOND);
     }

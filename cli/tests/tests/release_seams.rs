@@ -1,15 +1,9 @@
-//! A release build of `tetral` holds no test seam: the marker that names
-//! the seam protocol, which exists only under the feature `test-seams`, is
-//! absent from it and present in the harness's build.
-
 use std::process::Command;
 
 use tetral_tests::{binaries, workspace_dir};
 
 const MARKER: &[u8] = b"TETRAL_TEST_SEAMS_V1";
 const SOCKET_PARENT: &str = "TETRAL_TEST_SOCKET_PARENT";
-const GIT_LOW_SPEED: &str = "TETRAL_TEST_GIT_LOW_SPEED_SECONDS";
-/// A reply only the drive's watch of mount operations writes.
 const DRIVE_WATCH: &str = "read from the content file";
 
 fn holds(binary: &[u8], text: &str) -> bool {
@@ -57,12 +51,6 @@ fn a_release_build_holds_no_test_seam() {
     );
     case.observe("target/release-seams/release/tetral does not hold TETRAL_TEST_SEAMS_V1");
     assert!(
-        !release
-            .windows(GIT_LOW_SPEED.len())
-            .any(|window| window == GIT_LOW_SPEED.as_bytes()),
-        "the release build reads the test Git low-speed override"
-    );
-    assert!(
         !holds(&release, DRIVE_WATCH),
         "the release build holds the drive's watch of mount operations"
     );
@@ -70,7 +58,7 @@ fn a_release_build_holds_no_test_seam() {
     let directory = tempfile::tempdir().unwrap();
     let missing_root = directory.path().join("absent-root");
     let result = Command::new(workspace_dir().join("target/release-seams/release/tetral"))
-        .args(["server", "status", "--app", "app_one"])
+        .args(["status"])
         .env_clear()
         .env("TETRAL_HOME", &missing_root)
         .env(SOCKET_PARENT, "not-an-absolute-directory")
@@ -98,12 +86,6 @@ fn a_release_build_holds_no_test_seam() {
         "the harness build lacks its socket-parent override"
     );
     case.observe("target/test-seams/debug/tetral holds TETRAL_TEST_SEAMS_V1");
-    assert!(
-        with_seams
-            .windows(GIT_LOW_SPEED.len())
-            .any(|window| window == GIT_LOW_SPEED.as_bytes()),
-        "the harness build lacks its Git low-speed construction override"
-    );
     assert!(
         holds(&with_seams, DRIVE_WATCH),
         "the harness build lacks the drive's watch of mount operations"

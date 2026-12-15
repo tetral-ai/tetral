@@ -1,19 +1,7 @@
-//! `tetral drives enable`: it fails with `server_running` while an App
-//! Server owns the root. On Linux it otherwise succeeds with `{}` and
-//! changes nothing. On a Mac it mounts its test drive at
-//! `run/drives-enable` and reads its one file: an allowed read records
-//! `drives_enabled = true`; a denied read, a signal while the read waits
-//! and a `mount` that fails each record nothing; no run leaves the mount,
-//! and a signal leaves no child of its test read.
-//! The failing `mount`'s output reaches neither the command's stdout nor
-//! its stderr.
-
 use serde_json::json;
 use tetral_tests::machine::{CREDENTIAL, INSTANCE, KEY, Machine, bootstrap, one_credential_engine};
 use tetral_tests::run::Tetral;
 use tetral_tests::socket_directory;
-
-const APP: &str = "app_one";
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -32,10 +20,8 @@ fn drives_enable_changes_nothing_and_needs_the_root_free() {
         &bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY),
     );
     let root = machine.root.clone();
-    let run = Tetral::new(["drives", "enable", "--app", APP])
-        .home(&root)
-        .run();
-    case.command("tetral drives enable --app app_one", &run.exit());
+    let run = Tetral::new(["drives", "enable"]).home(&root).run();
+    case.command("tetral drives enable", &run.exit());
     assert_eq!(run.status.code(), Some(1), "{}", run.exit());
     assert_eq!(run.error_code(), "server_running");
     case.observe("server_running with exit 1");
@@ -44,10 +30,8 @@ fn drives_enable_changes_nothing_and_needs_the_root_free() {
     let mut case = record.case("drives enable on a root no App Server owns");
     machine.app_server.kill();
     let before = snapshot(&root);
-    let run = Tetral::new(["drives", "enable", "--app", APP])
-        .home(&root)
-        .run();
-    case.command("tetral drives enable --app app_one", &run.exit());
+    let run = Tetral::new(["drives", "enable"]).home(&root).run();
+    case.command("tetral drives enable", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), json!({}));
     assert_eq!(snapshot(&root), before, "the root is unchanged");
@@ -65,7 +49,7 @@ fn drives_enable_records_consent_only_when_the_test_read_succeeds() {
     const MOUNT: &str = "TETRAL_TEST_MOUNT";
 
     fn enable(root: &Path) -> Tetral {
-        Tetral::new(["drives", "enable", "--app", APP]).home(root)
+        Tetral::new(["drives", "enable"]).home(root)
     }
 
     fn config(root: &Path) -> String {
@@ -91,7 +75,7 @@ fn drives_enable_records_consent_only_when_the_test_read_succeeds() {
         .join("drives-enable");
     let mounted = |point: &Path| drive::mount_macos::listed(point).unwrap();
     let run = enable(&root).run();
-    case.command("tetral drives enable --app app_one", &run.exit());
+    case.command("tetral drives enable", &run.exit());
     assert_eq!(run.status.code(), Some(1), "{}", run.exit());
     assert_eq!(run.error_code(), "server_running");
     assert_eq!(mounted(&point), None);
@@ -104,7 +88,7 @@ fn drives_enable_records_consent_only_when_the_test_read_succeeds() {
     let mut case = record.case("drives enable whose test read macOS denies");
     let run = enable(&root).env(CHECK_READ, "denied").run();
     case.command(
-        "TETRAL_TEST_CHECK_READ=denied tetral drives enable --app app_one",
+        "TETRAL_TEST_CHECK_READ=denied tetral drives enable",
         &run.exit(),
     );
     assert_eq!(run.status.code(), Some(1), "{}", run.exit());
@@ -125,7 +109,7 @@ fn drives_enable_records_consent_only_when_the_test_read_succeeds() {
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let run = enable(&root).env(MOUNT, &script).run();
     case.command(
-        "TETRAL_TEST_MOUNT=<a script that exits 32> tetral drives enable --app app_one",
+        "TETRAL_TEST_MOUNT=<a script that exits 32> tetral drives enable",
         &run.exit(),
     );
     assert_eq!(run.status.code(), Some(1), "{}", run.exit());
@@ -144,7 +128,7 @@ fn drives_enable_records_consent_only_when_the_test_read_succeeds() {
 
     let mut case = record.case("drives enable whose test read macOS allows");
     let run = enable(&root).run();
-    case.command("tetral drives enable --app app_one", &run.exit());
+    case.command("tetral drives enable", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), json!({}));
     let enabled = config(&root);
@@ -156,9 +140,9 @@ fn drives_enable_records_consent_only_when_the_test_read_succeeds() {
     let mut case =
         record.case("drives enable while an App Server owns the root that records the consent");
     let _app_server = Machine::run(&root, &machine.seams);
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     let run = enable(&root).run();
-    case.command("tetral drives enable --app app_one", &run.exit());
+    case.command("tetral drives enable", &run.exit());
     assert_eq!(run.status.code(), Some(1), "{}", run.exit());
     assert_eq!(run.error_code(), "server_running");
     assert_eq!(config(&root), enabled);
@@ -189,9 +173,8 @@ fn held_read_cancellation(name: &str, signal: rustix::process::Signal) {
     let unchanged = std::fs::read_to_string(root.join("config.toml")).unwrap();
     let point = root.canonicalize().unwrap().join("run/drives-enable");
     let mounted = |point: &Path| drive::mount_macos::listed(point).unwrap();
-    let enable = |root: &Path| Tetral::new(["drives", "enable", "--app", APP]).home(root);
+    let enable = |root: &Path| Tetral::new(["drives", "enable"]).home(root);
     let config = |root: &Path| std::fs::read_to_string(root.join("config.toml")).unwrap();
-    // The command lines of the test reads of this mount, alive or not reaped.
     let check_reads = |point: &Path| -> Vec<String> {
         let listed = std::process::Command::new("/bin/ps")
             .args(["-axww", "-o", "command="])
@@ -204,8 +187,6 @@ fn held_read_cancellation(name: &str, signal: rustix::process::Signal) {
             .map(str::to_owned)
             .collect()
     };
-    // The command owns its NFS listener. Reaping this child also closes
-    // that listener; always detach its exact test mount, even on a failure.
     struct HeldRead {
         child: Option<tetral_tests::run::RunningChild>,
         point: PathBuf,
@@ -241,7 +222,6 @@ fn held_read_cancellation(name: &str, signal: rustix::process::Signal) {
         child: Some(
             enable(&root)
                 .env(CHECK_READ, "never")
-                // The drive test server writes this file on entering its held READ.
                 .env("TETRAL_TEST_CHECK_READ_ENTERED", &entered)
                 .spawn(),
         ),
@@ -269,7 +249,7 @@ fn held_read_cancellation(name: &str, signal: rustix::process::Signal) {
     }
     let run = finish(held.child.take().unwrap());
     case.command(
-        &format!("TETRAL_TEST_CHECK_READ=never tetral drives enable --app app_one, then {name}"),
+        &format!("TETRAL_TEST_CHECK_READ=never tetral drives enable, then {name}"),
         &run.exit(),
     );
     assert_eq!(run.status.code(), Some(1), "{name}: {}", run.exit());

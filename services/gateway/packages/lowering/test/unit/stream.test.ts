@@ -1,5 +1,4 @@
 import { NormalizedProviderEventType } from "@tetral/gateway-lowering/src/normalized-stream.js";
-import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import { describe, expect, test } from "bun:test";
 import {
   ProviderFinishReason,

@@ -5,13 +5,8 @@ import { ProviderGatewayServiceClient } from "@tetral/gateway-protocol/src/gen/t
 import type { ProviderRequest,ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createContentLifecycleGatewayFixture,type ContentLifecycleGatewayFixtureOptions } from "../fixtures/content-lifecycle-gateway.js";
 
-// Each variant sends the original large payloads through the pinned SDK adapter,
-// assembler and gRPC writer over real gRPC. The 300 s harness budget bounds the
-// case and its request deadline; production watchdogs and payload bounds are
-// unchanged. Expected digests come from an independent byte generator.
 const caseBudgetMs=300_000;
 const eightMiB=8*1024*1024,nearSixteenMiB=16*1024*1024-2;
-// Mirrors the Gateway's 32 MiB encoded response-frame bound so a near-16 MiB complete text frame can be received.
 const responseFrameBytes=32*1024*1024;
 type Fixture=Awaited<ReturnType<typeof createContentLifecycleGatewayFixture>>;
 type Observation=ReturnType<Fixture["observations"]>;
@@ -51,8 +46,6 @@ async function waitObservation(fixture:Fixture,label:string,reached:(observed:Ob
  }
 }
 
-// Waits for zero assembler state, SDK readers, writer custody and open provider
-// sources, then requires that the variant's single provider call was joined.
 async function expectReleased(fixture:Fixture,cancelled:boolean):Promise<void> {
  const observed=await waitObservation(fixture,"released Gateway owners",value=>Object.keys(value.assemblyTotals).length===5&&Object.values(value.assemblyTotals).every(total=>total===0)&&value.activeProviderSources===0&&value.nativeIterators.active===0&&value.sdkTotals.active===0&&value.writer.pendingCallbacks===0&&value.writer.pendingBytes===0&&value.writer.heldApplicationCallbacks===0,30_000);
  expect({providerCalls:observed.providerCalls,joinedSources:observed.joinedSources,started:observed.nativeIterators.started,joined:observed.nativeIterators.joined}).toEqual({providerCalls:1,joinedSources:1,started:1,joined:1});
@@ -62,7 +55,6 @@ async function expectReleased(fixture:Fixture,cancelled:boolean):Promise<void> {
 }
 
 test("8 MiB one-character fragments complete byte-exact and release owners",async()=>{
- // Chunking only groups SSE records on the wire; every one-character text delta still reaches the SDK as its own record.
  await withRetentionGateway({scenario:"text-large",textCodeUnits:eightMiB,fragmentCodeUnits:1,sourceRecordsPerChunk:4096},async(fixture,client,request)=>{
   expectBlocks(await receiveBlocks(client.streamProviderRequest(request,fixture.metadata())),1,eightMiB);
   expect(fixture.observations().sourceRecords).toBe(eightMiB+5);

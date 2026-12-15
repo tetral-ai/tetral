@@ -1,4 +1,3 @@
-/** Explicit deployed-chain runner. Importing this module never invokes an environment adapter. */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -24,11 +23,11 @@ export interface DriverObservation {
  catalogs?:{github:{name:string;definition:JSONValue}[];slack:{name:string;definition:JSONValue}[]};
  installedServers?:{name:string;endpoint:string}[];workspaceId?:string;sessionId?:string;vaultRefs?:string[];
  rejectedToolCalls?:{provenance:'http-status';status:401|403}[];
- toolUseEventId?:string;claimId?:string;serverName?:string;toolName?:string;arguments?:Record<string,JSONValue>;providerResult?:JSONValue;runtimeResult?:JSONValue;committedResult?:JSONValue;durableStatus?:'completed';backendPods?:string[];
+ toolUseEventId?:string;claimId?:string;serverName?:string;toolName?:string;arguments?:Record<string,JSONValue>;providerResult?:JSONValue;runtimeResult?:JSONValue;committedResult?:JSONValue;durableStatus?:'completed';backendProcesses?:string[];
  expiryDue?:boolean;refreshMaterialPreserved?:boolean;dedicatedCredential?:boolean;credentialRef?:string;tokenEndpointSucceeded?:boolean;encryptedWriteCommitted?:boolean;replacementCredentialUsed?:boolean;cleanupConfirmed?:boolean;
 }
 export type EnvironmentAdapter = (request:DriverRequest)=>Promise<DriverObservation>;
-export interface RunEvidence {kind:'live-external-chain'|'synthetic-offline';runId:string;fixtureSha256:string;driverSha256:string;engineRevision:string;sdkRevision:string;status:'PASS'|'FAIL'|'INCONCLUSIVE';firstFailure?:string;cleanup:'confirmed'|'unconfirmed';steps:{operation:string;adapter?:Adapter;toolUseEventId?:string;counters:Counters;claimSha256?:string;clientSha256?:string;backendPodSha256?:string[];rejectedAuthStatuses?:(401|403)[];protocol?:SafeProtocolFacts}[];providerContracts?:Record<Adapter,{revisionSha256:string;sha256:string}>;protocolFacts?:Record<Adapter,SafeProtocolFacts>;driverSourceSha256:string;driverRevisionSha256:string}
+export interface RunEvidence {kind:'live-external-chain'|'synthetic-offline';runId:string;fixtureSha256:string;driverSha256:string;engineRevision:string;sdkRevision:string;status:'PASS'|'FAIL'|'INCONCLUSIVE';firstFailure?:string;cleanup:'confirmed'|'unconfirmed';steps:{operation:string;adapter?:Adapter;toolUseEventId?:string;counters:Counters;claimSha256?:string;clientSha256?:string;backendProcessSha256?:string[];rejectedAuthStatuses?:(401|403)[];protocol?:SafeProtocolFacts}[];providerContracts?:Record<Adapter,{revisionSha256:string;sha256:string}>;protocolFacts?:Record<Adapter,SafeProtocolFacts>;driverSourceSha256:string;driverRevisionSha256:string}
 export interface SafeProtocolFacts {transportMode:'json'|'sse';protocolVersion:string;capabilitiesSha256:string;tools:boolean;toolsListChanged:boolean;resources:boolean;resourcesSubscribe:boolean;resourcesListChanged:boolean;prompts:boolean;logging:boolean;completions:boolean;tasks:boolean}
 const sha=(value:string|Uint8Array)=>createHash('sha256').update(value).digest('hex');
 class RunnerFailure extends Error {}
@@ -37,7 +36,6 @@ function requireContract(fact:unknown,message:string):asserts fact {if(!fact)thr
 function requireFact(fact:unknown,message:string):asserts fact {if(!fact)throw new RunnerFailure(message);}
 function canonical(value:unknown):string {return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item);}
 function atPath(value:JSONValue|undefined,path:string[]):unknown {let current:unknown=value;for(const key of path)current=current&&typeof current==='object'?(current as Record<string,unknown>)[key]:undefined;return current;}
-/** Fixtures contain references and independent identifiers, never credential material. */
 export function validateFixture(value:unknown):asserts value is LiveFixture {
  const fixture=value as LiveFixture;
  requireFact(fixture?.contract===DRIVER_CONTRACT,'Fixture contract is missing or unsupported.');
@@ -66,7 +64,6 @@ function protocolFacts(value:ProtocolFacts|undefined):SafeProtocolFacts {
  return {transportMode:value.transportMode,protocolVersion:value.protocolVersion,capabilitiesSha256:sha(canonical(caps)),tools:true,toolsListChanged:flag('tools','listChanged'),resources:caps.resources!==undefined,resourcesSubscribe:flag('resources','subscribe'),resourcesListChanged:flag('resources','listChanged'),prompts:caps.prompts!==undefined,logging:caps.logging!==undefined,completions:caps.completions!==undefined,tasks:caps.tasks!==undefined};
 }
 function boundedIdentity(value:unknown):value is string {return typeof value==='string'&&value.length>0&&value.length<=256;}
-/** Compare observations against independent fixture facts; driver verdicts have no authority. */
 export async function runInteroperability(fixture:LiveFixture,invoke:EnvironmentAdapter,options:{synthetic?:boolean;now?:()=>number;runId?:string}={}):Promise<RunEvidence>{
  validateFixture(fixture);const now=options.now??(()=>performance.now());const started=now();const runId=options.runId??randomUUID();
  const evidence:RunEvidence={kind:options.synthetic?'synthetic-offline':'live-external-chain',runId,fixtureSha256:sha(canonical(fixture)),driverSha256:fixture.driver.sha256,engineRevision:fixture.engineRevision,sdkRevision:fixture.sdkRevision,status:'INCONCLUSIVE',cleanup:'unconfirmed',steps:[],driverSourceSha256:fixture.driver.sourceSha256,driverRevisionSha256:sha(fixture.driver.revision)};
@@ -95,10 +92,10 @@ export async function runInteroperability(fixture:LiveFixture,invoke:Environment
    requireFact(observed.toolUseEventId===toolUseEventId&&!used.has(observed.toolUseEventId!)&&boundedIdentity(observed.claimId)&&!claims.has(observed.claimId),'Tool Use/claim observation is missing or duplicated.');used.add(observed.toolUseEventId!);claims.add(observed.claimId!);
    requireFact(observed.serverName===binding!.serverName&&observed.toolName===binding!.name&&canonical(observed.arguments)===canonical(binding!.arguments),'Observed invocation differs from complete bound call JSON.');
    requireContract(observed.durableStatus==='completed'&&observed.runtimeResult!==undefined&&canonical(observed.runtimeResult)===canonical(observed.committedResult),'Runtime result differs from successful durable settlement.');
-   requireFact(Array.isArray(observed.backendPods)&&observed.backendPods.length>0&&observed.backendPods.length<=16&&observed.backendPods.every(boundedIdentity)&&new Set(observed.backendPods).size===observed.backendPods.length,'Backend identity evidence is missing.');
+   requireFact(Array.isArray(observed.backendProcesses)&&observed.backendProcesses.length>0&&observed.backendProcesses.length<=16&&observed.backendProcesses.every(boundedIdentity)&&new Set(observed.backendProcesses).size===observed.backendProcesses.length,'Backend identity evidence is missing.');
    requireFact(observed.phase===phase&&boundedIdentity(observed.clientIdentity),'SDK phase/client identity observation is missing.');
    if(observed.rejectedToolCalls?.length)step.rejectedAuthStatuses=observed.rejectedToolCalls.map(call=>call.status);
-   step.claimSha256=sha(runId+':claim:'+observed.claimId);step.clientSha256=sha(runId+':client:'+observed.clientIdentity);step.backendPodSha256=observed.backendPods!.map(pod=>sha(runId+':backend:'+pod));step.protocol=protocolFacts(observed.protocol);
+   step.claimSha256=sha(runId+':claim:'+observed.claimId);step.clientSha256=sha(runId+':client:'+observed.clientIdentity);step.backendProcessSha256=observed.backendProcesses!.map(backend=>sha(runId+':backend:'+backend));step.protocol=protocolFacts(observed.protocol);
    const initKey=adapter==='github'?'githubInitializations':'slackInitializations';const listKey=adapter==='github'?'githubDiscoveryPasses':'slackDiscoveryPasses';
    if(phase==='cold'){requireContract(counters[initKey]===previous[initKey]+1&&counters[listKey]>=previous[listKey]+1,'Cold read did not establish SDK readiness.');clients.set(adapter!,observed.clientIdentity);}
    if(phase==='warm')requireContract(observed.clientIdentity===clients.get(adapter!)&&counters[initKey]===previous[initKey]&&counters[listKey]===previous[listKey],'Warm read did not reuse the ready SDK client.');
@@ -121,7 +118,6 @@ export async function runInteroperability(fixture:LiveFixture,invoke:Environment
  return evidence;
 }
 
-/** Each invocation receives structured stdin; stdout/stderr are never persisted verbatim. */
 async function readBounded(stream:ReadableStream<Uint8Array>,limit:number,retain:boolean):Promise<string>{
  const reader=stream.getReader();let size=0;const chunks:Uint8Array[]=[];
  try{for(;;){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.byteLength;if(size>limit){await reader.cancel();throw new RunnerFailure('Environment adapter output is oversized.');}if(retain)chunks.push(chunk.value);}return retain?Buffer.concat(chunks).toString('utf8'):'';}finally{reader.releaseLock();}

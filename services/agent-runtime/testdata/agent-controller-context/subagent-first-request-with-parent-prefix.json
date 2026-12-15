@@ -1,0 +1,45 @@
+{
+  "thread": {
+    "session_thread_id": "thr_0000000000000001",
+    "role": "subagent",
+    "visibility": "public",
+    "predefined": {
+      "name": "worker"
+    },
+    "parent_thread_id": "thr_actor_production_parent",
+    "task_name": "durable-child",
+    "status": "idle"
+  },
+  "fork_copy": {
+    "parent_thread_id": "thr_actor_production_parent",
+    "parent_boundary_event_id": "evt_actor_production_spawn",
+    "entries": [
+      {
+        "sequence": "1",
+        "kind": "user",
+        "source": "user",
+        "input_key": "input_msg_actor_production_user",
+        "parts_json": [
+          "{\"text\":\"safe parent prefix text\",\"type\":\"text\"}"
+        ],
+        "content_bytes": "48"
+      }
+    ]
+  },
+  "inputs": [
+    {
+      "runtime_input_id": "agent_mail:delivery_00000000000000000000000000000002",
+      "input_kind": "agent_mail",
+      "status": "queued",
+      "content_bytes": "82",
+      "content_json": "[{\"content\":[{\"text\":\"inspect the target-owned durable envelope\",\"type\":\"text\"}]}]",
+      "accept_order": "1"
+    }
+  ],
+  "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[{\"name\":\"worker\",\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"tools\":[{\"type\":\"tetral_agent_toolset\"}]}],\"inlineAgents\":false}",
+  "retry_budgets": {
+    "provider_reschedule": "3",
+    "compaction_reschedule": "2"
+  },
+  "machine_table_json": "[]"
+}

@@ -21,8 +21,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// budgetFixture holds one budget per service pool of a private database,
-// both on a clock the test moves.
 type budgetFixture struct {
 	t       *testing.T
 	admin   *sql.DB
@@ -36,12 +34,12 @@ type budgetFixture struct {
 func newBudgetFixture(t *testing.T) *budgetFixture {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workloadDB := storagetest.OpenWorkloadDB(t, admin, "api")
+	workloadDB := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	f := &budgetFixture{
 		t:       t,
 		admin:   admin,
-		hubDB:   workloadDB.OpenWorkload(t, "computer_hub", nil),
-		api:     dbconnect.NewClientForTesting(workloadDB.DB),
+		hubDB:   storagetest.OpenRuntimeRoleDBWithTracer(t, workloadDB, nil),
+		api:     dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloadDB, nil)),
 		now:     time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		records: &bytes.Buffer{},
 	}
@@ -49,16 +47,14 @@ func newBudgetFixture(t *testing.T) *budgetFixture {
 	return f
 }
 
-// installBudgetTelemetry installs the computer-hub's telemetry, whose table
-// declares the budget's family, with its records written to records.
 func installBudgetTelemetry(t *testing.T, records io.Writer) {
 	t.Helper()
-	table, err := os.ReadFile("../../services/computer-hub/observability.json")
+	table, err := os.ReadFile("../../services/entry/observability/observability.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload.RegisterDeclarations("computer-hub", table)
-	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "computer-hub", Logger: workload.NewLogger(records, "computer-hub", "test", "unit")})
+	workload.RegisterDeclarations("entry", table)
+	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "entry", Logger: workload.NewLogger(records, "entry", "test", "unit")})
 	t.Cleanup(workload.InstallTelemetry(telemetry))
 }
 
@@ -88,7 +84,6 @@ func newBudget(t *testing.T, db *dbconnect.Client, perMinute int64, clock func()
 	return budget.WithClock(clock)
 }
 
-// workspace adds a Workspace with no budget row.
 func (f *budgetFixture) workspace(id string) workspace.ID {
 	f.t.Helper()
 	if _, err := f.admin.Exec(`INSERT INTO workspaces (id,type,name,created_at) VALUES ($1,'workspace',$1,now())`, id); err != nil {
@@ -97,7 +92,6 @@ func (f *budgetFixture) workspace(id string) workspace.ID {
 	return workspace.ID(id)
 }
 
-// take returns 0 when the budget took the request, or its Retry-After.
 func take(t *testing.T, budget *drive.UploadBudget, ws workspace.ID, contentLength int64) int {
 	t.Helper()
 	err := budget.Take(t.Context(), ws, contentLength)
@@ -191,9 +185,6 @@ const (
 	budgetChildClock     = "TETRAL_DRIVE_BUDGET_CHILD_CLOCK"
 )
 
-// Fifty requests against one Workspace's row on a clock that does not move:
-// 25 from this process through the api pool and 25 from a child process
-// through the computer-hub pool. Exactly floor(1,000,000 / 65,536) are taken.
 func TestUploadBudgetIsOneBudgetAcrossProcesses(t *testing.T) {
 	if dsn := os.Getenv(budgetChildDatabase); dsn != "" {
 		runBudgetChild(t, dsn)

@@ -81,8 +81,6 @@ func TestFaultForwarderSelectedConnection(t *testing.T) {
 			}
 			peers := map[string]net.Conn{"client": client, "server": server}
 			if mode == FaultReset {
-				// A reset aborts both connections: each peer observes a
-				// connection reset, not an orderly end of stream.
 				for name, peer := range peers {
 					_ = peer.SetReadDeadline(time.Now().Add(time.Second))
 					if _, err := peer.Read(buffer); !errors.Is(err, syscall.ECONNRESET) {
@@ -149,8 +147,6 @@ func TestFaultForwarderSelectedConnection(t *testing.T) {
 				t.Fatal("joined cancellation retained owned sockets")
 			}
 			if mode == FaultBlackhole {
-				// Joined cancellation closes the retained sockets gracefully,
-				// the control for the reset case above.
 				for name, peer := range peers {
 					_ = peer.SetReadDeadline(time.Now().Add(time.Second))
 					if _, err := peer.Read(buffer); err != io.EOF {

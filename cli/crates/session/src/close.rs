@@ -1,28 +1,3 @@
-//! A `session.close` and the removal of the Session's local data.
-//!
-//! An ordinary close names the current binding on its connection: the
-//! binding admits nothing more and its tasks end (step 1 and 2); once every
-//! managed descendant of the binding is gone and a `session.drives` being
-//! handled has sent its report (step 3), the final upload of every bound
-//! drive runs until 30 seconds after the close was admitted (step 4), and
-//! without an acknowledged preparation or an open drive sync, every pending
-//! change of `sync-state.db` is
-//! abandoned instead; then the drives are unmounted and the clones, the
-//! tasks' temporary
-//! directories and `sessions/<session_id>/` are deleted (step 5), and the
-//! `closed` report goes out (step 6). A late close, for a Session with no
-//! binding of the close's connection, waits for every descendant of the
-//! Session, abandons every pending change without uploading, and deletes
-//! the same data. A close of a binding that a new binding of the
-//! connection replaced is answered at once.
-//!
-//! A repeated close joins the close in progress; one after the close
-//! completed on the same connection gets the saved report again. The
-//! connection's end before deletion stops an ordinary close's final upload
-//! in keep mode. With no valid requester, local data stays for a later close.
-//! Once deletion starts it finishes, removing ended connections from the
-//! report's requesters. A saved report is dropped when its connection ends.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -36,18 +11,12 @@ use protocol::ports::{Close, ReportId, Submission};
 use crate::drives::DriveSyncSlot;
 use crate::owner::{ReportEvents, SessionMessage, SessionOwner, TaskStarter};
 
-/// How long the final upload of a close may run, counted from its admission.
 pub const FINAL_UPLOAD_WAIT: Duration = Duration::from_secs(30);
 
-/// A close in progress.
 pub(crate) struct Closing {
     kind: Kind,
-    /// The closes it answers, the first and those that joined it.
     requesters: Vec<Close>,
-    /// The end of its final upload on the drive sync's clock, set at the
-    /// admission of an ordinary close when the Session has a drive sync.
     end: Option<Duration>,
-    /// Only an acknowledged preparation has a usable transfer binding.
     can_upload: bool,
     step: Step,
     lost_changes: Vec<LostChange>,
@@ -55,27 +24,18 @@ pub(crate) struct Closing {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kind {
-    Ordinary {
-        binding_id: Id,
-        connection_id: Id,
-    },
+    Ordinary { binding_id: Id, connection_id: Id },
     Late,
-    /// No valid close requester remains before deletion: retain local
-    /// state until another late close takes over.
     Stopped,
 }
 
 enum Step {
-    /// Waits for the descendants and a `session.drives` being handled.
     Waiting,
     Uploading(FinalKeeper),
-    /// Its keep-mode end was asked for; the upload's end changes nothing.
     Keeping,
     Deleting,
 }
 
-/// The report of a completed close, kept for the closes repeated on its
-/// connection.
 pub(crate) struct Saved {
     connection_id: Id,
     binding_id: Id,
@@ -84,8 +44,6 @@ pub(crate) struct Saved {
 }
 
 impl<S: TaskStarter> SessionOwner<S> {
-    /// A `session.close`: joins the close in progress, answers from the
-    /// saved report, or starts the close its binding calls for.
     pub(crate) fn close_admitted(&mut self, close: Close) {
         if let Some(closing) = self.closing.as_mut() {
             match closing.kind.clone() {
@@ -115,7 +73,6 @@ impl<S: TaskStarter> SessionOwner<S> {
                 binding_id: binding.binding_id.clone(),
                 connection_id: binding.connection_id.clone(),
             },
-            // A new binding of this connection replaced the one it names.
             Some(_) => return self.report_closed(&close, &[], &[]),
             None => Kind::Late,
         };
@@ -138,10 +95,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         if matches!(kind, Kind::Ordinary { .. }) {
             self.close_binding(&close);
         }
-        // The Session's clones are managed descendants the close ends.
-        for running in self.clones.values() {
-            let _ = running.kill.send(true);
-        }
         self.closing = Some(Closing {
             kind,
             requesters: vec![close],
@@ -153,7 +106,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         self.close_progress();
     }
 
-    /// Moves the close on as far as what it waits for allows.
     pub(crate) fn close_progress(&mut self) {
         let Some(closing) = self.closing.as_ref() else {
             return;
@@ -173,18 +125,12 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// Whether every managed descendant the close waits for is gone: the
-    /// tasks, probes, clones and local MCP processes of the binding, or of
-    /// the whole Session for a late close, no `session.drives` of the
-    /// binding is being handled, and no drive sync is being opened, which
-    /// would write the Session's directory again.
     fn descendants_gone(&self, kind: &Kind) -> bool {
         if matches!(self.drive_sync, DriveSyncSlot::Opening(_)) || !self.mounting.is_empty() {
             return false;
         }
         let Some(record) = &self.record else {
             return self.probes.is_empty()
-                && self.clones.is_empty()
                 && self.unconfirmed.is_empty()
                 && self.mcp_releasing.is_empty();
         };
@@ -200,7 +146,6 @@ impl<S: TaskStarter> SessionOwner<S> {
             !binding.tasks.all_gone()
                 || binding.applying.is_some()
                 || self.probes.contains_key(&binding.operation)
-                || self.clones.contains_key(&binding.operation)
                 || self
                     .mcp_releasing
                     .contains(&(binding.connection_id.clone(), binding.binding_id.clone()))
@@ -208,12 +153,10 @@ impl<S: TaskStarter> SessionOwner<S> {
         let session_wide = !matches!(kind, Kind::Ordinary { .. })
             && (!self.unconfirmed.is_empty()
                 || !self.probes.is_empty()
-                || !self.clones.is_empty()
                 || !self.mcp_releasing.is_empty());
         !busy && !session_wide
     }
 
-    /// Step 4: the final upload of every drive the binding binds.
     fn final_upload(&mut self, binding_id: &Id) {
         let drives: Vec<Id> = self
             .record
@@ -262,7 +205,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         });
     }
 
-    /// The close's final upload ended.
     pub(crate) fn close_uploaded(&mut self, lost: Vec<LostChange>) {
         let Some(closing) = self.closing.as_mut() else {
             return;
@@ -272,14 +214,11 @@ impl<S: TaskStarter> SessionOwner<S> {
                 closing.lost_changes = lost;
                 self.delete();
             }
-            // The connection ended first: the close waits for a late close.
             Step::Keeping => closing.step = Step::Waiting,
             Step::Waiting | Step::Deleting => {}
         }
     }
 
-    /// Step 5, and first the abandoning of every pending change for a late
-    /// close, or a close without an acknowledged preparation or open drive sync.
     fn delete(&mut self) {
         let Some(closing) = self.closing.as_mut() else {
             return;
@@ -303,14 +242,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         };
         let mailbox = self.mailbox.clone();
         let directory = state::paths::session_directory(&root, session_id.as_str());
-        let staging: Vec<_> = self
-            .record
-            .iter()
-            .flat_map(|record| [&record.current, &record.unavailable])
-            .flatten()
-            .flat_map(|binding| &binding.repositories)
-            .map(|repository| Path::new(repository.path.as_str()).to_path_buf())
-            .collect();
         tokio::spawn(async move {
             let mut lost = Vec::new();
             if let Some(sync) = &sync {
@@ -324,15 +255,21 @@ impl<S: TaskStarter> SessionOwner<S> {
                 && let Ok(state) =
                     drive::state::SyncState::open(&directory.join(drive::state::FILE_NAME)).await
             {
-                let pending = state.tables().pending_changes.clone();
-                lost = lost_changes::entries(request_message_id, pending.into_keys());
+                let tables = state.tables();
+                let pending = tables.pending_changes.keys().filter(|(drive, _)| {
+                    !tables
+                        .abandoned_changes
+                        .values()
+                        .any(|mark| mark.covers && mark.entry.drive_id.as_str() == drive)
+                });
+                lost = lost_changes::entries(request_message_id, pending.cloned());
                 state.close().await;
             }
             if !lost.is_empty() {
                 let (kept, written) = tokio::sync::oneshot::channel();
                 connection.keep_lost_changes(
                     lost.clone(),
-                    Box::new(move || {
+                    Box::new(move |_| {
                         let _ = kept.send(());
                     }),
                 );
@@ -345,7 +282,7 @@ impl<S: TaskStarter> SessionOwner<S> {
             let cleanup_root = root.clone();
             let cleanup_session = session_id.clone();
             let cleanup_failures = tokio::task::spawn_blocking(move || {
-                crate::cleanup::remove(&cleanup_root, &removal, &cleanup_session, &staging)
+                crate::cleanup::remove(&cleanup_root, &removal, &cleanup_session)
             })
             .await
             .unwrap_or_else(|_| {
@@ -366,8 +303,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         });
     }
 
-    /// Step 6: the `closed` report of every close it answers; the record
-    /// goes.
     pub(crate) fn close_deleted(
         &mut self,
         late_lost: Vec<LostChange>,
@@ -396,9 +331,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         self.idle_after_close();
     }
 
-    /// Once the Session's record is gone, no close runs, no saved report
-    /// may answer a repeated close and no `closed` report of a record-less
-    /// owner awaits its outcome, the owner asks to end.
     fn idle_after_close(&self) {
         if self.record.is_none()
             && self.closing.is_none()
@@ -412,11 +344,7 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// The connection `connection` ended: an ordinary close of one of its
-    /// bindings stops before its report, ending its final upload in keep
-    /// mode.
     pub(crate) fn close_connection_ended(&mut self, connection: &Id) {
-        // A saved report answers repeated closes of its connection only.
         if self
             .saved
             .as_ref()
@@ -431,8 +359,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         closing
             .requesters
             .retain(|close| close.connection_id != *connection);
-        // Deletion has already committed to removing local state, but an
-        // ended connection must neither receive nor own its saved result.
         if matches!(closing.step, Step::Deleting) {
             return;
         }
@@ -455,9 +381,6 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
     }
 
-    /// The outcome of a record-less owner's `closed` report: once every
-    /// one has its outcome and no close runs, the owner asks to end. False
-    /// for another report.
     pub(crate) fn closed_report_outcome(&mut self, report: ReportId) -> bool {
         let Some(index) = self.closed_reports.iter().position(|each| *each == report) else {
             return false;
@@ -513,8 +436,6 @@ impl<S: TaskStarter> SessionOwner<S> {
     }
 }
 
-/// No pruning is safe when a remaining Session's durable references cannot
-/// be read. A Session without sync state has no drive content references.
 async fn remaining_content(
     root: &Path,
 ) -> Option<std::collections::HashSet<protocol::field::Sha256>> {

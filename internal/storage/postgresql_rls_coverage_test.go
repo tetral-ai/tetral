@@ -5,13 +5,8 @@ import (
 	"testing"
 )
 
-// Workspace isolation has two layers: every store query predicates on
-// workspace_id, and the schema forces a row-level policy so a query that
-// forgets its predicate still resolves nothing. The second layer only holds if
-// EVERY workspace-owned table carries it, so this test enumerates the live
-// schema rather than trusting a hand-maintained list: any table that has a
-// workspace_id column must have row security enabled AND forced.
 func TestPostgreSQLEveryWorkspaceOwnedTableForcesRowLevelSecurity(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 
 	rows, err := db.QueryContext(context.Background(),

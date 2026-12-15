@@ -1,6 +1,3 @@
-// Command tetral-reference runs the reference control server. It reads its
-// startup input, one JSON object, from stdin, prints the two bound
-// addresses as one JSON object to stdout, and serves until it is signalled.
 package main
 
 import (
@@ -18,10 +15,6 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference"
 )
 
-// receiveBufferBytes is the socket receive buffer of the listener that
-// serves Engine's side. Set before it listens, it holds every accepted
-// connection's buffer at this size, so that a body read at a given rate
-// slows the sender as a slow link does instead of resting in the kernel.
 const receiveBufferBytes = 65_536
 
 func main() {

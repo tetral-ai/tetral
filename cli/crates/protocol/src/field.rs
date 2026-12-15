@@ -1,17 +1,9 @@
-//! Member presence and constant members.
-//!
-//! The protocol tells an absent member from a `null` one, requires some members
-//! to be absent, and fixes others to one value. serde alone treats a missing
-//! `Option` member and a `null` one alike, so these types keep the difference.
-
 use std::fmt;
 
 use serde::de::{self, DeserializeOwned};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-/// A member that may be absent, `null` or a value. Declare it with
-/// `#[serde(default, skip_serializing_if = "Maybe::is_absent")]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Maybe<T> {
     #[default]
@@ -48,14 +40,11 @@ impl<T: Serialize> Serialize for Maybe<T> {
     }
 }
 
-/// A member that must be present and may be `null`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nullable<T>(pub Option<T>);
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for Nullable<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Through `Value`, because serde reads a missing member as `None` for
-        // any type that deserializes through an option.
         match Value::deserialize(deserializer)? {
             Value::Null => Ok(Nullable(None)),
             value => T::deserialize(value)
@@ -74,16 +63,12 @@ impl<T: Serialize> Serialize for Nullable<T> {
     }
 }
 
-/// Reads an optional member that may not be `null`. Declare it with
-/// `#[serde(default, deserialize_with = "field::present", skip_serializing_if = "Option::is_none")]`.
 pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
-/// A member that must be absent: any value, `null` included, is rejected.
-/// Declare it with `#[serde(default, skip_serializing)]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Absent;
 
@@ -93,8 +78,6 @@ impl<'de> Deserialize<'de> for Absent {
     }
 }
 
-/// An integer member fixed to `N`, such as `protocol_version` or a
-/// `schema_version`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ConstInt<const N: i64>;
 
@@ -117,7 +100,6 @@ impl<const N: i64> Serialize for ConstInt<N> {
     }
 }
 
-/// A boolean member fixed to `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct True;
 
@@ -137,17 +119,12 @@ impl Serialize for True {
     }
 }
 
-/// A string member fixed to one text, such as the query `protocol_version`
-/// `"1"`.
 pub trait ConstText {
     const TEXT: &'static str;
 }
 
-/// The member type of a [`ConstText`].
 pub struct Fixed<T>(std::marker::PhantomData<T>);
 
-// By hand: derived impls would require the marker type itself to implement
-// them.
 impl<T> Clone for Fixed<T> {
     fn clone(&self) -> Self {
         *self
@@ -193,21 +170,16 @@ impl<T: ConstText> Serialize for Fixed<T> {
     }
 }
 
-/// A string checked against a rule when it is read; the rule is the
-/// `TextRule` of the type parameter.
 pub trait TextRule {
     const NAME: &'static str;
     fn accepts(text: &str) -> bool;
 }
 
-/// A string that passed its [`TextRule`].
 pub struct Text<R> {
     text: String,
     rule: std::marker::PhantomData<R>,
 }
 
-// By hand, comparing the text alone: derived impls would require the rule
-// type itself to implement them.
 impl<R> Clone for Text<R> {
     fn clone(&self) -> Self {
         Text {
@@ -286,12 +258,10 @@ impl<R> Serialize for Text<R> {
     }
 }
 
-/// A string that its rule refuses; it names the rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("not a valid {0}")]
 pub struct InvalidText(pub &'static str);
 
-/// A string with at least one character.
 pub enum NonEmpty {}
 
 impl TextRule for NonEmpty {
@@ -301,7 +271,6 @@ impl TextRule for NonEmpty {
     }
 }
 
-/// An absolute path on the machine: it starts with `/` and holds no U+0000.
 pub enum Absolute {}
 
 impl TextRule for Absolute {
@@ -311,8 +280,6 @@ impl TextRule for Absolute {
     }
 }
 
-/// A nonempty string without U+0000, the rule of every identity and of the
-/// paths that tool inputs name.
 pub enum NulFree {}
 
 impl TextRule for NulFree {
@@ -322,7 +289,6 @@ impl TextRule for NulFree {
     }
 }
 
-/// A SHA-256 digest in 64 lowercase hexadecimal characters.
 pub enum Sha256Hex {}
 
 impl TextRule for Sha256Hex {
@@ -332,18 +298,7 @@ impl TextRule for Sha256Hex {
     }
 }
 
-/// A Git commit in 40 lowercase hexadecimal characters.
-pub enum CommitHex {}
-
-impl TextRule for CommitHex {
-    const NAME: &'static str = "commit SHA in lowercase hexadecimal";
-    fn accepts(text: &str) -> bool {
-        lower_hex(text, COMMIT_HEX_DIGITS)
-    }
-}
-
 const SHA256_HEX_DIGITS: usize = 64;
-const COMMIT_HEX_DIGITS: usize = 40;
 
 fn lower_hex(text: &str, length: usize) -> bool {
     text.len() == length
@@ -355,9 +310,7 @@ fn lower_hex(text: &str, length: usize) -> bool {
 pub type NonEmptyString = Text<NonEmpty>;
 pub type AbsolutePath = Text<Absolute>;
 pub type Sha256 = Text<Sha256Hex>;
-pub type CommitSha = Text<CommitHex>;
 
-/// A signed 64-bit integer of at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct PositiveInt(i64);
@@ -379,7 +332,6 @@ impl<'de> Deserialize<'de> for PositiveInt {
     }
 }
 
-/// A signed 64-bit integer of at least 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Count(i64);
@@ -389,7 +341,6 @@ impl Count {
         (value >= 0).then_some(Count(value))
     }
 
-    /// `value`, or `i64::MAX` when it is larger.
     pub fn saturating(value: u64) -> Count {
         Count(i64::try_from(value).unwrap_or(i64::MAX))
     }
@@ -406,7 +357,6 @@ impl<'de> Deserialize<'de> for Count {
     }
 }
 
-/// An integer in `MIN..=MAX`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Bounded<const MIN: i64, const MAX: i64>(i64);
@@ -429,7 +379,6 @@ impl<'de, const MIN: i64, const MAX: i64> Deserialize<'de> for Bounded<MIN, MAX>
     }
 }
 
-/// An array of `MIN` to `MAX` items.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct List<T, const MIN: usize = 0, const MAX: usize = { usize::MAX }>(pub Vec<T>);
@@ -457,7 +406,6 @@ impl<'de, T: Deserialize<'de>, const MIN: usize, const MAX: usize> Deserialize<'
     }
 }
 
-/// An array of `MIN` to `MAX` distinct items.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Unique<T, const MIN: usize = 0, const MAX: usize = { usize::MAX }>(pub Vec<T>);
@@ -483,7 +431,6 @@ where
     }
 }
 
-/// Whether no two of the items are equal.
 pub fn is_unique<T: Eq + std::hash::Hash>(items: impl IntoIterator<Item = T>) -> bool {
     let mut seen = std::collections::HashSet::new();
     items.into_iter().all(|item| seen.insert(item))

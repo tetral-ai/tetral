@@ -11,19 +11,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// The drive transfer reads of computer-hub. Each list page holds at most
-// protocol.ListPageMaxItems entries, and fewer when the next entry would take
-// its compact JSON body past protocol.ListPageMaxJSONBytes.
-
-// Notice is the payload of NoticeChannel.
 type Notice struct {
 	WorkspaceID string `json:"workspace_id"`
 	DriveID     string `json:"drive_id"`
 	Seq         int64  `json:"seq"`
 }
 
-// LastSeqs is, for each live drive of driveIDs that has a commit, a
-// drive.changed with its last_seq, in UTF-8 byte order of drive_id.
 func LastSeqs(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveIDs []string) ([]protocol.DriveChangedPayload, error) {
 	if len(driveIDs) == 0 {
 		return nil, nil
@@ -45,9 +38,6 @@ func LastSeqs(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveIDs [
 	return notices, rows.Err()
 }
 
-// TransferFiles is one page of the drive's current files after after, in
-// UTF-8 byte order of path. The page asked for without after carries the
-// drive's last_seq, read before the page, as start_seq.
 func (s *Service) TransferFiles(ctx context.Context, ws workspace.ID, driveID string, after protocol.Optional[string]) (protocol.ListFilesResponse, error) {
 	page := protocol.ListFilesResponse{Files: []protocol.FileEntry{}}
 	if !after.Set {
@@ -71,10 +61,6 @@ func (s *Service) TransferFiles(ctx context.Context, ws workspace.ID, driveID st
 	return page, nil
 }
 
-// TransferChanges is one page of the drive's listed change records after the
-// cursor (afterSeq, afterIndex), or after the whole commit afterSeq when
-// afterIndex is unset, in (seq, index) order. A cursor below the newest
-// removed record returns ErrCursorExpired.
 func (s *Service) TransferChanges(ctx context.Context, ws workspace.ID, driveID string, afterSeq int64, afterIndex protocol.Optional[int64]) (protocol.ListChangesResponse, error) {
 	query := ChangeQuery{AfterSeq: &afterSeq, Limit: protocol.ListPageMaxItems}
 	if afterIndex.Set {
@@ -101,11 +87,6 @@ func (s *Service) TransferChanges(ctx context.Context, ws workspace.ID, driveID 
 	return page, nil
 }
 
-// fitPage keeps the longest prefix of entries, at most
-// protocol.ListPageMaxItems, whose page stays within
-// protocol.ListPageMaxJSONBytes, empty being the size of the page without
-// entries and with has_more false, which is longer than with true; it
-// reports whether it left an entry out.
 func fitPage[T any](entries []T, empty int, size func(T) int) ([]T, bool) {
 	total := empty
 	for i, entry := range entries {
@@ -121,16 +102,11 @@ func fitPage[T any](entries []T, empty int, size func(T) int) ([]T, bool) {
 	return entries, false
 }
 
-// HeldContent is content that a kept, unredacted version of a drive names,
-// with the blob that holds it.
 type HeldContent struct {
 	Content
 	blobKey string
 }
 
-// FindContent reads the content sha256 while a kept, unredacted version of
-// driveID names it, and returns ErrNotFound otherwise, also when only another
-// drive holds it.
 func (s *Service) FindContent(ctx context.Context, ws workspace.ID, driveID, sha256 string) (HeldContent, error) {
 	held := HeldContent{Content: Content{SHA256: sha256}}
 	err := s.read(ctx, ws, driveID, "drive.content_read", func(tx *dbconnect.Tx) error {
@@ -145,13 +121,10 @@ func (s *Service) FindContent(ctx context.Context, ws workspace.ID, driveID, sha
 	return held, err
 }
 
-// rangeReader is a blob store that reads part of a blob.
 type rangeReader interface {
 	GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
 }
 
-// OpenRange opens length bytes of held from byte first; a store without
-// range reads skips the bytes before first.
 func (s *Service) OpenRange(ctx context.Context, held HeldContent, first, length int64) (io.ReadCloser, error) {
 	if ranged, ok := s.blobs.(rangeReader); ok && length > 0 {
 		return ranged.GetRange(ctx, held.blobKey, first, length)

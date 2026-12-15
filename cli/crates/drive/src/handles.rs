@@ -1,7 +1,3 @@
-//! Open regular files belong to the Drive sync owner. The namespace may move
-//! or unlink an inode without ending its open lifetime. A cached descriptor
-//! is reused only while its hash is the inode's current content source.
-
 use std::fs::{File, OpenOptions};
 use std::sync::Arc;
 
@@ -54,8 +50,6 @@ impl Owner {
             open.references += 1;
             return Ok(());
         }
-        // Pin a local descriptor before unlink can remove its directory entry.
-        // A missing cache blob stays lazy until a read or partial write needs it.
         let file = if row.content.as_deref() == Some("session") {
             Some(Arc::new(
                 OpenOptions::new()
@@ -89,7 +83,6 @@ impl Owner {
             if open.references == 0 {
                 let unlinked = open.unlinked;
                 self.open_files.remove(&key);
-                // The unlink removed its content file, which lasted until now.
                 if unlinked {
                     self.content_syncs.forget(drive, key.1);
                 }
@@ -109,8 +102,6 @@ impl Owner {
             .is_some_and(|open| open.unlinked)
     }
 
-    /// Updates descriptor selection only after the corresponding database
-    /// transaction succeeds. Removed/replaced inodes retain their previous row.
     pub(crate) fn refresh_open_files(&mut self) {
         for (key, open) in &mut self.open_files {
             if open.unlinked {
@@ -150,7 +141,6 @@ impl Owner {
         }
     }
 
-    /// A cache result is reusable only for the same current inode content.
     pub(crate) fn read_opened(
         &mut self,
         drive: &str,

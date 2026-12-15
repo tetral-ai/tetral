@@ -1,17 +1,9 @@
-//! Images as the protocol carries them: the format recognized from an
-//! image's first bytes, its width and height read from its header, and image
-//! acceptance, which decides whether every supported model takes the image.
-
 use crate::tool::ImageMime;
 
-/// How many of an image's first bytes decide its format.
 pub const SIGNATURE_BYTES: usize = 16;
 
-/// How many of an image's first bytes its width and height must be found
-/// in.
 pub const HEADER_MAX_BYTES: usize = 1_048_576;
 
-/// The side of the square patches that image acceptance counts, in pixels.
 const PATCH_SIDE: u64 = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,8 +15,6 @@ pub enum Format {
 }
 
 impl Format {
-    /// The format whose signature `bytes`, an image's first
-    /// [`SIGNATURE_BYTES`] or fewer, begin with.
     pub fn of(bytes: &[u8]) -> Option<Format> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             Some(Format::Png)
@@ -48,10 +38,6 @@ impl Format {
         }
     }
 
-    /// The width and height that `header`, the image's first bytes, gives:
-    /// PNG's `IHDR`, GIF's logical screen descriptor, WebP's first `VP8 `,
-    /// `VP8L` or `VP8X` chunk, JPEG's first start-of-frame segment. `None`
-    /// when they are not within `header` or one of them is 0.
     pub fn dimensions(self, header: &[u8]) -> Option<Dimensions> {
         let (width, height) = match self {
             Format::Png => png(header)?,
@@ -72,14 +58,11 @@ pub struct Dimensions {
     pub height: u32,
 }
 
-/// The `N` bytes of `bytes` at `at`, when they are all there.
 fn array<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
     bytes.get(at..at.checked_add(N)?)?.try_into().ok()
 }
 
 fn png(header: &[u8]) -> Option<(u32, u32)> {
-    // The first chunk after the signature is `IHDR`: length, type, width,
-    // height.
     if array::<4>(header, 12)? != *b"IHDR" {
         return None;
     }
@@ -101,9 +84,7 @@ fn jpeg(header: &[u8]) -> Option<(u32, u32)> {
         let marker = header[at];
         at += 1;
         match marker {
-            // Markers without a segment.
             0x01 | 0xd0..=0xd8 => continue,
-            // The end of the image, or a scan, before any frame.
             0xd9 | 0xda => return None,
             _ => {}
         }
@@ -111,8 +92,6 @@ fn jpeg(header: &[u8]) -> Option<(u32, u32)> {
         if length < 2 {
             return None;
         }
-        // Every start-of-frame marker but DHT, JPG and DAC, which share
-        // its range.
         if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
             let height = u16::from_be_bytes(array(header, at + 3)?);
             let width = u16::from_be_bytes(array(header, at + 5)?);
@@ -151,7 +130,6 @@ fn webp(header: &[u8]) -> Option<(u32, u32)> {
                 };
                 return Some((side(4)?, side(7)?));
             }
-            // A chunk's data is padded to an even length.
             _ => at = data.checked_add(size)?.checked_add(size & 1)?,
         }
     }
@@ -161,8 +139,6 @@ pub const MAX_IMAGE_BYTES: u64 = 7_500_000;
 pub const MAX_IMAGE_SIDE: u32 = 8_000;
 pub const MAX_IMAGE_PATCHES: u64 = 30_000;
 
-/// The bounds of image acceptance: the decoded size, each side, and the
-/// patches of 32×32 pixels that the image covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Acceptance {
     pub max_bytes: u64,
@@ -181,8 +157,6 @@ impl Default for Acceptance {
 }
 
 impl Acceptance {
-    /// Accepts an image of `size_bytes` decoded bytes and `dimensions`, or
-    /// gives the message of its refusal.
     pub fn check(&self, size_bytes: u64, dimensions: Dimensions) -> Result<(), String> {
         let Dimensions { width, height } = dimensions;
         let patches =

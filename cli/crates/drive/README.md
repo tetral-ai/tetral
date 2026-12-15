@@ -24,8 +24,7 @@ Drives on this machine belong here, with two owners:
   This includes requests waiting for the first listing or a catch-up; binding
   loss releases those waiters. A fresh request after rebinding can wait for the
   listing normally. First preparation does not enable Drive transfer before
-  its report ACK. Repository preparation omits write grants for mounts without
-  local namespace state, avoiding a launch/ACK wait cycle.
+  its report ACK.
   Queued and active missing-content reads also end; cached reads remain usable.
   Suspended downloads retain their temporary bytes, incremental digest and
   progress without holding a slot. Rebinding alone does not restart them;
@@ -35,8 +34,45 @@ Drives on this machine belong here, with two owners:
 - A drive sync is the only reader and writer of its Session's
   `sync-state.db`; it changes its in-memory copy only after the write that
   records the change has committed. A database SQLite cannot read, or of
-  an unsupported `user_version`, is left untouched. Version 1 migrates
-  transactionally to version 2, adding durable failure notices.
+  an unsupported `user_version`, is left untouched. Versions 1 and 2
+  migrate transactionally to version 3, adding durable failure notices
+  (version 2) and abandonment marks (version 3). The one other writer is the
+  Connection owner at the App Server's start, before any drive sync exists:
+  it reads every Session's marks that still hold the duty to report
+  (`state::unreported_losses`) and, once `lost-changes.json` holds their
+  entries, clears that duty in each of those databases
+  (`state::losses_reported`).
+- An abandonment is recorded before anything of it is dropped. A final
+  upload in abandon mode first writes one mark per drive of its entries to
+  `abandoned_changes`, in one transaction: the whole `lost_changes` entry
+  (the instruction's `message_id`, the drive, at most 100 sampled paths and
+  the count of all, held WRITEs included), `covers`, the duty to drop the
+  drive's pending changes and stored commit, and `report`, the duty to
+  report the entry. Until that transaction commits the abandonment goes no
+  further: the final upload stays open with its drives closed, hands no
+  entry to the Connection owner, answers nothing, and writes the marks
+  again every `ABANDONED_RETRY` (one second) of the owner's clock. Only
+  then are the entries handed to the Connection owner, and once it answers,
+  one transaction clears `report` on the marks whose entries it saved, and
+  a second one drops the covered drives' pending changes and stored
+  commits, restores their paths and clears `covers`; a mark left with
+  neither duty is deleted. While a mark with `covers` names a drive, no
+  upload or commit of that drive starts and no stored commit of it is sent
+  again, also once the drive is mounted again, and every operation through
+  a mount of it fails with an I/O error: the dropping takes every pending
+  change of the drive, so none may enter it that the entries do not count.
+  A drive sync that opens
+  drops everything such marks name before it resumes any upload or commit,
+  and a dropping, or a clearing of `report`, that the database refused is
+  tried again every `ABANDONED_RETRY`. So neither a process that ends
+  between the transactions nor a database that refuses one sends an
+  abandoned change. A mark whose entry could not be saved keeps `report`
+  until the Connection owner tells the drive sync
+  (`DriveSync::losses_acknowledged`) that a report or ready carrying the
+  entry was acknowledged, which clears it whether or not the drive's
+  changes are dropped yet; the removal of a drive's rows clears its marks'
+  `covers`. A late close of a Session with no open drive sync leaves a
+  covered drive's pending changes out of its entries.
 - A drive sync is the only writer of its Session's content files
   (`sessions/<session_id>/content/`), and of the bytes of the Mac's own
   AppleDouble files, which are no content (`sessions/<session_id>/metadata/`).
@@ -51,6 +87,10 @@ Drives on this machine belong here, with two owners:
   local or remote content source; a held cache descriptor is reused only for
   that current hash, even after eviction unlinks the blob. Reads and first writes
   that need uncached bytes wait for an active catch-up before requesting content.
+  A drive's catch-up starts at its mount, after every `connected`, at a
+  `drive.changed` above its `applied_seq` and after `410 drive_cursor_expired`;
+  one runs at a time per drive, and a trigger during one makes one more run
+  after it (`sync`).
   Truncating to zero needs no old bytes and does not wait. The cache owner
   still receives access notifications for its last-read ordering.
   Flush/sync skips immutable cache blobs, which were synced before publication;
@@ -178,23 +218,52 @@ Drives on this machine belong here, with two owners:
   identities. Newer successful writes stay pending. Unused or cancelled copies
   are removed, and cache startup clears scratch left by process interruption.
   Its waits and the times of its slots read the clock it is given; the free space it reads is given too, the volume's by default.
+- The blobs are bounded in three ways, all by deletion of the blobs read
+  longest ago, a blob's modification time being its last read. The blobs
+  never hold more than `CAPACITY_MAX` (10 GiB): a verified download or an
+  adopted copy enters only with room for it, which the owner makes by
+  deleting blobs. With no room, the readers waiting for a download get
+  descriptors of its verified scratch file, which is then removed, an
+  adopted copy is dropped, and the content downloads again when it is next
+  read. While the volume has less than `FREE_SPACE_MIN` (5 GiB) free blobs
+  are deleted too, and, whatever the space, a blob unread for
+  `EXPIRES_UNREAD` (7 days). A blob read within `KEPT_AFTER_READ`
+  (60 seconds) is never deleted by any of the three, so while the blobs
+  read within that window fill the capacity no further content enters, and
+  the volume may have less than the floor free until their window ends. A
+  root that holds more than the capacity when the owner starts loses the
+  excess at the first listing as far as that window allows. The owner keeps
+  the blobs' total from its last listing plus each blob it stored or
+  deleted since, and that listing's order, from which it deletes without
+  listing again; for the capacity it lists the blobs only when that order
+  gives a new blob no room. Expiry lists the blobs at least once per
+  `EXPIRY_INTERVAL` (one hour) of the owner's clock. Every listing keeps
+  `LISTING_SPACING`. `ContentCache::clean`, and `cache::clean` for a
+  state root no App Server owns, delete every blob, those read within the
+  window included; a reader that opened a blob before keeps its descriptor.
 
 ## Where things are
 
 - `cache.rs`: the Content cache owner (`ContentCache`): `cache/blobs/` and
   `cache/tmp/`, a read's download with its digest check, adoption, last
-  read times, eviction under `FREE_SPACE_MIN` of blobs not read within
-  `KEPT_AFTER_READ`, from a listing of the blobs made at most once per
-  `LISTING_SPACING` (one second), removal of unnamed blobs,
+  read times, admission within `CAPACITY_MAX`, eviction for it, under
+  `FREE_SPACE_MIN` and
+  after `EXPIRES_UNREAD` of blobs not read within `KEPT_AFTER_READ`, from a
+  listing of the blobs made at most once per `LISTING_SPACING` (one second),
+  removal of unnamed blobs, cleaning (`clean`),
   owner-message snapshots of per-download progress, and the download and
   upload slots, the pressure points
   `tetral_downloads` and `tetral_uploads`. `ContentCache::spawn_with_limits`
-  accepts `cache::Limits` for transfer capacities, eviction threshold,
-  interval and the time a read keeps its blob; ordinary construction retains
-  the public defaults.
-- `state.rs`: a Session's `sync-state.db` (`SyncState`): its creation, the
-  `user_version` check (`OpenError`), the seven tables, their in-memory copy
-  (`Tables`) and the writes (`Write`), each one SQLite transaction.
+  accepts `cache::Limits` for transfer capacities, the free-space floor,
+  the capacity, the eviction interval, the time a read keeps its blob and
+  the expiry; ordinary construction retains the public defaults.
+- `state.rs`: a Session's `sync-state.db` (`SyncState`), SQLite through
+  `sqlx` with WAL journaling and `synchronous=FULL`: its creation, the
+  `user_version` check (`OpenError`), the eight tables, their in-memory copy
+  (`Tables`) and the writes (`Write`), each one SQLite transaction, so that a
+  process killed at any instant leaves the state from before or after it;
+  and the reading and clearing of the duty to report of the marks of a
+  database no drive sync has open (`unreported_losses`, `losses_reported`).
 - `transfer.rs`: `DriveTransfer`, its requests (`Request`, `ListFiles`,
   `ListChanges`, `Upload`, `Commit`, `Download`), `ContentSink`, `Ended`,
   the ways a request ends that callers act on (the client retries

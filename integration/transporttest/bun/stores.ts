@@ -10,7 +10,6 @@ import { adapterByEndpoint } from "../../../services/gateway/packages/mcp-connec
 import type { ResolvedMcpServer } from "../../../services/gateway/packages/mcp-connector/src/server-resolver.ts";
 import type { McpCredentialUpdateRow } from "../../../services/gateway/packages/mcp-connector/src/credential-update-path.ts";
 
-// Fixed registered identity for the protected SQL-owner composition.
 const adapter = adapterByEndpoint("https://api.githubcopilot.com/mcp/");
 if (adapter === undefined) throw new Error("fixture MCP adapter is unavailable");
 const resolvedServer: ResolvedMcpServer = Object.freeze({configuredName:"github",endpoint:adapter.endpoint,adapter});
@@ -66,10 +65,11 @@ const server = Bun.serve({hostname:"0.0.0.0",port:8888,async fetch(request){
       return Response.json({ok:true});
     }
     if (path === "/read") {
-      const rows = await provider.loadActiveSessionProviderAuth({workspaceId:"wksp_fixture",sessionId:"sesn_fixture"});
-      const absent = await provider.loadActiveSessionProviderAuth({workspaceId:"wksp_wrong",sessionId:"sesn_fixture"});
+      const row = await provider.loadActiveSessionProviderAuth({workspaceId:"wksp_fixture",sessionId:"sesn_fixture",providerId:"anthropic"});
+      const absent = await provider.loadActiveSessionProviderAuth({workspaceId:"wksp_wrong",sessionId:"sesn_fixture",providerId:"anthropic"});
+      const otherProvider = await provider.loadActiveSessionProviderAuth({workspaceId:"wksp_fixture",sessionId:"sesn_fixture",providerId:"openai"});
       const token = await mcp.resolve({workspaceId:"wksp_fixture",sessionId:"sesn_fixture",mcpServerName:resolvedServer.configuredName,resolvedServer});
-      if(rows.length!==1||absent.length!==0||!token.ok||token.mode!=="bearer"||token.token!=="fixture-token") throw new Error("actual credential store result differs");
+      if(row?.credentialId!=="cred_provider"||absent!==undefined||otherProvider!==undefined||!token.ok||token.mode!=="bearer"||token.token!=="fixture-token") throw new Error("actual credential store result differs");
       const [{pid}] = await owner.withSQL(async(sql)=> await sql`SELECT pg_backend_pid() AS pid`);
       return Response.json({ok:true,pid});
     }

@@ -19,21 +19,22 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AgentRuntimePodService_RecoverThread_FullMethodName           = "/tetral.agent_runtime.v1.AgentRuntimePodService/RecoverThread"
-	AgentRuntimePodService_AcceptInput_FullMethodName             = "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptInput"
-	AgentRuntimePodService_AcceptAgentMail_FullMethodName         = "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptAgentMail"
-	AgentRuntimePodService_AcceptTaskNotification_FullMethodName  = "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptTaskNotification"
-	AgentRuntimePodService_AcceptNonStartingInput_FullMethodName  = "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptNonStartingInput"
-	AgentRuntimePodService_Interrupt_FullMethodName               = "/tetral.agent_runtime.v1.AgentRuntimePodService/Interrupt"
-	AgentRuntimePodService_ResolveToolConfirmation_FullMethodName = "/tetral.agent_runtime.v1.AgentRuntimePodService/ResolveToolConfirmation"
-	AgentRuntimePodService_ApplyRuntimeConfig_FullMethodName      = "/tetral.agent_runtime.v1.AgentRuntimePodService/ApplyRuntimeConfig"
-	AgentRuntimePodService_CleanupSession_FullMethodName          = "/tetral.agent_runtime.v1.AgentRuntimePodService/CleanupSession"
+	AgentRuntimeService_RecoverThread_FullMethodName           = "/tetral.agent_runtime.v1.AgentRuntimeService/RecoverThread"
+	AgentRuntimeService_AcceptInput_FullMethodName             = "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptInput"
+	AgentRuntimeService_AcceptAgentMail_FullMethodName         = "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptAgentMail"
+	AgentRuntimeService_AcceptTaskNotification_FullMethodName  = "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptTaskNotification"
+	AgentRuntimeService_AcceptNonStartingInput_FullMethodName  = "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptNonStartingInput"
+	AgentRuntimeService_Interrupt_FullMethodName               = "/tetral.agent_runtime.v1.AgentRuntimeService/Interrupt"
+	AgentRuntimeService_ResolveToolConfirmation_FullMethodName = "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveToolConfirmation"
+	AgentRuntimeService_ResolveCustomToolResult_FullMethodName = "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveCustomToolResult"
+	AgentRuntimeService_ApplyRuntimeConfig_FullMethodName      = "/tetral.agent_runtime.v1.AgentRuntimeService/ApplyRuntimeConfig"
+	AgentRuntimeService_CleanupSession_FullMethodName          = "/tetral.agent_runtime.v1.AgentRuntimeService/CleanupSession"
 )
 
-// AgentRuntimePodServiceClient is the client API for AgentRuntimePodService service.
+// AgentRuntimeServiceClient is the client API for AgentRuntimeService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
-type AgentRuntimePodServiceClient interface {
+type AgentRuntimeServiceClient interface {
 	RecoverThread(ctx context.Context, in *RecoverThreadRequest, opts ...grpc.CallOption) (*RecoverThreadResponse, error)
 	AcceptInput(ctx context.Context, in *AcceptInputRequest, opts ...grpc.CallOption) (*AcceptInputResponse, error)
 	AcceptAgentMail(ctx context.Context, in *AcceptAgentMailRequest, opts ...grpc.CallOption) (*AcceptAgentMailResponse, error)
@@ -41,112 +42,123 @@ type AgentRuntimePodServiceClient interface {
 	AcceptNonStartingInput(ctx context.Context, in *AcceptNonStartingInputRequest, opts ...grpc.CallOption) (*AcceptNonStartingInputResponse, error)
 	Interrupt(ctx context.Context, in *InterruptRequest, opts ...grpc.CallOption) (*InterruptResponse, error)
 	ResolveToolConfirmation(ctx context.Context, in *ResolveToolConfirmationRequest, opts ...grpc.CallOption) (*ResolveToolConfirmationResponse, error)
+	ResolveCustomToolResult(ctx context.Context, in *ResolveCustomToolResultRequest, opts ...grpc.CallOption) (*ResolveCustomToolResultResponse, error)
 	ApplyRuntimeConfig(ctx context.Context, in *ApplyRuntimeConfigRequest, opts ...grpc.CallOption) (*ApplyRuntimeConfigResponse, error)
 	CleanupSession(ctx context.Context, in *CleanupSessionRequest, opts ...grpc.CallOption) (*CleanupSessionResponse, error)
 }
 
-type agentRuntimePodServiceClient struct {
+type agentRuntimeServiceClient struct {
 	cc grpc.ClientConnInterface
 }
 
-func NewAgentRuntimePodServiceClient(cc grpc.ClientConnInterface) AgentRuntimePodServiceClient {
-	return &agentRuntimePodServiceClient{cc}
+func NewAgentRuntimeServiceClient(cc grpc.ClientConnInterface) AgentRuntimeServiceClient {
+	return &agentRuntimeServiceClient{cc}
 }
 
-func (c *agentRuntimePodServiceClient) RecoverThread(ctx context.Context, in *RecoverThreadRequest, opts ...grpc.CallOption) (*RecoverThreadResponse, error) {
+func (c *agentRuntimeServiceClient) RecoverThread(ctx context.Context, in *RecoverThreadRequest, opts ...grpc.CallOption) (*RecoverThreadResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RecoverThreadResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_RecoverThread_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_RecoverThread_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) AcceptInput(ctx context.Context, in *AcceptInputRequest, opts ...grpc.CallOption) (*AcceptInputResponse, error) {
+func (c *agentRuntimeServiceClient) AcceptInput(ctx context.Context, in *AcceptInputRequest, opts ...grpc.CallOption) (*AcceptInputResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AcceptInputResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_AcceptInput_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_AcceptInput_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) AcceptAgentMail(ctx context.Context, in *AcceptAgentMailRequest, opts ...grpc.CallOption) (*AcceptAgentMailResponse, error) {
+func (c *agentRuntimeServiceClient) AcceptAgentMail(ctx context.Context, in *AcceptAgentMailRequest, opts ...grpc.CallOption) (*AcceptAgentMailResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AcceptAgentMailResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_AcceptAgentMail_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_AcceptAgentMail_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) AcceptTaskNotification(ctx context.Context, in *AcceptTaskNotificationRequest, opts ...grpc.CallOption) (*AcceptTaskNotificationResponse, error) {
+func (c *agentRuntimeServiceClient) AcceptTaskNotification(ctx context.Context, in *AcceptTaskNotificationRequest, opts ...grpc.CallOption) (*AcceptTaskNotificationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AcceptTaskNotificationResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_AcceptTaskNotification_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_AcceptTaskNotification_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) AcceptNonStartingInput(ctx context.Context, in *AcceptNonStartingInputRequest, opts ...grpc.CallOption) (*AcceptNonStartingInputResponse, error) {
+func (c *agentRuntimeServiceClient) AcceptNonStartingInput(ctx context.Context, in *AcceptNonStartingInputRequest, opts ...grpc.CallOption) (*AcceptNonStartingInputResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AcceptNonStartingInputResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_AcceptNonStartingInput_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_AcceptNonStartingInput_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) Interrupt(ctx context.Context, in *InterruptRequest, opts ...grpc.CallOption) (*InterruptResponse, error) {
+func (c *agentRuntimeServiceClient) Interrupt(ctx context.Context, in *InterruptRequest, opts ...grpc.CallOption) (*InterruptResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(InterruptResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_Interrupt_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_Interrupt_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) ResolveToolConfirmation(ctx context.Context, in *ResolveToolConfirmationRequest, opts ...grpc.CallOption) (*ResolveToolConfirmationResponse, error) {
+func (c *agentRuntimeServiceClient) ResolveToolConfirmation(ctx context.Context, in *ResolveToolConfirmationRequest, opts ...grpc.CallOption) (*ResolveToolConfirmationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveToolConfirmationResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_ResolveToolConfirmation_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_ResolveToolConfirmation_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) ApplyRuntimeConfig(ctx context.Context, in *ApplyRuntimeConfigRequest, opts ...grpc.CallOption) (*ApplyRuntimeConfigResponse, error) {
+func (c *agentRuntimeServiceClient) ResolveCustomToolResult(ctx context.Context, in *ResolveCustomToolResultRequest, opts ...grpc.CallOption) (*ResolveCustomToolResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveCustomToolResultResponse)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_ResolveCustomToolResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRuntimeServiceClient) ApplyRuntimeConfig(ctx context.Context, in *ApplyRuntimeConfigRequest, opts ...grpc.CallOption) (*ApplyRuntimeConfigResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ApplyRuntimeConfigResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_ApplyRuntimeConfig_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_ApplyRuntimeConfig_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *agentRuntimePodServiceClient) CleanupSession(ctx context.Context, in *CleanupSessionRequest, opts ...grpc.CallOption) (*CleanupSessionResponse, error) {
+func (c *agentRuntimeServiceClient) CleanupSession(ctx context.Context, in *CleanupSessionRequest, opts ...grpc.CallOption) (*CleanupSessionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CleanupSessionResponse)
-	err := c.cc.Invoke(ctx, AgentRuntimePodService_CleanupSession_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_CleanupSession_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// AgentRuntimePodServiceServer is the server API for AgentRuntimePodService service.
-// All implementations must embed UnimplementedAgentRuntimePodServiceServer
+// AgentRuntimeServiceServer is the server API for AgentRuntimeService service.
+// All implementations must embed UnimplementedAgentRuntimeServiceServer
 // for forward compatibility.
-type AgentRuntimePodServiceServer interface {
+type AgentRuntimeServiceServer interface {
 	RecoverThread(context.Context, *RecoverThreadRequest) (*RecoverThreadResponse, error)
 	AcceptInput(context.Context, *AcceptInputRequest) (*AcceptInputResponse, error)
 	AcceptAgentMail(context.Context, *AcceptAgentMailRequest) (*AcceptAgentMailResponse, error)
@@ -154,271 +166,296 @@ type AgentRuntimePodServiceServer interface {
 	AcceptNonStartingInput(context.Context, *AcceptNonStartingInputRequest) (*AcceptNonStartingInputResponse, error)
 	Interrupt(context.Context, *InterruptRequest) (*InterruptResponse, error)
 	ResolveToolConfirmation(context.Context, *ResolveToolConfirmationRequest) (*ResolveToolConfirmationResponse, error)
+	ResolveCustomToolResult(context.Context, *ResolveCustomToolResultRequest) (*ResolveCustomToolResultResponse, error)
 	ApplyRuntimeConfig(context.Context, *ApplyRuntimeConfigRequest) (*ApplyRuntimeConfigResponse, error)
 	CleanupSession(context.Context, *CleanupSessionRequest) (*CleanupSessionResponse, error)
-	mustEmbedUnimplementedAgentRuntimePodServiceServer()
+	mustEmbedUnimplementedAgentRuntimeServiceServer()
 }
 
-// UnimplementedAgentRuntimePodServiceServer must be embedded to have
+// UnimplementedAgentRuntimeServiceServer must be embedded to have
 // forward compatible implementations.
 //
 // NOTE: this should be embedded by value instead of pointer to avoid a nil
 // pointer dereference when methods are called.
-type UnimplementedAgentRuntimePodServiceServer struct{}
+type UnimplementedAgentRuntimeServiceServer struct{}
 
-func (UnimplementedAgentRuntimePodServiceServer) RecoverThread(context.Context, *RecoverThreadRequest) (*RecoverThreadResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) RecoverThread(context.Context, *RecoverThreadRequest) (*RecoverThreadResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RecoverThread not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) AcceptInput(context.Context, *AcceptInputRequest) (*AcceptInputResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) AcceptInput(context.Context, *AcceptInputRequest) (*AcceptInputResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AcceptInput not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) AcceptAgentMail(context.Context, *AcceptAgentMailRequest) (*AcceptAgentMailResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) AcceptAgentMail(context.Context, *AcceptAgentMailRequest) (*AcceptAgentMailResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AcceptAgentMail not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) AcceptTaskNotification(context.Context, *AcceptTaskNotificationRequest) (*AcceptTaskNotificationResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) AcceptTaskNotification(context.Context, *AcceptTaskNotificationRequest) (*AcceptTaskNotificationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AcceptTaskNotification not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) AcceptNonStartingInput(context.Context, *AcceptNonStartingInputRequest) (*AcceptNonStartingInputResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) AcceptNonStartingInput(context.Context, *AcceptNonStartingInputRequest) (*AcceptNonStartingInputResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AcceptNonStartingInput not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) Interrupt(context.Context, *InterruptRequest) (*InterruptResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) Interrupt(context.Context, *InterruptRequest) (*InterruptResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Interrupt not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) ResolveToolConfirmation(context.Context, *ResolveToolConfirmationRequest) (*ResolveToolConfirmationResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) ResolveToolConfirmation(context.Context, *ResolveToolConfirmationRequest) (*ResolveToolConfirmationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveToolConfirmation not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) ApplyRuntimeConfig(context.Context, *ApplyRuntimeConfigRequest) (*ApplyRuntimeConfigResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) ResolveCustomToolResult(context.Context, *ResolveCustomToolResultRequest) (*ResolveCustomToolResultResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveCustomToolResult not implemented")
+}
+func (UnimplementedAgentRuntimeServiceServer) ApplyRuntimeConfig(context.Context, *ApplyRuntimeConfigRequest) (*ApplyRuntimeConfigResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ApplyRuntimeConfig not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) CleanupSession(context.Context, *CleanupSessionRequest) (*CleanupSessionResponse, error) {
+func (UnimplementedAgentRuntimeServiceServer) CleanupSession(context.Context, *CleanupSessionRequest) (*CleanupSessionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CleanupSession not implemented")
 }
-func (UnimplementedAgentRuntimePodServiceServer) mustEmbedUnimplementedAgentRuntimePodServiceServer() {
-}
-func (UnimplementedAgentRuntimePodServiceServer) testEmbeddedByValue() {}
+func (UnimplementedAgentRuntimeServiceServer) mustEmbedUnimplementedAgentRuntimeServiceServer() {}
+func (UnimplementedAgentRuntimeServiceServer) testEmbeddedByValue()                             {}
 
-// UnsafeAgentRuntimePodServiceServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to AgentRuntimePodServiceServer will
+// UnsafeAgentRuntimeServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to AgentRuntimeServiceServer will
 // result in compilation errors.
-type UnsafeAgentRuntimePodServiceServer interface {
-	mustEmbedUnimplementedAgentRuntimePodServiceServer()
+type UnsafeAgentRuntimeServiceServer interface {
+	mustEmbedUnimplementedAgentRuntimeServiceServer()
 }
 
-func RegisterAgentRuntimePodServiceServer(s grpc.ServiceRegistrar, srv AgentRuntimePodServiceServer) {
-	// If the following call pancis, it indicates UnimplementedAgentRuntimePodServiceServer was
+func RegisterAgentRuntimeServiceServer(s grpc.ServiceRegistrar, srv AgentRuntimeServiceServer) {
+	// If the following call pancis, it indicates UnimplementedAgentRuntimeServiceServer was
 	// embedded by pointer and is nil.  This will cause panics if an
 	// unimplemented method is ever invoked, so we test this at initialization
 	// time to prevent it from happening at runtime later due to I/O.
 	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
 		t.testEmbeddedByValue()
 	}
-	s.RegisterService(&AgentRuntimePodService_ServiceDesc, srv)
+	s.RegisterService(&AgentRuntimeService_ServiceDesc, srv)
 }
 
-func _AgentRuntimePodService_RecoverThread_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_RecoverThread_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RecoverThreadRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).RecoverThread(ctx, in)
+		return srv.(AgentRuntimeServiceServer).RecoverThread(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_RecoverThread_FullMethodName,
+		FullMethod: AgentRuntimeService_RecoverThread_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).RecoverThread(ctx, req.(*RecoverThreadRequest))
+		return srv.(AgentRuntimeServiceServer).RecoverThread(ctx, req.(*RecoverThreadRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_AcceptInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_AcceptInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AcceptInputRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).AcceptInput(ctx, in)
+		return srv.(AgentRuntimeServiceServer).AcceptInput(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_AcceptInput_FullMethodName,
+		FullMethod: AgentRuntimeService_AcceptInput_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).AcceptInput(ctx, req.(*AcceptInputRequest))
+		return srv.(AgentRuntimeServiceServer).AcceptInput(ctx, req.(*AcceptInputRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_AcceptAgentMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_AcceptAgentMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AcceptAgentMailRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).AcceptAgentMail(ctx, in)
+		return srv.(AgentRuntimeServiceServer).AcceptAgentMail(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_AcceptAgentMail_FullMethodName,
+		FullMethod: AgentRuntimeService_AcceptAgentMail_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).AcceptAgentMail(ctx, req.(*AcceptAgentMailRequest))
+		return srv.(AgentRuntimeServiceServer).AcceptAgentMail(ctx, req.(*AcceptAgentMailRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_AcceptTaskNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_AcceptTaskNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AcceptTaskNotificationRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).AcceptTaskNotification(ctx, in)
+		return srv.(AgentRuntimeServiceServer).AcceptTaskNotification(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_AcceptTaskNotification_FullMethodName,
+		FullMethod: AgentRuntimeService_AcceptTaskNotification_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).AcceptTaskNotification(ctx, req.(*AcceptTaskNotificationRequest))
+		return srv.(AgentRuntimeServiceServer).AcceptTaskNotification(ctx, req.(*AcceptTaskNotificationRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_AcceptNonStartingInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_AcceptNonStartingInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AcceptNonStartingInputRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).AcceptNonStartingInput(ctx, in)
+		return srv.(AgentRuntimeServiceServer).AcceptNonStartingInput(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_AcceptNonStartingInput_FullMethodName,
+		FullMethod: AgentRuntimeService_AcceptNonStartingInput_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).AcceptNonStartingInput(ctx, req.(*AcceptNonStartingInputRequest))
+		return srv.(AgentRuntimeServiceServer).AcceptNonStartingInput(ctx, req.(*AcceptNonStartingInputRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_Interrupt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_Interrupt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(InterruptRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).Interrupt(ctx, in)
+		return srv.(AgentRuntimeServiceServer).Interrupt(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_Interrupt_FullMethodName,
+		FullMethod: AgentRuntimeService_Interrupt_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).Interrupt(ctx, req.(*InterruptRequest))
+		return srv.(AgentRuntimeServiceServer).Interrupt(ctx, req.(*InterruptRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_ResolveToolConfirmation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_ResolveToolConfirmation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveToolConfirmationRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).ResolveToolConfirmation(ctx, in)
+		return srv.(AgentRuntimeServiceServer).ResolveToolConfirmation(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_ResolveToolConfirmation_FullMethodName,
+		FullMethod: AgentRuntimeService_ResolveToolConfirmation_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).ResolveToolConfirmation(ctx, req.(*ResolveToolConfirmationRequest))
+		return srv.(AgentRuntimeServiceServer).ResolveToolConfirmation(ctx, req.(*ResolveToolConfirmationRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_ApplyRuntimeConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_ResolveCustomToolResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveCustomToolResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRuntimeServiceServer).ResolveCustomToolResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRuntimeService_ResolveCustomToolResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRuntimeServiceServer).ResolveCustomToolResult(ctx, req.(*ResolveCustomToolResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRuntimeService_ApplyRuntimeConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ApplyRuntimeConfigRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).ApplyRuntimeConfig(ctx, in)
+		return srv.(AgentRuntimeServiceServer).ApplyRuntimeConfig(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_ApplyRuntimeConfig_FullMethodName,
+		FullMethod: AgentRuntimeService_ApplyRuntimeConfig_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).ApplyRuntimeConfig(ctx, req.(*ApplyRuntimeConfigRequest))
+		return srv.(AgentRuntimeServiceServer).ApplyRuntimeConfig(ctx, req.(*ApplyRuntimeConfigRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRuntimePodService_CleanupSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _AgentRuntimeService_CleanupSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CleanupSessionRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRuntimePodServiceServer).CleanupSession(ctx, in)
+		return srv.(AgentRuntimeServiceServer).CleanupSession(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRuntimePodService_CleanupSession_FullMethodName,
+		FullMethod: AgentRuntimeService_CleanupSession_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRuntimePodServiceServer).CleanupSession(ctx, req.(*CleanupSessionRequest))
+		return srv.(AgentRuntimeServiceServer).CleanupSession(ctx, req.(*CleanupSessionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-// AgentRuntimePodService_ServiceDesc is the grpc.ServiceDesc for AgentRuntimePodService service.
+// AgentRuntimeService_ServiceDesc is the grpc.ServiceDesc for AgentRuntimeService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
-var AgentRuntimePodService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "tetral.agent_runtime.v1.AgentRuntimePodService",
-	HandlerType: (*AgentRuntimePodServiceServer)(nil),
+var AgentRuntimeService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "tetral.agent_runtime.v1.AgentRuntimeService",
+	HandlerType: (*AgentRuntimeServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
 			MethodName: "RecoverThread",
-			Handler:    _AgentRuntimePodService_RecoverThread_Handler,
+			Handler:    _AgentRuntimeService_RecoverThread_Handler,
 		},
 		{
 			MethodName: "AcceptInput",
-			Handler:    _AgentRuntimePodService_AcceptInput_Handler,
+			Handler:    _AgentRuntimeService_AcceptInput_Handler,
 		},
 		{
 			MethodName: "AcceptAgentMail",
-			Handler:    _AgentRuntimePodService_AcceptAgentMail_Handler,
+			Handler:    _AgentRuntimeService_AcceptAgentMail_Handler,
 		},
 		{
 			MethodName: "AcceptTaskNotification",
-			Handler:    _AgentRuntimePodService_AcceptTaskNotification_Handler,
+			Handler:    _AgentRuntimeService_AcceptTaskNotification_Handler,
 		},
 		{
 			MethodName: "AcceptNonStartingInput",
-			Handler:    _AgentRuntimePodService_AcceptNonStartingInput_Handler,
+			Handler:    _AgentRuntimeService_AcceptNonStartingInput_Handler,
 		},
 		{
 			MethodName: "Interrupt",
-			Handler:    _AgentRuntimePodService_Interrupt_Handler,
+			Handler:    _AgentRuntimeService_Interrupt_Handler,
 		},
 		{
 			MethodName: "ResolveToolConfirmation",
-			Handler:    _AgentRuntimePodService_ResolveToolConfirmation_Handler,
+			Handler:    _AgentRuntimeService_ResolveToolConfirmation_Handler,
+		},
+		{
+			MethodName: "ResolveCustomToolResult",
+			Handler:    _AgentRuntimeService_ResolveCustomToolResult_Handler,
 		},
 		{
 			MethodName: "ApplyRuntimeConfig",
-			Handler:    _AgentRuntimePodService_ApplyRuntimeConfig_Handler,
+			Handler:    _AgentRuntimeService_ApplyRuntimeConfig_Handler,
 		},
 		{
 			MethodName: "CleanupSession",
-			Handler:    _AgentRuntimePodService_CleanupSession_Handler,
+			Handler:    _AgentRuntimeService_CleanupSession_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

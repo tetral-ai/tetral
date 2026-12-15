@@ -15,29 +15,22 @@ import (
 	"testing"
 )
 
-// fixture is one entry of a protocol fixture file.
 type fixture struct {
 	Name       string          `json:"name"`
 	Schema     string          `json:"schema"`
 	Valid      bool            `json:"valid"`
 	Value      json.RawMessage `json:"value"`
 	HTTPStatus int             `json:"http_status"`
-	// Endpoint and Status are the endpoint and HTTP status of an error
-	// body; Endpoint and Error name the answer a rejected request gets.
+
 	Endpoint DriveTransferEndpoint `json:"endpoint"`
 	Status   int                   `json:"status"`
 	Error    *ClientError          `json:"error"`
-	// Pair names the fixtures of the request a response answers.
+
 	Pair map[string]string `json:"pair"`
-	// Expect names the rules an invalid drive transfer fixture breaks, a
-	// relation beyond the schema as semantic:<name>.
+
 	Expect []string `json:"expect"`
 }
 
-// codec decodes one schema definition's fixtures through its exported
-// decoder and encodes the result back to the fixture's form. decode takes the
-// fixture for the context its decoder needs, such as an error body's HTTP
-// status, and the JSON to decode.
 type codec struct {
 	decode func(f fixture, raw []byte) (any, error)
 	encode func(any) []byte
@@ -50,11 +43,6 @@ func jsonCodec[T encodable](decode func([]byte) (T, error)) codec {
 	}
 }
 
-// parameterCodec decodes a query, path parameter or header fixture, an
-// object of strings, through its exported decoder, and encodes the result
-// back to that object. A fixture member that is not a string has no
-// parameter form, so the definition's decoder reads the fixture's JSON
-// instead.
 func parameterCodec[T any](decode func(map[string]string) (T, error), definition decodeFunc[T], encode func(T) map[string][]string) codec {
 	return codec{
 		decode: func(_ fixture, raw []byte) (any, error) {
@@ -75,15 +63,10 @@ func parameterCodec[T any](decode func(map[string]string) (T, error), definition
 	}
 }
 
-// values adapts a decoder of url.Values or http.Header to a fixture's
-// object of strings.
 func values[P ~map[string][]string, T any](decode func(P) (T, error)) func(map[string]string) (T, error) {
 	return func(params map[string]string) (T, error) { return decode(singleValues(params)) }
 }
 
-// uploadHeadersAndLength decodes upload headers and then applies the length
-// rules, as the hub does, so that a fixture answered by a length rule gets
-// that answer.
 func uploadHeadersAndLength(header http.Header) (UploadContentRequestHeaders, error) {
 	h, err := DecodeUploadContentRequestHeaders(header)
 	if err != nil {
@@ -114,8 +97,6 @@ var connectionCodecs = map[string]codec{
 	"CredentialRequest":    jsonCodec(DecodeCredentialRequest),
 	"DisconnectRequest":    jsonCodec(DecodeDisconnectRequest),
 	"CredentialResponse":   jsonCodec(DecodeCredentialResponse),
-	"GitTicketRequest":     jsonCodec(DecodeGitTicketRequest),
-	"GitTicketResponse":    jsonCodec(DecodeGitTicketResponse),
 	"ErrorBody": {
 		decode: func(f fixture, raw []byte) (any, error) { return DecodeErrorBody(f.HTTPStatus, raw) },
 		encode: func(v any) []byte { return Encode(v.(ErrorBody)) },
@@ -125,9 +106,6 @@ var connectionCodecs = map[string]codec{
 	"ProtocolErrorReport": toolExecutionCodecs["ProtocolErrorReport"],
 }
 
-// driveTransferCodecs decode the drive transfer fixtures; a response's
-// decoder takes the decoded fixtures that its fixture's pair names as the
-// request it answers.
 func driveTransferCodecs(fixtures []fixture) map[string]codec {
 	byName := make(map[string]fixture, len(fixtures))
 	for _, f := range fixtures {
@@ -153,7 +131,7 @@ func driveTransferCodecs(fixtures []fixture) map[string]codec {
 			encode: func(v any) []byte { return Encode(v.(ErrorBody)) },
 		},
 	}
-	// paired decodes the fixture that f's pair names under key.
+
 	paired := func(f fixture, key string) (any, bool) {
 		name, ok := f.Pair[key]
 		if !ok {
@@ -230,8 +208,7 @@ func readFixtures(t *testing.T, name string) []fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// json.Unmarshal reads the file as one whole document, so a truncated
-	// file or data after the document fails.
+
 	var fixtures []fixture
 	if err := json.Unmarshal(data, &fixtures); err != nil {
 		t.Fatal(err)
@@ -242,8 +219,7 @@ func readFixtures(t *testing.T, name string) []fixture {
 func TestFixturesDecodeAndReencode(t *testing.T) {
 	files := []struct {
 		name string
-		// selects names the checks below that at least one of the file's
-		// fixtures reaches, so that a selector that matches nothing fails.
+
 		selects []string
 		codecs  func([]fixture) map[string]codec
 	}{
@@ -292,9 +268,6 @@ func census(fixtures []fixture) map[string]int {
 	return counts
 }
 
-// unknownMembers lists, for each fixture that has them, the members its
-// schema allows without defining them. A decoder that skips any other member
-// has dropped a field, and the encoding differs from the fixture.
 var unknownMembers = map[string][]string{
 	"connected_with_unknown_optional_field": {"/payload/hub", "/trace"},
 	"ready_with_unknown_optional_field":     {"/capabilities/gpu", "/hostname"},
@@ -326,8 +299,6 @@ func runFixture(t *testing.T, codecs map[string]codec, f fixture) {
 	}
 }
 
-// assertRejectedUnderAnotherStatus decodes a valid error body again with a
-// status its table does not pair with its code: 400, or 409 for a 400 body.
 func assertRejectedUnderAnotherStatus(t *testing.T, c codec, f fixture) {
 	t.Helper()
 	another := 400
@@ -347,9 +318,6 @@ func assertRejectedUnderAnotherStatus(t *testing.T, c codec, f fixture) {
 	}
 }
 
-// assertReencodes checks that the encoding of a decoded fixture decodes to an
-// equal value and, read by encoding/json, equals the fixture once the members
-// its schema allows without defining are removed from it.
 func assertReencodes(t *testing.T, c codec, f fixture, got any) {
 	t.Helper()
 	encoded := c.encode(got)
@@ -369,7 +337,6 @@ func assertReencodes(t *testing.T, c codec, f fixture, got any) {
 	}
 }
 
-// jsonValue reads data with encoding/json, keeping each number's text.
 func jsonValue(t *testing.T, data []byte) any {
 	t.Helper()
 	d := json.NewDecoder(bytes.NewReader(data))
@@ -409,8 +376,6 @@ func removeMember(t *testing.T, v any, ptr string) {
 	}
 }
 
-// sameJSON compares two values read by jsonValue and returns the pointer of
-// the first difference.
 func sameJSON(a, b any, path string) (string, bool) {
 	switch a := a.(type) {
 	case map[string]any:
@@ -444,9 +409,6 @@ func sameJSON(a, b any, path string) (string, bool) {
 	}
 }
 
-// TestClientErrorsMatchTheSchemaErrorTable compares ClientErrors with the
-// connection schema: its codes with ErrorCode and each code's status with
-// ErrorStatuses.
 func TestClientErrorsMatchTheSchemaErrorTable(t *testing.T) {
 	var connection struct {
 		Defs struct {
@@ -484,9 +446,6 @@ func readSchema(t *testing.T, name string, schema any) {
 	}
 }
 
-// TestDriveTransferEndpointsMatchTheSchemaTable compares DriveTransferEndpoints
-// with the drive transfer schema's endpoint table, pair by pair, and each pair
-// with ClientErrors.
 func TestDriveTransferEndpointsMatchTheSchemaTable(t *testing.T) {
 	var drive struct {
 		Defs struct {
@@ -521,8 +480,6 @@ func TestDriveTransferEndpointsMatchTheSchemaTable(t *testing.T) {
 	}
 }
 
-// TestDriveTransferLimitsMatchTheSchema compares each limit the decoders apply
-// with the drive transfer schema's DriveTransferLimits.
 func TestDriveTransferLimitsMatchTheSchema(t *testing.T) {
 	var drive struct {
 		Defs struct {

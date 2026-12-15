@@ -1,7 +1,3 @@
-//! Layer 2. Drive bindings of the real App Server against the reference control
-//! server, through real mounts: what a binding's access, its excluded paths
-//! and its changes allow a command, and what stays on the machine.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -68,21 +64,45 @@ fn a_drive_added_to_an_idle_session_is_applied_and_read_by_the_next_command() {
     );
     let machine = DriveMachine::start(&mut case, &[]);
     commit(&machine.engine, DRIVE, &[write("seed.txt", "seed")]);
+    answer_fault(
+        &machine.engine,
+        json!({"endpoint": "list_files", "drive_id": DRIVE, "action": "hold_request", "count": 1}),
+    );
+    let events = machine.engine.state()["events"].as_array().unwrap().len();
     let issued = machine.change_drives(SESSION, BINDING, &[(DRIVE, READ_WRITE)]);
     let applied = machine.applied(&issued);
     assert_eq!(applied.get("lost_changes"), None, "{applied}");
+    let spawned = machine.machine().seams.count("process.spawn");
+    let task = machine.start_command(&format!("cat {}", in_drive(DRIVE, "seed.txt")));
+    wait_until("the drive's first listing held", || {
+        drives::held(&machine.engine) == 1
+    });
+    std::thread::sleep(PAUSE);
     assert_eq!(
-        machine.output(&format!("cat {}", in_drive(DRIVE, "seed.txt"))),
-        "seed"
+        (
+            machine.machine().seams.count("process.spawn"),
+            machine.reports(&task),
+        ),
+        (spawned, Vec::new()),
+        "the command started before the drive's first listing ended"
     );
-    case.observe("the session.drives was reported applied and the next command read seed.txt from the added drive");
+    answer_fault(&machine.engine, json!({"action": "release"}));
+    let (exit, stdout, _) = outcome(&machine.terminal(&task));
+    assert_eq!((exit, stdout.as_str()), (0, "seed"));
+    let sent: Vec<Value> = machine.engine.state()["events"].as_array().unwrap()[events..]
+        .iter()
+        .map(|event| event["type"].clone())
+        .collect();
+    assert!(
+        !sent.contains(&json!("drive.changed")),
+        "the server sent {sent:?}"
+    );
+    case.observe(format!(
+        "with no drive.changed among the events the server sent after it ({sent:?}), the session.drives was reported applied; the next command waited while the drive's first listing was held and, once it was answered, read seed.txt"
+    ));
     case.pass();
 }
 
-/// A removed drive is no drive that failed to mount and leaves nothing
-/// pending: no Session report names `removed` in `drive_mount_failures`,
-/// and `terminal`, of a command after the change, lists no unmounted drive
-/// and nothing not synced.
 fn nothing_left_of(machine: &DriveMachine, removed: &str, terminal: &Value) {
     let sync = outcome(terminal).2;
     assert!(
@@ -110,8 +130,6 @@ fn a_binding_change_commits_pending_changes_before_its_report_and_the_next_comma
     for drive in [DRIVE, OTHER] {
         std::fs::write(machine.mount(drive).join("a.txt"), "a").unwrap();
     }
-    // The change's final upload waits for a commit's answer while a command
-    // sent right behind the change arrives.
     answer_fault(
         &machine.engine,
         json!({"endpoint": "commit", "drive_id": DRIVE, "action": "hold_request", "count": 1}),
@@ -128,8 +146,6 @@ fn a_binding_change_commits_pending_changes_before_its_report_and_the_next_comma
     let applied = machine.applied(&issued);
     assert_eq!(applied.get("lost_changes"), None, "{applied}");
     let after = machine.terminal(&next);
-    // The server stores the report after it answered the commits: a commit
-    // that came later was refused, since the report ends the old drive set.
     for drive in [DRIVE, OTHER] {
         let commits = drives::requests(&machine.engine, "commit", drive);
         assert_eq!(commits.len(), 1, "{commits:?}");
@@ -152,8 +168,6 @@ fn a_binding_change_commits_pending_changes_before_its_report_and_the_next_comma
     }
     case.observe("both pending changes were committed before the applied report");
 
-    // A command run before the change had applied would have found a.txt
-    // and written to the other drive.
     assert_eq!(outcome(&after).1, "absent\nread-only\n", "{after}");
     assert_eq!(
         drives::requests(&machine.engine, "upload_content", OTHER).len(),
@@ -201,13 +215,10 @@ fn a_binding_change_after_a_kill_and_a_failed_preparation_commits_or_lists_each_
     );
     machine.answers_settled();
 
-    // The removed drive's upload never passes: its final upload ends with
-    // the 30th second.
     let seams = &machine.machine().seams;
     let final_uploads = seams.count(FINAL_UPLOAD);
     let change = machine.change_drives(SESSION, "bind_3", &[(OTHER, READ_ONLY)]);
     seams.wait_for_count(FINAL_UPLOAD, final_uploads + 1);
-    // The other drive's change is committed while the clock stands.
     wait_until("the commit of the drive made read_only", || {
         drives::commits(&machine.engine, OTHER).len() == 1
     });

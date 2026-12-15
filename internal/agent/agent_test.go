@@ -13,9 +13,10 @@ func stringPointerForTest(value string) *string {
 }
 
 func TestAgentConfigJSONIncludesTargetKeys(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{
 		Name:        "demo",
-		Model:       "anthropic/claude-opus-4-8",
+		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("you are a bot"),
 		Description: stringPointerForTest("desc"),
 	}.Normalize()
@@ -28,7 +29,7 @@ func TestAgentConfigJSONIncludesTargetKeys(t *testing.T) {
 		t.Fatalf("unmarshal back: %v", err)
 	}
 
-	for _, key := range []string{"name", "model", "system", "description", "tools", "mcp_servers", "skills", "metadata"} {
+	for _, key := range []string{"name", "model", "system", "description", "tools", "mcp_servers", "metadata"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("AgentConfig JSON missing target key %q; got %s", key, string(data))
 		}
@@ -41,18 +42,19 @@ func TestAgentConfigJSONIncludesTargetKeys(t *testing.T) {
 }
 
 func TestAgentConfigNullableStringsAndEmptyContainersRenderCanonically(t *testing.T) {
-	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	t.Parallel()
+	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatalf("marshal AgentConfig: %v", err)
 	}
 	body := string(data)
-	for _, fragment := range []string{`"system":null`, `"description":null`, `"tools":[]`, `"mcp_servers":[]`, `"skills":[]`, `"metadata":{}`} {
+	for _, fragment := range []string{`"system":null`, `"description":null`, `"tools":[]`, `"mcp_servers":[]`, `"metadata":{}`} {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("AgentConfig JSON should contain %q; got %s", fragment, body)
 		}
 	}
-	for _, fragment := range []string{`"tools":null`, `"mcp_servers":null`, `"skills":null`, `"metadata":null`} {
+	for _, fragment := range []string{`"tools":null`, `"mcp_servers":null`, `"metadata":null`} {
 		if strings.Contains(body, fragment) {
 			t.Errorf("AgentConfig JSON must not contain %q; got %s", fragment, body)
 		}
@@ -60,6 +62,7 @@ func TestAgentConfigNullableStringsAndEmptyContainersRenderCanonically(t *testin
 }
 
 func TestAgentJSONIsFlatWithArchiveAndNoNestedConfig(t *testing.T) {
+	t.Parallel()
 	a := Agent{
 		ID:      "agent_1",
 		Type:    "agent",
@@ -82,7 +85,7 @@ func TestAgentJSONIsFlatWithArchiveAndNoNestedConfig(t *testing.T) {
 	if _, ok := got["config"]; ok {
 		t.Errorf("Agent JSON must not contain nested config wrapper; got %s", string(data))
 	}
-	for _, key := range []string{"id", "type", "version", "name", "model", "system", "description", "tools", "mcp_servers", "skills", "metadata", "created_at", "updated_at", "archived_at"} {
+	for _, key := range []string{"id", "type", "version", "name", "model", "system", "description", "tools", "mcp_servers", "metadata", "created_at", "updated_at", "archived_at"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("Agent JSON missing top-level key %q; got %s", key, string(data))
 		}
@@ -90,12 +93,13 @@ func TestAgentJSONIsFlatWithArchiveAndNoNestedConfig(t *testing.T) {
 }
 
 func TestAgentConfigNormalizeFillsNilContainers(t *testing.T) {
-	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}
-	if cfg.Tools != nil || cfg.MCPServers != nil || cfg.Skills != nil || cfg.Metadata != nil {
+	t.Parallel()
+	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}
+	if cfg.Tools != nil || cfg.MCPServers != nil || cfg.Metadata != nil {
 		t.Fatalf("test precondition: containers should be nil")
 	}
 	normalized := cfg.Normalize()
-	if normalized.Tools == nil || normalized.MCPServers == nil || normalized.Skills == nil {
+	if normalized.Tools == nil || normalized.MCPServers == nil {
 		t.Errorf("Normalize: array containers must be non-nil; got %+v", normalized)
 	}
 	if normalized.Metadata == nil {
@@ -104,14 +108,14 @@ func TestAgentConfigNormalizeFillsNilContainers(t *testing.T) {
 }
 
 func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{
 		Name:        "x",
-		Model:       "anthropic/claude-opus-4-8",
+		Model:       "anthropic/claude-opus-5-5",
 		System:      stringPointerForTest("system"),
 		Description: stringPointerForTest("description"),
-		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset","family":"claude"}`)},
+		Tools:       RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
 		MCPServers:  RawArray{json.RawMessage(`{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}`)},
-		Skills:      RawArray{json.RawMessage(`{"type":"custom","skill_id":"skill_1","version":"latest"}`)},
 		Metadata:    StringMap{"team": "core", "env": ""},
 	}.Normalize()
 	data, err := json.Marshal(cfg)
@@ -125,8 +129,8 @@ func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
 	if back.System == nil || *back.System != "system" || back.Description == nil || *back.Description != "description" {
 		t.Errorf("nullable strings lost content: %+v", back)
 	}
-	if len(back.Tools) != 1 || len(back.MCPServers) != 1 || len(back.Skills) != 1 {
-		t.Errorf("array roundtrip lost content: tools=%v mcp=%v skills=%v", back.Tools, back.MCPServers, back.Skills)
+	if len(back.Tools) != 1 || len(back.MCPServers) != 1 {
+		t.Errorf("array roundtrip lost content: tools=%v mcp=%v", back.Tools, back.MCPServers)
 	}
 	if back.Metadata["team"] != "core" || back.Metadata["env"] != "" {
 		t.Errorf("metadata roundtrip lost content: %v", back.Metadata)
@@ -134,23 +138,22 @@ func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
 }
 
 func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
+	t.Parallel()
 	var cfg AgentConfig
 	err := json.Unmarshal([]byte(`{
 		"name":"x",
-		"model":"openai/gpt-5.5",
+		"model":"openai/gpt-6.2-astra",
 		"model_variant":"fast",
-		"approval_mode":"ask_for_approval",
 		"system":null,
 		"description":null,
 		"tools":[],
 		"mcp_servers":[],
-		"skills":[],
 		"metadata":{}
 	}`), &cfg)
 	if err != nil {
 		t.Fatalf("unmarshal stored AgentConfig: %v", err)
 	}
-	if cfg.Model != "openai/gpt-5.5" {
+	if cfg.Model != "openai/gpt-6.2-astra" {
 		t.Fatalf("Model = %q; want canonical model id", cfg.Model)
 	}
 	if cfg.ModelVariant != "" {
@@ -159,7 +162,8 @@ func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
 }
 
 func TestAgentConfigNormalizeIsDeepEqualAfterRoundtrip(t *testing.T) {
-	original := AgentConfig{Name: "x", Model: "anthropic/claude-opus-4-8"}.Normalize()
+	t.Parallel()
+	original := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	data, err := json.Marshal(original)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)

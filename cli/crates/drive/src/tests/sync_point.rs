@@ -1,9 +1,3 @@
-//! Uploads and sync points of Sessions' drive syncs against a stub
-//! `DriveTransfer` that holds every upload and commit until the test
-//! answers it, with a clock the test moves: the quiet period, the machine's
-//! upload slots, the waits of results, a commit in flight at the end of a
-//! wait, faults, and the trace context of the requests.
-
 use super::support;
 
 use std::sync::atomic::Ordering;
@@ -33,7 +27,6 @@ async fn an_upload_starts_two_seconds_after_the_last_write_or_at_the_task_exit_a
     let session = env.session("sess_a", Write::default(), true).await;
     session.task_started(1);
     session.write("a", "on", 1).await;
-    // A second write starts the quiet period again.
     env.advance(Duration::from_millis(1_500)).await;
     session.write("a", "one", 1).await;
     env.advance(QUIET - Duration::from_millis(100)).await;
@@ -42,14 +35,12 @@ async fn an_upload_starts_two_seconds_after_the_last_write_or_at_the_task_exit_a
     let put = env.call().await;
     assert_eq!(put.sha256(), sha256(b"one"));
 
-    // A write during the PUT cancels it; the next PUT names the new hash.
     session.write("a", "two", 1).await;
     support::eventually(|| env.stub.puts_open.load(Ordering::SeqCst) == 0).await;
     drop(put);
     env.advance(QUIET).await;
     assert_eq!(env.call().await.sha256(), sha256(b"two"));
 
-    // The writing task's exit starts the upload at once.
     session.task_started(2);
     session.write("b", "bee", 2).await;
     env.no_call(SHORT).await;
@@ -70,8 +61,6 @@ async fn three_sessions_share_eight_upload_slots_in_the_order_their_uploads_beca
                 .await;
         }
     }
-    // A's exit asks for all its slots at once: once its first PUT comes,
-    // the rest of A's uploads wait before B's and C's.
     a.task_exited(1);
     let mut held = vec![env.call().await];
     b.task_exited(1);
@@ -82,8 +71,6 @@ async fn three_sessions_share_eight_upload_slots_in_the_order_their_uploads_beca
     env.no_call(SHORT).await;
     assert!(held.iter().all(|put| put.session() == "sess_a"));
 
-    // A write to one of A's waiting files takes it out of the queue, and a
-    // write during one of A's held PUTs cancels it and frees its slot.
     a.write("a19", "a19 again", 1).await;
     a.write("a00", "a00 again", 1).await;
     let cancelled = held
@@ -96,7 +83,6 @@ async fn three_sessions_share_eight_upload_slots_in_the_order_their_uploads_beca
     order.push((next.session().to_owned(), next.sha256().to_owned()));
     held.push(next);
     assert_eq!(env.stub.puts_open.load(Ordering::SeqCst), 8);
-    // 11 of A, 1 of B and 5 of C were waiting.
     while order.len() < 17 {
         held.remove(0).uploaded();
         let next = env.call().await;
@@ -169,11 +155,9 @@ async fn a_commit_in_flight_when_the_wait_ends_lists_the_covered_changes_and_com
         support::summary(first.changes()),
         [("a".to_owned(), "write", None)]
     );
-    // The first result stops waiting for the answer at its deadline.
     env.advance(drive::transfer::total(1)).await;
     let _ = outcome(point).await;
 
-    // Without a task, only the listing makes it due after the answer.
     session.write("b", "bee", NO_TASK).await;
     let point = session.sync_point(None, RESULT_WAIT, None);
     env.call().await.uploaded();
@@ -202,9 +186,6 @@ async fn a_commit_answered_before_its_deadline_counts_once_its_copies_are_verifi
     let hold = env.cache.verifications.hold();
     commit.accepted();
     support::eventually(|| env.cache.verifications.held() == 1).await;
-    // The answer's arrival, sent before the verification began, reaches the
-    // owner before this read; then the request's deadline passes, and a
-    // sync point covering nothing moves every waiting one on past it.
     session.tables().await;
     env.advance(drive::transfer::total(bytes)).await;
     outcome(session.sync_point(None, Duration::ZERO, None)).await;
@@ -218,7 +199,6 @@ async fn a_commit_answered_before_its_deadline_counts_once_its_copies_are_verifi
 async fn a_sync_point_commits_its_covered_changes_together_once_its_wait_ends() {
     let mut env = Env::new();
     let session = env.session("sess_a", Write::default(), true).await;
-    // After its first sync point, task 1's changes are background writes.
     outcome(session.sync_point(Some(task(1)), Duration::ZERO, None)).await;
     session.write("a", "one", 1).await;
     session.write("b", "bee", 1).await;
@@ -304,7 +284,6 @@ async fn a_fault_is_listed_upload_pending_and_tried_again_only_at_the_next_cover
     let tables = session.tables().await;
     let row = &tables.pending_changes[&support::key("a")];
     assert_eq!(row.fault_code.as_deref(), Some("invalid_message"));
-    // No trigger but a covering sync point tries it again.
     session.task_started(1);
     session.task_exited(1);
     env.advance(QUIET * 2).await;
@@ -314,8 +293,6 @@ async fn a_fault_is_listed_upload_pending_and_tried_again_only_at_the_next_cover
     env.call().await.accepted();
     assert_eq!(outcome(point).await.committed, 1);
 
-    // Listed `uploading`, then faulted: the next sync point covers it and
-    // lists it `upload_pending`.
     session.write("b", "bee", NO_TASK).await;
     let point = session.sync_point(None, Duration::ZERO, None);
     let put = env.call().await;
@@ -393,8 +370,6 @@ async fn a_result_finishes_before_accepting_later_rewrites_of_its_path() {
     env.call().await.uploaded();
     let first = env.call().await;
 
-    // This generation becomes ready while the first generation's commit
-    // is held. It must not extend the original result or increase its count.
     session.write("a", "second", 1).await;
     env.advance(QUIET).await;
     env.call().await.uploaded();
@@ -406,8 +381,6 @@ async fn a_result_finishes_before_accepting_later_rewrites_of_its_path() {
     assert_eq!(result.committed, 1);
     assert!(result.not_synced.is_empty());
 
-    // Reporting the task makes later writes due through ordinary background
-    // processing. A second rewrite also cannot change the completed result.
     let second = env.call().await;
     assert_eq!(
         support::summary(second.changes()),
@@ -510,7 +483,6 @@ async fn an_undecided_split_commit_lists_sent_and_unsent_batches() {
         } else {
             let bytes = serde_json::to_vec(first.changes()).unwrap().len() as u64;
             env.advance(drive::transfer::total(bytes)).await;
-            // The request remains live; its answer is still undecided.
             drop(first);
         }
         let result = outcome(point).await;
@@ -628,7 +600,7 @@ async fn taskless_notices_are_captured_at_start_once_and_only_by_their_session()
     link(&b, b"isolated", None).await;
     a.write("held", "ordinary", NO_TASK).await;
     let first = a.sync_point(Some(task(1)), RESULT_WAIT, None);
-    let upload = env.call().await; // the owner has started the first point
+    let upload = env.call().await;
     link(&a, b"after", None).await;
     let second = outcome(a.sync_point(None, Duration::ZERO, None)).await;
     assert!(reasons(&second).contains(&(a.machine_path("after"), NotSyncedReason::Symlink)));
@@ -897,8 +869,6 @@ async fn changes_pending_at_a_start_or_a_new_connection_hold_no_sync_point_until
     );
     session.sync.close().await;
 
-    // After the start, the next result neither waits for `a` nor lists it;
-    // `a` commits once uploaded.
     let session = env.reopen("sess_a", true).await;
     let put = env.call().await;
     assert_eq!(put.sha256(), sha256(b"one"));
@@ -913,8 +883,6 @@ async fn changes_pending_at_a_start_or_a_new_connection_hold_no_sync_point_until
     );
     commit.accepted();
 
-    // A change no result listed, pending when a new connection's binding
-    // becomes current, is left out the same way until it changes again.
     session.write("b", "bee", NO_TASK).await;
     session.sync.binding_current(drive::transfer::Binding {
         connection_id: protocol::id::Id::new("conn_b").unwrap(),

@@ -1,7 +1,3 @@
-//! Each test owns a short temporary parent for its control sockets. Related
-//! child processes capture the same context at construction; in-process SDK
-//! clients receive it explicitly. No test moves or removes the user's `S`.
-
 use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs;
@@ -19,7 +15,6 @@ struct OwnedParent {
     _directory: tempfile::TempDir,
 }
 
-/// A shared lifetime for one test's socket parent, captured by its children.
 #[derive(Clone)]
 pub struct SocketContext(Arc<OwnedParent>);
 
@@ -47,7 +42,6 @@ impl SocketContext {
     }
 
     pub fn socket_dir(&self) -> PathBuf {
-        // Derive the expected uid directory independently of production code.
         self.paths().parent().join(format!(
             "tetral-sock-{}",
             rustix::process::getuid().as_raw()
@@ -59,8 +53,6 @@ thread_local! {
     static CURRENT: RefCell<Weak<OwnedParent>> = const { RefCell::new(Weak::new()) };
 }
 
-/// The current test's context. A command without an explicit test scope gets
-/// its own parent too, so it can never fall back to the user's socket path.
 pub fn context() -> SocketContext {
     CURRENT.with(|current| {
         if let Some(parent) = current.borrow().upgrade() {
@@ -76,8 +68,6 @@ pub fn socket_dir() -> PathBuf {
     context().socket_dir()
 }
 
-/// An isolated scope shared by all commands and clients of this test thread.
-/// The guard stays on that thread; child processes own cloned contexts.
 pub struct IsolatedSocketDir {
     context: SocketContext,
     previous: Weak<OwnedParent>,
@@ -103,7 +93,6 @@ impl IsolatedSocketDir {
         path
     }
 
-    /// The test's `S`, owned by the current user with `mode`.
     pub fn directory_with_mode(&self, mode: u32) {
         let path = self.path();
         fs::create_dir(&path).unwrap();
@@ -114,8 +103,6 @@ impl IsolatedSocketDir {
         symlink(target, self.path()).unwrap();
     }
 
-    /// Creates only this scope's directory as root, for the owner-rejection
-    /// case. The tested process itself continues to run as the invoking user.
     pub fn directory_owned_by_root(&mut self) -> Result<(), String> {
         let path = self.path();
         crate::other_user::sudo(

@@ -1,11 +1,3 @@
-//! `session.close` of `tetral server run` against the reference control
-//! server, as separate processes over real HTTP and SSE: a close staged
-//! behind the ready ACK after its preparation, a probe result after its
-//! close, the wait for an unreaped probe, an unsafe `session_id`, the close
-//! of a replaced binding, the close of one Session among two with running
-//! commands, and on macOS a close that waits for its task's process group
-//! but not for a child that left it.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -28,7 +20,6 @@ use tetral_tests::tasks::{
 
 const PROBE_STARTED: &str = "probe.started";
 
-/// A `session.prepare` payload with no drives and no repositories.
 fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
     json!({
         "session_id": session,
@@ -36,11 +27,9 @@ fn payload(session: &str, binding: &str, cwd: &Path) -> Value {
         "cwd": cwd,
         "drives": [],
         "drive_exclude": [],
-        "repositories": [],
     })
 }
 
-/// Issues `session.close` and gives its `message_id`.
 fn close(engine: &ReferenceServer, session: &str, binding: &str) -> String {
     let issued = engine.control(
         "close",
@@ -74,8 +63,6 @@ fn a_close_staged_behind_the_ready_ack_runs_after_its_preparation() {
     wait_for_received(&engine, "ready", 1);
     let preparation = prepare(&engine, &payload("sess_a", "bind_a", &project));
     let closing = close(&engine, "sess_a", "bind_a");
-    // The stream is read in order: a later preparation listed as staged
-    // shows the close was read before it.
     let later = prepare(&engine, &payload("sess_z", "bind_z", &project));
     wait_until("the later preparation staged", || {
         !entries(&machine, "sess_z").is_empty()
@@ -85,8 +72,6 @@ fn a_close_staged_behind_the_ready_ack_runs_after_its_preparation() {
     assert_eq!(outcome(&engine, &closing), closed());
     assert_eq!(outcome(&engine, &later), prepared(&project));
     quiesce(&machine, 3);
-    // A close that overtook its preparation would find no binding, and the
-    // preparation after it would report `prepared` and leave a record.
     assert!(reports_for(&engine, &preparation).is_empty());
     assert!(entries(&machine, "sess_a").is_empty());
     case.observe("nothing was reported before the ready ACK; after it the close reported closed, the preparation it closed never reported and the Session left the records");
@@ -112,7 +97,6 @@ fn a_closed_preparation_stays_closed_and_its_unreaped_probe_holds_the_closed_rep
     machine.seams.wait_until_waiting(PROBE_STARTED, 1);
     let closing = close(&engine, "sess_a", "bind_a");
     quiesce(&machine, 3);
-    // The ready ACK made the first grant; each heartbeat's ACK makes one.
     for (heartbeat, grants) in (1..=2).zip(2..) {
         engine.advance(seconds(15.0));
         wait_for_received(&engine, "heartbeat", heartbeat);
@@ -274,12 +258,9 @@ fn closing_one_session_ends_only_its_tasks_and_their_temporary_directories() {
         "{answer}"
     );
     assert_eq!(tasks.temporary_directories().len(), 2);
-    // The termination's SIGTERM grace and the checks of the task's end.
     for _ in 0..4 {
         tasks.advance(seconds(1.0));
     }
-    // The close waits for the task's end, which the App Server checks again
-    // every interval of its clock.
     let seams = &tasks.machine().seams;
     while reports_for(&tasks.engine, &closing).is_empty() {
         let checked = seams.count(GONE_CHECKED);
@@ -335,8 +316,6 @@ fn closing_one_session_ends_only_its_tasks_and_their_temporary_directories() {
     case.pass();
 }
 
-/// On macOS a descendant that leaves the task's process group is not one of
-/// the task's processes, so the close waits for the group only.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_close_waits_for_the_tasks_process_group_and_not_for_a_child_that_left_it() {
@@ -376,10 +355,6 @@ fn a_close_waits_for_the_tasks_process_group_and_not_for_a_child_that_left_it() 
     wait_until("the close was applied", || {
         state_of(tasks.machine(), SESSION) == "closing"
     });
-    // One second at a time through the termination's grace, its wait after
-    // SIGKILL and the drain of the pipes that the child that left the group
-    // still holds, each step once the termination's timer has read the new
-    // time or the ended task's processes were checked.
     let seams = &tasks.machine().seams;
     for step in 0.. {
         if !reports_for(&tasks.engine, &closing).is_empty() {

@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   ProviderRequestKind,
   ProviderContextRole,
@@ -5,20 +6,13 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
-  ProviderRequestAttachment,
   ProviderRequest,
-  RunWebRequest,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { diagnosticDefaults } from "@tetral/ts-observability";
 import { createJsonLogger } from "../../src/logger.js";
 import type { GatewayLogger } from "../../src/logger.js";
 
-/**
- * A Gateway logger that appends each record as it is written, at DEBUG and
- * with every repeat, so a test reads what an operator would. Records at ERROR
- * go to `errors` when it is given.
- */
 export function writtenLogs(records: unknown[], errors: unknown[] = records): GatewayLogger {
   return createJsonLogger({
     write: (line) => {
@@ -74,7 +68,6 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
         function: { inputSchemaJson: JSON.stringify({ type: "object" }), outputSchemaJson: undefined },
       },
     ],
-    attachments: [],
     limits: {
       maxOutputTokens: 1024,
       timeoutMs: 30_000,
@@ -83,60 +76,32 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
   return { ...request, ...overrides };
 }
 
-export function validProviderAttachment(overrides: Partial<ProviderRequestAttachment> = {}): ProviderRequestAttachment {
-  return {
-    transient: {
-      attachmentRef: "att_1",
-      sourcePath: "/tmp/image.png",
-      pageRange: "",
-      detail: "auto",
-    },
-    fileBacked: undefined,
-    mime: "image/png",
-    filename: "image.png",
-    ...overrides,
-  };
-}
-
-export function validFileBackedProviderAttachment(overrides: Partial<ProviderRequestAttachment> = {}): ProviderRequestAttachment {
-  return {
-    transient: undefined,
-    fileBacked: {
-      sourceEventId: "sevt_user_1",
-      fileId: "file_1",
-    },
-    mime: "text/plain",
-    filename: "notes.txt",
-    ...overrides,
-  };
-}
-
-export function validRunWebRequest(): RunWebRequest {
-  return {
-    workspaceId: "wksp_1",
-    sessionId: "sesn_1",
-    sessionThreadId: "thrd_1",
-    bindingId: "bind_1",
-    bindingGeneration: 42,
-    runtimeProcessId: "process-test",
-    runtimeBindingToken: "binding-token",
-    toolUseEventId: "sevt_tool_1",
-    input: {
-      searchQuery: [{ q: "tetral", domains: [] }],
-      open: [],
-      find: [],
-    },
-  };
-}
-
-/**
- * Provider fetch for registries whose cases inject the model stream or stop
- * before provider HTTP. Production injects the command-owned transport; a call
- * here means a case reached the network boundary it does not control.
- */
 export const unusedProviderFetch: FetchFunction = Object.assign(
   async (): Promise<Response> => {
     throw new Error("fixture provider fetch is not configured for this case");
   },
   { preconnect: () => {} },
 );
+
+export function signedRuntimeBindingToken(request: {
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly sessionThreadId: string;
+  readonly bindingId: string;
+  readonly bindingGeneration: number;
+}, runtimeId: string, key: string, expiresAt = "2027-01-01T00:05:00Z"): string {
+  const payload = JSON.stringify({
+    v: 1,
+    workspace_id: request.workspaceId,
+    session_id: request.sessionId,
+    session_thread_id: request.sessionThreadId,
+    binding_id: request.bindingId,
+    binding_generation: request.bindingGeneration,
+    runtime_id: runtimeId,
+    runtime_process_id: "process-test",
+    exp: Math.floor(new Date(expiresAt).getTime() / 1000),
+  });
+  const payloadPart = Buffer.from(payload, "utf8").toString("base64url");
+  const signaturePart = createHmac("sha256", key).update(payloadPart).digest("base64url");
+  return `rtbt_v1.${payloadPart}.${signaturePart}`;
+}

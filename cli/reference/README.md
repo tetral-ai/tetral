@@ -12,7 +12,7 @@ folding, and its own protocol types in `wire/`; `tetral` never depends on it.
 
 Run its checks inside this directory, or all three with
 `python3 scripts/verify-cli.py reference --evidence-dir <directory>` from the
-repository root, as CLI Verification does:
+repository root:
 
 ```sh
 go vet ./...
@@ -33,8 +33,8 @@ go test -race ./...
 - A connection's replay ledger holds the answer to each accepted message: a
   retry with the same content, compared as JSON with sorted member names, gets
   that answer again, and other content under the same `message_id` gets
-  `409 message_conflict`. The credential and git-ticket fetches are not
-  replayed; each is a new fetch.
+  `409 message_conflict`. The credential fetch is not replayed; each is a new
+  fetch.
 - A disconnect ends the live connection as its lease's end does, closing its
   stream, and is answered with its ACK; a copy then finds no live connection
   and gets `409 stale_connection`.
@@ -43,9 +43,12 @@ go test -race ./...
   is stored (`StagingLimit`). An instruction's payload is sent as the compact
   JSON of what the test gives, its strings byte for byte with no character
   escaped again, so a test can send one that sits at a byte limit; the
-  server reads its identities and drives to accept the reports that answer it,
-  to authorize its binding's drive transfer and, once a prepare is issued, to
-  grant its binding's Git tickets.
+  server reads its identities and drives to accept the reports that answer it
+  and to authorize its binding's drive transfer.
+- An instance's tool-list rows follow the protocol's tool lists: an accepted
+  ready keeps only the rows of the servers its `local_mcp.servers` names,
+  all of them for a `local_mcp` without `servers`, and none without
+  `local_mcp`.
 - Every message the server sends and every answer it gives passes `wire`'s
   decoder for its type before it leaves, as the bytes that leave, a payload
   that a test hands to a control included: the control refuses an invalid one
@@ -118,8 +121,7 @@ go test -race ./...
 listen addresses (`127.0.0.1:0` by default), the test instances' credentials
 `[{instance_id, credential_id, connection_key, expires_at, state}]`, the
 minimum CLI version, the maximum stream age (30 minutes by default), the
-stream's stall time (10 seconds by default), the git proxy origin and the
-clock's start. It prints one JSON object with the two
+stream's stall time (10 seconds by default) and the clock's start. It prints one JSON object with the two
 bound addresses (`Addresses`) to stdout and serves until it gets `SIGINT` or
 `SIGTERM`. The listener that serves Engine's side keeps a socket receive
 buffer of 65,536 bytes, so that a `throttle` slows the sender as a slow link
@@ -149,7 +151,7 @@ object or `400` with the reason; an unknown `<name>` gets `404`.
 | `sent_event` | Read the data of one event the server wrote, as written, by its `index` in the state's events |
 | `break_stream` | Close the instance's stream; its connection keeps its lease |
 | `clock` | Advance the clock by `advance_ms`, then do what is due |
-| `state` | Read the credentials, the connections with their leases, bindings (each with its drive sets) and issued instructions, the git tickets, the held answers, the throttled reads, the received messages (a commit's body among them), the sent events, the request log, each request with the credential its key names, the tool-list rows and the `failures` (`Snapshot`) |
+| `state` | Read the credentials, the connections with their leases, bindings (each with its drive sets) and issued instructions, the held answers, the throttled reads, the received messages (a commit's body among them), the sent events, the request log, each request with the credential its key names, the tool-list rows and the `failures` (`Snapshot`) |
 | `traffic` | Read every request on Engine's side from its arrival, also one held or abandoned before it was served: its method, path and query, the wall-clock times at which it arrived and its handler returned, and how it ended as far as the server can know: answered with a status, after its client had gone, answered with its body unread so that a departure of the client could not be seen, or cut without an answer (`trafficEntry`, `outcome`); the harness reads it when a test fails |
 
 ## Where things are
@@ -165,7 +167,6 @@ object or `400` with the reason; an unknown `<name>` gets `404`.
   answers and the upstream endpoints.
 - `tools.go`: the tool-status endpoint and its size checks.
 - `renewal.go`: credential renewal and the credential endpoint.
-- `gitticket.go`: the git-ticket endpoint.
 - `drive_store.go`: drives, versions, change records and content, the
   commit's decisions, the upload budget, the notices and a binding's drive
   sets.

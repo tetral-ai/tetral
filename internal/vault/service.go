@@ -32,8 +32,6 @@ type MCPOAuthValidator interface {
 
 type ServiceOption func(*Service)
 
-// Service is the Vault business boundary shared by HTTP handlers and internal
-// Engine consumers.
 type Service struct {
 	vaults            VaultStoreBackend
 	credentials       CredentialStoreBackend
@@ -106,30 +104,6 @@ func (s *Service) UpdateCredential(ctx context.Context, ws workspace.ID, vaultID
 	return s.credentials.Update(ctx, ws, vaultID, credentialID, patch)
 }
 
-// ValidateMCPOAuthCredential validates one mcp_oauth credential and, when the
-// stored access token is due for refresh, rotates it in place.
-//
-// The refresh is single-flight per credential row. It runs through the
-// credential store's UpdateWithLockedCredential, which takes a row-level
-// SELECT ... FOR UPDATE lock on the credential (getCredentialForUpdateTx) and
-// holds it across the external validator call. At most one refresh is in flight
-// for a given row at a time. A second caller that also finds the token expired
-// blocks on that lock rather than issuing its own refresh; once the in-flight
-// refresh commits, the waiter re-reads the rotated row, the validator sees a
-// token that is no longer due (mcpOAuthRefreshDue), and it returns the
-// already-rotated result with no second external refresh and no second durable
-// write.
-//
-// INVARIANTS:
-//   - At most one external refresh is in flight per credential row.
-//   - A blocked waiter issues no external refresh and no durable write once the
-//     winning refresh is committed.
-//
-// UPDATE-WITH:
-//   - internal/vault/postgresql_store.go: UpdateWithLockedCredential and
-//     getCredentialForUpdateTx
-//   - internal/vault/validation.go: mcpOAuthRefreshDue and
-//     HTTPMCPOAuthValidator.Validate
 func (s *Service) ValidateMCPOAuthCredential(ctx context.Context, ws workspace.ID, vaultID string, credentialID string) (*CredentialValidation, error) {
 	var validation *CredentialValidation
 	_, err := s.credentials.UpdateWithLockedCredential(ctx, ws, vaultID, credentialID, func(current CredentialAuth) (*CredentialPatch, error) {

@@ -14,6 +14,7 @@ import (
 )
 
 func TestAgentPageTokensBindScopeWithoutEncodingSensitiveScope(t *testing.T) {
+	t.Parallel()
 	secret := bytes.Repeat([]byte{3}, 32)
 	service := &Service{pageTokenSecret: secret}
 	lower := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
@@ -68,6 +69,7 @@ func TestAgentPageTokensBindScopeWithoutEncodingSensitiveScope(t *testing.T) {
 }
 
 func TestAgentPageTokensRejectMalformedWrongVersionAndMissingCursor(t *testing.T) {
+	t.Parallel()
 	secret := bytes.Repeat([]byte{5}, 32)
 	service := &Service{pageTokenSecret: secret}
 	options := ListOptions{}
@@ -95,6 +97,7 @@ func TestAgentPageTokensRejectMalformedWrongVersionAndMissingCursor(t *testing.T
 }
 
 func TestAgentVersionPageTokensBindParentAndKind(t *testing.T) {
+	t.Parallel()
 	secret := bytes.Repeat([]byte{8}, 32)
 	service := &Service{pageTokenSecret: secret}
 	token, err := service.encodeAgentVersionsPageToken(workspace.DefaultID, "agent_parent", 2)

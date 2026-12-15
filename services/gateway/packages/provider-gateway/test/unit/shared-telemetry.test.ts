@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { credentials, Metadata, Server, ServerCredentials, status } from "@grpc/grpc-js";
 import type { sendUnaryData, ServerUnaryCall, ServiceDefinition } from "@grpc/grpc-js";
-import { ProviderGatewayServiceClient, ProviderGatewayServiceService, RunWebRequest, RunWebResponse } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { McpConnectorServiceClient, McpConnectorServiceService, RunMcpToolRequest, RunMcpToolResponse } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import {
   activeTraceparent,
   beginServiceColdStart,
@@ -47,7 +47,6 @@ const declarations = parseDeclarations({
   spans: {},
 });
 
-/** The OTLP trace export method, with its messages left as encoded bytes. */
 const otlpTraceService = {
   export: {
     path: "/opentelemetry.proto.collector.trace.v1.TraceService/Export",
@@ -60,7 +59,6 @@ const otlpTraceService = {
   },
 } as unknown as ServiceDefinition;
 
-/** An in-process OTLP/gRPC trace collector; a request holds each span's trace ID as raw bytes. */
 async function otlpReceiver(): Promise<{ readonly endpoint: string; readonly received: (traceId: string) => boolean; readonly close: () => void }> {
   const requests: Buffer[] = [];
   const server = new Server();
@@ -75,7 +73,6 @@ async function otlpReceiver(): Promise<{ readonly endpoint: string; readonly rec
   };
 }
 
-/** The fields a Go record carries with no caller field, outside a span and below ERROR. */
 const goRecordFields = ["time", "level", "msg", "event", "operation", "log.type", "service.name", "deployment.environment", "service.version", "service.instance.id", "process.pid"];
 
 describe("shared telemetry", () => {
@@ -130,7 +127,6 @@ describe("shared telemetry", () => {
         await Bun.sleep(10);
       }
       expect(receiver.received(before.spanContext().traceId)).toBe(true);
-      // Exercise the production one-second timer with no new spans to export.
       await Bun.sleep(1_200);
       const after = telemetry.tracer.startSpan("after_idle");
       after.end();
@@ -181,12 +177,12 @@ describe("shared telemetry", () => {
     const telemetry = createTelemetry({ serviceName: "provider-gateway", declarations, diagnostics: parseDiagnosticConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint, TETRAL_TRACE_SAMPLE_RATIO: "0" }) });
     const restore = installTelemetry(telemetry);
     const server = new Server();
-    server.addService(ProviderGatewayServiceService, continueGrpcTraces(ProviderGatewayServiceService, {
-      streamProviderRequest: (call: { end: () => void }) => call.end(),
-      runWeb: (_call: unknown, callback: (error: null, response: RunWebResponse) => void) => callback(null, RunWebResponse.fromPartial({})),
+    server.addService(McpConnectorServiceService, continueGrpcTraces(McpConnectorServiceService, {
+      runMcpTool: (_call: unknown, callback: (error: null, response: RunMcpToolResponse) => void) => callback(null, RunMcpToolResponse.fromPartial({})),
+      listMcpTools: (_call: unknown, callback: (error: { details: string }) => void) => callback({ details: "unused" }),
     }));
     const port = await new Promise<number>((resolve, reject) => server.bindAsync("127.0.0.1:0", ServerCredentials.createInsecure(), (error, bound) => error === null ? resolve(bound) : reject(error)));
-    const client = new ProviderGatewayServiceClient(`127.0.0.1:${port}`, credentials.createInsecure());
+    const client = new McpConnectorServiceClient(`127.0.0.1:${port}`, credentials.createInsecure());
     try {
       const root = telemetry.observe("lookup");
       const rootTraceId = root.run(() => activeTraceparent())!.split("-")[1]!;
@@ -194,7 +190,7 @@ describe("shared telemetry", () => {
       const parentTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
       const metadata = new Metadata();
       metadata.set("traceparent", `00-${parentTraceId}-00f067aa0ba902b7-01`);
-      await new Promise<void>((resolve, reject) => client.runWeb(RunWebRequest.fromPartial({ sessionId: "sesn_sampled" }), metadata, (error) => error === null ? resolve() : reject(error)));
+      await new Promise<void>((resolve, reject) => client.runMcpTool(RunMcpToolRequest.fromPartial({ sessionId: "sesn_sampled" }), metadata, (error) => error === null ? resolve() : reject(error)));
       await telemetry.shutdown(5_000);
       expect(receiver.received(parentTraceId)).toBe(true);
       expect(receiver.received(rootTraceId)).toBe(false);
@@ -263,19 +259,18 @@ describe("shared telemetry", () => {
 
   test("a failed gRPC call continues the caller's trace under the request's Session and is recorded once, at DEBUG, with one sample per code", async () => {
     const recording = recordingTelemetry({ serviceName: "provider-gateway", declarations });
-    const method = "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb";
+    const method = "/tetral.provider_gateway.v1.McpConnectorService/RunMcpTool";
     const server = new Server();
-    server.addService(ProviderGatewayServiceService, continueGrpcTraces(ProviderGatewayServiceService, {
-      streamProviderRequest: (call: { end: () => void }) => call.end(),
-      runWeb: (call: { request: { sessionId: string } }, callback: (error: { code?: number; details: string }) => void) =>
+    server.addService(McpConnectorServiceService, continueGrpcTraces(McpConnectorServiceService, {
+      listMcpTools: (_call: unknown, callback: (error: { details: string }) => void) => callback({ details: "unused" }),
+      runMcpTool: (call: { request: { sessionId: string } }, callback: (error: { code?: number; details: string }) => void) =>
         callback(call.request.sessionId === "sesn_coded" ? { code: status.NOT_FOUND, details: "the item is gone" }
-          // A refusal whose own error keeps, in this process, the error behind it.
           : call.request.sessionId === "sesn_caused" ? Object.assign(new Error("unauthenticated", { cause: new Error("token review answered HTTP 503") }), { code: status.UNAUTHENTICATED, details: "unauthenticated" })
           : { details: "the item is gone" }),
     }));
     const port = await new Promise<number>((resolve, reject) => server.bindAsync("127.0.0.1:0", ServerCredentials.createInsecure(), (error, bound) => error === null ? resolve(bound) : reject(error)));
-    const client = new ProviderGatewayServiceClient(`127.0.0.1:${port}`, credentials.createInsecure(), { interceptors: [traceparentClientInterceptor] });
-    const call = (sessionId: string) => new Promise<number | undefined>((resolve) => client.runWeb(RunWebRequest.fromPartial({ sessionId }), new Metadata(), (error) => resolve(error?.code)));
+    const client = new McpConnectorServiceClient(`127.0.0.1:${port}`, credentials.createInsecure(), { interceptors: [traceparentClientInterceptor] });
+    const call = (sessionId: string) => new Promise<number | undefined>((resolve) => client.runMcpTool(RunMcpToolRequest.fromPartial({ sessionId }), new Metadata(), (error) => resolve(error?.code)));
     try {
       const observation = recording.telemetry.observe("lookup");
       const code = await observation.run(() => call("sesn_coded"));
@@ -322,7 +317,7 @@ describe("shared telemetry", () => {
     expect(performance.now() - stopping).toBeLessThan(1_000);
   });
 
-  test("the service_pod cold start gives a 2 s dependency wait its own phase and a startup failure observes no histogram", () => {
+  test("the service cold start gives a 2 s dependency wait its own phase and a startup failure observes no histogram", () => {
     let now = 0;
     const recording = recordingTelemetry({ serviceName: "provider-gateway", monotonicClock: () => now });
     try {
@@ -331,7 +326,7 @@ describe("shared telemetry", () => {
       now = 2_040; endServiceColdStartPhase("dependencies");
       now = 2_100; completeServiceColdStart(); completeServiceColdStart();
       expect(recording.records().filter((record) => record.event === "cold_start.completed")).toEqual([expect.objectContaining({
-        "cold_start.kind": "service_pod", "cold_start.start_kind": "new", outcome: "ok", config_ms: 40, dependencies_ms: 2_000, ready_ms: 60,
+        "cold_start.kind": "service", "cold_start.start_kind": "new", outcome: "ok", config_ms: 40, dependencies_ms: 2_000, ready_ms: 60,
       })]);
       const phaseRecords = recording.records().filter((record) => record.event === "cold_start.phase_started" || record.event === "cold_start.phase_completed");
       expect(phaseRecords.map((record) => `${String(record.event)} ${String(record["cold_start.phase"])}`)).toEqual([
@@ -340,14 +335,14 @@ describe("shared telemetry", () => {
         "cold_start.phase_started ready", "cold_start.phase_completed ready",
       ]);
       const text = renderMetrics(recording.telemetry.collect());
-      expect(text).toContain('cold_start_phase_seconds_sum{service="provider-gateway",kind="service_pod",phase="dependencies"} 2\n');
-      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service_pod",scope="total"} 2.1\n');
-      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service_pod",scope="engine"} 2.1\n');
-      expect(text).toContain('cold_start_seconds_count{service="provider-gateway",kind="service_pod",scope="engine"} 1\n');
+      expect(text).toContain('cold_start_phase_seconds_sum{service="provider-gateway",kind="service",phase="dependencies"} 2\n');
+      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service",scope="total"} 2.1\n');
+      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service",scope="engine"} 2.1\n');
+      expect(text).toContain('cold_start_seconds_count{service="provider-gateway",kind="service",scope="engine"} 1\n');
       beginServiceColdStart(recording.telemetry);
       now = 2_500; failServiceColdStart("startup_error"); completeServiceColdStart();
       expect(recording.records().filter((record) => record.event === "cold_start.completed").map((record) => record.outcome)).toEqual(["ok", "startup_error"]);
-      expect(renderMetrics(recording.telemetry.collect())).toContain('cold_start_seconds_count{service="provider-gateway",kind="service_pod",scope="total"} 1\n');
+      expect(renderMetrics(recording.telemetry.collect())).toContain('cold_start_seconds_count{service="provider-gateway",kind="service",scope="total"} 1\n');
     } finally { recording.restore(); }
   });
 
@@ -396,27 +391,21 @@ describe("shared telemetry", () => {
   });
 });
 
-/**
- * The rows the Go library is tested with too
- * (`TestRulesSharedWithTypeScript`). A row's `want` is what the contract
- * gives, not what the other library does.
- */
 describe("rules shared with the Go library", () => {
   type Row = (typeof sharedRules.rows)[number];
-  const method = "/tetral.provider_gateway.v1.ProviderGatewayService/RunWeb";
+  const method = "/tetral.provider_gateway.v1.McpConnectorService/RunMcpTool";
 
-  /** Makes one RunWeb call that fails with `answer`, and returns what the boundary recorded. */
   async function servedCall(metadata: Metadata, answer: { readonly code: number; readonly details: string }) {
     const recording = recordingTelemetry({ serviceName: "provider-gateway", declarations });
     const server = new Server();
-    server.addService(ProviderGatewayServiceService, continueGrpcTraces(ProviderGatewayServiceService, {
-      streamProviderRequest: (call: { end: () => void }) => call.end(),
-      runWeb: (_call: unknown, callback: (error: typeof answer) => void) => callback(answer),
+    server.addService(McpConnectorServiceService, continueGrpcTraces(McpConnectorServiceService, {
+      listMcpTools: (_call: unknown, callback: (error: typeof answer) => void) => callback(answer),
+      runMcpTool: (_call: unknown, callback: (error: typeof answer) => void) => callback(answer),
     }));
     const port = await new Promise<number>((resolve, reject) => server.bindAsync("127.0.0.1:0", ServerCredentials.createInsecure(), (error, bound) => error === null ? resolve(bound) : reject(error)));
-    const client = new ProviderGatewayServiceClient(`127.0.0.1:${port}`, credentials.createInsecure());
+    const client = new McpConnectorServiceClient(`127.0.0.1:${port}`, credentials.createInsecure());
     try {
-      await new Promise<void>((resolve) => client.runWeb(RunWebRequest.fromPartial({}), metadata, () => resolve()));
+      await new Promise<void>((resolve) => client.runMcpTool(RunMcpToolRequest.fromPartial({}), metadata, () => resolve()));
       const span = recording.spans().find((each) => each.name === method);
       if (span === undefined) throw new Error(`no server span of ${method}`);
       return {
@@ -459,8 +448,6 @@ describe("rules shared with the Go library", () => {
         summary_error_code: summaries[0]?.["error.code"], summary_error_message: summaries[0]?.["error.message"],
       };
     },
-    // The call goes through a client and a server, as Go's probe does: HTTP/2
-    // hands grpc-js the two values joined into one, which is no traceparent.
     repeated_traceparent: async (row) => {
       const sent = row.traceparents ?? [];
       const metadata = new Metadata();

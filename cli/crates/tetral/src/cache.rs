@@ -1,0 +1,57 @@
+use appserver::lock::{self, LockError};
+use protocol::local::CacheCleaned;
+use serde_json::Value;
+use state::paths::{self, StateRoot};
+
+use crate::commands::io_failed;
+use crate::output::{Code, CommandError};
+
+pub fn clean(root: &StateRoot) -> Result<Value, CommandError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| CommandError::new(Code::IoFailed, error.to_string()))?;
+    let cleaned = match runtime.block_on(send(root)) {
+        Err(sdk::Error::NotRunning) => clean_unowned(root)?,
+        answered => answered.map_err(answer_failed)?,
+    };
+    Ok(serde_json::to_value(cleaned).expect("a cleaning always serializes"))
+}
+
+async fn send(root: &StateRoot) -> Result<CacheCleaned, sdk::Error> {
+    sdk::Client::new(root)?.cache_clean().await
+}
+
+fn clean_unowned(root: &StateRoot) -> Result<CacheCleaned, CommandError> {
+    let _lock = if root.join(paths::RUN).is_dir() {
+        Some(lock::acquire(root).map_err(|error| match error {
+            LockError::Held => CommandError::new(
+                Code::ServerRunning,
+                "another process owns the state root and no App Server answers",
+            ),
+            LockError::Io(failure) => io_failed(failure),
+        })?)
+    } else {
+        None
+    };
+    let cleaned = drive::cache::clean(root.path()).map_err(|error| {
+        CommandError::new(
+            Code::IoFailed,
+            format!("the content cache could not be cleaned: {error}"),
+        )
+    })?;
+    Ok(CacheCleaned {
+        blobs_removed: cleaned.blobs,
+        bytes_removed: cleaned.bytes,
+    })
+}
+
+fn answer_failed(error: sdk::Error) -> CommandError {
+    if let sdk::Error::Http { body, .. } = &error
+        && let Ok(failure) = serde_json::from_slice::<Value>(body)
+        && let Some(message) = failure["message"].as_str()
+    {
+        return CommandError::new(Code::IoFailed, message);
+    }
+    CommandError::new(Code::IoFailed, error.to_string())
+}

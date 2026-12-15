@@ -11,17 +11,11 @@ type Usage struct {
 	OutputTokens         int64              `json:"output_tokens"`
 	CacheCreation        UsageCacheCreation `json:"cache_creation"`
 	CacheReadInputTokens int64              `json:"cache_read_input_tokens"`
-	ServerToolUse        UsageServerToolUse `json:"server_tool_use"`
 }
 
 type UsageCacheCreation struct {
 	Ephemeral1hInputTokens *int64 `json:"ephemeral_1h_input_tokens"`
 	Ephemeral5mInputTokens *int64 `json:"ephemeral_5m_input_tokens"`
-}
-
-type UsageServerToolUse struct {
-	WebSearchRequests int64 `json:"web_search_requests"`
-	WebFetchRequests  int64 `json:"web_fetch_requests"`
 }
 
 func parseUsageJSON(raw string) (Usage, error) {
@@ -62,25 +56,6 @@ func parseUsageJSON(raw string) (Usage, error) {
 			return Usage{}, err
 		} else if flat != nil {
 			usage.CacheCreation.Ephemeral1hInputTokens = flat
-		}
-	}
-	if serverToolUse, ok := payload["server_tool_use"]; ok && serverToolUse != nil {
-		nested, ok := serverToolUse.(map[string]any)
-		if !ok {
-			return Usage{}, fmt.Errorf("usage server_tool_use must be an object")
-		}
-		if usage.ServerToolUse.WebSearchRequests, err = usageJSONInt64(nested, "web_search_requests"); err != nil {
-			return Usage{}, err
-		}
-		if usage.ServerToolUse.WebFetchRequests, err = usageJSONInt64(nested, "web_fetch_requests"); err != nil {
-			return Usage{}, err
-		}
-	} else {
-		if usage.ServerToolUse.WebSearchRequests, err = usageJSONInt64(payload, "web_search_requests"); err != nil {
-			return Usage{}, err
-		}
-		if usage.ServerToolUse.WebFetchRequests, err = usageJSONInt64(payload, "web_fetch_requests"); err != nil {
-			return Usage{}, err
 		}
 	}
 	return usage, nil

@@ -1,40 +1,3 @@
-//! The App Server's NFSv3 server on macOS: one `nfsserve` server on
-//! `127.0.0.1` that serves the operation table ([`crate::ops`]) of every
-//! mounted drive of every Session, and the test drive of
-//! `tetral drives enable`.
-//!
-//! A drive mount's export is `/<port>/<session_id>/<drive_id>`. Its file
-//! handles hold the `generation` of the drive's `drive_cursor` row and the
-//! entry's `file_id`, so they stay valid across App Server restarts. One
-//! server serves many drives whose `file_id`s overlap, so the id `nfsserve`
-//! works with, which is also each entry's `fileid`, is the mount's slot
-//! shifted left by [`FILE_ID_BITS`] plus the `file_id`.
-//!
-//! Each request's operation runs as a task on the App Server's runtime and
-//! is answered when it completes, so a read waiting for a download blocks
-//! no other request. A READ not completed within [`READ_WAIT`] is answered
-//! `NFS3ERR_JUKEBOX` while its download goes on, and the client's retry
-//! joins that download. Other requests retain their operation's wait and
-//! error behavior; the bounded READ retry does not apply to mutations.
-//!
-//! Each mount keeps the WRITEs it has received and not yet answered. The
-//! client sends some writes without waiting for their answer, so one can
-//! still wait for its file's download after the writing process exited: a
-//! flush waits for those received before it began ([`Server::received`]),
-//! and a final upload in abandon mode refuses those of its drives
-//! ([`Server::refuse_unanswered`]), which then answer `NFS3ERR_IO` and
-//! change nothing.
-//!
-//! The server itself runs on its own thread: the Drive sync owner runs
-//! `/sbin/mount`, which waits for GETATTR of the top folder, and the server
-//! answers that from the attributes the owner took before the command, so
-//! neither waits for the other.
-//!
-//! On the export of a `read_only` binding every request that would change
-//! the drive is answered `NFS3ERR_ROFS`, whatever the mount's options, so a
-//! second mount of the export cannot write it. LINK never reaches the
-//! table: `nfsserve` answers it `PROC_UNAVAIL` itself.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::io;
@@ -56,24 +19,13 @@ use tokio::runtime::Handle;
 use crate::DriveSync;
 use crate::ops::{Attr, Kind, SetAttr, Special, TOP_INODE};
 
-/// The bits of an `nfsserve` id that hold the `file_id`.
 pub const FILE_ID_BITS: u32 = 48;
 const FILE_ID_MASK: u64 = (1 << FILE_ID_BITS) - 1;
 
-/// The length of a file handle: the generation and the `file_id`, each
-/// eight bytes, little-endian.
 const HANDLE_BYTES: usize = 16;
 
-/// How long a READ waits for its operation, a download included, before it
-/// is answered `NFS3ERR_JUKEBOX`. A Mac asks again only 4, 8, 16 and then
-/// every 30 seconds after that answer, and a download that ends between two
-/// of its requests is read only at the next one: the longer wait leaves
-/// fewer such gaps, none in a download's first 15 seconds. macOS shows its
-/// dialog of unresponsive servers for a request unanswered for about 25
-/// seconds.
 const READ_WAIT: Duration = Duration::from_secs(15);
 
-/// The NFS server of an App Server.
 #[derive(Clone)]
 pub struct Server {
     port: u16,
@@ -95,7 +47,6 @@ impl PartialEq for Server {
 impl Eq for Server {}
 
 impl Server {
-    /// Starts the server on `127.0.0.1` at a port the system assigns.
     pub fn start() -> io::Result<Server> {
         let exports = Arc::new(Exports::default());
         let port = serve(Table(exports.clone()), "tetral-nfs")?;
@@ -106,14 +57,10 @@ impl Server {
         self.port
     }
 
-    /// The source a mount of `drive_id` of `session_id` names.
     pub fn source(&self, session_id: &str, drive_id: &str) -> String {
         format!("127.0.0.1:/{}/{session_id}/{drive_id}", self.port)
     }
 
-    /// Serves a drive mount, replacing an earlier export of the same drive
-    /// of the same Session. Until [`Export::mounted`], GETATTR of the top
-    /// folder is answered with `top`.
     pub(crate) fn export(&self, export: NewExport) -> Arc<Export> {
         let mut slots = self.exports.slots.lock().expect("the exports");
         slots.retain(|_, each| {
@@ -140,15 +87,11 @@ impl Server {
         export
     }
 
-    /// Stops serving the drives of `session_id`, whose drive sync ended:
-    /// their handles are stale from now on.
     pub(crate) fn forget(&self, session_id: &str) {
         let mut slots = self.exports.slots.lock().expect("the exports");
         slots.retain(|_, export| export.session_id != session_id);
     }
 
-    /// The mounts of `drives` of `session_id`, every drive of the Session
-    /// for none.
     fn mounts(&self, session_id: &str, drives: Option<&BTreeSet<String>>) -> Vec<Arc<Export>> {
         let slots = self.exports.slots.lock().expect("the exports");
         slots
@@ -161,8 +104,6 @@ impl Server {
             .collect()
     }
 
-    /// The WRITEs to the mounts of `drives` of `session_id`, every drive of
-    /// the Session for none, received by now.
     pub(crate) fn received(&self, session_id: &str, drives: Option<&BTreeSet<String>>) -> Received {
         Received(
             self.mounts(session_id, drives)
@@ -175,9 +116,6 @@ impl Server {
         )
     }
 
-    /// Refuses the unanswered WRITEs to the mounts of `drives` of
-    /// `session_id`: each answers `NFS3ERR_IO` and changes nothing. The
-    /// drive and `file_id` of each.
     pub(crate) fn refuse_unanswered(
         &self,
         session_id: &str,
@@ -194,11 +132,9 @@ impl Server {
     }
 }
 
-/// WRITEs that [`Server::received`] found.
 pub(crate) struct Received(Vec<(Arc<Writes>, u64)>);
 
 impl Received {
-    /// Ends once each of them is answered.
     pub(crate) async fn answered(self) {
         for (writes, mark) in self.0 {
             loop {
@@ -212,7 +148,6 @@ impl Received {
     }
 }
 
-/// The WRITEs a mount has received and not yet answered.
 #[derive(Default)]
 pub(crate) struct Writes {
     state: Mutex<Unanswered>,
@@ -222,7 +157,6 @@ pub(crate) struct Writes {
 #[derive(Default)]
 struct Unanswered {
     next: u64,
-    /// By arrival: the `file_id` and whether the WRITE is refused.
     unanswered: BTreeMap<u64, (u64, Arc<AtomicBool>)>,
 }
 
@@ -233,7 +167,6 @@ impl Writes {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// A WRITE to `file_id` arrived; it is unanswered until the guard drops.
     fn received(self: &Arc<Writes>, file_id: u64) -> HeldWrite {
         let refused = Arc::new(AtomicBool::new(false));
         let mut state = self.lock();
@@ -248,7 +181,6 @@ impl Writes {
     }
 }
 
-/// An unanswered WRITE.
 struct HeldWrite {
     writes: Arc<Writes>,
     arrival: u64,
@@ -262,7 +194,6 @@ impl Drop for HeldWrite {
     }
 }
 
-/// What [`Server::export`] serves.
 pub(crate) struct NewExport {
     pub session_id: String,
     pub drive_id: Id,
@@ -274,7 +205,6 @@ pub(crate) struct NewExport {
     pub top: Attr,
 }
 
-/// A drive mount the server serves.
 pub(crate) struct Export {
     slot: u64,
     session_id: String,
@@ -284,14 +214,11 @@ pub(crate) struct Export {
     sync: DriveSync,
     runtime: Handle,
     detached: Arc<AtomicBool>,
-    /// The top folder's attributes while the mount command runs.
     mounting: Mutex<Option<Attr>>,
     writes: Arc<Writes>,
 }
 
 impl Export {
-    /// The mount command returned: GETATTR of the top folder goes to the
-    /// Drive sync owner from now on.
     pub(crate) fn mounted(&self) {
         *self.mounting.lock().expect("the top folder's attributes") = None;
     }
@@ -300,8 +227,6 @@ impl Export {
         self.slot << FILE_ID_BITS | file_id
     }
 
-    /// Runs `operation` as a task on the App Server's runtime; `NFS3ERR_IO`
-    /// once the mount is detached.
     async fn run<T, F>(
         &self,
         operation: impl FnOnce(DriveSync, Id) -> F + Send + 'static,
@@ -363,9 +288,6 @@ impl Exports {
     }
 }
 
-/// Serves `fs` on `127.0.0.1` at a port the system assigns, with the
-/// export `/<port>`, from a thread and runtime of its own; the port once it
-/// listens.
 fn serve<T: NFSFileSystem + Send + Sync + 'static>(fs: T, thread: &str) -> io::Result<u16> {
     let (listening, port) = std::sync::mpsc::channel();
     std::thread::Builder::new()
@@ -432,8 +354,6 @@ fn status(error: Errno) -> nfsstat3 {
     }
 }
 
-/// [`status`] for an operation on the entry a handle names: an entry that
-/// is gone makes the handle stale.
 fn object_status(error: Errno) -> nfsstat3 {
     match error {
         Errno::NOENT => nfsstat3::NFS3ERR_STALE,
@@ -441,7 +361,6 @@ fn object_status(error: Errno) -> nfsstat3 {
     }
 }
 
-/// The changes of `set` the operation table makes; owner and group stay.
 fn set_attr(set: &sattr3) -> SetAttr {
     SetAttr {
         size: match set.size {
@@ -460,11 +379,9 @@ fn set_attr(set: &sattr3) -> SetAttr {
     }
 }
 
-/// The table of drive mounts as `nfsserve` sees it.
 struct Table(Arc<Exports>);
 
 impl Table {
-    /// The drive mount and `file_id` of an id.
     fn entry(&self, id: fileid3) -> Result<(Arc<Export>, u64), nfsstat3> {
         let export = self
             .0
@@ -476,7 +393,6 @@ impl Table {
         Ok((export, id & FILE_ID_MASK))
     }
 
-    /// [`Table::entry`] of a request that would change the drive.
     fn writable(&self, id: fileid3) -> Result<(Arc<Export>, u64), nfsstat3> {
         let (export, file_id) = self.entry(id)?;
         if export.read_only {
@@ -492,7 +408,6 @@ impl NFSFileSystem for Table {
         VFSCapabilities::ReadWrite
     }
 
-    /// Unused: MOUNT goes through [`Table::path_to_id`].
     fn root_dir(&self) -> fileid3 {
         0
     }
@@ -541,8 +456,6 @@ impl NFSFileSystem for Table {
         Ok(export.fattr(&attr))
     }
 
-    /// Answered `NFS3ERR_JUKEBOX` after `READ_WAIT`; the operation's task
-    /// goes on.
     async fn read(
         &self,
         id: fileid3,
@@ -567,8 +480,6 @@ impl NFSFileSystem for Table {
         Ok((bytes, end))
     }
 
-    /// `nfsserve` replies `FILE_SYNC` only after the content owner has
-    /// stored and synchronized these bytes, including local-only files.
     async fn write(&self, id: fileid3, offset: u64, data: &[u8]) -> Result<fattr3, nfsstat3> {
         let (export, file_id) = self.writable(id)?;
         let data = data.to_vec();
@@ -587,8 +498,6 @@ impl NFSFileSystem for Table {
         Ok(export.fattr(&attr))
     }
 
-    /// An UNCHECKED or GUARDED create; GUARDED has checked the name first,
-    /// so a file already there is the UNCHECKED case, which keeps it.
     async fn create(
         &self,
         dirid: fileid3,
@@ -657,7 +566,6 @@ impl NFSFileSystem for Table {
         Ok((export.id(made.ino), export.fattr(&made)))
     }
 
-    /// REMOVE and RMDIR both arrive here; the entry's kind decides.
     async fn remove(&self, dirid: fileid3, filename: &filename3) -> Result<(), nfsstat3> {
         let (export, parent) = self.writable(dirid)?;
         let name = filename.to_vec();
@@ -696,8 +604,6 @@ impl NFSFileSystem for Table {
             .await
     }
 
-    /// The entries whose file ID is above `start_after`'s (`0`: from the
-    /// first), in file-ID order.
     async fn readdir(
         &self,
         dirid: fileid3,
@@ -711,8 +617,6 @@ impl NFSFileSystem for Table {
             })
             .await?;
         let mut entries = entries;
-        // File IDs survive renames and are never reused, so a cookie keeps
-        // its place after its entry is renamed or removed.
         entries.sort_unstable_by_key(|entry| entry.attr.ino);
         let after = start_after & FILE_ID_MASK;
         let first = entries.partition_point(|entry| entry.attr.ino <= after);
@@ -760,8 +664,6 @@ impl NFSFileSystem for Table {
         Ok(target.into())
     }
 
-    /// `path` is the export path after `/<port>`: `/<session_id>/<drive_id>`
-    /// of a drive mount being served.
     async fn path_to_id(&self, path: &[u8]) -> Result<fileid3, nfsstat3> {
         let path = std::str::from_utf8(path).map_err(|_| nfsstat3::NFS3ERR_NOENT)?;
         let (session_id, drive_id) = path
@@ -791,9 +693,6 @@ impl NFSFileSystem for Table {
         nfs_fh3 { data }
     }
 
-    /// A handle whose generation no drive mount holds, or whose `file_id`
-    /// cannot be one, is stale; one of a detached mount answers
-    /// `NFS3ERR_IO`.
     fn fh_to_id(&self, handle: &nfs_fh3) -> Result<fileid3, nfsstat3> {
         let data: &[u8; HANDLE_BYTES] = handle
             .data
@@ -818,27 +717,19 @@ impl NFSFileSystem for Table {
     }
 }
 
-/// The content of the test drive's one file, `check.txt`.
 pub const CHECK_CONTENT: &[u8] = b"ok\n";
 
-/// The test build's answer to the READ of `check.txt`: `denied` answers
-/// `NFS3ERR_ACCES`, `never` answers nothing.
 #[cfg(feature = "test-seams")]
 pub const TEST_CHECK_READ_VARIABLE: &str = "TETRAL_TEST_CHECK_READ";
 
-/// File written when the test drive enters a held READ, before waiting.
 #[cfg(feature = "test-seams")]
 pub const TEST_CHECK_READ_ENTERED_VARIABLE: &str = "TETRAL_TEST_CHECK_READ_ENTERED";
 
-/// The test drive of `tetral drives enable`, exported as `/<port>`: a top
-/// folder holding `check.txt`.
 pub struct TestDrive {
     port: u16,
 }
 
 impl TestDrive {
-    /// Starts serving the test drive on `127.0.0.1` at a port the system
-    /// assigns.
     pub fn start() -> io::Result<TestDrive> {
         let port = serve(CheckFiles, "tetral-nfs-test-drive")?;
         Ok(TestDrive { port })

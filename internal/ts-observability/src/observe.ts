@@ -11,12 +11,10 @@ import { Rejection } from "./pressure.js";
 import type { Telemetry } from "./telemetry.js";
 import { currentTelemetry } from "./telemetry.js";
 
-/** An error that carries an error.code an operation may declare. */
 export interface CodedError {
   readonly errorCode: string;
 }
 
-/** Starts operation on the installed telemetry; see {@link Telemetry.observe}. */
 export function observe(operation: string, fields: Fields = {}): Observation {
   return currentTelemetry().observe(operation, fields);
 }
@@ -34,19 +32,12 @@ export function startObservation(telemetry: Telemetry, operation: string, fields
   return new Observation(telemetry, operation, declared, span, trace.setSpan(parent, span));
 }
 
-/** Correlation fields as span attributes, under the same field rules as records. */
-export function spanAttributes(fields: Fields): Record<string, string | number | boolean> {
+function spanAttributes(fields: Fields): Record<string, string | number | boolean> {
   const attributes: Record<string, string | number | boolean> = {};
   for (const [key, value] of Object.entries(redactLogRecord(fields))) if (value !== undefined) attributes[key] = value;
   return attributes;
 }
 
-/**
- * One running operation: its span, its start and the telemetry that records
- * its end. The component that handles a failure ends it with
- * {@link Observation.endHandled}; one that returns the failure to its caller
- * ends it with {@link Observation.end}.
- */
 export class Observation {
   readonly #telemetry: Telemetry;
   readonly #operation: string;
@@ -63,15 +54,12 @@ export class Observation {
     this.#started = telemetry.monotonicClock();
   }
 
-  /** Runs fn inside the operation's span: its records and child spans carry its trace. */
   run<T>(fn: () => T): T {
     return runInContext(this.context, fn);
   }
 
-  /** Records the duration and outcome; writes no record. */
   end(error?: unknown): void { this.#end(error, false); }
 
-  /** {@link Observation.end} that also writes the failure record `<operation>.failed`. */
   endHandled(error?: unknown): void { this.#end(error, true); }
 
   #end(error: unknown, handled: boolean): void {
@@ -94,7 +82,6 @@ export class Observation {
     return { outcome: "error", code: "operation_failed" };
   }
 
-  /** The failure record is written at the level its event declares, with error as its cause. */
   #writeFailure(code: string, error: unknown, elapsedMs: number): void {
     const event = `${this.#operation}.failed`;
     const level = (lookupEvent(this.#telemetry.declarations, event)?.level.toLowerCase() ?? "error") as LogLevel;

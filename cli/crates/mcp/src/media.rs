@@ -1,36 +1,15 @@
-//! The media of a call's result: every `data` of an `image` or `audio`
-//! block and every `blob` of a `resource` block in `content`.
-//!
-//! - Each must be standard base64: the alphabet `A`–`Z`, `a`–`z`, `0`–`9`,
-//!   `+` and `/`, a length that is a multiple of 4, `=` padding only at the
-//!   end, bits that padding leaves unused at zero, and nothing else, no line
-//!   break among it: the encoding every receiver of the report decodes.
-//! - An image, an `image` block or a `resource` blob whose `mimeType` is
-//!   `image/png`, `image/jpeg`, `image/gif` or `image/webp` and whose header
-//!   shows that format with its width and height, that image acceptance
-//!   refuses is replaced at its index by one text block naming its size and
-//!   dimensions; every other block stays.
-//! - The bounds are measured on the decoded bytes of what remains.
-
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use protocol::image::{Acceptance, Dimensions, Format, HEADER_MAX_BYTES, SIGNATURE_BYTES};
 use protocol::tool::{ImageMime, Object};
 use serde_json::{Value, json};
 
-/// The media that remain in a checked result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Media {
-    /// Their decoded bytes together.
     pub decoded: u64,
-    /// The characters of their strings together: base64 needs no JSON
-    /// escape, so emptying them shortens the compact JSON by this much.
     pub encoded: usize,
 }
 
-/// Checks every media string of `content` in order and replaces each
-/// refused image; gives the media that remain, or the index of the first
-/// block whose media is not valid base64.
 pub(crate) fn check(content: &mut [Object]) -> Result<Media, usize> {
     let mut media = Media {
         decoded: 0,
@@ -52,7 +31,6 @@ pub(crate) fn check(content: &mut [Object]) -> Result<Media, usize> {
     Ok(media)
 }
 
-/// The block's media string and the `mimeType` that names it.
 fn media_of(block: &Object) -> Option<(&str, Option<&str>)> {
     fn mime(object: &Object) -> Option<&str> {
         object.get("mimeType").and_then(Value::as_str)
@@ -68,8 +46,6 @@ fn media_of(block: &Object) -> Option<(&str, Option<&str>)> {
     }
 }
 
-/// The text block that replaces an image of `mime` and `bytes` that image
-/// acceptance refuses.
 fn refusal(mime: &str, bytes: &[u8]) -> Option<Object> {
     let named: ImageMime = serde_json::from_value(json!(mime)).ok()?;
     let format = Format::of(&bytes[..bytes.len().min(SIGNATURE_BYTES)])?;

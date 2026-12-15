@@ -6,27 +6,18 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 )
 
-// Connection message limits.
 const (
-	// MessageMaxBytes bounds every connection message not given a larger
-	// limit: a request or response body, an ACK, a ready and a downstream
-	// event other than a tool instruction.
 	MessageMaxBytes = 65_536
-	// ToolListMaxBytes bounds a local MCP tool-list report.
+
 	ToolListMaxBytes  = 4_194_304
 	LostChangePathMax = 100
 	ToolsMax          = 2_048
 )
 
-// ConnectionKeyPrefix starts every connection key, which no message but a
-// credential response may carry.
 const ConnectionKeyPrefix = "tetral_ck_"
 
-// EventsQuery is the query of GET /v1/client/events, as its members'
-// strings.
 type EventsQuery struct {
 	ProtocolVersion      string      `json:"protocol_version" wire:"const=1"`
 	InstanceID           ID          `json:"instance_id"`
@@ -64,45 +55,6 @@ type DriveExclude struct {
 	Paths   []ExcludePath `json:"paths"`
 }
 
-// Checkout is the branch or the commit a repository is cloned at.
-type Checkout struct{ Ref checkoutRef }
-
-type checkoutRef interface{ variant }
-
-type BranchCheckout struct {
-	Name NonEmpty `json:"name"`
-	Sha  Absent   `json:"sha,omitzero"`
-}
-
-type CommitCheckout struct {
-	Sha  CommitSha `json:"sha"`
-	Name Absent    `json:"name,omitzero"`
-}
-
-func (*BranchCheckout) variantName() string { return "branch" }
-func (*CommitCheckout) variantName() string { return "commit" }
-
-func (checkout *Checkout) decodeTree(tree any) (err error) {
-	checkout.Ref, err = decodeVariant[checkoutRef](tree, "type", &BranchCheckout{}, &CommitCheckout{})
-	return err
-}
-
-func (checkout Checkout) MarshalJSON() ([]byte, error) { return encodeVariant("type", checkout.Ref) }
-
-type GitIdentity struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
-}
-
-type Repository struct {
-	URL NonEmpty `json:"url"`
-	// Checkout is null for the repository's default branch.
-	Checkout           Nullable[Checkout] `json:"checkout"`
-	Path               AbsolutePath       `json:"path"`
-	GitIdentity        GitIdentity        `json:"git_identity"`
-	AuthorizationToken Absent             `json:"authorization_token,omitzero"`
-}
-
 type SessionPreparePayload struct {
 	SessionID    SafeID         `json:"session_id"`
 	BindingID    ID             `json:"binding_id"`
@@ -110,21 +62,11 @@ type SessionPreparePayload struct {
 	CreateCwd    Opt[bool]      `json:"create_cwd,omitzero"`
 	Drives       []DriveBinding `json:"drives"`
 	DriveExclude []DriveExclude `json:"drive_exclude"`
-	Repositories []Repository   `json:"repositories"`
-	Ticket       Absent         `json:"ticket,omitzero"`
 }
 
 func (payload *SessionPreparePayload) check() error {
-	if err := want(payload.CreateCwd.Value || len(payload.Repositories) == 0,
-		"repositories only with create_cwd"); err != nil {
-		return err
-	}
-	if err := rule(uniqueBy(payload.Drives, func(drive DriveBinding) SafeID { return drive.DriveID }),
-		"drive_id twice in drives"); err != nil {
-		return err
-	}
-	return rule(uniqueBy(payload.Repositories, func(repository Repository) AbsolutePath { return repository.Path }),
-		"repository path twice")
+	return rule(uniqueBy(payload.Drives, func(drive DriveBinding) SafeID { return drive.DriveID }),
+		"drive_id twice in drives")
 }
 
 type SessionClosePayload struct {
@@ -148,8 +90,6 @@ type CredentialRenewPayload struct {
 	ConnectionKey Absent `json:"connection_key,omitzero"`
 }
 
-// DisconnectPayload ends the event stream, which may resume, or with scope
-// `connection` the connection itself.
 type DisconnectPayload struct {
 	Scope     string           `json:"scope"`
 	Retryable Maybe[bool]      `json:"retryable,omitzero"`
@@ -171,16 +111,13 @@ type DriveChangedPayload struct {
 	Seq     int64 `json:"seq" wire:"min=1"`
 }
 
-// Downstream is one event of the stream: Engine's envelope around a payload
-// of the type it names.
 type Downstream struct {
 	ConnectionID ID
 	MessageID    ID
 	Type         string
-	// Payload is a pointer to the payload struct of Type.
+
 	Payload any
-	// Traceparent is the W3C traceparent of the work the event belongs to,
-	// as sent.
+
 	Traceparent Opt[string]
 }
 
@@ -260,8 +197,6 @@ func (event *Downstream) checkReceived(received Received) error {
 	return nil
 }
 
-// holdsKey says whether any string in tree, a member name or a string
-// value, holds a connection key.
 func holdsKey(tree any) bool {
 	switch tree := tree.(type) {
 	case string:
@@ -278,8 +213,6 @@ func holdsKey(tree any) bool {
 	return false
 }
 
-// ToolDownstream is a downstream event of tool execution: a tool
-// instruction.
 type ToolDownstream struct{ Downstream }
 
 func (event *ToolDownstream) decodeTree(tree any) error {
@@ -314,8 +247,6 @@ func (capabilities *Capabilities) check() error {
 	return capabilities.ToolExecution.Value.checkDeclarations(capabilities.LocalMCP.Set)
 }
 
-// LostChange is one drive's changes that a machine abandoned, for the
-// change it was the answer to.
 type LostChange struct {
 	RequestMessageID ID          `json:"request_message_id"`
 	DriveID          ID          `json:"drive_id"`
@@ -331,9 +262,6 @@ func (entry *LostChange) check() error {
 	return rule(entry.PathsTotal >= int64(len(entry.Paths)), "paths_total below listed paths")
 }
 
-// checkReportOrder holds a Session report's lost_changes to its order: one
-// entry per drive in drive_id order, paths fitted entry after entry until one
-// entry is cut.
 func checkReportOrder(entries []LostChange) error {
 	cut := false
 	for index, entry := range entries {
@@ -348,8 +276,6 @@ func checkReportOrder(entries []LostChange) error {
 	return nil
 }
 
-// checkKeptOrder holds a ready's lost_changes to the order of the reports it
-// repeats: within each report, entries in drive_id order, none twice.
 func checkKeptOrder(entries []LostChange) error {
 	last := map[ID]ID{}
 	for _, entry := range entries {
@@ -368,7 +294,6 @@ type Startup struct {
 	ReadyMs   int64 `json:"ready_ms" wire:"min=0,max=2147483647"`
 }
 
-// Ready is the message that opens or resumes a connection's report side.
 type Ready struct {
 	ProtocolVersion int64             `json:"protocol_version" wire:"const=1"`
 	ConnectionID    ID                `json:"connection_id"`
@@ -393,8 +318,6 @@ func (ready *Ready) check() error {
 	return checkKeptOrder(ready.LostChanges.Value)
 }
 
-// SemVer is a semantic version: MAJOR.MINOR.PATCH with an optional
-// pre-release and build part.
 type SemVer string
 
 func (version *SemVer) check() error {
@@ -441,8 +364,6 @@ type Heartbeat struct {
 
 func (Heartbeat) MaxBytes() int { return MessageMaxBytes }
 
-// GrantAcknowledgement is the ACK of a ready or heartbeat: the lease Engine
-// grants, from the message's first send time.
 type GrantAcknowledgement struct {
 	ConnectionID ID    `json:"connection_id"`
 	MessageID    ID    `json:"message_id"`
@@ -460,21 +381,9 @@ type PreparationError struct {
 func (preparationError *PreparationError) check() error {
 	return oneOf(preparationError.Code, "cwd_not_found", "cwd_not_directory", "cwd_forbidden", "cwd_inaccessible",
 		"cwd_check_timeout", "invalid_input", "stale_connection", "binding_conflict", "cleanup_pending",
-		"resource_exhausted", "repository_path_exists", "repository_path_forbidden", "repository_preparation_failed")
+		"resource_exhausted")
 }
 
-type RepositoryFailure struct {
-	URL     NonEmpty     `json:"url"`
-	Path    AbsolutePath `json:"path"`
-	Cause   string       `json:"cause"`
-	Message string       `json:"message"`
-}
-
-func (failure *RepositoryFailure) check() error {
-	return oneOf(failure.Cause, "clone", "not_found", "authentication", "forbidden", "checkout")
-}
-
-// CleanupFailure identifies the first deletion failure for one owned root.
 type CleanupFailure struct {
 	Path    AbsolutePath `json:"path"`
 	Message string       `json:"message"`
@@ -484,9 +393,6 @@ func (failure *CleanupFailure) check() error {
 	return rule(len(failure.Message) <= 1024, "cleanup message exceeds 1024 bytes")
 }
 
-// SessionStatus is a Session report: `prepared` or `failed` answers a
-// session.prepare, `closed` a session.close and `applied` a
-// session.drives, each with the members its status allows.
 type SessionStatus struct {
 	ProtocolVersion    int64                    `json:"protocol_version" wire:"const=1"`
 	ConnectionID       ID                       `json:"connection_id"`
@@ -497,7 +403,6 @@ type SessionStatus struct {
 	Status             string                   `json:"status"`
 	Cwd                Opt[AbsolutePath]        `json:"cwd,omitzero"`
 	DriveMountFailures Opt[[]DriveMountFailure] `json:"drive_mount_failures,omitzero" wire:"min=1"`
-	RepositoryFailures Opt[[]RepositoryFailure] `json:"repository_failures,omitzero" wire:"min=1"`
 	Error              Opt[PreparationError]    `json:"error,omitzero"`
 	LostChanges        Opt[[]LostChange]        `json:"lost_changes,omitzero" wire:"min=1"`
 	CleanupFailures    Opt[[]CleanupFailure]    `json:"cleanup_failures,omitzero" wire:"min=1"`
@@ -507,7 +412,7 @@ func (SessionStatus) MaxBytes() int { return MessageMaxBytes }
 
 func (report *SessionStatus) check() error {
 	allowed := map[string][]string{
-		"prepared": {"cwd", "drive_mount_failures", "repository_failures"},
+		"prepared": {"cwd", "drive_mount_failures"},
 		"failed":   {"error"},
 		"closed":   {"lost_changes", "cleanup_failures"},
 		"applied":  {"drive_mount_failures", "lost_changes"},
@@ -518,7 +423,7 @@ func (report *SessionStatus) check() error {
 	}
 	present := map[string]bool{
 		"cwd": report.Cwd.Set, "drive_mount_failures": report.DriveMountFailures.Set,
-		"repository_failures": report.RepositoryFailures.Set, "error": report.Error.Set,
+		"error":        report.Error.Set,
 		"lost_changes": report.LostChanges.Set, "cleanup_failures": report.CleanupFailures.Set,
 	}
 	for member, set := range present {
@@ -534,10 +439,6 @@ func (report *SessionStatus) check() error {
 	}
 	if err := rule(uniqueBy(report.DriveMountFailures.Value, func(failure DriveMountFailure) ID { return failure.DriveID }),
 		"drive listed twice in drive_mount_failures"); err != nil {
-		return err
-	}
-	if err := rule(uniqueBy(report.RepositoryFailures.Value, func(failure RepositoryFailure) AbsolutePath { return failure.Path }),
-		"repository listed twice in repository_failures"); err != nil {
 		return err
 	}
 	if err := rule(uniqueBy(report.CleanupFailures.Value, func(failure CleanupFailure) AbsolutePath { return failure.Path }), "root listed twice in cleanup_failures"); err != nil {
@@ -571,8 +472,6 @@ func (listError *MCPListError) check() error {
 	return oneOf(listError.Code, "mcp_start_failed", "mcp_list_failed", "mcp_server_exited")
 }
 
-// MCPTools is the tool list of one local MCP server, numbered per server by
-// Seq.
 type MCPTools struct {
 	ProtocolVersion int64                   `json:"protocol_version" wire:"const=1"`
 	ConnectionID    ID                      `json:"connection_id"`
@@ -607,8 +506,6 @@ type CredentialRequest struct {
 
 func (CredentialRequest) MaxBytes() int { return MessageMaxBytes }
 
-// DisconnectRequest ends the live connection when the CLI's App Server
-// shuts down.
 type DisconnectRequest struct {
 	ProtocolVersion int64 `json:"protocol_version" wire:"const=1"`
 	ConnectionID    ID    `json:"connection_id"`
@@ -617,8 +514,6 @@ type DisconnectRequest struct {
 
 func (DisconnectRequest) MaxBytes() int { return MessageMaxBytes }
 
-// ConnectionKey is `tetral_ck_` and the key's text. It formats as
-// `<redacted>`, so that no log shows it.
 type ConnectionKey string
 
 func (key *ConnectionKey) check() error {
@@ -628,7 +523,6 @@ func (key *ConnectionKey) check() error {
 
 func (ConnectionKey) String() string { return "<redacted>" }
 
-// GoString keeps the key out of %#v as well.
 func (ConnectionKey) GoString() string { return "<redacted>" }
 
 type CredentialResponse struct {
@@ -639,35 +533,6 @@ type CredentialResponse struct {
 
 func (CredentialResponse) MaxBytes() int { return MessageMaxBytes }
 
-type GitTicketRequest struct {
-	ProtocolVersion int64 `json:"protocol_version" wire:"const=1"`
-	ConnectionID    ID    `json:"connection_id"`
-	MessageID       ID    `json:"message_id"`
-	BindingID       ID    `json:"binding_id"`
-}
-
-func (GitTicketRequest) MaxBytes() int { return MessageMaxBytes }
-
-// HTTPSOrigin is an https origin with no path, query, fragment or user
-// information.
-type HTTPSOrigin string
-
-func (origin *HTTPSOrigin) check() error {
-	host, isHTTPS := strings.CutPrefix(string(*origin), "https://")
-	valid := isHTTPS && host != "" && strings.IndexFunc(host, func(character rune) bool {
-		return strings.ContainsRune("/?#@", character) || unicode.IsSpace(character)
-	}) < 0
-	return want(valid, "an https origin")
-}
-
-type GitTicketResponse struct {
-	GitProxyURL HTTPSOrigin `json:"git_proxy_url"`
-	Ticket      NonEmpty    `json:"ticket"`
-}
-
-func (GitTicketResponse) MaxBytes() int { return MessageMaxBytes }
-
-// uniqueBy says whether no two items share a key.
 func uniqueBy[T any, K comparable](items []T, key func(T) K) bool {
 	seen := make(map[K]bool, len(items))
 	for _, item := range items {

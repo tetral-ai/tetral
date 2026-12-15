@@ -1,8 +1,3 @@
-//! The contract of `timeline`: a failing test leaves what the other
-//! processes saw, and so does a test the runner stops. The timeline and the
-//! failure's records are the test process's, so the stopped test is a process
-//! the second test starts.
-
 use std::io::{BufRead, BufReader, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -32,11 +27,9 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
         &bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY),
     );
     machine.wait_for("online");
-    // The status reads "online" before the App Server's log line has come
-    // through its stderr pipe.
     wait_until("the App Server's connection line on the timeline", || {
         timeline::holds(
-            "tetral server run 1 stderr",
+            "tetral run 1 stderr",
             r#""event":"connection.state_changed""#,
         )
     });
@@ -44,8 +37,6 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
     let sleeper = Tetral::at(Path::new("/bin/sleep"), ["600"]).spawn();
     let pid = Pid::from_raw(sleeper.id() as i32).unwrap();
     kill_process(pid, Signal::KILL).unwrap();
-    // Waits for its exit and leaves it unreaped, as a test that never
-    // looked at the process would.
     waitid(
         WaitId::Pid(pid),
         WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
@@ -63,7 +54,6 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
     let timeline = std::fs::read_to_string(path("timeline.log")).unwrap();
     let both: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path("reference-1.json")).unwrap()).unwrap();
-    // Each line's time, source and text, in the order written.
     let lines: Vec<(f64, &str)> = timeline
         .lines()
         .filter(|line| !line.starts_with('#'))
@@ -79,7 +69,7 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
             .unwrap_or_else(|| panic!("no line of {source} with {text:?} in\n{timeline}"))
     };
     let connected = first(
-        "tetral server run 1 stderr",
+        "tetral run 1 stderr",
         r#""event":"connection.state_changed""#,
     );
     let ready = first("reference 1", "POST /v1/client/ready arrives");
@@ -117,7 +107,7 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
         "the open stream is listed as served at the failure"
     );
     assert!(first("seams 1", "stands at 1001.500 s") > on_its_join);
-    assert!(first("tetral server run 1", "still runs") > on_its_join);
+    assert!(first("tetral run 1", "still runs") > on_its_join);
     assert!(
         first(
             "sleep 600 1",
@@ -146,8 +136,6 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
 
 const WAITS_FOR_A_STOP: &str = "TETRAL_TEST_WAITS_FOR_A_STOP";
 
-/// The test the next one starts and stops; without its variable it does
-/// nothing.
 #[test]
 fn waits_for_a_stop_helper() {
     if std::env::var_os(WAITS_FOR_A_STOP).is_none() {
@@ -209,7 +197,6 @@ fn a_test_the_runner_stops_leaves_its_timeline_and_ends_within_the_time_the_runn
     line("is asked at the stop");
     assert_eq!(written(".part-1.json").len(), 1);
     assert!(!status.success(), "the stopped test ended with {status}");
-    // scripts/verify-cli.py kills the runner five seconds after it stops it.
     assert!(
         ended_after < Duration::from_secs(5),
         "the stopped test ended after {ended_after:?}"

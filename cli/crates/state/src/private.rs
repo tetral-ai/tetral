@@ -1,6 +1,3 @@
-//! The checks that the state root's control paths, and the control socket's
-//! directory and socket, belong to the current user alone.
-
 use std::fmt;
 use std::fs::{FileType, Metadata};
 use std::io;
@@ -12,7 +9,6 @@ use rustix::fs::{Mode, OFlags};
 use crate::files::IoFailure;
 use crate::paths::{self, StateRoot};
 
-/// Why a control path is not private to the current user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unsafe {
     NotUtf8,
@@ -58,9 +54,6 @@ fn unsafe_path_message(path: &Path, reason: &Unsafe) -> String {
     }
 }
 
-/// Checks the root's given and resolved forms before configure can create
-/// anything or a command reads configuration. Missing directories are only
-/// projected; existing components keep their filesystem resolution rules.
 pub fn check_root_utf8(root: &StateRoot) -> Result<(), CheckError> {
     check_canonical_root_utf8(root.path())?;
     let resolved = root
@@ -69,8 +62,6 @@ pub fn check_root_utf8(root: &StateRoot) -> Result<(), CheckError> {
     check_canonical_root_utf8(&resolved)
 }
 
-/// Checks the canonical root computed while startup owns its lock. The
-/// same refusal is used before command dispatch and during startup.
 pub fn check_canonical_root_utf8(root: &Path) -> Result<(), CheckError> {
     root.to_str().map(|_| ()).ok_or_else(|| CheckError::Unsafe {
         path: root.to_path_buf(),
@@ -87,19 +78,10 @@ enum Kind {
 
 #[derive(Clone, Copy)]
 enum Permissions {
-    /// No permission bit for group or others.
     Private,
     Exactly(u32),
 }
 
-/// Checks, without creating anything and without following a symbolic link,
-/// each control path that exists: the root, `run/`, the lock,
-/// `config.toml` and both credential locations are not symbolic links, belong to the
-/// current user and give group and others no permission, the root and `run/`
-/// being directories, as is the stable credential directory, and the others regular files. When the root exists, `S`
-/// must also be a directory of the current user with mode `0700`, and the
-/// root's socket a socket of the current user with mode `0600`. Ancestors of
-/// the root may be symbolic links.
 pub fn check_root(root: &StateRoot) -> Result<(), CheckError> {
     check_canonical_root_utf8(root.path())?;
     let exists = check(root.path(), Kind::Directory, Permissions::Private)?;
@@ -120,8 +102,6 @@ pub fn check_root(root: &StateRoot) -> Result<(), CheckError> {
     Ok(())
 }
 
-/// Checks both credential locations and their stable directory without creating
-/// or migrating anything. Read-only clients use the same validation.
 pub fn check_credentials(root: &StateRoot) -> Result<(), CheckError> {
     check(
         &root.join(paths::CREDENTIAL_DIRECTORY),
@@ -134,8 +114,6 @@ pub fn check_credentials(root: &StateRoot) -> Result<(), CheckError> {
     Ok(())
 }
 
-/// Checks `S` and the root's socket as [`check_root`] does, and gives the
-/// socket's path; `None` when the root does not exist.
 pub fn check_socket(root: &StateRoot) -> Result<Option<PathBuf>, CheckError> {
     let socket = paths::socket_path(root).map_err(|error| IoFailure::new(root.path(), error))?;
     let directory = paths::socket_dir();
@@ -165,14 +143,10 @@ fn check_socket_paths(
     Ok(socket)
 }
 
-/// Creates a missing `S` with mode `0700`, then checks `S` as
-/// [`check_root`] does: an existing `S` keeps its mode, so one with another
-/// mode or owner, or a symbolic link, is refused and left as it is.
 pub fn create_socket_dir() -> Result<(), CheckError> {
     let directory = paths::socket_dir();
     match rustix::fs::mkdir(&directory, Mode::from_raw_mode(0o700)) {
         Ok(()) => {
-            // The umask may have cleared bits of the mode that mkdir got.
             let created = rustix::fs::open(
                 &directory,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
@@ -189,7 +163,6 @@ pub fn create_socket_dir() -> Result<(), CheckError> {
     Ok(())
 }
 
-/// Checks one path; `false` when it does not exist.
 fn check(path: &Path, kind: Kind, permissions: Permissions) -> Result<bool, CheckError> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -244,8 +217,6 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let non_utf8 = base.path().join(OsString::from_vec(b"root-\xff".to_vec()));
         let rows = vec![non_utf8.clone(), non_utf8.join("missing")];
-        // macOS refuses to create this filename. Direct invalid input still
-        // exercises rejection there; Linux also exercises resolved aliases.
         #[cfg(target_os = "linux")]
         let rows = {
             fs::create_dir(&non_utf8).unwrap();
@@ -295,8 +266,6 @@ mod tests {
             inside.resolved_for_creation().unwrap(),
             canonical_base.join(&name).join("missing")
         );
-        // Leaving both resolved ancestors reaches the UTF-8 base. A lexical
-        // normalization of the original alias would choose a different path.
         let outside = StateRoot::new(alias.join("../../missing").as_os_str()).unwrap();
         check_root_utf8(&outside).unwrap();
         assert_eq!(
@@ -304,8 +273,6 @@ mod tests {
             canonical_base.join("missing")
         );
 
-        // Once a prospective directory is left, existing links are resolved
-        // again rather than treated as part of a purely lexical suffix.
         let reentered =
             StateRoot::new(base.path().join("missing/../alias/../new").as_os_str()).unwrap();
         assert_eq!(

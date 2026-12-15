@@ -13,8 +13,6 @@ import (
 	"testing"
 )
 
-// Input that two JSON readers could read two ways is refused before any type
-// sees it.
 func TestTheStrictReaderRefusesAmbiguousJSON(t *testing.T) {
 	rows := []struct {
 		name    string
@@ -47,10 +45,6 @@ func TestTheStrictReaderRefusesAmbiguousJSON(t *testing.T) {
 	}
 }
 
-// Each case of protocol/report-values.cases.json, which the CLI's and
-// Engine's readers share, reaches its outcome through its message's decoder:
-// a report is refused past MaxReportValues values with a fixed text, and a
-// drive commit request, which has no value limit, is not.
 func TestTheReportValueLimitFollowsTheSharedCases(t *testing.T) {
 	var cases []struct {
 		Name, Message, Prefix, Item, Suffix, Outcome string
@@ -91,10 +85,6 @@ func TestTheReportValueLimitFollowsTheSharedCases(t *testing.T) {
 	}
 }
 
-// Each case of protocol/nesting.cases.json, which the CLI's and Engine's
-// readers share, reaches its outcome through its message's decoder: 127
-// levels are accepted and any deeper text is refused, in a forwarded member as
-// in an unknown one.
 func TestTheNestingLimitFollowsTheSharedCases(t *testing.T) {
 	var cases []struct {
 		Name, Message, Prefix, Open, Innermost, Close, Suffix, Outcome string
@@ -131,7 +121,7 @@ func TestTheDecoderReadsThroughTheStrictPassAndKeepsIntegersExact(t *testing.T) 
 	heartbeat := func(seq string) []byte {
 		return []byte(`{"protocol_version":1,"connection_id":"c","message_id":"m","request_message_id":"r","heartbeat_seq":` + seq + `}`)
 	}
-	// 2^53 + 1 is the first integer that a 64-bit float cannot hold.
+
 	for _, row := range []struct {
 		input string
 		seq   int64
@@ -155,7 +145,6 @@ func TestTheDecoderReadsThroughTheStrictPassAndKeepsIntegersExact(t *testing.T) 
 	}
 }
 
-// fixturesByName reads the fixture files, by file and fixture name.
 func fixturesByName(t *testing.T) map[string]map[string]fixture {
 	t.Helper()
 	files := map[string]map[string]fixture{}
@@ -172,15 +161,12 @@ func fixturesByName(t *testing.T) map[string]map[string]fixture {
 	return files
 }
 
-// decodeEdited decodes tree in place of fixture name's value, with the
-// status, endpoint and paired fixtures that name gives.
 func decodeEdited(t *testing.T, files map[string]map[string]fixture, file, name string, tree any) error {
 	t.Helper()
 	_, err := reencodeEdited(t, files, file, name, tree)
 	return err
 }
 
-// reencodeEdited decodes tree as decodeEdited does and gives its encoding.
 func reencodeEdited(t *testing.T, files map[string]map[string]fixture, file, name string, tree any) ([]byte, error) {
 	t.Helper()
 	item := files[file][name]
@@ -192,7 +178,6 @@ func reencodeEdited(t *testing.T, files map[string]map[string]fixture, file, nam
 	return decodeFixture(t, file, item, files[file])
 }
 
-// put sets the member or item at pointer, adding a member that is not there.
 func put(t *testing.T, tree any, pointer string, value any) {
 	t.Helper()
 	parent, last := splitPointer(t, tree, pointer)
@@ -231,16 +216,11 @@ func splitPointer(t *testing.T, tree any, pointer string) (any, string) {
 	return node, parts[len(parts)-1]
 }
 
-// refusedNaming reports whether typed decoding refused the message for the
-// reason that word names, rather than for another one.
 func refusedNaming(err error, word string) bool {
 	var refused *DecodeError
 	return errors.As(err, &refused) && refused.Kind == Shape && strings.Contains(refused.Detail, word)
 }
 
-// The Rust test of the same name checks each row against the schema: the
-// schema refuses the null, and lets the member be absent exactly in the
-// optional rows.
 func TestAMemberSentAsNullWhereItsSchemaRefusesNullIsRefused(t *testing.T) {
 	rows := []struct{ presence, file, name, member string }{
 		{"required", "tool-execution-v1", "ack", "/message_id"},
@@ -280,7 +260,7 @@ func TestAMemberSentAsNullWhereItsSchemaRefusesNullIsRefused(t *testing.T) {
 		{"optional", "connection-v1", "protocol_error_report", "/request_message_id"},
 		{"optional", "connection-v1", "ready_with_startup", "/startup"},
 		{"optional", "connection-v1", "ready_local_mcp_without_tools", "/capabilities/local_mcp"},
-		{"optional", "connection-v1", "prepared_report", "/repository_failures"},
+		{"optional", "connection-v1", "prepared_report", "/drive_mount_failures"},
 		{"optional", "connection-v1", "applied_report", "/drive_mount_failures"},
 		{"optional", "connection-v1", "applied_report", "/lost_changes"},
 		{"optional", "connection-v1", "mcp_tools_listing", "/tools/0/description"},
@@ -308,9 +288,6 @@ func TestAMemberSentAsNullWhereItsSchemaRefusesNullIsRefused(t *testing.T) {
 	}
 }
 
-// The optional members whose schema allows null and that no valid fixture
-// sends as null. The Rust test of the same name checks each row against the
-// schema.
 func TestAnOptionalMemberWhoseSchemaAllowsNullKeepsItThroughARoundTrip(t *testing.T) {
 	limits := map[string]string{"/payload/limits": "{}"}
 	rows := []struct {
@@ -351,7 +328,6 @@ func TestAnOptionalMemberWhoseSchemaAllowsNullKeepsItThroughARoundTrip(t *testin
 	}
 }
 
-// The Rust test of the same name checks that the schema refuses each edit.
 func TestAnIdentityThatIsEmptyOrHoldsNULIsRefused(t *testing.T) {
 	rows := []struct{ file, name, member string }{
 		{"connection-v1", "connected_resumed", "/message_id"},
@@ -377,16 +353,11 @@ func TestAnIdentityThatIsEmptyOrHoldsNULIsRefused(t *testing.T) {
 	}
 }
 
-// closedTables are closed definitions that no message holds, so no message
-// can carry an unknown member in them: the drive transfer limits and
-// endpoint tables.
 var closedTables = []string{
 	"drive-transfer-v1#/$defs/DriveTransferLimits",
 	"drive-transfer-v1#/$defs/DriveTransferEndpoints",
 }
 
-// walkSchemas returns the schema locations with `additionalProperties:
-// false`, and the targets of every `$ref`, as file#pointer.
 func walkSchemas(t *testing.T) (closed, targets map[string]bool) {
 	t.Helper()
 	closed, targets = map[string]bool{}, map[string]bool{}
@@ -420,11 +391,6 @@ func walkSchemas(t *testing.T) (closed, targets map[string]bool) {
 	return closed, targets
 }
 
-// Each row names a closed schema location, the valid fixture that holds an
-// object of it, edits that put one there where no fixture does, and the
-// object's pointer. The Rust test of the same name checks that each object
-// is one of its row's location. The network modes `disabled` and `direct`
-// are two types, so `NetworkPolicy/oneOf/0` has a row for each.
 func TestAnUnknownMemberInEachClosedObjectIsRefused(t *testing.T) {
 	type edit struct{ pointer, value string }
 	rows := []struct {

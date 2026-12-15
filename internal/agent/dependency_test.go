@@ -7,6 +7,7 @@ import (
 )
 
 func TestAgentPackageDoesNotImportForbiddenControlPlanePackages(t *testing.T) {
+	t.Parallel()
 	pkg, err := build.Default.Import("github.com/tetral-ai/tetral/internal/agent", "", 0)
 	if err != nil {
 		t.Fatalf("import internal/agent: %v", err)
@@ -21,8 +22,6 @@ func TestAgentPackageDoesNotImportForbiddenControlPlanePackages(t *testing.T) {
 		visited[importPath] = true
 		p, err := build.Default.Import(importPath, pkg.Dir, 0)
 		if err != nil {
-			// External (stdlib or vendored) packages without .go files
-			// in the GOPATH layout end up here. Treat as opaque leaves.
 			return
 		}
 		for _, dep := range p.Imports {
@@ -36,7 +35,6 @@ func TestAgentPackageDoesNotImportForbiddenControlPlanePackages(t *testing.T) {
 	forbidden := []string{
 		"github.com/tetral-ai/tetral/internal/session",
 		"github.com/tetral-ai/tetral/internal/vault",
-		"github.com/tetral-ai/tetral/internal/skill",
 	}
 	for dep := range visited {
 		for _, prefix := range forbidden {

@@ -12,7 +12,6 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// Byte limits of tool-execution-v1, each counted on the compact encoding.
 const (
 	MetadataJSONBytes            = 65536
 	ToolInputJSONBytes           = 4194304
@@ -35,7 +34,6 @@ const (
 	connectionProtocolVersionInt = 1
 )
 
-// Tool names of tool.execute, the controls and the result envelope.
 const (
 	ToolExecCommand = "exec_command"
 	ToolEdit        = "edit"
@@ -45,7 +43,6 @@ const (
 	ToolCancel      = "cancel"
 )
 
-// VisibleLimits lowers the text a reply shows per stream.
 type VisibleLimits struct {
 	VisibleBytes Nullable[int64]
 	VisibleLines Nullable[int64]
@@ -68,14 +65,11 @@ func (l VisibleLimits) encode(e *encoder) {
 	e.endObject()
 }
 
-// ToolInput is the input of a tool.execute: an ExecInput, an EditInput or a
-// ViewImageInput, each of which names its tool.
 type ToolInput interface {
 	encodable
 	Tool() string
 }
 
-// ExecInput is the input of exec_command.
 type ExecInput struct {
 	Cmd            string
 	Cwd            Nullable[string]
@@ -88,7 +82,6 @@ type ExecInput struct {
 
 func (ExecInput) Tool() string { return ToolExecCommand }
 
-// nonBlank is the pattern \S.
 func nonBlank(s string) string {
 	if strings.IndexFunc(s, func(r rune) bool { return !isECMASpace(r) }) < 0 {
 		return "holds only whitespace"
@@ -123,7 +116,6 @@ func (in ExecInput) encode(e *encoder) {
 	e.endObject()
 }
 
-// EditInput is the input of edit.
 type EditInput struct {
 	Path       string
 	OldString  string
@@ -154,7 +146,6 @@ func (in EditInput) encode(e *encoder) {
 	e.endObject()
 }
 
-// ViewImageInput is the input of view_image.
 type ViewImageInput struct {
 	Path string
 }
@@ -174,12 +165,14 @@ func (in ViewImageInput) encode(e *encoder) {
 	e.endObject()
 }
 
-// SandboxPolicy is the permission of one execution. It and every object in it
-// are closed: an unknown member rejects the whole message, so a misspelled
-// member never creates a grant.
 type SandboxPolicy struct {
 	Filesystem FilesystemPolicy
 	Network    NetworkPolicy
+}
+
+func (p SandboxPolicy) Open() bool {
+	rules := p.Filesystem.Rules
+	return p.Network.Mode == "direct" && len(rules) == 1 && rules[0].Path == "/" && rules[0].Access == "read_write"
 }
 
 type FilesystemPolicy struct {
@@ -187,14 +180,12 @@ type FilesystemPolicy struct {
 }
 
 type FilesystemRule struct {
-	Path   string // absolute
-	Access string // deny, read or read_write
+	Path   string
+	Access string
 }
 
-// NetworkPolicy is disabled or direct network, or managed network with its
-// rules.
 type NetworkPolicy struct {
-	Mode  string // disabled, direct or managed
+	Mode  string
 	Rules Optional[ManagedNetworkRules]
 }
 
@@ -206,19 +197,18 @@ type ManagedNetworkRules struct {
 
 type NetworkRule struct {
 	Destination NetworkDestination
-	Transport   string // tcp or udp
+	Transport   string
 	Ports       []PortRange
 }
 
-// NetworkDestination is a host name, possibly with a "*." wildcard, or a CIDR.
 type NetworkDestination struct {
-	Kind  string // host or cidr
+	Kind  string
 	Value string
 }
 
 type NetworkListen struct {
 	Address   string
-	Transport string // tcp or udp
+	Transport string
 	Ports     []PortRange
 }
 
@@ -389,9 +379,6 @@ func (r PortRange) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkSandboxPolicy applies the relations beyond the schema: one access per
-// filesystem path, ordered port ranges, IP listen addresses, canonical CIDRs
-// and host names that are DNS names, not URLs or IP addresses.
 func checkSandboxPolicy(ptr string, p SandboxPolicy) error {
 	seen := make(map[string]string, len(p.Filesystem.Rules))
 	for i, rule := range p.Filesystem.Rules {
@@ -440,9 +427,6 @@ func checkSandboxPolicy(ptr string, p SandboxPolicy) error {
 
 func checkDestination(dest NetworkDestination) string {
 	if dest.Kind == "cidr" {
-		// netip reads IPv4 in dotted decimal without leading zeros, IPv6 in
-		// RFC 4291 text and a decimal prefix length without leading zeros,
-		// and rejects a zone and the netmask form.
 		prefix, err := netip.ParsePrefix(dest.Value)
 		if err != nil {
 			return "not a CIDR"
@@ -458,9 +442,6 @@ func checkDestination(dest NetworkDestination) string {
 	if strings.ContainsAny(dest.Value, "/:@?#") {
 		return "not a host name"
 	}
-	// idna.Lookup is UTS #46 ToASCII with nontransitional processing,
-	// UseSTD3ASCIIRules, CheckHyphens, CheckBidi and CheckJoiners; it maps
-	// U+3002, U+FF0E and U+FF61 to '.' and rejects '*'.
 	host, err := idna.Lookup.ToASCII(strings.TrimPrefix(dest.Value, "*."))
 	if err != nil {
 		return "not a host name"
@@ -485,14 +466,11 @@ func dnsLabelRune(r rune) bool {
 	return r == '-' || 'a' <= r && r <= 'z' || '0' <= r && r <= '9'
 }
 
-// DownstreamPayload is the payload of one SSE envelope; its type names the
-// envelope's type.
 type DownstreamPayload interface {
 	encodable
 	MessageType() string
 }
 
-// Downstream is one SSE envelope from Engine to the CLI.
 type Downstream struct {
 	ConnectionID string
 	MessageID    string
@@ -511,7 +489,6 @@ func (m Downstream) encode(e *encoder) {
 	e.endObject()
 }
 
-// downstream reads an envelope whose type has a payload decoder in payloads.
 func downstream(payloads map[string]decodeFunc[DownstreamPayload]) decodeFunc[Downstream] {
 	types := make([]string, 0, len(payloads))
 	for t := range payloads {
@@ -546,7 +523,6 @@ func payloadOf[T DownstreamPayload](f decodeFunc[T]) decodeFunc[DownstreamPayloa
 	}
 }
 
-// toolPayloads are the instructions of tool-execution-v1.
 var toolPayloads = map[string]decodeFunc[DownstreamPayload]{
 	"tool.execute": payloadOf(executePayload),
 	"tool.stdin":   payloadOf(stdinPayload),
@@ -554,7 +530,6 @@ var toolPayloads = map[string]decodeFunc[DownstreamPayload]{
 	"mcp.call":     payloadOf(mcpCallPayload),
 }
 
-// taskAddress is the identity every tool instruction and report carries.
 type taskAddress struct {
 	SessionID      string
 	BindingID      string
@@ -578,7 +553,6 @@ func (a taskAddress) encode(e *encoder) {
 	e.stringMember("task_id", a.TaskID)
 }
 
-// ExecutePayload starts one tool execution.
 type ExecutePayload struct {
 	SessionID      string
 	BindingID      string
@@ -619,10 +593,6 @@ func (p ExecutePayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// ExecuteInstruction is a tool.execute as Engine issues it. Input and
-// SandboxPolicy are the compact encodings CompactToolInput and
-// CompactSandboxPolicy returned, written unchanged, so the issued envelope
-// holds exactly the bytes admission measured.
 type ExecuteInstruction struct {
 	SessionID      string
 	BindingID      string
@@ -648,9 +618,6 @@ func (p ExecuteInstruction) encode(e *encoder) {
 	e.endObject()
 }
 
-// DecodeExecuteInstruction reads back an encoded ExecuteInstruction, keeping
-// its input and sandbox policy as written. binding_id may be empty, the form
-// in which Engine keeps an instruction it has not bound yet.
 func DecodeExecuteInstruction(data []byte) (ExecuteInstruction, error) {
 	p, _, err := decodeJSON(data, func(d *decoder, ptr string, v *value) ExecuteInstruction {
 		o := d.object(ptr, v)
@@ -670,10 +637,6 @@ func DecodeExecuteInstruction(data []byte) (ExecuteInstruction, error) {
 	return p, err
 }
 
-// CompactToolInput validates data as the input of tool, exec_command, edit or
-// view_image, and returns its compact encoding: members in their order,
-// string content and number text as given, members the schema does not
-// model kept. The encoding is never longer than data.
 func CompactToolInput(tool string, data []byte) (RawObject, error) {
 	var f decodeFunc[ToolInput]
 	switch tool {
@@ -686,8 +649,6 @@ func CompactToolInput(tool string, data []byte) (RawObject, error) {
 	default:
 		return nil, invalid("", "unknown tool")
 	}
-	// tool.execute holds the input in its payload, in the envelope: two
-	// levels the message's nesting bound counts.
 	_, v, err := decodeJSONIn(data, math.MaxInt, 2, f)
 	if err != nil {
 		return nil, err
@@ -695,8 +656,6 @@ func CompactToolInput(tool string, data []byte) (RawObject, error) {
 	return RawObject(appendValue(nil, v)), nil
 }
 
-// CompactSandboxPolicy validates data as a sandbox policy, with the relations
-// of its rules, and returns its compact encoding and its decoded value.
 func CompactSandboxPolicy(data []byte) (RawObject, SandboxPolicy, error) {
 	policy, v, err := decodeJSON(data, sandboxPolicy)
 	if err == nil {
@@ -708,14 +667,13 @@ func CompactSandboxPolicy(data []byte) (RawObject, SandboxPolicy, error) {
 	return RawObject(appendValue(nil, v)), policy, nil
 }
 
-// StdinPayload writes to or reads from a running task.
 type StdinPayload struct {
 	SessionID      string
 	BindingID      string
 	ToolUseEventID string
 	TaskID         string
 	Chars          string
-	WriteSeq       Optional[int64] // required when Chars is not empty
+	WriteSeq       Optional[int64]
 	WaitMS         Nullable[int64]
 	Limits         Optional[VisibleLimits]
 }
@@ -747,7 +705,6 @@ func (p StdinPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// CancelPayload interrupts a task.
 type CancelPayload struct {
 	SessionID      string
 	BindingID      string
@@ -777,7 +734,6 @@ func (p CancelPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// McpCallPayload calls a tool of a local MCP server.
 type McpCallPayload struct {
 	SessionID      string
 	BindingID      string
@@ -812,9 +768,6 @@ func (p McpCallPayload) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkToolDownstream applies the byte budgets and identities of a tool
-// instruction: the input, chars or arguments, the metadata around them, and
-// the whole envelope.
 func checkToolDownstream(m Downstream, v *value) error {
 	payload, _ := v.get("payload")
 	total := compactSize(v)
@@ -856,7 +809,6 @@ func checkToolDownstream(m Downstream, v *value) error {
 	return nil
 }
 
-// StreamSnapshot is the visible part of one output stream.
 type StreamSnapshot struct {
 	Text          string
 	TotalBytes    int64
@@ -888,14 +840,10 @@ func (s StreamSnapshot) encode(e *encoder) {
 	e.endObject()
 }
 
-// HelperResult is the result of a result envelope: an ExecResult, an
-// EditResult, a MediaResult or an McpResult where the envelope's tool, status
-// and truncation select one, and otherwise the object as sent.
 type HelperResult interface {
 	encodable
 }
 
-// ExecResult is the result of exec_command, stdin and cancel.
 type ExecResult struct {
 	TaskID       Nullable[string]
 	ExitCode     Nullable[int64]
@@ -942,9 +890,8 @@ func (r ExecResult) encode(e *encoder) {
 	e.endObject()
 }
 
-// MediaResult is the image of view_image.
 type MediaResult struct {
-	Mime       string // image/png, image/jpeg, image/gif or image/webp
+	Mime       string
 	SizeBytes  int64
 	DataBase64 string
 }
@@ -968,7 +915,6 @@ func (r MediaResult) encode(e *encoder) {
 	e.endObject()
 }
 
-// EditResult is the result of edit.
 type EditResult struct {
 	Replacements int64
 	BytesWritten int64
@@ -991,8 +937,6 @@ func (r EditResult) encode(e *encoder) {
 	e.endObject()
 }
 
-// McpResult is the result of a local MCP call, with its content blocks as
-// the server sent them.
 type McpResult struct {
 	Content           []RawObject
 	StructuredContent Optional[RawObject]
@@ -1027,7 +971,6 @@ func (r McpResult) encode(e *encoder) {
 
 func (r RawObject) encode(e *encoder) { e.raw(r) }
 
-// ToolError is the error of a result envelope.
 type ToolError struct {
 	Kind    string
 	Message string
@@ -1047,8 +990,6 @@ func toolError(d *decoder, ptr string, v *value) ToolError {
 	return t
 }
 
-// mcpToolError is McpToolError: a ToolError whose kind is an MCP kind and
-// whose detail holds that kind's fields.
 func mcpToolError(d *decoder, ptr string, v *value) ToolError {
 	t := toolError(d, ptr, v)
 	checkEnum(d, ptr+"/kind", t.Kind, "mcp_error", "mcp_timeout", "mcp_server_exited", "cancelled", "mcp_result_too_large", "mcp_invalid_result", "resource_exhausted")
@@ -1088,14 +1029,11 @@ func (t ToolError) encode(e *encoder) {
 	e.endObject()
 }
 
-// ProtocolError is the error of a rejected execution, a control or a
-// protocol-error report.
 type ProtocolError struct {
 	Code    string
 	Message string
 }
 
-// RejectionCode is the code of a rejected execution report.
 type RejectionCode string
 
 const (
@@ -1108,7 +1046,6 @@ const (
 	RejectionMcpServerUnavailable RejectionCode = "mcp_server_unavailable"
 )
 
-// ControlErrorCode is the code of a control report's error.
 type ControlErrorCode string
 
 const (
@@ -1121,7 +1058,6 @@ const (
 	ControlResourceExhausted  ControlErrorCode = "resource_exhausted"
 )
 
-// ProtocolErrorCode is the code of a protocol-error report.
 type ProtocolErrorCode string
 
 const (
@@ -1161,15 +1097,13 @@ func (p ProtocolError) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveWriter is the writer of a drive version: an API key, a user, a service
-// account or a Session's computer.
 type DriveWriter struct {
-	Type             string // api_actor, user_actor, service_account_actor or session_actor
-	APIKeyID         string // api_actor
-	UserID           string // user_actor
-	ServiceAccountID string // service_account_actor
-	SessionID        string // session_actor
-	ComputerID       string // session_actor
+	Type             string
+	APIKeyID         string
+	UserID           string
+	ServiceAccountID string
+	SessionID        string
+	ComputerID       string
 }
 
 func driveWriter(d *decoder, ptr string, v *value) DriveWriter {
@@ -1207,12 +1141,10 @@ func (w DriveWriter) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveRejection is a change of a sync point that the drive rejected; the CLI
-// has already restored the drive's state on the machine.
 type DriveRejection struct {
-	Path             string // absolute machine path
-	Change           string // write or delete
-	Reason           string // conflict, path_rule or limit
+	Path             string
+	Change           string
+	Reason           string
 	Rule             Optional[string]
 	CurrentVersionID Optional[string]
 	CurrentWriter    Optional[DriveWriter]
@@ -1252,10 +1184,9 @@ func (r DriveRejection) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveNotSynced is a path the sync point did not upload.
 type DriveNotSynced struct {
 	Path   string
-	Reason string // git_repository, symlink, special_file, uploading or upload_pending
+	Reason string
 }
 
 func driveNotSynced(d *decoder, ptr string, v *value) DriveNotSynced {
@@ -1275,7 +1206,6 @@ func (n DriveNotSynced) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveDownload is a file a mount is still downloading.
 type DriveDownload struct {
 	Path            string
 	DownloadedBytes int64
@@ -1301,7 +1231,6 @@ func (dl DriveDownload) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveMountFailure is a drive the CLI could not mount.
 type DriveMountFailure struct {
 	DriveID string
 	Error   string
@@ -1324,9 +1253,6 @@ func (f DriveMountFailure) encode(e *encoder) {
 	e.endObject()
 }
 
-// DriveSyncOutcome is what one sync point did to the drives. Each list holds
-// at most 100 entries; its total, when present, counts the entries beyond
-// them as well.
 type DriveSyncOutcome struct {
 	Committed        int64
 	Deleted          int64
@@ -1377,13 +1303,14 @@ func (s DriveSyncOutcome) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkDriveSyncOutcome applies the relations of a drive sync outcome: at
-// most 64 KiB, each total above its listed entries, no download past its
-// file's size.
 func checkDriveSyncOutcome(ptr string, s DriveSyncOutcome, v *value) error {
 	if compactSize(v) > DriveSyncJSONBytes {
 		return invalid(ptr, "drive_sync over 64 KiB")
 	}
+	return checkDriveSyncRelations(ptr, s)
+}
+
+func checkDriveSyncRelations(ptr string, s DriveSyncOutcome) error {
 	totals := []struct {
 		name   string
 		total  Optional[int64]
@@ -1406,7 +1333,6 @@ func checkDriveSyncOutcome(ptr string, s DriveSyncOutcome, v *value) error {
 	return nil
 }
 
-// HelperMetrics are the timings of a finished execution.
 type HelperMetrics struct {
 	WallTimeMS  int64
 	QueuedMS    int64
@@ -1438,12 +1364,11 @@ func (m HelperMetrics) encode(e *encoder) {
 	e.endObject()
 }
 
-// HelperEnvelope is the result envelope of one tool or control reply.
 type HelperEnvelope struct {
-	Tool      string // exec_command, edit, view_image, mcp, stdin or cancel
-	Status    string // success, error or running
+	Tool      string
+	Status    string
 	Truncated bool
-	Error     Nullable[ToolError] // set exactly when Status is error
+	Error     Nullable[ToolError]
 	Result    HelperResult
 	Metrics   Optional[HelperMetrics]
 	DriveSync Optional[DriveSyncOutcome]
@@ -1537,15 +1462,12 @@ func (h HelperEnvelope) encode(e *encoder) {
 	e.endObject()
 }
 
-// ToolStatus is one report on a tool instruction: an ExecutionReport or a
-// ControlReport.
 type ToolStatus interface {
 	encodable
 	toolStatus()
 	Address() ReportAddress
 }
 
-// ReportAddress is the identity every tool report carries.
 type ReportAddress struct {
 	ConnectionID     string
 	MessageID        string
@@ -1580,8 +1502,6 @@ func (a ReportAddress) encode(e *encoder) {
 	e.stringMember("request_message_id", a.RequestMessageID)
 }
 
-// ExecutionReport reports an execution: running or terminal with a result
-// envelope and its sequence, or rejected with an error.
 type ExecutionReport struct {
 	ConnectionID     string
 	MessageID        string
@@ -1590,15 +1510,14 @@ type ExecutionReport struct {
 	ToolUseEventID   string
 	TaskID           string
 	RequestMessageID string
-	Phase            string                   // running, terminal or rejected
-	ReportSeq        Optional[int64]          // running and terminal
-	Result           Optional[HelperEnvelope] // running and terminal
-	Error            Optional[ProtocolError]  // rejected, with a RejectionCode
+	Phase            string
+	ReportSeq        Optional[int64]
+	Result           Optional[HelperEnvelope]
+	Error            Optional[ProtocolError]
 }
 
 func (ExecutionReport) toolStatus() {}
 
-// Address is the report's identity.
 func (r ExecutionReport) Address() ReportAddress {
 	return ReportAddress{r.ConnectionID, r.MessageID, r.SessionID, r.BindingID, r.ToolUseEventID, r.TaskID, r.RequestMessageID}
 }
@@ -1633,8 +1552,6 @@ func (r ExecutionReport) encode(e *encoder) {
 	e.endObject()
 }
 
-// ControlReport answers a stdin or cancel control with a result envelope, an
-// error, or both.
 type ControlReport struct {
 	ConnectionID     string
 	MessageID        string
@@ -1644,12 +1561,11 @@ type ControlReport struct {
 	TaskID           string
 	RequestMessageID string
 	Result           Optional[HelperEnvelope]
-	Error            Optional[ProtocolError] // with a ControlErrorCode
+	Error            Optional[ProtocolError]
 }
 
 func (ControlReport) toolStatus() {}
 
-// Address is the report's identity.
 func (r ControlReport) Address() ReportAddress {
 	return ReportAddress{r.ConnectionID, r.MessageID, r.SessionID, r.BindingID, r.ToolUseEventID, r.TaskID, r.RequestMessageID}
 }
@@ -1692,10 +1608,6 @@ func toolStatus(d *decoder, ptr string, v *value) ToolStatus {
 	return s
 }
 
-// checkToolStatus applies the relations of a report: first its complete
-// limit, then its metadata budget, its phase, tool and sequence against its
-// result envelope, the result's task, the drive sync outcome, and the budgets
-// of media and of the envelope.
 func checkToolStatus(s ToolStatus, v *value) error {
 	total := compactSize(v)
 	helperValue, hasResult := v.get("result")
@@ -1794,10 +1706,6 @@ func checkToolStatus(s ToolStatus, v *value) error {
 	return nil
 }
 
-// toolStatusLimit is a report's complete limit: 14 MiB for a view_image
-// result that holds its image or a local MCP result that holds media,
-// 320 KiB for every other report. The result's tool and type alone choose
-// it, so no other field enlarges the bound.
 func toolStatusLimit(tool string, helperValue *value) int {
 	if helperValue == nil {
 		return OrdinaryToolStatusJSONBytes
@@ -1819,15 +1727,11 @@ func toolStatusLimit(tool string, helperValue *value) int {
 	return OrdinaryToolStatusJSONBytes
 }
 
-// mcpMediaString is one base64 string of a local MCP result: an image or
-// audio block's data, or a resource block's blob.
 type mcpMediaString struct {
 	ptr  string
 	data *value
 }
 
-// mcpMedia lists the media strings of a local MCP result; a resource block
-// whose resource is not an object fails.
 func mcpMedia(result *value) ([]mcpMediaString, error) {
 	content, _ := result.get("content")
 	if content == nil {
@@ -1862,9 +1766,6 @@ func mcpMedia(result *value) ([]mcpMediaString, error) {
 	return media, nil
 }
 
-// checkMcpResultSizes applies the budgets of a local MCP result: at most
-// 10 MiB of decoded media across its image, audio and resource blocks and an
-// envelope of at most 256 KiB without that media.
 func checkMcpResultSizes(result *value, helperSize int) error {
 	media, err := mcpMedia(result)
 	if err != nil {
@@ -1888,8 +1789,6 @@ func checkMcpResultSizes(result *value, helperSize int) error {
 	return nil
 }
 
-// isBase64Text reports whether s holds only the standard alphabet and its
-// padding; the decoder of encoding/base64 would also skip line breaks.
 func isBase64Text(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return !base64Rune(r) }) < 0
 }
@@ -1909,7 +1808,6 @@ func decodedBase64Len(s string) (int, bool) {
 	return len(decoded), true
 }
 
-// DriveSyncReport reports a sync point outside any tool result.
 type DriveSyncReport struct {
 	ConnectionID string
 	MessageID    string
@@ -1963,7 +1861,6 @@ func checkDriveSyncReport(r DriveSyncReport, v *value) error {
 	return nil
 }
 
-// Acknowledgement is Engine's ACK of a report or ready.
 type Acknowledgement struct {
 	ConnectionID string
 	MessageID    string
@@ -1997,12 +1894,11 @@ func (a Acknowledgement) members(e *encoder) {
 	e.boolMember("accepted", true)
 }
 
-// ProtocolErrorReport reports a downstream message the CLI could not accept.
 type ProtocolErrorReport struct {
 	ConnectionID     string
 	MessageID        string
 	RequestMessageID Optional[string]
-	Error            ProtocolError // with a ProtocolErrorCode
+	Error            ProtocolError
 }
 
 func protocolErrorReport(d *decoder, ptr string, v *value) ProtocolErrorReport {
@@ -2028,8 +1924,6 @@ func (r ProtocolErrorReport) encode(e *encoder) {
 	e.endObject()
 }
 
-// TransportLimits is the fixed limits table a ready declares; every member is
-// one of this file's byte limit constants.
 type TransportLimits struct{}
 
 var transportLimits = []struct {
@@ -2067,9 +1961,8 @@ func (TransportLimits) encode(e *encoder) {
 	e.endObject()
 }
 
-// ManagedNetworkCapability is what managed network supports on a machine.
 type ManagedNetworkCapability struct {
-	Transports []string // tcp, udp
+	Transports []string
 	Listen     bool
 }
 
@@ -2091,14 +1984,23 @@ func (c ManagedNetworkCapability) encode(e *encoder) {
 	e.endObject()
 }
 
-// ToolExecutionCapability is the tool contract a ready declares.
 type ToolExecutionCapability struct {
-	Tools                 []string // exec_command, edit, view_image
-	Controls              []string // stdin, cancel
+	Tools                 []string
+	Controls              []string
 	SandboxPolicyVersions []int64
-	NetworkModes          []string                           // disabled, direct, managed
-	ManagedNetwork        Optional[ManagedNetworkCapability] // set exactly when NetworkModes holds managed
+	NetworkModes          []string
+	ManagedNetwork        Optional[ManagedNetworkCapability]
+	Isolation             Optional[string]
 	Limits                TransportLimits
+}
+
+const (
+	IsolationSandboxed           = "sandboxed"
+	IsolationContainerPermissive = "container_permissive"
+)
+
+func (c ToolExecutionCapability) ContainerPermissive() bool {
+	return c.Isolation.Set && c.Isolation.Value == IsolationContainerPermissive
 }
 
 func toolExecutionCapability(d *decoder, ptr string, v *value) ToolExecutionCapability {
@@ -2114,6 +2016,10 @@ func toolExecutionCapability(d *decoder, ptr string, v *value) ToolExecutionCapa
 		c.ManagedNetwork = Some(required(o, "managed_network", managedNetworkCapability))
 	} else {
 		o.absent("managed_network")
+	}
+	c.Isolation = optional(o, "isolation", enum(IsolationSandboxed, IsolationContainerPermissive))
+	if c.ContainerPermissive() && !d.failed() && !slices.Equal(c.NetworkModes, []string{"direct"}) {
+		d.fail(ptr+"/network_modes", "a container_permissive CLI lists only the direct network mode")
 	}
 	c.Limits = required(o, "limits", transportLimitsTable)
 	o.open()
@@ -2137,27 +2043,33 @@ func (c ToolExecutionCapability) encode(e *encoder) {
 	e.key("network_modes")
 	e.strings(c.NetworkModes)
 	optionalMember(e, "managed_network", c.ManagedNetwork, writeValue)
+	optionalMember(e, "isolation", c.Isolation, writeString)
 	e.valueMember("limits", c.Limits)
 	e.endObject()
 }
 
-// LocalMcpCapability declares local MCP servers on a machine.
-type LocalMcpCapability struct{}
+type LocalMcpCapability struct {
+	Servers Optional[[]string]
+}
 
 func localMcpCapability(d *decoder, ptr string, v *value) LocalMcpCapability {
 	o := d.object(ptr, v)
 	required(o, "schema_version", constInteger(toolExecutionSchemaVersion))
+	c := LocalMcpCapability{Servers: optional(o, "servers", uniqueStrings(arrayOf(stringWith(minLength(1)), 0, -1)))}
 	o.open()
-	return LocalMcpCapability{}
+	return c
 }
 
-func (LocalMcpCapability) encode(e *encoder) {
+func (c LocalMcpCapability) encode(e *encoder) {
 	e.beginObject()
 	e.integerMember("schema_version", toolExecutionSchemaVersion)
+	if c.Servers.Set {
+		e.key("servers")
+		e.strings(c.Servers.Value)
+	}
 	e.endObject()
 }
 
-// ReadyExtension is the part of a ready that tool-execution-v1 defines.
 type ReadyExtension struct {
 	ToolExecution ToolExecutionCapability
 	LocalMcp      Optional[LocalMcpCapability]
@@ -2180,9 +2092,6 @@ func (r ReadyExtension) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkCapabilities applies the relations between the declared tools,
-// controls and local MCP: every executable tool needs cancel, exec_command
-// also stdin, and local MCP cancel.
 func checkCapabilities(ptr string, c ToolExecutionCapability, localMcp bool) error {
 	cancel, stdin := slices.Contains(c.Controls, ToolCancel), slices.Contains(c.Controls, ToolStdin)
 	switch {
@@ -2205,20 +2114,14 @@ func checkReadyExtension(r ReadyExtension, v *value) error {
 
 var toolDownstream = downstream(toolPayloads)
 
-// toolTokens runs check after requiring protocol_version and report_seq to be
-// integer tokens wherever a tool execution message carries them.
 func toolTokens[T any](check func(T, *value) error) func(T, *value) error {
 	return integerTokens(check, "protocol_version", "report_seq")
 }
 
-// toolChecked decodes a tool execution message with f and check under
-// toolTokens.
 func toolChecked[T any](data []byte, f decodeFunc[T], check func(T, *value) error) (T, error) {
 	return decodeChecked(data, f, toolTokens(check))
 }
 
-// DecodeToolDownstream decodes a tool or local MCP instruction, the
-// Downstream of tool-execution-v1.
 func DecodeToolDownstream(data []byte) (Downstream, error) {
 	return toolChecked(data, toolDownstream, checkToolDownstream)
 }
@@ -2232,6 +2135,12 @@ func DecodeDriveSyncReport(data []byte) (DriveSyncReport, error) {
 	return toolChecked(data, driveSyncReport, checkDriveSyncReport)
 }
 
+func DecodeDriveSyncOutcome(data []byte) (DriveSyncOutcome, error) {
+	return toolChecked(data, driveSyncOutcome, func(outcome DriveSyncOutcome, _ *value) error {
+		return checkDriveSyncRelations("", outcome)
+	})
+}
+
 func DecodeAcknowledgement(data []byte) (Acknowledgement, error) {
 	return toolChecked(data, acknowledgement, messageSizeCheck[Acknowledgement](DefaultMessageJSONBytes, "body over 64 KiB"))
 }
@@ -2240,12 +2149,10 @@ func DecodeProtocolErrorReport(data []byte) (ProtocolErrorReport, error) {
 	return toolChecked(data, protocolErrorReport, bodySizeCheck[ProtocolErrorReport](DefaultMessageJSONBytes, "body over 64 KiB"))
 }
 
-// DecodeReadyExtension decodes the tool part of a ready.
 func DecodeReadyExtension(data []byte) (ReadyExtension, error) {
 	return toolChecked(data, readyExtension, checkReadyExtension)
 }
 
-// DecodeSandboxPolicy decodes a sandbox policy on its own.
 func DecodeSandboxPolicy(data []byte) (SandboxPolicy, error) {
 	return toolChecked(data, sandboxPolicy, checkPolicy)
 }

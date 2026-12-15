@@ -1,4 +1,3 @@
-//! IdleExit composed with real Connection and DriveSync owners and SQLite.
 use super::*;
 use crate::test_support::*;
 use std::sync::atomic::Ordering;
@@ -49,7 +48,6 @@ async fn delayed_session_collection_keeps_one_deadline_and_retains_uncommitted_b
         idle.begin().await;
         idle
     });
-    // Delay connection collection, then each Session snapshot.
     for at in [1, 2, 2] {
         let release = within(waits.recv()).await.unwrap();
         f.now.store(at, Ordering::SeqCst);

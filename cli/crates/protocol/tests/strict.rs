@@ -1,11 +1,3 @@
-//! What the decoders refuse beyond the fixtures: input that two JSON readers
-//! could read two ways, which the strict pass refuses before any type sees it;
-//! a member sent as `null` where its schema refuses `null`; an identity that
-//! is empty or holds U+0000; and an unknown member in an object that the
-//! schemas close. And what they keep that no fixture sends: an optional
-//! member sent as the `null` its schema allows. And the size by which a tool
-//! instruction is judged: its compact JSON as written.
-
 mod common;
 
 use std::collections::{BTreeSet, HashMap};
@@ -82,9 +74,6 @@ fn the_strict_pass_and_the_typed_decoder_accept_the_same_nesting() {
     assert!(serde_json::from_str::<serde_json::Value>(&deeper).is_err());
 }
 
-/// Each case of the nesting cases, which the Engine's reader shares, reaches
-/// its outcome through its message's decoder: 127 levels are accepted and
-/// any deeper text is refused, in a forwarded member as in an unknown one.
 #[test]
 fn the_nesting_limit_follows_the_shared_cases() {
     let cases = read_json("nesting.cases.json");
@@ -114,10 +103,6 @@ fn the_nesting_limit_follows_the_shared_cases() {
     }
 }
 
-/// Each case of the report value cases, which the Engine's reader shares,
-/// reaches its outcome through its message's decoder: a report is refused
-/// past `strict::MAX_REPORT_VALUES` values, and a drive commit request,
-/// which has no value budget, is not.
 #[test]
 fn the_report_value_budget_follows_the_shared_cases() {
     let cases = read_json("report-values.cases.json");
@@ -160,7 +145,6 @@ fn the_decoder_reads_through_the_strict_pass_and_keeps_integers_exact() {
             r#"{{"protocol_version":1,"connection_id":"c","message_id":"m","request_message_id":"r","heartbeat_seq":{seq}}}"#
         )
     };
-    // 2^53 + 1 is the first integer that a 64-bit float cannot hold.
     for (input, seq) in [
         (heartbeat("9007199254740993"), 9_007_199_254_740_993),
         (heartbeat("9223372036854775807"), i64::MAX),
@@ -192,7 +176,6 @@ fn a_tool_instruction_is_sized_as_the_compact_json_it_was_written_as() {
             &format!(r#""tool":"exec_command","input":{input},{policy}"#),
         )
     };
-    // Each `\u0041` is six bytes as written and one once decoded.
     let escaped = |count: usize| r"\u0041".repeat(count);
     let padded_cancel = event("tool.cancel", r#""reason":"requested""#).replacen(
         '{',
@@ -278,7 +261,6 @@ const TOOL: &str = "tool-execution-v1";
 const CONNECTION: &str = "connection-v1";
 const TRANSFER: &str = "drive-transfer-v1";
 
-/// The fixture files and schema validators that the table rows below use.
 struct Protocol {
     documents: HashMap<&'static str, Value>,
     validators: HashMap<(String, String), Validator>,
@@ -295,8 +277,6 @@ impl Protocol {
         }
     }
 
-    /// The file that holds the valid fixture `name`, which no other file
-    /// holds.
     fn file_holding(&self, name: &str) -> &'static str {
         let files: Vec<&'static str> = FILES
             .iter()
@@ -313,7 +293,6 @@ impl Protocol {
         }
     }
 
-    /// The value of the valid fixture `name`, with its schema's pointer.
     fn fixture(&self, file: &str, name: &str) -> (Value, String) {
         let fixtures = fixtures(&self.documents[file]);
         let fixture = fixtures
@@ -323,8 +302,6 @@ impl Protocol {
         (fixture.value.clone(), format!("/$defs/{}", fixture.schema))
     }
 
-    /// Decodes `value` in place of fixture `name`'s value, with the status,
-    /// endpoint and paired fixtures that `name` gives.
     fn decode(&self, file: &str, name: &str, value: &Value) -> Result<Value, DecodeError> {
         let fixtures = fixtures(&self.documents[file]);
         let by_name = by_name(&fixtures);
@@ -347,7 +324,6 @@ impl Protocol {
     }
 }
 
-/// Sets the member or item at `pointer`, adding a member that is not there.
 fn put(value: &mut Value, pointer: &str, new: Value) {
     let (parent, last) = pointer.rsplit_once('/').expect("a member pointer");
     match value.pointer_mut(parent) {
@@ -368,8 +344,6 @@ fn remove(value: &mut Value, pointer: &str) {
     assert!(members.remove(last).is_some(), "no member {pointer}");
 }
 
-/// Whether typed decoding refused the message for the reason that `word`
-/// names, rather than for another one.
 fn refused_naming(decoded: &Result<Value, DecodeError>, word: &str) -> bool {
     matches!(decoded, Err(DecodeError::Shape(text)) if text.contains(word))
 }
@@ -422,7 +396,7 @@ fn a_member_sent_as_null_where_its_schema_refuses_null_is_refused() {
         (CONNECTION, "protocol_error_report", "/request_message_id", Optional),
         (CONNECTION, "ready_with_startup", "/startup", Optional),
         (CONNECTION, "ready_local_mcp_without_tools", "/capabilities/local_mcp", Optional),
-        (CONNECTION, "prepared_report", "/repository_failures", Optional),
+        (CONNECTION, "prepared_report", "/drive_mount_failures", Optional),
         (CONNECTION, "applied_report", "/drive_mount_failures", Optional),
         (CONNECTION, "applied_report", "/lost_changes", Optional),
         (CONNECTION, "mcp_tools_listing", "/tools/0/description", Optional),
@@ -444,8 +418,6 @@ fn a_member_sent_as_null_where_its_schema_refuses_null_is_refused() {
         put(&mut null, member, Value::Null);
         let mut without = value;
         remove(&mut without, member);
-        // Each row is what it claims: the schema refuses the null, and lets
-        // the member be absent exactly when the row says it is optional.
         assert!(
             !protocol.passes(file, &schema, &null),
             "{case}: the schema allows null"
@@ -465,9 +437,6 @@ fn a_member_sent_as_null_where_its_schema_refuses_null_is_refused() {
 
 #[test]
 fn an_optional_member_whose_schema_allows_null_keeps_it_through_a_round_trip() {
-    // The optional members whose schema allows `null` and that no valid
-    // fixture sends as `null`. No fixture sends `limits`, so its rows add it
-    // first.
     const LIMITS: Edits = &[("/payload/limits", "{}")];
     #[rustfmt::skip]
     let rows: [(&str, &str, Edits, &str); 12] = [
@@ -499,8 +468,6 @@ fn an_optional_member_whose_schema_allows_null_keeps_it_through_a_round_trip() {
         put(&mut null, member, Value::Null);
         let mut without = null.clone();
         remove(&mut without, member);
-        // Each row is what it claims: the schema allows the null and lets the
-        // member be absent.
         assert!(
             protocol.passes(file, &schema, &null),
             "{case}: the schema refuses null"
@@ -549,18 +516,13 @@ fn an_identity_that_is_empty_or_holds_nul_is_refused() {
     }
 }
 
-/// Closed definitions that no message holds, so no message can carry an
-/// unknown member in them: the drive transfer limits and endpoint tables.
 const TABLES: [(&str, &str); 2] = [
     (TRANSFER, "/$defs/DriveTransferLimits"),
     (TRANSFER, "/$defs/DriveTransferEndpoints"),
 ];
 
-/// Places in the schemas, as file and JSON pointer.
 type Locations = BTreeSet<(String, String)>;
 
-/// The schema locations with `additionalProperties: false`, and the targets
-/// of every `$ref`.
 fn schema_walk() -> (Locations, Locations) {
     fn walk(
         file: &str,
@@ -604,11 +566,6 @@ type Edits = &'static [(&'static str, &'static str)];
 
 #[test]
 fn an_unknown_member_in_each_closed_object_is_refused() {
-    // Each row names a closed schema location under `$defs`, the valid
-    // fixture that holds an object of it, edits that put one there where no
-    // fixture does, and the object's pointer. The decoder reads the network
-    // modes `disabled` and `direct` as two types, so `NetworkPolicy/oneOf/0`
-    // has a row for each.
     const DIRECT: Edits = &[("/payload/sandbox_policy/network", r#"{"mode":"direct"}"#)];
     const CIDR: Edits = &[(
         "/network/rules/allow/0/destination",
@@ -680,8 +637,6 @@ fn an_unknown_member_in_each_closed_object_is_refused() {
                 serde_json::from_str(edit).expect("an edit is JSON"),
             );
         }
-        // The edited fixture is still valid and decodes, and the object at
-        // the row's pointer is one of the row's location.
         assert!(
             protocol.passes(holder, &schema, &value),
             "{case}: the edits break the fixture"

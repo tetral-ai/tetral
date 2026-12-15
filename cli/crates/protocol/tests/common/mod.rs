@@ -1,6 +1,3 @@
-//! The protocol's schema and fixture files as the tests read them, and the
-//! decoder that each fixture's schema names.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +7,6 @@ use protocol::errors::{self, DriveTransferEndpoint};
 use protocol::{Answer, DecodeError, Message, connection, decode, decode_answer, encode, tool};
 use serde_json::{Value, json};
 
-/// The contract's files: each names a schema file and a fixture file.
 pub const FILES: [&str; 3] = ["tool-execution-v1", "connection-v1", "drive-transfer-v1"];
 
 fn protocol_dir() -> PathBuf {
@@ -23,7 +19,6 @@ pub fn read_json(file: &str) -> Value {
     serde_json::from_slice(&text).unwrap_or_else(|error| panic!("{file}: {error}"))
 }
 
-/// Serves each schema file under its own file name, whatever the base URI.
 struct SchemaFiles(HashMap<String, Value>);
 
 impl Retrieve for SchemaFiles {
@@ -39,8 +34,6 @@ impl Retrieve for SchemaFiles {
     }
 }
 
-/// Validates against the schema at `pointer` inside a schema file, such as
-/// `/$defs/Ready`, with the cross-file `$ref`s resolved by file name.
 pub fn validator(file: &str, pointer: &str) -> Validator {
     let files = FILES
         .iter()
@@ -90,7 +83,6 @@ fn answer_trip<M: Answer<R>, R>(bytes: &[u8], request: &R) -> Result<Value, Deco
     decode_answer::<M, R>(bytes, request).map(|message| reencoded(&message))
 }
 
-/// Each fixture of a fixture file, in file order.
 pub fn fixtures(document: &Value) -> Vec<Fixture<'_>> {
     document
         .as_array()
@@ -108,7 +100,6 @@ pub fn fixtures(document: &Value) -> Vec<Fixture<'_>> {
         .collect()
 }
 
-/// The fixtures of one file by name, for the requests that `pair` names.
 pub type ByName<'a> = HashMap<&'a str, &'a Fixture<'a>>;
 
 pub fn by_name<'a>(fixtures: &'a [Fixture<'a>]) -> ByName<'a> {
@@ -135,8 +126,6 @@ impl Pairs<'_> {
     }
 }
 
-/// Decodes a fixture as the type of its schema, with the context the fixture
-/// gives, and returns the type's re-encoding.
 pub fn decode_fixture(
     file: &str,
     fixture: &Fixture<'_>,
@@ -170,10 +159,6 @@ pub fn decode_fixture(
         }
         ("connection-v1", "CredentialResponse") => {
             round_trip::<connection::CredentialResponse>(bytes)
-        }
-        ("connection-v1", "GitTicketRequest") => round_trip::<connection::GitTicketRequest>(bytes),
-        ("connection-v1", "GitTicketResponse") => {
-            round_trip::<connection::GitTicketResponse>(bytes)
         }
         ("connection-v1", "ErrorBody") => {
             errors::decode_client_error(fixture.status("http_status"), bytes)

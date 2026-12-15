@@ -12,16 +12,10 @@ import (
 	"unicode/utf8"
 )
 
-// MaxNesting bounds how deep objects and arrays nest, at the depth the CLI's
-// reader accepts.
 const MaxNesting = 127
 
-// MaxReportValues bounds the JSON values of a tool-status or local MCP
-// tool-list report: the outer value, each object and array, and each string,
-// number, boolean and null; a member name is not a value.
 const MaxReportValues = 524_288
 
-// StrictErrorKind says why the strict pass refused its input.
 type StrictErrorKind int
 
 const (
@@ -60,7 +54,6 @@ func (kind StrictErrorKind) String() string {
 	return "unknown"
 }
 
-// StrictError is a refusal of the strict pass at a byte offset.
 type StrictError struct {
 	Kind   StrictErrorKind
 	Offset int64
@@ -68,20 +61,11 @@ type StrictError struct {
 
 func (e *StrictError) Error() string {
 	if e.Kind == TooManyValues {
-		// An oversized report is answered with a fixed text, as Engine answers it.
 		return e.Kind.String()
 	}
 	return fmt.Sprintf("%s at byte %d", e.Kind, e.Offset)
 }
 
-// readStrict is the strict pass: exactly one JSON value in valid UTF-8 with
-// only whitespace around it, no repeated member name in any object, no `\u`
-// escape of a lone surrogate, no number that is infinite as a 64-bit float
-// and no integer token outside the signed 64-bit range. It counts each value
-// as it reaches it and refuses the value past maxValues before building it;
-// a repeated member name is refused before its value is counted. It returns
-// the value as a tree of map[string]any, []any, string, json.Number, bool and
-// nil.
 func readStrict(input []byte, maxValues int) (any, error) {
 	if !utf8.Valid(input) {
 		return nil, &StrictError{Kind: InvalidUTF8}
@@ -104,8 +88,6 @@ type strictReader struct {
 	values, maxValues int
 }
 
-// token reads the next token and returns it with the raw bytes it was read
-// from, which hold the escapes that Token decodes away.
 func (r *strictReader) token() (json.Token, []byte, error) {
 	start := r.decoder.InputOffset()
 	token, err := r.decoder.Token()
@@ -199,9 +181,6 @@ func (r *strictReader) array(depth int) (any, error) {
 	}
 }
 
-// checkSurrogates refuses a `\u` escape of a high surrogate not followed by
-// one of a low surrogate, and of a low surrogate not preceded by a high one.
-// raw holds the string token with the separators before it.
 func checkSurrogates(raw []byte) error {
 	for index := 0; index < len(raw); index++ {
 		if raw[index] != '\\' {

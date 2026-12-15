@@ -1,9 +1,3 @@
-//! Task supervisors given a Session's drive sync through `DriveSyncPort` as
-//! they start, with real FUSE mounts, the real restricted process of a
-//! `test-seams` `tetral`, a stub `DriveTransfer` that holds every upload
-//! and each download until the test releases it, and a clock the test
-//! moves: the drive path a restricted command reaches, and the results a
-//! mount failure and a download appear in.
 #![cfg(target_os = "linux")]
 
 use std::path::PathBuf;
@@ -44,10 +38,6 @@ use tokio::sync::mpsc;
 const SESSION: &str = "sess_a";
 const DRIVE: &str = "drive_a";
 
-/// Lists `files` and holds every upload and commit; each upload's hash is
-/// told to the test. A download is told to the test and gives `content`
-/// once the test releases it. The next listing of each drive in `denied`
-/// is refused `403 drive_access_denied`.
 type RemoteFiles = std::collections::HashMap<String, (Vec<Value>, &'static [u8])>;
 
 struct Stub {
@@ -170,7 +160,6 @@ impl Registry for NoRegistry {
     fn detached(&self, _: Id, _: SafeId) {}
 }
 
-/// Every process belongs to the one task.
 struct OneTask;
 
 impl TaskOwnership for OneTask {
@@ -187,7 +176,6 @@ impl TaskListener for NoEvents {
     fn withdrawn(&self) {}
 }
 
-/// Records each report's message.
 struct Reports(mpsc::UnboundedSender<Value>, AtomicU64);
 
 impl ReportSink for Reports {
@@ -212,8 +200,6 @@ fn id(value: &str) -> Id {
     Id::new(value).unwrap()
 }
 
-/// A Session's drive sync with each drive of `bound` mounted, under a
-/// state root given through a symbolic link.
 struct Fixture {
     tetral: PathBuf,
     canonical: PathBuf,
@@ -241,8 +227,6 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// The first listing of each drive of `failing` is refused, which
-    /// unmounts it and holds the failure for the next check.
     async fn new(
         bound: Vec<&'static str>,
         failing: &[&str],
@@ -268,7 +252,6 @@ impl Fixture {
         state::files::create_private_dirs(&real_root.join(state::paths::CREDENTIAL_DIRECTORY))
             .unwrap();
         state::files::create_private_dirs(&real_root.join(state::paths::RUN)).unwrap();
-        // `$TETRAL_HOME` is given through a symbolic link; `R` is its target.
         let linked_root = canonical.join("home-link");
         std::os::unix::fs::symlink(&real_root, &linked_root).unwrap();
         let project = canonical.join("project");
@@ -409,12 +392,10 @@ impl Fixture {
                     .collect(),
             }),
             drive_server_port: None,
-            trusted_programs: isolation::trusted_programs(&self.tetral, None, &self.project),
+            trusted_programs: isolation::trusted_programs(&self.tetral, &[], &self.project),
         }
     }
 
-    /// Starts the task `task` of `tool`, admitted while the binding had no
-    /// drive, given its drives as it starts; its reports, each validated.
     fn start(
         &self,
         task: &str,
@@ -423,7 +404,6 @@ impl Fixture {
         self.start_with(task, tool, self.port.clone(), Arc::new(NoEvents))
     }
 
-    /// [`Fixture::start`] with another drive sync port and task listener.
     fn start_with(
         &self,
         task: &str,
@@ -478,8 +458,6 @@ impl Fixture {
         (mailbox, reports)
     }
 
-    /// Refuses the next listing of `drive` and starts a catch-up of every
-    /// mounted drive, which unmounts `drive`.
     async fn deny(&self, drive: &'static str) {
         self.denied.lock().unwrap().push(drive.to_owned());
         self.sync.connected();
@@ -487,7 +465,6 @@ impl Fixture {
     }
 }
 
-/// Waits until each drive of `drives` is unmounted by a failed listing.
 async fn until_unmounted(sync: &DriveSync, drives: &[&str]) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -520,7 +497,6 @@ async fn next(reports: &mut mpsc::UnboundedReceiver<Value>, what: &str) -> Value
         .unwrap()
 }
 
-/// The `drive_id` of each `unmounted` entry of a result's `drive_sync`.
 fn unmounted(report: &Value) -> Vec<String> {
     report["result"]["drive_sync"]["unmounted"]
         .as_array()
@@ -598,7 +574,6 @@ async fn an_edit_waits_for_sync_and_later_background_rejection_uses_a_notice() {
     );
     fixture.transfer.traces.lock().unwrap().clear();
 
-    // The same task's later write is background work after its first result.
     let written = path.clone();
     tokio::task::spawn_blocking(move || std::fs::write(written, b"ready"))
         .await
@@ -650,8 +625,6 @@ async fn a_restricted_command_reaches_the_drive_through_tetral_drives_under_a_li
         json!({ "tool": "exec_command", "input": { "cmd": cmd, "wait_ms": 30_000 } }),
     );
 
-    // The terminal result's sync point covers `f`; its upload is held past
-    // the sync point's wait.
     let hash = tokio::time::timeout(Duration::from_secs(60), fixture.uploaded.recv())
         .await
         .expect("f's upload within 60 s")
@@ -697,7 +670,6 @@ async fn a_mount_failure_is_in_the_first_report_and_a_view_image_result_and_down
     )
     .await;
     let path = fixture.drives.join(DRIVE).join("c.txt");
-    // The failed listing of drive_b is held for the command's check.
     let cmd = format!("cat \"$TETRAL_DRIVES\"/{DRIVE}/c.txt");
     let (mailbox, mut reports) = fixture.start(
         "task",
@@ -709,13 +681,11 @@ async fn a_mount_failure_is_in_the_first_report_and_a_view_image_result_and_down
         .unwrap();
     let downloading = json!([{ "path": path, "size_bytes": 3, "downloaded_bytes": 0 }]);
 
-    // The first report carries the failed mount and the download.
     let running = next(&mut reports, "the running report").await;
     assert_eq!(running["result"]["status"], "running", "{running}");
     assert_eq!(unmounted(&running), [DENIED_FIRST]);
     assert_eq!(running["result"]["drive_sync"]["downloading"], downloading);
 
-    // A stdin reply carries the download alone.
     mailbox
         .send(SupervisorMessage::Stdin(Box::new(Control {
             connection_id: id("conn_a"),
@@ -732,7 +702,6 @@ async fn a_mount_failure_is_in_the_first_report_and_a_view_image_result_and_down
     assert_eq!(unmounted(&reply), Vec::<String>::new(), "{reply}");
     assert_eq!(reply["result"]["drive_sync"]["downloading"], downloading);
 
-    // The finished result carries neither.
     fixture.release.notify_one();
     let terminal = next(&mut reports, "the terminal report").await;
     assert_eq!(
@@ -741,8 +710,6 @@ async fn a_mount_failure_is_in_the_first_report_and_a_view_image_result_and_down
     );
     assert!(terminal["result"].get("drive_sync").is_none(), "{terminal}");
 
-    // A view_image result carries the failure its own check found new,
-    // and not the one the command's check reported.
     let image = fixture.project.join("pixel.png");
     std::fs::write(&image, PIXEL).unwrap();
     fixture.deny(LATER).await;
@@ -761,8 +728,6 @@ async fn a_mount_failure_is_in_the_first_report_and_a_view_image_result_and_down
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_whose_check_found_a_failed_mount_runs_without_that_drive_beside_a_mounted_one() {
-    // The command's check sends its failure to the drive sync just before
-    // the launch reads the mounted drive's root, which that sync answers.
     const FAILED: &str = "drive_b";
     let mut fixture = Fixture::new(vec![DRIVE], &[], Vec::new(), b"").await;
     std::fs::write(fixture.drives.join(FAILED), b"").unwrap();
@@ -773,7 +738,6 @@ async fn a_command_whose_check_found_a_failed_mount_runs_without_that_drive_besi
     });
     let failures = fixture.sync.mount_drives(bound.to_vec()).await;
     assert_eq!(failures.len(), 1, "{failures:?}");
-    // The policy names both drives, as the binding binds them.
     fixture.bound = vec![DRIVE, FAILED];
     let cmd = format!("echo started && echo written > \"$TETRAL_DRIVES\"/{DRIVE}/f");
     let (_mailbox, mut reports) = fixture.start(
@@ -796,15 +760,11 @@ async fn a_command_whose_check_found_a_failed_mount_runs_without_that_drive_besi
     );
     assert_eq!(unmounted(&terminal), [FAILED]);
 
-    // A later command reads the mounted drive; the failure is not reported
-    // again.
     let cmd = format!("cat \"$TETRAL_DRIVES\"/{DRIVE}/f");
     let (_mailbox, mut reports) = fixture.start(
         "later",
         json!({ "tool": "exec_command", "input": { "cmd": cmd, "wait_ms": 30_000 } }),
     );
-    // Its terminal sync point waits for f's held upload: the clock moves
-    // past each wait until the report comes.
     let mut waits = 0;
     let later = loop {
         waits += 1;
@@ -825,8 +785,6 @@ async fn a_command_whose_check_found_a_failed_mount_runs_without_that_drive_besi
     fixture.sync.detach_all();
 }
 
-/// A drive sync port whose checks find nothing and whose `running` sync
-/// points answer only once the test releases them.
 #[derive(Debug, Default)]
 struct HeldRunning {
     running: AtomicU64,
@@ -884,8 +842,6 @@ async fn a_cancel_while_the_running_report_waits_for_its_sync_point_ends_the_com
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    // Held sync point: the cancel is answered and the command ends within
-    // the termination's bounds.
     mailbox
         .send(SupervisorMessage::Cancel(Box::new(Control {
             connection_id: id("conn_a"),
@@ -905,8 +861,6 @@ async fn a_cancel_while_the_running_report_waits_for_its_sync_point_ends_the_com
         .unwrap();
     assert_eq!(reply["request_message_id"], "cancel", "{reply}");
     assert_eq!(reply["result"]["result"]["cancelled"], true, "{reply}");
-    // The termination ends within its bounds; the command then writes no
-    // more ticks.
     let size = || std::fs::metadata(&ticks).map_or(0, |metadata| metadata.len());
     let deadline = tokio::time::Instant::now() + bound;
     loop {
@@ -926,7 +880,6 @@ async fn a_cancel_while_the_running_report_waits_for_its_sync_point_ends_the_com
         "the running report waits for its sync point"
     );
 
-    // Released: the running report, then the terminal one.
     port.release.notify_one();
     let running = next(&mut reports, "the running report").await;
     assert_eq!(running["phase"], "running", "{running}");
@@ -939,7 +892,6 @@ async fn a_cancel_while_the_running_report_waits_for_its_sync_point_ends_the_com
     fixture.sync.detach_all();
 }
 
-/// A one-pixel PNG.
 const PIXEL: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -975,7 +927,6 @@ impl ReportSink for DriveReports {
     fn add_final(&self, _: ReportId, _: Id) {}
 }
 
-/// A report outbox for owners whose tests make no drive sync report.
 struct NoReports;
 
 impl protocol::ports::ReportSink for NoReports {
@@ -1000,15 +951,6 @@ impl protocol::ports::ConnectionPort for Kept {
     fn probe_slot(&self, _: &SafeId, _: protocol::ports::ProbeRequest) {}
     fn probe_slot_withdraw(&self, _: &SafeId, _: protocol::ports::ProbeRequest) {}
     fn probe_slot_free(&self) {}
-    fn fetch_git_ticket(
-        &self,
-        _: &SafeId,
-        _: protocol::ports::TicketRequest,
-        _: &Id,
-        _: &Id,
-        _: Option<String>,
-    ) {
-    }
     fn record_gone(&self, _: &SafeId) {}
     fn tasks_gone(&self, _: &SafeId) {}
     fn task_staged(&self, _: Duration) {}
@@ -1021,7 +963,7 @@ impl protocol::ports::ConnectionPort for Kept {
         _: Vec<protocol::connection::LostChange>,
         kept: protocol::ports::KeptReply,
     ) {
-        kept();
+        kept(true);
     }
     fn owner_idle(&self, _: &SafeId, _: u64) {}
 }
@@ -1115,10 +1057,10 @@ fn visible_remote(bytes: &[u8]) -> Vec<Value> {
 async fn real_drives_keep_authorized_reads_and_binding_and_tool_write_limits() {
     for network in ["disabled", "direct"] {
         for (shape, read_only) in [
-            ("cloud", true),
-            ("cloud", false),
-            ("user", true),
-            ("user", false),
+            ("ephemeral", true),
+            ("ephemeral", false),
+            ("persistent", true),
+            ("persistent", false),
             ("reviewer", false),
             ("ancestor", false),
         ] {
@@ -1188,8 +1130,8 @@ async fn real_drives_keep_authorized_reads_and_binding_and_tool_write_limits() {
             let alias = fixture.project.join("drive-link");
             std::os::unix::fs::symlink(&mount, &alias).unwrap();
             let rules = match shape {
-                "cloud" => json!([{ "path": "/", "access": "read_write" }]),
-                "user" => {
+                "ephemeral" => json!([{ "path": "/", "access": "read_write" }]),
+                "persistent" => {
                     json!([{ "path": "/", "access": "read" }, { "path": fixture.project, "access": "read_write" }])
                 }
                 "reviewer" => json!([{ "path": "/", "access": "read" }]),

@@ -1,19 +1,7 @@
-//! Drive mounts on macOS through the App Server's NFS server: file handles
-//! across a restart and after a detach, synchronous writes, the flush of
-//! data a live child still holds before a sync point and a final upload,
-//! a sync point's wait and a final upload kept at once while that flush is
-//! held, a WRITE the server holds for its file's download at a sync point
-//! and a final upload, reads waiting for a download, the top folder's time,
-//! exports of another port, changes that record no task, AppleDouble names,
-//! file locks, a stale mount whose server is stopped, read-only mounts and
-//! their exports, and directory listings in pages while their entries
-//! change.
-//! Requests go through real mounts and through `nfs3_client`.
 #![cfg(target_os = "macos")]
 
 mod support;
 
-// The seam clock, included from the harness, names the timeline at the root.
 use support::timeline;
 
 #[allow(dead_code)]
@@ -43,8 +31,6 @@ use serde_json::{Value, json};
 use support::{DRIVE, Env, Session, Unmount, key, outcome, task};
 
 const SESSION: &str = "sess_a";
-/// Set in the helper process: the mount point it mounts its own NFS server
-/// at.
 const HELPER: &str = "TETRAL_TEST_NFS_HELPER";
 const MOUNTED: &str = "helper mounted";
 
@@ -69,13 +55,10 @@ fn export(port: u16) -> String {
     format!("/{port}/{SESSION}/{DRIVE}")
 }
 
-/// `P` of `DRIVE`.
 fn point(env: &Env) -> PathBuf {
     env.session_dir(SESSION).join("drives").join(DRIVE)
 }
 
-/// The Session with `DRIVE` mounted from a new NFS server, as after an App
-/// Server start with drives enabled; `fresh` makes its sync state.
 async fn mounted(env: &mut Env, fresh: bool, read_only: bool) -> Session {
     env.mounting = drive::mount_macos::probe(true);
     let session = if fresh {
@@ -145,7 +128,6 @@ async fn read(client: &mut Client, file: &nfs_fh3) -> Result<Vec<u8>, nfsstat3> 
     result(client.read(&args).await.unwrap()).map(|ok| ok.data.to_vec())
 }
 
-/// WRITE of `data` at the start of `file`; how the reply says it is stable.
 async fn write(client: &mut Client, file: &nfs_fh3, data: &[u8]) -> Result<stable_how, nfsstat3> {
     let args = WRITE3args {
         file: file.clone(),
@@ -157,7 +139,6 @@ async fn write(client: &mut Client, file: &nfs_fh3, data: &[u8]) -> Result<stabl
     result(client.write(&args).await.unwrap()).map(|ok| ok.committed)
 }
 
-/// A new file `name` in `dir`: its handle and `file_id`.
 async fn create(client: &mut Client, dir: &nfs_fh3, name: &str) -> (nfs_fh3, i64) {
     let args = CREATE3args {
         where_: at(dir, name),
@@ -171,8 +152,6 @@ async fn create(client: &mut Client, dir: &nfs_fh3, name: &str) -> (nfs_fh3, i64
     (file, i64::try_from(file_id).unwrap())
 }
 
-/// One READDIRPLUS page of `dir` after `cookie`: its names with their
-/// cookies, its verifier and `eof`.
 async fn page(
     client: &mut Client,
     dir: &nfs_fh3,
@@ -197,8 +176,6 @@ async fn page(
     })
 }
 
-/// Runs `work` on a blocking thread, since NFS requests of this process
-/// are served by tasks of the test's runtime.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(work).await.unwrap()
 }
@@ -215,7 +192,6 @@ async fn a_handle_answers_io_once_detached_stale_once_closed_and_reads_from_a_ne
     let file = lookup(&mut old, &top, "a.txt").await.unwrap();
     assert_eq!(read(&mut old, &file).await, Ok(b"alpha".to_vec()));
 
-    // The App Server's shutdown detaches the mount: nothing is stored.
     session.sync.detach_all();
     let before = session.tables().await;
     assert_eq!(
@@ -233,11 +209,9 @@ async fn a_handle_answers_io_once_detached_stale_once_closed_and_reads_from_a_ne
     );
     assert_eq!(session.tables().await, before);
 
-    // Once the drive sync ends, the server knows the generation no more.
     session.sync.close().await;
     assert_eq!(read(&mut old, &file).await, Err(nfsstat3::NFS3ERR_STALE));
 
-    // The next App Server serves the cursor's generation again.
     let _session = mounted(&mut env, false, false).await;
     assert_ne!(port(&env), old_port);
     let mut client = connect(port(&env), &export(port(&env))).await.unwrap();
@@ -283,13 +257,10 @@ async fn a_write_is_stored_before_its_reply_and_entries_change_the_top_folders_t
     result(client.remove(&args).await.unwrap()).unwrap();
     let removed = mtime(&mut client, &top).await;
     assert!(removed > renamed, "REMOVE: {removed:?} after {renamed:?}");
-    // The removed entry's handle names no file.
     assert_eq!(read(&mut client, &file).await, Err(nfsstat3::NFS3ERR_STALE));
     assert!(session.tables().await.pending_changes.is_empty());
 }
 
-/// A separate process gives the sync observer its own seam environment.
-/// The owner clock stays still, so background uploads cannot supply a sync.
 #[test]
 fn writes_sync_ordinary_and_local_only_content_before_reply() {
     const CHILD: &str = "TETRAL_TEST_NFS_SYNC_HELPER";
@@ -322,7 +293,6 @@ fn writes_sync_ordinary_and_local_only_content_before_reply() {
         return;
     }
 
-    // A short socket path fits Darwin's sockaddr_un.
     let directory = tempfile::tempdir_in("/tmp").unwrap();
     let _unmount = ChildMounts(directory.path().to_owned());
     let seams = seams::Seams::serve(directory.path(), Duration::ZERO);
@@ -353,19 +323,14 @@ fn writes_sync_ordinary_and_local_only_content_before_reply() {
     child.succeeds();
 }
 
-/// Kills the background process that holds a written file.
 struct Holder(libc::pid_t);
 
 impl Drop for Holder {
     fn drop(&mut self) {
-        // SAFETY: a plain signal to the holder's process ID.
         unsafe { libc::kill(self.0, libc::SIGKILL) };
     }
 }
 
-/// Writes `HELD` to `name` in the mount at `point` by a shell whose
-/// background `sleep` inherits the file and holds it after the shell's
-/// exit, so the client keeps the data in its cache.
 async fn held_write(point: &Path, name: &str) -> Holder {
     let (point, script) = (
         point.to_owned(),
@@ -393,7 +358,6 @@ async fn held_write(point: &Path, name: &str) -> Holder {
 
 const HELD: &str = "held content";
 
-/// The upload and the accepted commit of `held.txt` with `HELD`.
 async fn held_committed(env: &mut Env) {
     let put = env.call().await;
     assert_eq!(put.sha256(), support::sha256(HELD.as_bytes()));
@@ -448,7 +412,6 @@ async fn a_final_upload_commits_the_data_of_a_file_a_live_child_still_holds() {
     assert_eq!(keeper.0.lock().unwrap().len(), 0);
 }
 
-/// A separate process gives the flush its own seam environment.
 #[test]
 fn a_held_flush_ends_a_sync_point_at_its_wait_and_a_kept_final_upload_at_once() {
     const CHILD: &str = "TETRAL_TEST_NFS_FLUSH_HELPER";
@@ -525,18 +488,11 @@ fn a_held_flush_ends_a_sync_point_at_its_wait_and_a_kept_final_upload_at_once() 
     seams.wait_for_count(ENDED, 1);
     assert_eq!(seams.waiting(FLUSH), 1);
     seams.wait_for_count(KEPT, 1);
-    // Both flushes still wait; released, they let the helper's runtime end.
     seams.wait_until_waiting(FLUSH, 2);
     seams.release(FLUSH);
     child.succeeds();
 }
 
-/// A 1 MiB file whose content is not on the machine, appended to through
-/// the mount by a shell whose background `sleep` holds it, with its
-/// download held: the client sends that WRITE without waiting for its
-/// answer, and the server holds it until the download ends. Returns once
-/// the shell exited and the WRITE started the download; the hash of the
-/// content the stub holds, and of that content with the `x`.
 async fn held_append(env: &mut Env) -> (Session, Holder, String, String) {
     let content: String = (0..1usize << 20)
         .map(|i| char::from(b'a' + (i % 26) as u8))
@@ -570,7 +526,6 @@ async fn held_append(env: &mut Env) -> (Session, Holder, String, String) {
     (session, holder, hash, appended)
 }
 
-/// The upload and the accepted commit of `big` with the `x` appended.
 async fn appended_committed(env: &mut Env, appended: &str) {
     let put = env.call().await;
     assert_eq!(put.sha256(), appended, "the upload holds the x");
@@ -636,7 +591,6 @@ async fn a_write_the_server_holds_is_committed_when_its_download_ends_in_time_an
                     json!([{ "request_message_id": "close_a", "drive_id": DRIVE, "paths": ["big"], "paths_total": 1 }])
                 );
                 release(&env);
-                // Its flush waits for the refused WRITE's answer.
                 let point = session.sync_point(None, support::RESULT_WAIT, None);
                 assert_eq!(outcome(point).await.committed, 0, "{case}");
                 let tables = session.tables().await;
@@ -675,7 +629,6 @@ async fn a_read_waiting_for_its_download_is_answered_jukebox_after_fifteen_secon
         .unwrap();
     assert_eq!(answer, Err(nfsstat3::NFS3ERR_JUKEBOX));
 
-    // The download went on; the client's retry gets its content.
     env.stub.held_downloads.lock().unwrap().remove(&hash);
     assert_eq!(read(&mut client, &file).await, Ok(b"alpha".to_vec()));
     assert_eq!(env.stub.downloads_started.load(Ordering::SeqCst), 1);
@@ -708,7 +661,6 @@ async fn a_change_records_no_task_and_waits_for_a_sync_point_or_a_new_connection
     let mut env = Env::new();
     let _unmount = Unmount(env.root.path().to_path_buf());
     let session = mounted(&mut env, true, false).await;
-    // A command runs while the changes are made, so their content uploads.
     session.task_started(1);
     let mut client = connect(port(&env), &export(port(&env))).await.unwrap();
     let top = client.root_nfs_fh3();
@@ -717,7 +669,6 @@ async fn a_change_records_no_task_and_waits_for_a_sync_point_or_a_new_connection
     let pending = session.tables().await.pending_changes[&key("new.txt")].clone();
     assert_eq!(pending.task_id, None);
 
-    // Uploaded after its quiet period, and not committed then.
     env.advance(Duration::from_secs(2)).await;
     env.call().await.uploaded();
     session
@@ -726,7 +677,6 @@ async fn a_change_records_no_task_and_waits_for_a_sync_point_or_a_new_connection
     env.advance(Duration::from_secs(2)).await;
     env.no_call(Duration::from_millis(200)).await;
 
-    // The next sync point of any task commits it.
     let point = session.sync_point(Some(task(1)), Duration::ZERO, None);
     let commit = env.call().await;
     assert_eq!(
@@ -736,7 +686,6 @@ async fn a_change_records_no_task_and_waits_for_a_sync_point_or_a_new_connection
     commit.accepted();
     assert_eq!(outcome(point).await.committed, 1);
 
-    // A rejection that no result reports names no task.
     let (file, _) = create(&mut client, &top, "other.txt").await;
     write(&mut client, &file, b"other").await.unwrap();
     env.advance(Duration::from_secs(2)).await;
@@ -764,11 +713,9 @@ async fn a_change_records_no_task_and_waits_for_a_sync_point_or_a_new_connection
     );
 }
 
-/// Kills the helper when the test ends.
 struct Helper(Child);
 
 impl Helper {
-    /// Waits for the helper's successful exit.
     fn succeeds(&mut self) {
         let deadline = std::time::Instant::now() + seams::WAIT_LIMIT;
         loop {
@@ -789,14 +736,10 @@ impl Drop for Helper {
     }
 }
 
-/// Unmounts the mounts of the helpers whose `TMPDIR` it names, also when
-/// a helper is killed on an assertion.
 struct ChildMounts(PathBuf);
 
 impl Drop for ChildMounts {
     fn drop(&mut self) {
-        // Env creates its root inside TMPDIR. Unmount expects that actual
-        // root, not the parent containing all child roots.
         if let Ok(entries) = std::fs::read_dir(&self.0) {
             for entry in entries.flatten().filter(|entry| entry.path().is_dir()) {
                 drop(Unmount(entry.path()));
@@ -805,8 +748,6 @@ impl Drop for ChildMounts {
     }
 }
 
-/// In the helper process: an NFS server of its own mounted at the point
-/// it is given, until it is killed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn flock_and_fcntl_locks_on_mounted_files_are_taken() {
     let mut env = Env::new();
@@ -906,7 +847,6 @@ async fn a_read_only_mount_refuses_writes_with_erofs_and_its_export_every_change
     let session = mounted(&mut env, true, true).await;
     let before = session.tables().await;
 
-    // Sent to the export directly, as by a second mount without `rdonly`.
     let mut client = connect(port(&env), &export(port(&env))).await.unwrap();
     let top = client.root_nfs_fh3();
     let file = lookup(&mut client, &top, "a.txt").await.unwrap();
@@ -1100,8 +1040,6 @@ async fn a_listing_in_pages_lists_every_other_entry_once_after_its_cookie_entry_
     }
 }
 
-/// `remove_dir_all` reads the folder while it removes the folder's entries,
-/// as many programs do.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remove_dir_all_removes_a_folder_of_a_thousand_files_through_the_mount() {
     let mut env = Env::new();
@@ -1116,8 +1054,6 @@ async fn remove_dir_all_removes_a_folder_of_a_thousand_files_through_the_mount()
     assert!(!left);
 }
 
-/// Assert every transfer, including content hashes, rather than filtering
-/// unwanted names out of a summary after they have already been uploaded.
 async fn settle_native(
     env: &mut Env,
     session: &Session,
@@ -1158,8 +1094,6 @@ async fn settle_native(
     result
 }
 
-/// xattr's hex mode avoids text encoding, newline and FinderInfo formatting
-/// ambiguities. Decode it before comparing exact attribute bytes.
 fn attribute(path: &Path, name: &str) -> Vec<u8> {
     let output = Command::new("/usr/bin/xattr")
         .args(["-px", name])
@@ -1199,10 +1133,6 @@ fn set_attribute(path: &Path, name: &str, bytes: &[u8]) {
     );
 }
 
-/// Fails unless `copied`, the attribute `name` of a copy into the drive, is
-/// that of a copy of the same source to a local disk just `before` or
-/// `after` it. A Mac may change an attribute as it copies, such as the time
-/// in `com.apple.quarantine`, and a second may pass between the copies.
 fn assert_local_copy(copied: &[u8], before: &Path, after: &Path, name: &str) {
     let local = [attribute(before, name), attribute(after, name)];
     assert!(
@@ -1365,7 +1295,6 @@ async fn native_copy_overwrite_move_and_remove_keep_metadata_local() {
     let (a_copy, b_copy, target_copy) = (a.clone(), b.clone(), target.clone());
     let (before, after) = (sources.path().join("before"), sources.path().join("after"));
     let copied = blocking(move || {
-        // The same overwrite on a local disk, just before and after.
         for local in [&before, &after] {
             native("/bin/cp", &[&a_copy, local]);
         }
@@ -1447,7 +1376,6 @@ async fn native_copy_overwrite_move_and_remove_keep_metadata_local() {
     session.sync.close().await;
 }
 
-/// The file below the Session's `folder` that holds the bytes of `file_id`.
 fn stored(session: &Session, folder: &str, file_id: i64) -> PathBuf {
     session
         .directory
@@ -1456,10 +1384,6 @@ fn stored(session: &Session, folder: &str, file_id: i64) -> PathBuf {
         .join(file_id.to_string())
 }
 
-/// `._` files without their entry, as one stays when another writer deletes
-/// the file it belongs to: no listing shows them, their bytes are kept apart
-/// from drive content until a rename gives one an ordinary name, and their
-/// folder goes with `rmdir` once nothing else is in it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unpaired_macos_metadata_is_listed_nowhere_is_no_content_and_goes_with_its_folder() {
     let mut env = Env::new();
@@ -1486,8 +1410,6 @@ async fn unpaired_macos_metadata_is_listed_nowhere_is_no_content_and_goes_with_i
             "{path} is content"
         );
     }
-    // Renamed before the folder is listed: once a Mac has listed a folder,
-    // it may answer a `._` name the listing did not show as absent.
     let renamed = folder.clone();
     blocking(move || {
         native(
@@ -1502,7 +1424,6 @@ async fn unpaired_macos_metadata_is_listed_nowhere_is_no_content_and_goes_with_i
         assert_eq!(std::fs::read(renamed.join("renamed")).unwrap(), b"renamed");
     })
     .await;
-    // Content until its commit moves it into the cache.
     let file_id = id(&session.tables().await, "kept/renamed");
     assert_eq!(
         std::fs::read(stored(&session, "content", file_id)).unwrap(),
@@ -1545,8 +1466,6 @@ async fn unpaired_macos_metadata_is_listed_nowhere_is_no_content_and_goes_with_i
     session.sync.close().await;
 }
 
-/// A `._` file the drive holds a version of, as one written where no name is
-/// macOS metadata: it is listed, and its folder is not empty.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn macos_metadata_the_drive_holds_a_version_of_is_listed_and_keeps_its_folder() {
     let mut env = Env::new();
@@ -1614,9 +1533,6 @@ async fn native_open_unlink_and_open_target_replacement_keep_temporary_bytes_loc
         let directory = point(&env).join("out");
         let copy = directory.clone();
         blocking(move || {
-            // Synced: a child another thread starts meanwhile holds the file
-            // until its exec, and a sync point's flush skips a file that
-            // the last close is still sending.
             let write = |name: &str, content: &[u8]| {
                 let mut file = std::fs::File::create(copy.join(name)).unwrap();
                 file.write_all(content).unwrap();

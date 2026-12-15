@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 )
 
 const (
+	eventTypeAgentCustomToolUse             = "agent.custom_tool_use"
 	eventTypeAgentMCPToolResult             = "agent.mcp_tool_result"
 	eventTypeAgentMCPToolUse                = "agent.mcp_tool_use"
 	eventTypeAgentMessage                   = "agent.message"
@@ -34,11 +37,14 @@ const (
 	eventTypeUserInterrupt                  = "user.interrupt"
 	eventTypeUserMessage                    = "user.message"
 	eventTypeUserToolConfirmation           = "user.tool_confirmation"
+	eventTypeUserCustomToolResult           = "user.custom_tool_result"
 )
 
-// MarshalPublicEvent flattens the durable type-specific payload into the
-// fork-SDK Event union while keeping row-owned metadata authoritative.
-func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, processedAt *string) ([]byte, error) {
+func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, processedAt *string, deliveryStatus string) ([]byte, error) {
+	return MarshalSessionStreamEvent(id, eventType, payload, processedAt, deliveryStatus, "")
+}
+
+func MarshalSessionStreamEvent(id string, eventType string, payload json.RawMessage, processedAt *string, deliveryStatus string, subAgentThreadID string) ([]byte, error) {
 	fields := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(payload)) > 0 {
 		if err := json.Unmarshal(payload, &fields); err != nil {
@@ -61,17 +67,29 @@ func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, pr
 	if err != nil {
 		return nil, err
 	}
+	if subAgentThreadID != "" && AsksTheClientOrAnswersIt(eventType) {
+		threadJSON, err := json.Marshal(subAgentThreadID)
+		if err != nil {
+			return nil, err
+		}
+		fields["session_thread_id"] = threadJSON
+	}
 	fields["id"] = idJSON
 	fields["type"] = typeJSON
 	fields["processed_at"] = processedAtJSON
+	if deliveryStatus != "" && eventType == eventTypeUserMessage {
+		statusJSON, err := json.Marshal(deliveryStatus)
+		if err != nil {
+			return nil, err
+		}
+		fields["delivery_status"] = statusJSON
+	}
 	return json.Marshal(fields)
 }
 
-// PublicEventTypes returns the Engine event producer set owned by this
-// projection. The compatibility gate derives its required fixtures from this
-// set and the frozen SDK registry rather than copying the SDK union.
 func PublicEventTypes() []string {
 	return []string{
+		eventTypeAgentCustomToolUse,
 		eventTypeAgentMCPToolResult,
 		eventTypeAgentMCPToolUse,
 		eventTypeAgentMessage,
@@ -96,43 +114,68 @@ func PublicEventTypes() []string {
 		eventTypeSessionUpdated,
 		eventTypeSpanModelRequestEnd,
 		eventTypeSpanModelRequestStart,
+		eventTypeUserCustomToolResult,
 		eventTypeUserInterrupt,
 		eventTypeUserMessage,
 		eventTypeUserToolConfirmation,
 	}
 }
 
-func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+var storedServedKeys = map[string][]string{
+	eventTypeUserMessage:                 {"content"},
+	eventTypeAgentMessage:                {"content"},
+	eventTypeUserInterrupt:               {"session_thread_id"},
+	eventTypeUserToolConfirmation:        {"tool_use_id", "result", "deny_message"},
+	eventTypeAgentToolUse:                {"name", "input", "evaluated_permission", "evaluation"},
+	eventTypeAgentToolResult:             {"tool_use_id", "content", "is_error"},
+	eventTypeAgentMCPToolUse:             {"name", "input", "mcp_server_name", "evaluated_permission", "evaluation"},
+	eventTypeAgentMCPToolResult:          {"mcp_tool_use_id", "content", "is_error"},
+	eventTypeAgentCustomToolUse:          {"name", "input"},
+	eventTypeUserCustomToolResult:        {"custom_tool_use_id", "content", "is_error"},
+	eventTypeSessionError:                {"error"},
+	eventTypeSessionComputerReplaced:     {"computer_id"},
+	eventTypeSessionUpdated:              {"agent", "metadata", "title"},
+	eventTypeSpanModelRequestEnd:         {"model_request_start_id", "is_error", "model_usage"},
+	eventTypeAgentThinking:               {},
+	eventTypeAgentThreadContextCompacted: {},
+	eventTypeSessionDeleted:              {},
+	eventTypeSessionStatusRescheduled:    {},
+	eventTypeSessionStatusRunning:        {},
+	eventTypeSessionStatusTerminated:     {},
+	eventTypeSpanModelRequestStart:       {},
+}
+
+func AsksTheClientOrAnswersIt(eventType string) bool {
 	switch eventType {
-	case eventTypeUserMessage, eventTypeAgentMessage:
-		return retainFields(fields, "content"), nil
-	case eventTypeUserInterrupt:
-		return retainFields(fields, "session_thread_id"), nil
-	case eventTypeUserToolConfirmation:
-		return retainFields(fields, "tool_use_id", "result", "deny_message", "session_thread_id"), nil
-	case eventTypeAgentToolUse:
-		return retainFields(fields, "name", "input", "evaluated_permission", "session_thread_id"), nil
-	case eventTypeAgentToolResult:
-		return retainFields(fields, "tool_use_id", "content", "is_error"), nil
-	case eventTypeAgentMCPToolUse:
-		return retainFields(fields, "name", "input", "mcp_server_name", "evaluated_permission", "session_thread_id"), nil
-	case eventTypeAgentMCPToolResult:
-		return retainFields(fields, "mcp_tool_use_id", "content", "is_error"), nil
+	case eventTypeAgentToolUse, eventTypeAgentMCPToolUse, eventTypeUserToolConfirmation, eventTypeAgentCustomToolUse, eventTypeUserCustomToolResult:
+		return true
+	default:
+		return false
+	}
+}
+
+func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	if _, ok := storedServedKeys[eventType]; ok {
+		served := make(map[string]json.RawMessage, len(fields))
+		for key, value := range fields {
+			if key != "type" {
+				served[key] = value
+			}
+		}
+		return served, nil
+	}
+	switch eventType {
 	case eventTypeAgentThreadMessageSent:
 		return projectThreadMessage(fields, "target_thread_id", "target_task_name", "to_session_thread_id", "to_agent_name")
 	case eventTypeAgentThreadMessageReceived:
 		return projectThreadMessage(fields, "source_thread_id", "source_task_name", "from_session_thread_id", "from_agent_name")
 	case eventTypeSessionStatusIdle:
-		projected := retainFields(fields, "stop_reason")
-		projected["stop_details"] = json.RawMessage("null")
-		return projected, nil
-	case eventTypeSessionError:
-		return retainFields(fields, "error"), nil
-	case eventTypeSessionComputerReplaced:
-		return retainFields(fields, "computer_id"), nil
+		return retainFields(fields, "stop_reason"), nil
 	case eventTypeSessionThreadCreated:
-		projected := projectThreadStatus(fields, false)
-		projected["workflow_run_id"] = json.RawMessage("null")
+		projected := retainFields(fields, "session_thread_id")
+		if agentName, ok := fields["agent_name"]; ok && publicOptionalStringPresent(agentName) {
+			projected["agent_name"] = agentName
+		}
 		return projected, nil
 	case eventTypeSessionThreadStatusRunning,
 		eventTypeSessionThreadStatusRescheduled,
@@ -140,18 +183,6 @@ func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (
 		return projectThreadStatus(fields, false), nil
 	case eventTypeSessionThreadStatusIdle:
 		return projectThreadStatus(fields, true), nil
-	case eventTypeSessionUpdated:
-		return retainFields(fields, "agent", "metadata", "title"), nil
-	case eventTypeSpanModelRequestEnd:
-		return retainFields(fields, "model_request_start_id", "is_error", "model_usage"), nil
-	case eventTypeAgentThinking,
-		eventTypeAgentThreadContextCompacted,
-		eventTypeSessionDeleted,
-		eventTypeSessionStatusRescheduled,
-		eventTypeSessionStatusRunning,
-		eventTypeSessionStatusTerminated,
-		eventTypeSpanModelRequestStart:
-		return map[string]json.RawMessage{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported public session event type %q", eventType)
 	}
@@ -191,7 +222,6 @@ func projectThreadStatus(fields map[string]json.RawMessage, includeStopReason bo
 		projected["agent_name"] = taskName
 	}
 	if includeStopReason {
-		projected["stop_details"] = json.RawMessage("null")
 		if stopReason, ok := fields["stop_reason"]; ok {
 			projected["stop_reason"] = stopReason
 		}
@@ -215,4 +245,62 @@ func retainFields(fields map[string]json.RawMessage, names ...string) map[string
 		}
 	}
 	return retained
+}
+
+func UnservedStoredKey(eventType string, payload json.RawMessage) (string, error) {
+	fields := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(payload)) > 0 {
+		if err := json.Unmarshal(payload, &fields); err != nil {
+			return "", fmt.Errorf("session event payload must be an object: %w", err)
+		}
+	}
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if served, ok := storedServedKeys[eventType]; ok {
+		for _, key := range keys {
+			if key != "type" && !slices.Contains(served, key) {
+				return key, nil
+			}
+		}
+		return "", nil
+	}
+	projected, err := projectPublicPayload(eventType, fields)
+	if err != nil {
+		return "", err
+	}
+	renamed := servedNames(eventType)
+	for _, key := range keys {
+		if key == "type" {
+			continue
+		}
+		if _, ok := projected[key]; ok {
+			continue
+		}
+		if name, ok := renamed[key]; ok {
+			if _, served := projected[name]; served || !publicOptionalStringPresent(fields[key]) {
+				continue
+			}
+		}
+		return key, nil
+	}
+	return "", nil
+}
+
+func servedNames(eventType string) map[string]string {
+	switch eventType {
+	case eventTypeAgentThreadMessageSent:
+		return map[string]string{"target_thread_id": "to_session_thread_id", "target_task_name": "to_agent_name", "message": "content"}
+	case eventTypeAgentThreadMessageReceived:
+		return map[string]string{"source_thread_id": "from_session_thread_id", "source_task_name": "from_agent_name", "message": "content"}
+	case eventTypeSessionThreadCreated:
+		return map[string]string{"task_name": "agent_name", "agent_name": "agent_name"}
+	case eventTypeSessionThreadStatusIdle, eventTypeSessionThreadStatusRunning,
+		eventTypeSessionThreadStatusRescheduled, eventTypeSessionThreadStatusTerminated:
+		return map[string]string{"task_name": "agent_name"}
+	default:
+		return nil
+	}
 }

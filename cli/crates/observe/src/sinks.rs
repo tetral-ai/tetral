@@ -1,6 +1,3 @@
-//! The two sinks, stderr and the log file, each a background thread behind a
-//! bounded queue, and the rotating log file.
-
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
@@ -15,15 +12,10 @@ use rustix::fs::{Mode, OFlags, RenameFlags};
 use crate::metrics::{Counter, Registry};
 use crate::stopwatch::MonotonicClock;
 
-/// Records a sink holds that are queued or being written.
 pub const SINK_QUEUE_RECORDS: usize = 1024;
 
-/// How long a process's exit waits for its sinks to write what they hold. A
-/// writer that blocks, such as a stderr pipe that nobody reads, holds the exit
-/// no longer.
 pub const EXIT_FLUSH_LIMIT: Duration = Duration::from_secs(1);
 
-/// The size a record may not make `tetral.log` exceed.
 pub const LOG_FILE_LIMIT_BYTES: u64 = 10_485_760;
 
 const LOG_NAMES: [&str; 3] = ["tetral.log", "tetral.log.1", "tetral.log.2"];
@@ -33,8 +25,6 @@ enum Job {
     Flush(mpsc::Sender<()>),
 }
 
-/// One writer thread. A record that the full queue cannot take, and a failed
-/// write, are dropped and counted, so no caller ever waits for a sink.
 pub struct Sink {
     sender: mpsc::Sender<Job>,
     pending: Arc<AtomicUsize>,
@@ -42,10 +32,6 @@ pub struct Sink {
     failures: Counter,
 }
 
-/// What a held sink writes to, given once: a writer, or `None` when there is
-/// none to be had, every record then counting as one it could not take.
-/// Dropping the slot unfilled discards the held records without counting
-/// them.
 pub struct WriterSlot(mpsc::Sender<Option<Box<dyn Write + Send>>>);
 
 impl WriterSlot {
@@ -63,16 +49,12 @@ impl Sink {
         Sink::spawn(writer, SINK_QUEUE_RECORDS, failures(registry, "file"))
     }
 
-    /// A sink holding at most `capacity` records, the one being written
-    /// included.
     pub fn spawn(writer: Box<dyn Write + Send>, capacity: usize, failures: Counter) -> Sink {
         let (sink, slot) = Sink::spawn_held(capacity, failures);
         slot.fill(Some(writer));
         sink
     }
 
-    /// A sink that takes records, at most `capacity` of them, before its
-    /// writer is known, and writes them first once its slot is filled.
     pub fn spawn_held(capacity: usize, failures: Counter) -> (Sink, WriterSlot) {
         let (sender, jobs) = mpsc::channel::<Job>();
         let (slot, writer) = mpsc::channel();
@@ -119,8 +101,6 @@ impl Sink {
         }
     }
 
-    /// Takes a place in the queue for one record, or drops and counts the
-    /// record when the queue is full.
     fn reserve(&self) -> bool {
         if self.pending.fetch_add(1, Ordering::AcqRel) >= self.capacity {
             self.pending.fetch_sub(1, Ordering::AcqRel);
@@ -137,8 +117,6 @@ impl Sink {
         }
     }
 
-    /// Waits until every record sent before the call is written or dropped,
-    /// or until `deadline` on `clock`.
     fn flush_until(&self, deadline: Duration, clock: FlushClock) {
         let (done, written) = mpsc::channel();
         if self.sender.send(Job::Flush(done)).is_err() {
@@ -163,22 +141,16 @@ pub(crate) fn failures(registry: &Registry, sink: &str) -> Counter {
     registry.counter("tetral_log_write_failures_total", &[("sink", sink)])
 }
 
-/// The clock a flush waits by, which the caller passes in: its time, and
-/// the longest a flush sleeps before it reads the time again, so that an end
-/// that passed while the machine slept, or while a test moved the clock,
-/// ends the wait within that interval.
 #[derive(Debug, Clone, Copy)]
 pub struct FlushClock {
     pub now: MonotonicClock,
     pub recheck: Duration,
 }
 
-/// Stderr from the start, and the log file once one is attached.
 pub struct Sinks {
     stderr: Sink,
     file: OnceLock<Sink>,
     clock: FlushClock,
-    /// The time on `clock` at which every flush ends, once one is set.
     flush_end: OnceLock<Duration>,
 }
 
@@ -192,13 +164,10 @@ impl Sinks {
         }
     }
 
-    /// Makes every later flush end within `left` from now at the latest; a
-    /// second end is ignored.
     pub fn end_flushes_within(&self, left: Duration) {
         let _ = self.flush_end.set((self.clock.now)() + left);
     }
 
-    /// Attaches the log file's sink; a second one is ignored.
     pub fn attach_file(&self, file: Sink) {
         let _ = self.file.set(file);
     }
@@ -207,8 +176,6 @@ impl Sinks {
         self.write_with(|| line);
     }
 
-    /// Writes the record that `build` makes, building it only once a sink has
-    /// taken a place for it.
     pub fn write_with(&self, build: impl FnOnce() -> Vec<u8>) {
         let file = self.file.get().filter(|file| file.reserve());
         let stderr = self.stderr.reserve();
@@ -224,10 +191,6 @@ impl Sinks {
         }
     }
 
-    /// Waits until every record written before the call is written or
-    /// dropped, at most `limit` in all and never past the end that
-    /// [`Sinks::end_flushes_within`] set; a held log-file sink writes nothing
-    /// before its slot is filled or dropped.
     pub fn flush(&self, limit: Duration) {
         let mut deadline = (self.clock.now)() + limit;
         if let Some(end) = self.flush_end.get() {
@@ -240,8 +203,6 @@ impl Sinks {
     }
 }
 
-/// `tetral.log` in its directory, rotated into `tetral.log.1` and
-/// `tetral.log.2` before a record would make it exceed its limit.
 pub struct LogFile {
     directory: OwnedFd,
     file: Option<File>,
@@ -262,9 +223,6 @@ impl LogFile {
         LogFile::open_with_limit(directory, LOG_FILE_LIMIT_BYTES)
     }
 
-    /// Creates `directory` with mode `0700` and `tetral.log` with mode `0600`
-    /// where missing, following no symbolic link, and counts the size of an
-    /// existing `tetral.log`.
     pub fn open_with_limit(directory: &Path, limit: u64) -> io::Result<LogFile> {
         match rustix::fs::mkdir(directory, Mode::from_raw_mode(0o700)) {
             Ok(()) | Err(rustix::io::Errno::EXIST) => {}
@@ -290,8 +248,6 @@ impl LogFile {
         self.rotate_with(|directory| open_log(directory, OFlags::EXCL))
     }
 
-    /// Each successful filesystem operation advances the saved phase.
-    /// A failed reopen never repeats the history rotation or writes the old fd.
     fn rotate_with(&mut self, open: impl FnOnce(&OwnedFd) -> io::Result<File>) -> io::Result<()> {
         let [current, first, second] = LOG_NAMES;
         if self.rotation == Rotation::Ready {
@@ -346,7 +302,6 @@ fn open_log(directory: &OwnedFd, extra: OFlags) -> io::Result<File> {
 }
 
 impl Write for LogFile {
-    /// Writes one whole record, after rotating when it would not fit.
     fn write(&mut self, record: &[u8]) -> io::Result<usize> {
         if self.rotation != Rotation::Ready
             || (self.size > 0 && self.size + record.len() as u64 > self.limit)
@@ -386,7 +341,6 @@ pub(crate) mod tests {
         START.get_or_init(Instant::now).elapsed()
     }
 
-    /// A clock that moves with real time, for flushes that wait for writers.
     pub(crate) const TEST_CLOCK: FlushClock = FlushClock {
         now: elapsed,
         recheck: Duration::from_millis(10),
@@ -427,7 +381,6 @@ pub(crate) mod tests {
             assert_eq!(fs::read(logs.join("tetral.log.2")).unwrap(), b"previous");
             assert!(!logs.join("tetral.log").exists());
         }
-        // This record fits the old file, but must go into the new current.
         file.write_all(b"new").unwrap();
         assert_eq!(fs::read(logs.join("tetral.log")).unwrap(), b"new");
         assert_eq!(fs::read(logs.join("tetral.log.1")).unwrap(), b"current");
@@ -489,8 +442,6 @@ pub(crate) mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["tetral.log", "tetral.log.1", "tetral.log.2"]);
-        // 2,560 records of 4,096 bytes fill a file to exactly the limit, so
-        // each file holds 10,485,760 bytes and none rotated early.
         for name in &names {
             let path = logs.join(name);
             assert_eq!(fs::metadata(&path).unwrap().len(), 10_485_760);
@@ -593,8 +544,6 @@ pub(crate) mod tests {
         assert_eq!((file.text().len(), stderr.text().len()), (180, 180));
         assert_eq!(file_failures.get(), 0);
 
-        // A log file that could not be opened counts every record it was to
-        // take, those held before included, while stderr goes on.
         let sinks = Sinks::new(
             Sink::spawn_stderr(Box::new(stderr.clone()), &registry),
             TEST_CLOCK,
@@ -609,8 +558,6 @@ pub(crate) mod tests {
         assert_eq!(stderr.text().len(), 360);
         assert_eq!(file_failures.get(), 3);
 
-        // A start that fails before the log file opens drops its slot: the
-        // held records are discarded uncounted and a flush still returns.
         let sinks = Sinks::new(
             Sink::spawn_stderr(Box::new(stderr.clone()), &registry),
             TEST_CLOCK,
@@ -623,7 +570,6 @@ pub(crate) mod tests {
         assert_eq!(file_failures.get(), 3);
     }
 
-    /// A writer that blocks on a barrier before its first write.
     struct Held(Arc<Barrier>, bool);
 
     impl Write for Held {
@@ -676,13 +622,9 @@ pub(crate) mod tests {
                 (stderr_count.get(), file_count.get()),
             ));
         });
-        // Bounds the wait for a writer that hangs on a held sink, so that it
-        // fails here instead of hanging the test.
         let (filling, full, dropping, after) = counted
             .recv_timeout(Duration::from_secs(10))
             .expect("no write waits for a held sink");
-        // Taking a queue place costs microseconds; a write that waits for
-        // room takes longer than this even on a loaded machine.
         let at_once = Duration::from_millis(500);
         assert!(
             filling.unwrap() < at_once,
@@ -739,8 +681,6 @@ pub(crate) mod tests {
         );
         sinks.write(record(10));
         sinks.end_flushes_within(Duration::from_secs(60));
-        // The clock moves only once the flush has read it for its end and
-        // again in its wait, so only a flush that reads it while waiting ends.
         let reads = MOVED_BY_TEST_READS.load(Ordering::SeqCst);
         let mover = thread::spawn(move || {
             let waiting = Instant::now();

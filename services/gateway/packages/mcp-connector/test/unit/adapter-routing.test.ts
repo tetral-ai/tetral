@@ -3,7 +3,7 @@ function peerFor(adapter: 'github'|'slack') { return new McpHTTPProtocolFixture(
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { McpSDKClient, streamableHTTPTransportOptions } from '../../src/client.js';
 import { MCP_ADAPTERS, adapterByEndpoint, validateAdapter } from '../../src/adapters/registry.js';
-import { McpHTTPProtocolFixture } from '../fixtures/mcp-http-protocol.js';
+import { McpHTTPProtocolFixture, loopback } from '../fixtures/mcp-http-protocol.js';
 import { registeredServer } from '../fixtures/registered-server.js';
 import { createHash } from 'node:crypto';
 
@@ -11,10 +11,9 @@ for (const adapter of MCP_ADAPTERS) test(`${adapter.id} configured identity rout
   const peer = peerFor(adapter.id as 'github' | 'slack');
   peer.notificationsEnabled = false;
   peer.credentials.set('Bearer fixture-secret', 'selected-vault');
-  const client = new McpSDKClient({
+  const client = new McpSDKClient({fetch:loopback,
     serverResolver: {async resolve(input) { return registeredServer(adapter.id, input.mcpServerName); }},
     credentialResolver: {async resolve() {return {ok: true, mode: 'bearer', token: 'fixture-secret', tokenHash: createHash('sha256').update('fixture-secret').digest('hex'), vaultId: 'v', credentialId: 'c'};}, async refresh() {throw new Error('Unexpected refresh');}},
-    onToolsListChanged: async () => undefined,
     createTransport: input => {expect(input.url.href).toBe(adapter.endpoint); return new StreamableHTTPClientTransport(peer.url, streamableHTTPTransportOptions(input));},
   });
   try {
