@@ -32,8 +32,8 @@ use tetral_runtime_ports::agent_controller_methods::{
 use tetral_runtime_ports::gateway_client::{
     EncodedProviderRequest, GrpcGatewayClient, ProviderEvents, ProviderStreams,
 };
+use tetral_runtime_ports::peer_channel::{Peer, PeerChannel};
 use tetral_runtime_ports::token::RoleTokens;
-use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
@@ -356,7 +356,11 @@ impl Probe {
                         };
                     }
                 }
-                let channel = match internal_channel(&text(&step, "address")) {
+                let channel = match PeerChannel::open(
+                    &self.root.spawner(),
+                    Peer::AgentController,
+                    &text(&step, "address"),
+                ) {
                     Ok(channel) => channel,
                     Err(error) => {
                         panic!("the probe's Agent Controller address is refused: {error}")
@@ -412,7 +416,11 @@ impl Probe {
                 reply(&self.output, &id, json!({}));
             }
             "gateway" => {
-                let channel = match internal_channel(&text(&step, "address")) {
+                let channel = match PeerChannel::open(
+                    &self.root.spawner(),
+                    Peer::ProviderGateway,
+                    &text(&step, "address"),
+                ) {
                     Ok(channel) => channel,
                     Err(error) => panic!("the probe's Gateway address is refused: {error}"),
                 };

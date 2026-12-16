@@ -712,7 +712,9 @@ Controller answers what the script receives. An admission that answers
 `schema_mismatch`, `ack_mismatch`, `superseded`, `declaration_conflict` and
 `unrepairable`. It is retryable exactly when the outcome of its attempt is
 unknown: the attempt passed its deadline, or Agent Controller's transport
-answered `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL` or `UNKNOWN`. Its code
+answered `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, `UNKNOWN` or
+`CANCELLED`. A `CANCELLED` write may have been stored before its answer was
+lost, and the same write sent again is answered as a duplicate. Its code
 is `timeout` for `DEADLINE_EXCEEDED` and for a passed deadline, `unavailable`
 for `UNAVAILABLE`, `ABORTED` and `RESOURCE_EXHAUSTED`, and `unknown` for every
 other status. `class` reads the same split: `OutcomeUnknown` for a retryable
@@ -1090,7 +1092,7 @@ whatever its stored status, so the loaded thread runs it with no further
 delivery, and its first turn waits for none. A row that no thread answered
 stays not yet delivered. A load of such a thread that fails with
 `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED`,
-`INTERNAL` or `UNKNOWN` is asked again after 100 ms, 300 ms, 1 s, 3 s and
+`INTERNAL`, `UNKNOWN` or `CANCELLED` is asked again after 100 ms, 300 ms, 1 s, 3 s and
 then every 10 s (`retry_policies.rs`), until a load answers. A delivery that
 arrives during a wait starts the load at once. Any other failure, a stale
 binding among them, ends the asking, and a Session that yields starts no

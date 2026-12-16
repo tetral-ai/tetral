@@ -4,6 +4,7 @@ pub mod fake_reviewer;
 pub mod fake_script_host;
 pub mod held_server;
 pub mod mix_groups;
+pub mod retiring_server;
 pub mod role_keys;
 pub mod runtime_harness;
 pub mod sized_messages;

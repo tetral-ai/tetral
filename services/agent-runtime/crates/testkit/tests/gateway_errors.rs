@@ -12,8 +12,9 @@ use tetral_runtime_ports::gateway_client::{
     CredentialRefusal, EncodedProviderRequest, GatewayClientError, GrpcGatewayClient,
     LimitsFailure, ProviderEvents, ProviderStreams,
 };
+use tetral_runtime_ports::peer_channel::{Peer, PeerChannel};
 use tetral_runtime_ports::token::RoleTokens;
-use tetral_runtime_ports::transport::{gateway_message_bounds, internal_channel};
+use tetral_runtime_ports::transport::gateway_message_bounds;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event;
 use tetral_runtime_testkit::role_keys::shared_keys;
@@ -161,7 +162,12 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_or_an_event_
         let gateway = AnsweringGateway::default();
         let address = serve(gateway.clone(), &scope).await;
         let client = GrpcGatewayClient::new(
-            internal_channel(&format!("dns:///{address}")).expect("the test address is a target"),
+            PeerChannel::open(
+                &scope.spawner(),
+                Peer::ProviderGateway,
+                &format!("dns:///{address}"),
+            )
+            .expect("the test address is a target"),
             shared_keys().runtime_tokens(),
         );
         let bounds = gateway_message_bounds();
@@ -278,7 +284,12 @@ fn a_refusal_of_model_limits_for_want_of_a_credential_keeps_its_reason_and_every
         let scope = Scope::root();
         let address = serve(AnsweringGateway::default(), &scope).await;
         let client = GrpcGatewayClient::new(
-            internal_channel(&format!("dns:///{address}")).expect("the test address is a target"),
+            PeerChannel::open(
+                &scope.spawner(),
+                Peer::ProviderGateway,
+                &format!("dns:///{address}"),
+            )
+            .expect("the test address is a target"),
             shared_keys().runtime_tokens(),
         );
         let mut seen = Vec::new();
@@ -399,7 +410,12 @@ fn a_model_request_is_encoded_once_and_those_bytes_are_what_the_gateway_receives
         let gateway = AnsweringGateway::default();
         let address = serve(gateway.clone(), &scope).await;
         let client = GrpcGatewayClient::new(
-            internal_channel(&format!("dns:///{address}")).expect("the test address is a target"),
+            PeerChannel::open(
+                &scope.spawner(),
+                Peer::ProviderGateway,
+                &format!("dns:///{address}"),
+            )
+            .expect("the test address is a target"),
             shared_keys().runtime_tokens(),
         );
         let counted = CountedRequest {

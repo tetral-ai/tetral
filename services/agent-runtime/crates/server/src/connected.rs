@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use tetral_observability::{Cause, Metrics};
-use tetral_runtime_kernel::{ProcessIdentity, run_process};
+use tetral_runtime_kernel::{ProcessIdentity, Spawner, run_process};
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::mcp_connector::McpConnector;
+use tetral_runtime_ports::peer_channel::{Peer, PeerChannel};
 use tetral_runtime_ports::script_host::ScriptHost;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
@@ -40,6 +41,7 @@ pub fn run_connected() -> ExitCode {
 }
 
 fn connected_level(
+    owner: &Spawner,
     config: RuntimeConfig,
     metrics: &Metrics,
 ) -> Result<ConnectedLevel, StartFailure> {
@@ -54,14 +56,18 @@ fn connected_level(
         &config.runtime_id,
     )
     .map_err(|error| dependency(Cause::of(&error)))?;
-    let channel = internal_channel(&config.agent_controller_address)
-        .map_err(|error| dependency(Cause::of(&error)))?;
+    let channel = PeerChannel::open(
+        owner,
+        Peer::AgentController,
+        &config.agent_controller_address,
+    )
+    .map_err(|error| dependency(Cause::of(&error)))?;
     let calls = GrpcAgentControllerCalls::new(
         channel,
         config.agent_controller_policies.clone(),
         tokens.clone(),
     );
-    let gateway = internal_channel(&config.gateway_address)
+    let gateway = PeerChannel::open(owner, Peer::ProviderGateway, &config.gateway_address)
         .map(|channel| GrpcGatewayClient::new(channel, tokens.clone()))
         .map_err(|error| dependency(Cause::of(&error)))?;
     let scripts = internal_channel(&config.script_host_address)

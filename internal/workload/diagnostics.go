@@ -366,7 +366,12 @@ func (s *diagnosticState) emit(writer diagnosticWriter, level slog.Level, fields
 		w.sample["level"] = level.String()
 		w.emitted = 0
 	}
-	if w.emitted >= s.cfg.Burst {
+	burst := s.cfg.Burst
+	service, _ := fields["service.name"].(string)
+	if declared, _ := lookupEvent(service, event); declared.Burst != nil {
+		burst = max(burst, *declared.Burst)
+	}
+	if w.emitted >= burst {
 		w.suppressed++
 		s.counts.suppressed.Add(1)
 		return

@@ -13,8 +13,8 @@ record carries.
 and `call` of one method, whose error is a `RuntimeFailure` with the gRPC
 status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline. A
 call is a future that owns everything it needs. `GrpcAgentControllerCalls`
-implements it over the generated client, and the testkit's fake implements it
-in memory.
+implements it over the generated client and a `PeerChannel`, and the testkit's
+fake implements it in memory.
 
 `AgentControllerAdapter` wraps that seam and implements `ContextPort`,
 `TurnPort`, `MachineToolPort`, `SubAgentPort` and `ProcessPort`. It asks `LoadContext` once for a Session and its
@@ -159,12 +159,13 @@ the outcome unconfirmed whatever `call_sent` says (`run_of`).
 
 `ProviderStreams` is the one seam to `ProviderGatewayService`:
 `stream_provider_request` of one `EncodedProviderRequest`, answered by a
-stream of events. `GrpcGatewayClient` implements it over a codec that sends
+stream of events. `GrpcGatewayClient` implements it over a `PeerChannel` and a codec that sends
 the request's bytes as they are, and the testkit's fake implements it in
 memory. `EncodedProviderRequest::of` is the only way to make one: it encodes
 the request once and refuses one above the Gateway's send bound
 (`MaxProviderRequestMessageBytes` of the content limits), so a request above
-the bound reaches no Gateway.
+the bound reaches no Gateway. It carries the identities that the records of
+the call name (`identified`).
 
 `GatewayModel` implements `ModelPort` over the two seams. For each request it
 asks `RefreshRuntimeBindingToken` for the thread's binding, builds the
@@ -176,9 +177,50 @@ the review's effort as the variant, its system is the one segment
 the answer schema, and it offers the reviewer's read-only command or no tool.
 Each frame must carry the sequence after the one before it. A provider error
 becomes a `ModelFailure` of the provider, retryable when the Gateway says
-`retryable` and not `fatal`; an unreachable Gateway is retryable; a refusal
+`retryable` and not `fatal`; an unreachable Gateway is retryable; so is a
+`RefreshRuntimeBindingToken` that ended `UNAVAILABLE`, `DEADLINE_EXCEEDED` or
+`CANCELLED`, which is a read and reached no model; a refusal
 of the Gateway, a frame out of order and an event that this Runtime does not
 read are final.
+
+## Connections to the Agent Controller and the Gateway
+
+Both servers retire a connection by its age: they announce it, serve the
+requests they hold, and take no new one. `PeerChannel` (`peer_channel.rs`)
+keeps the Runtime's connection to each of the two. One task owns it: it dials
+when a request first needs a connection, keeps at most one dial in progress,
+answers every waiting request with that dial's result, and numbers each
+connection with a generation. A dial has 20 seconds and belongs to no request:
+a request whose deadline passes or whose caller leaves stops waiting, and is
+not sent when the connection opens.
+
+A request is handed to a second connection in one case only: the HTTP/2 client
+gives the request itself back, which it does only for a request of which it
+wrote nothing. The request then goes to a connection of a later generation
+than the one that refused it, so a late refusal of an old connection never
+replaces a newer one, and the requests refused together share one dial. The
+request keeps its identity, its trace and its deadline: `grpc-timeout` is
+written again with the time that is left. A second return ends the call
+`UNAVAILABLE`. Every other failure reaches the caller as it came. No status,
+message or timing makes the channel send a request again, and an open stream
+stays on the connection it started on until it ends. The Script Host and the
+MCP Connector are dialed through `tonic`'s own channel.
+
+`PeerCall` (`peer_call.rs`) writes what became of a call:
+
+| Record | Written when |
+| --- | --- |
+| `runtime_peer_connection_handed_off` | a request that came back unsent goes to a new connection |
+| `runtime_peer_call_failed` | a call ended `CANCELLED`, `UNKNOWN`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED`, `INTERNAL`, `UNAVAILABLE` or `DATA_LOSS` |
+| `runtime_peer_call_abandoned` | the caller left before the answer ended |
+
+Each names the peer, the method, the connection's generation, the number of
+handoffs, whether the peer acknowledged the call, whether output had started,
+and the identities that the request carried. `delivery` is `not_sent` only
+when the client gave the request back or no connection opened,
+`acknowledged` once the peer answered with headers or a status of its own, and
+`unknown` in every other case. A `CANCELLED` call is recorded as that and
+never as a retired connection, since its status does not tell which it was.
 
 ## Review policy file
 

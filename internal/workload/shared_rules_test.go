@@ -14,7 +14,8 @@ import (
 
 func TestRulesSharedWithTypeScript(t *testing.T) {
 	probes := map[string]func(*testing.T) map[string]any{
-		"debug_failure_rate_limit": probeDebugFailureRateLimit,
+		"debug_failure_rate_limit": func(t *testing.T) map[string]any { return probeLimited(t, "dependency.probed", 3) },
+		"declared_burst":           func(t *testing.T) map[string]any { return probeLimited(t, "dependency.flapped", 5) },
 		"force_flush":              probeForceFlush,
 	}
 	elsewhere := map[string]bool{"repeated_traceparent": true, "unknown_grpc_status": true}
@@ -60,7 +61,7 @@ func TestRulesSharedWithTypeScript(t *testing.T) {
 	}
 }
 
-func probeDebugFailureRateLimit(t *testing.T) map[string]any {
+func probeLimited(t *testing.T, event string, writes int) map[string]any {
 	RegisterDeclarations("failure-test", []byte(failureTestTable))
 	cfg := DefaultDiagnosticConfig()
 	cfg.Level = slog.LevelDebug
@@ -68,14 +69,14 @@ func probeDebugFailureRateLimit(t *testing.T) map[string]any {
 	owner := NewProcessLogger(lines, "failure-test", "local", "unit", cfg)
 	instant := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
 	owner.state.clock = func() time.Time { return instant }
-	for range 3 {
-		WriteFailure(context.Background(), owner.Logger, "dependency.probed", "unavailable", CauseOf(errors.New("connection refused")))
+	for range writes {
+		WriteFailure(context.Background(), owner.Logger, event, "unavailable", CauseOf(errors.New("connection refused")))
 	}
 	got := map[string]any{"written": 0, "suppressed": owner.Stats().Suppressed, "summaries": 0}
 	owner.CloseWithBudget()
 	for _, record := range lines.records(t) {
 		switch record["event"] {
-		case "dependency.probed":
+		case event:
 			got["written"] = got["written"].(int) + 1
 		case "diagnostic.suppressed":
 			got["summaries"] = got["summaries"].(int) + 1

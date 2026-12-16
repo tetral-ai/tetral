@@ -11,13 +11,16 @@ use tetral_runtime_kernel::{now, within};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tonic::client::Grpc;
 use tonic::codec::{BufferSettings, Codec, EncodeBuf, Encoder};
-use tonic::transport::Channel;
 use tonic::{Status, Streaming};
 use tonic_prost::{ProstCodec, ProstDecoder};
 
 use crate::agent_controller_calls::caller;
+use crate::peer_call::{CallIds, PeerCall};
+use crate::peer_channel::PeerChannel;
 use crate::transport::gateway_message_bounds;
 
+const STREAM_METHOD: &str = "StreamProviderRequest";
+const LIMITS_METHOD: &str = "DescribeModelLimits";
 const STREAM_PROVIDER_REQUEST: &str =
     "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest";
 const DESCRIBE_MODEL_LIMITS: &str =
@@ -120,23 +123,27 @@ impl GatewayClientError {
 
 #[derive(Clone)]
 pub struct GrpcGatewayClient<T: TokenPort> {
-    channel: Channel,
+    channel: PeerChannel,
     tokens: T,
 }
 
 pub struct GrpcProviderEvents {
     stream: Streaming<gateway::ProviderStreamEvent>,
+    call: PeerCall,
 }
 
 impl<T: TokenPort> GrpcGatewayClient<T> {
-    pub fn new(channel: Channel, tokens: T) -> GrpcGatewayClient<T> {
+    pub fn new(channel: PeerChannel, tokens: T) -> GrpcGatewayClient<T> {
         GrpcGatewayClient { channel, tokens }
     }
 }
 
 const DECODED_SIZE_FAILURE: &str = "decoded message length too large";
 
-pub struct EncodedProviderRequest(Vec<u8>);
+pub struct EncodedProviderRequest {
+    bytes: Vec<u8>,
+    ids: CallIds,
+}
 
 impl EncodedProviderRequest {
     pub fn of<M: Message>(request: &M) -> Result<EncodedProviderRequest, GatewayClientError> {
@@ -144,11 +151,19 @@ impl EncodedProviderRequest {
         if bytes.len() > gateway_message_bounds().send {
             return Err(GatewayClientError::Protocol(GrpcCode::ResourceExhausted));
         }
-        Ok(EncodedProviderRequest(bytes))
+        Ok(EncodedProviderRequest {
+            bytes,
+            ids: CallIds::default(),
+        })
+    }
+
+    pub fn identified(mut self, ids: CallIds) -> EncodedProviderRequest {
+        self.ids = ids;
+        self
     }
 
     pub fn bytes(&self) -> &[u8] {
-        &self.0
+        &self.bytes
     }
 }
 
@@ -181,7 +196,7 @@ impl Encoder for EncodedRequestEncoder {
     type Error = Status;
 
     fn encode(&mut self, item: Self::Item, buffer: &mut EncodeBuf<'_>) -> Result<(), Status> {
-        buffer.put_slice(&item.0);
+        buffer.put_slice(&item.bytes);
         Ok(())
     }
 }
@@ -209,12 +224,35 @@ fn transport(status: &tonic::Status) -> GatewayClientError {
     GatewayClientError::of_status(GrpcCode::from_number(status.code() as i32), size_failure)
 }
 
+fn ends_the_stream(event: &gateway::ProviderStreamEvent) -> bool {
+    matches!(
+        event.payload,
+        Some(
+            gateway::provider_stream_event::Payload::Finish(_)
+                | gateway::provider_stream_event::Payload::ProviderError(_)
+        )
+    )
+}
+
 impl ProviderEvents for GrpcProviderEvents {
     async fn next(&mut self) -> Option<Result<gateway::ProviderStreamEvent, GatewayClientError>> {
         match self.stream.message().await {
-            Ok(Some(event)) => Some(Ok(event)),
-            Ok(None) => None,
-            Err(status) => Some(Err(transport(&status))),
+            Ok(Some(event)) => {
+                self.call.output_started();
+                if ends_the_stream(&event) {
+                    self.call.completed();
+                }
+                Some(Ok(event))
+            }
+            Ok(None) => {
+                self.call.completed();
+                None
+            }
+            Err(status) => {
+                let error = transport(&status);
+                self.call.failed(error.grpc_code());
+                Some(Err(error))
+            }
         }
     }
 }
@@ -224,8 +262,9 @@ impl<T: TokenPort> ProviderStreams for GrpcGatewayClient<T> {
 
     async fn stream_provider_request(
         &self,
-        request: EncodedProviderRequest,
+        mut request: EncodedProviderRequest,
     ) -> Result<GrpcProviderEvents, GatewayClientError> {
+        let ids = std::mem::take(&mut request.ids);
         let bounds = gateway_message_bounds();
         let traceparent = current_traceparent().map(|traceparent| traceparent.to_string());
         let mut outgoing = tonic::Request::new(request);
@@ -234,23 +273,27 @@ impl<T: TokenPort> ProviderStreams for GrpcGatewayClient<T> {
         if let Some(value) = traceparent.and_then(|value| value.parse().ok()) {
             outgoing.metadata_mut().insert(TRACEPARENT, value);
         }
-        let mut client = Grpc::new(self.channel.clone())
+        let mut call = PeerCall::new(self.channel.peer(), STREAM_METHOD, ids, None);
+        let opened = Grpc::new(self.channel.dispatch(&mut call))
             .max_encoding_message_size(bounds.send)
-            .max_decoding_message_size(bounds.receive);
-        client
-            .ready()
-            .await
-            .map_err(|_| GatewayClientError::Unavailable(GrpcCode::Unavailable))?;
-        let stream = client
+            .max_decoding_message_size(bounds.receive)
             .server_streaming(
                 outgoing,
                 PathAndQuery::from_static(STREAM_PROVIDER_REQUEST),
                 EncodedRequestCodec,
             )
-            .await
-            .map_err(|status| transport(&status))?
-            .into_inner();
-        Ok(GrpcProviderEvents { stream })
+            .await;
+        match opened {
+            Ok(response) => Ok(GrpcProviderEvents {
+                stream: response.into_inner(),
+                call,
+            }),
+            Err(status) => {
+                let error = transport(&status);
+                call.failed(error.grpc_code());
+                Err(error)
+            }
+        }
     }
 
     async fn describe_model_limits(
@@ -259,23 +302,25 @@ impl<T: TokenPort> ProviderStreams for GrpcGatewayClient<T> {
     ) -> Result<gateway::DescribeModelLimitsResponse, LimitsFailure> {
         let bounds = gateway_message_bounds();
         let traceparent = current_traceparent().map(|traceparent| traceparent.to_string());
+        let ids = CallIds {
+            workspace: request.workspace_id.clone(),
+            session: request.session_id.clone(),
+            thread: request.session_thread_id.clone(),
+            ..CallIds::default()
+        };
+        let deadline = now() + MODEL_LIMITS_DEADLINE;
         let mut outgoing = tonic::Request::new(request);
-        outgoing.set_timeout(MODEL_LIMITS_DEADLINE);
         caller(&self.tokens, &mut outgoing).map_err(|_| {
             LimitsFailure::Failed(GatewayClientError::Stream(GrpcCode::Unauthenticated))
         })?;
         if let Some(value) = traceparent.and_then(|value| value.parse().ok()) {
             outgoing.metadata_mut().insert(TRACEPARENT, value);
         }
-        let channel = self.channel.clone();
-        let exchange = async move {
-            let mut client = Grpc::new(channel)
+        let mut call = PeerCall::new(self.channel.peer(), LIMITS_METHOD, ids, Some(deadline));
+        let exchange = async {
+            Grpc::new(self.channel.dispatch(&mut call))
                 .max_encoding_message_size(bounds.send)
-                .max_decoding_message_size(bounds.receive);
-            client.ready().await.map_err(|_| {
-                LimitsFailure::Failed(GatewayClientError::Unavailable(GrpcCode::Unavailable))
-            })?;
-            client
+                .max_decoding_message_size(bounds.receive)
                 .unary(
                     outgoing,
                     PathAndQuery::from_static(DESCRIBE_MODEL_LIMITS),
@@ -291,10 +336,15 @@ impl<T: TokenPort> ProviderStreams for GrpcGatewayClient<T> {
                     None => LimitsFailure::Failed(transport(&status)),
                 })
         };
-        within(now() + MODEL_LIMITS_DEADLINE, exchange)
+        let answer = within(deadline, exchange)
             .await
             .unwrap_or(Err(LimitsFailure::Failed(GatewayClientError::Unavailable(
                 GrpcCode::DeadlineExceeded,
-            ))))
+            ))));
+        match &answer {
+            Ok(_) | Err(LimitsFailure::Refused(_)) => call.completed(),
+            Err(LimitsFailure::Failed(error)) => call.failed(error.grpc_code()),
+        }
+        answer
     }
 }

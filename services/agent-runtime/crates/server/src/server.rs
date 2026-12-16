@@ -13,7 +13,7 @@ use tetral_runtime_core::session::{
 use tetral_runtime_core::tools::catalog::Toolbox;
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, Either, ProcessPhase, ProcessStart, Scope,
-    either, now, race, within,
+    Spawner, either, now, race, within,
 };
 use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
@@ -113,14 +113,14 @@ where
     B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
     G: ProviderStreams,
-    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T, G>, StartFailure>,
+    L: FnOnce(&Spawner, RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T, G>, StartFailure>,
 {
     let config = match parsed {
         Ok(config) => config,
         Err(error) => return Err(config_failed(&mut start, &error)),
     };
     start.cold_start.end_phase(ColdStartPhase::Config);
-    match level(config, &start.metrics) {
+    match level(&scope.spawner(), config, &start.metrics) {
         Ok(level) => run_server(scope, start, level).await,
         Err(failure) => Err(start_failed(&mut start, failure)),
     }

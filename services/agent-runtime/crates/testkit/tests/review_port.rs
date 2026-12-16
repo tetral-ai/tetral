@@ -13,7 +13,7 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::ports::machine_tool_port::Execution;
 use tetral_runtime_core::ports::model_port::{
-    Instructions, ModelLimits, ModelRequest, ReviewInstructions,
+    FailureClass, Instructions, ModelLimits, ModelRequest, ReviewInstructions,
 };
 use tetral_runtime_core::ports::review_port::{
     ClosedOut, Ensured, Opened, ReviewAdmission, ReviewRecord, ReviewerClose, ReviewerEnd,
@@ -1007,5 +1007,35 @@ fn an_admission_that_its_caller_no_longer_admits_when_it_is_handed_over_is_sent_
         )
         .await;
         assert_eq!(sent.method, "AdmitToolCall");
+    });
+}
+
+#[test]
+fn a_binding_token_whose_read_has_no_known_outcome_is_worth_another_request_and_a_refused_one_is_not()
+ {
+    run(TestClock::Paused, async {
+        let (calls, mut controller) = fake_agent_controller(agent_controller_method_policies());
+        let model = GatewayModel::new(calls, fake_gateway().0);
+        let mut classes = Vec::new();
+        for code in [
+            GrpcCode::Unavailable,
+            GrpcCode::DeadlineExceeded,
+            GrpcCode::Cancelled,
+            GrpcCode::FailedPrecondition,
+        ] {
+            let scope = reviewer();
+            let asked = model.describe_limits(&scope, ThreadRole::Reviewer, "openai/gpt-6-luna");
+            let (described, _) = tokio::join!(asked, async { controller.next().await.fail(code) });
+            classes.push(described.map_err(|failure| failure.class));
+        }
+        assert_eq!(
+            classes,
+            vec![
+                Err(FailureClass::Retryable),
+                Err(FailureClass::Retryable),
+                Err(FailureClass::Retryable),
+                Err(FailureClass::EndsTurn),
+            ]
+        );
     });
 }

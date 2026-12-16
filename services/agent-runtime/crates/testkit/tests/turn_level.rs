@@ -1981,7 +1981,7 @@ fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wai
         let _ = first.fail(GrpcCode::Unavailable);
         let second = turn.harness.agent_controller.next().await;
         reads.push((second.method, now()));
-        let _ = second.fail(GrpcCode::DeadlineExceeded);
+        let _ = second.fail(GrpcCode::Cancelled);
         let third = turn.harness.agent_controller.next().await;
         reads.push((third.method, now()));
         third.answer(&stored_with_the_second_input_not_yet_answered());

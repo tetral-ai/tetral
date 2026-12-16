@@ -32,7 +32,7 @@ func TestRulesSharedWithTypeScript(t *testing.T) {
 		"repeated_traceparent": probeRepeatedTraceparent,
 		"unknown_grpc_status":  probeUnknownGRPCStatus,
 	}
-	elsewhere := map[string]bool{"debug_failure_rate_limit": true, "force_flush": true}
+	elsewhere := map[string]bool{"debug_failure_rate_limit": true, "declared_burst": true, "force_flush": true}
 	data, err := os.ReadFile("../ts-observability/test-support/go-typescript-rules.json")
 	if err != nil {
 		t.Fatal(err)

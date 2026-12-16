@@ -29,6 +29,7 @@ use crate::canonical_json::canonical_text;
 use crate::gateway_client::{
     EncodedProviderRequest, GatewayClientError, LimitsFailure, ProviderEvents, ProviderStreams,
 };
+use crate::peer_call::CallIds;
 use crate::scope_wire::wire_scope;
 
 const OUTPUT_CONTRACT_VERSION: u32 = 2;
@@ -81,9 +82,9 @@ fn transport_failure(error: GatewayClientError) -> ModelFailure {
 
 fn token_failure(failure: &RuntimeFailure) -> ModelFailure {
     let retryability = match failure {
-        RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded) => {
-            Retryability::Retryable
-        }
+        RuntimeFailure::AgentControllerCall(
+            GrpcCode::Unavailable | GrpcCode::DeadlineExceeded | GrpcCode::Cancelled,
+        ) => Retryability::Retryable,
         _ => Retryability::Final,
     };
     ModelFailure::of_transport(
@@ -329,7 +330,16 @@ fn encoded(
         thread_role: role.into(),
         thread_visibility: visibility.into(),
     };
-    EncodedProviderRequest::of(&wire).map_err(transport_failure)
+    let ids = CallIds {
+        workspace: scope.workspace.0.clone(),
+        session: scope.session.0.clone(),
+        thread: scope.thread.0.clone(),
+        model_request: request.request.0.clone(),
+        ..CallIds::default()
+    };
+    EncodedProviderRequest::of(&wire)
+        .map(|encoded| encoded.identified(ids))
+        .map_err(transport_failure)
 }
 
 fn finish_reason(reason: i32) -> &'static str {

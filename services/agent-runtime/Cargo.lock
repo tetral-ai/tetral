@@ -1135,6 +1135,8 @@ name = "tetral-runtime-ports"
 version = "0.1.0"
 dependencies = [
  "http",
+ "hyper",
+ "hyper-util",
  "prost",
  "ring",
  "serde",
@@ -1188,6 +1190,7 @@ name = "tetral-runtime-testkit"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "h2",
  "http",
  "http-body-util",
  "hyper",

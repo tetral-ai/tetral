@@ -83,6 +83,7 @@ impl TurnWriteError {
                 | GrpcCode::DeadlineExceeded
                 | GrpcCode::Internal
                 | GrpcCode::Unknown
+                | GrpcCode::Cancelled
         );
         let code = match code {
             GrpcCode::DeadlineExceeded => WriterErrorCode::Timeout,

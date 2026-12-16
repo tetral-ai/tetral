@@ -44,14 +44,22 @@ impl SpanExporter for BlockingExporter {
 }
 
 fn probe_debug_failure_rate_limit(_row: &RuleRow) -> Value {
+    limited("dependency.probed", 3)
+}
+
+fn probe_declared_burst(_row: &RuleRow) -> Value {
+    limited("dependency.flapped", 5)
+}
+
+fn limited(event: &str, writes: usize) -> Value {
     let mut options = options("failure-test", FAILURE_TABLE, UndeclaredPolicy::Panic);
     options.config = config_from(&[("TETRAL_LOG_LEVEL", "debug")]);
     let (telemetry, lines) = recording(options);
     {
         let _installed = telemetry.install_scoped();
-        for _ in 0..3 {
+        for _ in 0..writes {
             write_failure(
-                "dependency.probed",
+                event,
                 "unavailable",
                 Cause::of(&TestError::new("connection refused")),
                 &[],
@@ -63,7 +71,7 @@ fn probe_debug_failure_rate_limit(_row: &RuleRow) -> Value {
     let mut got = json!({"written": 0, "suppressed": suppressed, "summaries": 0});
     for record in lines.records() {
         match record.get("event").and_then(Value::as_str) {
-            Some("dependency.probed") => {
+            Some(written) if written == event => {
                 got["written"] = json!(got["written"].as_u64().unwrap_or(0) + 1)
             }
             Some("diagnostic.suppressed") => {
@@ -118,7 +126,8 @@ fn probe_force_flush(_row: &RuleRow) -> Value {
 
 #[test]
 fn each_rule_shared_by_the_go_and_typescript_libraries_holds_for_rust() {
-    let probes: [(&str, Probe); 2] = [
+    let probes: [(&str, Probe); 3] = [
+        ("declared_burst", probe_declared_burst),
         ("debug_failure_rate_limit", probe_debug_failure_rate_limit),
         ("force_flush", probe_force_flush),
     ];

@@ -13,9 +13,10 @@ use tetral_runtime_kernel::{Scope, now, race, within};
 use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::agent_controller_methods::WriteEvent;
+use tetral_runtime_ports::peer_channel::{Peer, PeerChannel};
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::{
-    internal_channel, runtime_command_message_bytes, runtime_config_message_bytes,
+    runtime_command_message_bytes, runtime_config_message_bytes,
 };
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -634,8 +635,13 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_age
     run(TestClock::RealOnOneThread, async {
         let scope = Scope::root();
         let mut held = HeldGrpcServer::start().await;
-        let channel = internal_channel(&held.address.to_string())
-            .expect("the held server's address is a host and a port");
+        let peers = Scope::root();
+        let channel = PeerChannel::open(
+            &peers.spawner(),
+            Peer::AgentController,
+            &held.address.to_string(),
+        )
+        .expect("the held server's address is a host and a port");
         let agent_controller =
             GrpcAgentControllerCalls::new(channel, agent_controller_method_policies(), verifier());
         let (handlers, _started, _release) = scripted(Some(agent_controller));

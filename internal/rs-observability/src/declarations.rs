@@ -90,6 +90,8 @@ pub struct EventDeclaration {
     pub level: DeclaredLevel,
     pub log_type: LogType,
     pub audience: Audience,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burst: Option<u32>,
     pub fields: BTreeMap<String, FieldType>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub errors: BTreeMap<String, ErrorDeclaration>,
@@ -179,6 +181,8 @@ pub enum DeclarationError {
     NoService,
     #[error("event {event:?} is not a valid event name")]
     EventName { event: String },
+    #[error("event {event:?} declares a burst outside 1 to 1000")]
+    Burst { event: String },
     #[error("event {event:?} has an incomplete error {code:?}")]
     IncompleteError { event: String, code: String },
     #[error("event {event:?} error {code:?} declares neither or both of cause and no_cause")]
@@ -215,6 +219,14 @@ impl Declarations {
         for (name, event) in &self.events {
             if safe_event(name).is_none() {
                 return Err(DeclarationError::EventName {
+                    event: name.clone(),
+                });
+            }
+            if event
+                .burst
+                .is_some_and(|burst| !(1..=1_000).contains(&burst))
+            {
+                return Err(DeclarationError::Burst {
                     event: name.clone(),
                 });
             }

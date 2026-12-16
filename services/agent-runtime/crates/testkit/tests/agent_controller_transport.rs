@@ -14,7 +14,8 @@ use tetral_runtime_ports::agent_controller_methods::{
 use tetral_runtime_ports::gateway_client::{
     EncodedProviderRequest, GrpcGatewayClient, ProviderStreams,
 };
-use tetral_runtime_ports::transport::{agent_controller_message_bounds, internal_channel};
+use tetral_runtime_ports::peer_channel::{Peer, PeerChannel};
+use tetral_runtime_ports::transport::agent_controller_message_bounds;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::config::{agent_controller_method_policies, parse_config};
@@ -61,8 +62,14 @@ fn a_held_load_context_carries_its_overridden_deadline_fails_the_caller_and_is_c
             &[("TETRAL_AGENT_CONTROLLER_LOAD_CONTEXT_TIMEOUT_MS", "50")],
         ))
         .unwrap();
+        let peers = Scope::root();
         let calls = GrpcAgentControllerCalls::new(
-            internal_channel(&config.agent_controller_address).unwrap(),
+            PeerChannel::open(
+                &peers.spawner(),
+                Peer::AgentController,
+                &config.agent_controller_address,
+            )
+            .unwrap(),
             config.agent_controller_policies,
             shared_keys().runtime_tokens(),
         );
@@ -104,13 +111,24 @@ fn open_calls_end_with_their_session_scope(
         let beyond_the_test = agent_controller_method_policies()
             .with_override("ReadInputContent", Duration::from_secs(3600))
             .unwrap();
+        let peers = Scope::root();
         let calls = GrpcAgentControllerCalls::new(
-            internal_channel(&agent_controller_server.address.to_string()).unwrap(),
+            PeerChannel::open(
+                &peers.spawner(),
+                Peer::AgentController,
+                &agent_controller_server.address.to_string(),
+            )
+            .unwrap(),
             beyond_the_test,
             shared_keys().runtime_tokens(),
         );
         let gateway = GrpcGatewayClient::new(
-            internal_channel(&format!("dns:///{}", gateway_server.address)).unwrap(),
+            PeerChannel::open(
+                &peers.spawner(),
+                Peer::ProviderGateway,
+                &format!("dns:///{}", gateway_server.address),
+            )
+            .unwrap(),
             shared_keys().runtime_tokens(),
         );
         let session = Scope::root();
@@ -204,8 +222,14 @@ fn a_read_of_what_is_stored_and_an_ordinary_write_pass_at_their_own_sizes_and_fa
             }
         })
         .await;
+        let peers = Scope::root();
         let calls = GrpcAgentControllerCalls::new(
-            internal_channel(&server.address.to_string()).unwrap(),
+            PeerChannel::open(
+                &peers.spawner(),
+                Peer::AgentController,
+                &server.address.to_string(),
+            )
+            .unwrap(),
             agent_controller_method_policies(),
             shared_keys().runtime_tokens(),
         );

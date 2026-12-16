@@ -12,6 +12,8 @@ pub mod load_assembly;
 mod machine_tool_adapter;
 pub mod mcp_connector;
 pub mod model_adapter;
+pub mod peer_call;
+pub mod peer_channel;
 pub mod policy_file;
 mod process_adapter;
 mod review_adapter;

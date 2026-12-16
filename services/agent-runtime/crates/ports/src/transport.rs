@@ -7,7 +7,7 @@ const TRANSPORT_BOUNDS: &str =
     include_str!("../../../../../internal/sessionrpc/transport-bounds.json");
 const CONTENT_LIMITS: &str =
     include_str!("../../../../gateway/packages/protocol/src/content-limits.json");
-const NAME_RESOLVER_PREFIX: &str = "dns:///";
+pub(crate) const NAME_RESOLVER_PREFIX: &str = "dns:///";
 
 #[derive(Deserialize)]
 struct TransportBounds {

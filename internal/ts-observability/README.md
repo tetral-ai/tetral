@@ -87,7 +87,9 @@ First degradation and final failures remain visible at their owning severity.
 Repeated warnings, errors, and marked failures aggregate by stable event/reason,
 never by workspace, Session, Thread, request or operation identity;
 `pressure.rejecting_started` and `pressure.rejecting_ended` aggregate by
-pressure point and cause. At most 256 windows retain one bounded correlation
+pressure point and cause. An event may declare a larger burst of its own
+(`burst` in `observability.json`, `1`–`1000`); the larger of it and
+`TETRAL_LOG_BURST` applies. At most 256 windows retain one bounded correlation
 sample each. Summaries contain suppressed count and first/last timestamps, the
 complete marked safe failure tuple when present, and approved distinguishing
 phase/component context. Samples retain only sanitized bounded scalar values;
