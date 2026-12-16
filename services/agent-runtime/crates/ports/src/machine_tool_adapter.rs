@@ -94,7 +94,7 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
                 let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
                     panic!("the write of a tool call has a method whose row gives no deadline");
                 };
-                let call = self.calls.call::<M>(request, None);
+                let call = self.calls.call::<M>(request, Some(deadline));
                 if !still_admitted() {
                     return Err(NOT_HANDED_OVER);
                 }

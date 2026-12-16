@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -120,6 +121,7 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 	c.init()
 	provider := c.withModel()
 	key := c.createWorkspace("first")
+	c.env = append(c.env, "TETRAL_LOG_SUMMARY_INTERVAL_MS=3600000")
 	c.start()
 	done := func(what string, answer publicAnswer) string {
 		t.Helper()
@@ -133,10 +135,15 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 	credential := done("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
 		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
 	}))
-	session := done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
-		"agent": c.createAgentOf(key, "agent", modelWithoutImages), "vault_ids": []any{vault},
-		"providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
-	}))
+	agent := c.createAgentOf(key, "agent", modelWithoutImages)
+	create := func() string {
+		t.Helper()
+		return done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
+			"agent": agent, "vault_ids": []any{vault},
+			"providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
+		}))
+	}
+	session := create()
 	want := []string{"session.thread_created"}
 	for _, refusal := range []struct {
 		id, message string
@@ -162,8 +169,139 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 			t.Fatalf("the next turn asked the model\n%s\nwant the refused message %q once", next.Body, earlier)
 		}
 	}
-	c.awaitTranscript(key, session, 30*time.Second, append(want, answered("the next message", "the next reply")...)...)
+	want = append(want, answered("the next message", "the next reply")...)
+	c.awaitTranscript(key, session, 30*time.Second, want...)
 	if arrivals := provider.arrivals(); len(arrivals) != 3 {
 		t.Fatalf("the model was asked %d times; want each refused request once and the answered one", len(arrivals))
+	}
+
+	beside := create()
+	shown := map[string][]string{session: want, beside: {"session.thread_created"}}
+	const refusals = 33
+	for refused := 3; refused <= refusals; refused++ {
+		to := session
+		if refused%2 == 1 {
+			to = beside
+		}
+		message := fmt.Sprintf("a message refused as number %d.", refused)
+		provider.expect(providerExpectation{ID: message, Credential: ownZaiKey, Contains: message, Answer: refusedWith(429, map[string]any{"code": "1113", "message": "no credit"})})
+		c.sendMessage(key, to, message)
+		shown[to] = append(append(shown[to], "user.message "+message, "session.status_running"), failedRequest()...)
+		shown[to] = append(shown[to], "session.error model_request_failed_error: The provider account of the Session's credential has no quota or credit left.", "session.status_idle end_turn")
+		c.awaitTranscript(key, to, 30*time.Second, shown[to]...)
+	}
+	if arrivals := provider.arrivals(); len(arrivals) != refusals+1 {
+		t.Fatalf("the model was asked %d times; want %d refused requests and the answered one", len(arrivals), refusals)
+	}
+	c.stop()
+	logged, suppressed := c.failuresLogged("gateway", "provider_request_streamed_failed", "credential_required")
+	if each := map[string]int{session: 17, beside: 15}; !reflect.DeepEqual(logged, each) || suppressed != 1 {
+		t.Fatalf("of %d refusals the Gateway logged %v by Session and counted %d more; want the first 32, %v, and one more", refusals, logged, suppressed, each)
+	}
+}
+
+type ownKeySession struct {
+	provider, model, key string
+	spent                []providerAnswer
+	throttled            providerAnswer
+	session              string
+	want                 []string
+}
+
+func refusedWith(status int, body map[string]any) providerAnswer {
+	return providerAnswer{Kind: "json", Status: status, Body: map[string]any{"error": body}}
+}
+
+func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreToldApartAndTheNextMessageIsAnswered(t *testing.T) {
+	besideOtherTests(t)
+	c := newEngineChain(t)
+	c.init()
+	provider := c.withModel()
+	key := c.createWorkspace("first")
+	c.start()
+	const vendorWords = "words of the vendor"
+	sessions := []*ownKeySession{
+		{provider: "anthropic", model: anthropicModel,
+			spent: []providerAnswer{
+				refusedWith(400, map[string]any{"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API. " + vendorWords}),
+				refusedWith(402, map[string]any{"type": "billing_error", "message": vendorWords}),
+			},
+			throttled: refusedWith(429, map[string]any{"type": "rate_limit_error", "message": vendorWords})},
+		{provider: "openai", model: "openai/gpt-6.2-astra",
+			spent:     []providerAnswer{refusedWith(429, map[string]any{"type": "insufficient_quota", "code": "insufficient_quota", "message": vendorWords})},
+			throttled: refusedWith(429, map[string]any{"type": "requests", "code": "rate_limit_exceeded", "message": vendorWords})},
+		{provider: "deepseek", model: "deepseek/deepseek-flash",
+			spent:     []providerAnswer{refusedWith(402, map[string]any{"type": "unknown_error", "code": "invalid_request_error", "message": "Insufficient Balance"})},
+			throttled: refusedWith(429, map[string]any{"type": "rate_limit", "message": vendorWords})},
+		{provider: "moonshotai", model: "moonshotai/kimi-k3.1-pro",
+			spent: []providerAnswer{
+				refusedWith(429, map[string]any{"type": "exceeded_current_quota_error", "message": vendorWords}),
+				refusedWith(403, map[string]any{"type": "permission_denied_error", "message": "the balance is not enough"}),
+			},
+			throttled: refusedWith(429, map[string]any{"type": "rate_limit_reached_error", "message": vendorWords})},
+		{provider: "zai", model: modelWithoutImages,
+			spent:     []providerAnswer{refusedWith(429, map[string]any{"code": "1113", "message": vendorWords})},
+			throttled: refusedWith(429, map[string]any{"code": "1302", "message": vendorWords})},
+	}
+	vault, _ := objectOf(t, "create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}), http.StatusOK)["id"].(string)
+	for _, s := range sessions {
+		s.key = "test-own-key-of-" + s.provider
+		credential := objectOf(t, "store the key of "+s.provider, c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
+			"auth": map[string]any{"type": "provider_api_key", "provider_id": s.provider, "access_mode": "user_api_key", "token": s.key}}), http.StatusOK)["id"]
+		s.session, _ = objectOf(t, "create the Session of "+s.provider, c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
+			"agent": c.createAgentOf(key, s.provider, s.model), "vault_ids": []any{vault},
+			"providers": map[string]any{s.provider: map[string]any{"credential_id": credential}}}), http.StatusOK)["id"].(string)
+		s.want = []string{"session.thread_created"}
+	}
+
+	refuse := func(s *ownKeySession, message string, answer providerAnswer, told string) {
+		t.Helper()
+		provider.expect(providerExpectation{ID: s.provider + " " + message, Credential: s.key, Contains: message, Answer: answer})
+		c.sendMessage(key, s.session, message)
+		s.want = append(append(s.want, "user.message "+message, "session.status_running"), failedRequest()...)
+		s.want = append(s.want, "session.error model_request_failed_error: "+told, "session.status_idle end_turn")
+		c.awaitTranscript(key, s.session, 30*time.Second, s.want...)
+	}
+	requests := 0
+	for _, s := range sessions {
+		refuse(s, "a message refused for its key", refusedWith(401, map[string]any{"type": "authentication_error", "message": vendorWords}), "The provider rejected the Session's credential.")
+		for n, answer := range s.spent {
+			refuse(s, fmt.Sprintf("a message refused for the quota %d", n+1), answer, "The provider account of the Session's credential has no quota or credit left.")
+		}
+		requests += 1 + len(s.spent)
+	}
+	for _, s := range sessions {
+		provider.expect(providerExpectation{ID: s.provider + " throttled", Credential: s.key, Contains: "a message throttled once", Answer: s.throttled})
+		provider.expect(providerExpectation{ID: s.provider + " whole", Credential: s.key, Contains: "a message throttled once", Answer: textReply("the whole reply")})
+		c.sendMessage(key, s.session, "a message throttled once")
+		s.want = append(append(s.want, "user.message a message throttled once", "session.status_running"), failedRequest()...)
+		s.want = append(s.want, "session.status_rescheduled", "span.model_request_start", "agent.message the whole reply", "span.model_request_end is_error=false", "session.status_idle end_turn")
+		requests += 2
+	}
+	for _, s := range sessions {
+		c.awaitTranscript(key, s.session, 30*time.Second, s.want...)
+		provider.expect(providerExpectation{ID: s.provider + " next", Credential: s.key, Contains: "the next message", Answer: textReply("the next reply")})
+		c.sendMessage(key, s.session, "the next message")
+		c.awaitTranscript(key, s.session, 30*time.Second, append(s.want, answered("the next message", "the next reply")...)...)
+		requests++
+		for cause, want := range map[string]int{"auth_rejected": 1, "quota_exhausted": len(s.spent), "rate_limited": 1} {
+			if counted := c.measured(13, "providergateway_provider_rejected_total", `provider="`+s.provider+`"`, `cause="`+cause+`"`); counted != float64(want) {
+				t.Errorf("the Gateway counted %v refusals of %s as %s; want %d", counted, s.provider, cause, want)
+			}
+		}
+		for _, event := range c.sessionEvents(key, s.session) {
+			if shown := fmt.Sprint(event); strings.Contains(shown, vendorWords) || strings.Contains(strings.ToLower(shown), "balance") {
+				t.Errorf("an event of the Session of %s shows the vendor's words: %s", s.provider, shown)
+			}
+		}
+	}
+	arrivals := provider.arrivals()
+	if len(arrivals) != requests {
+		t.Errorf("the models were asked %d times; want %d, each refused request once and each throttled one twice", len(arrivals), requests)
+	}
+	for _, arrival := range arrivals {
+		if !strings.HasPrefix(arrival.Credential, "test-own-key-of-") {
+			t.Errorf("the request of %s carried a key other than the Session's own", arrival.Expectation)
+		}
 	}
 }

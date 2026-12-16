@@ -82,21 +82,23 @@ fn start_with<T: TokenPort>(
         TurnWrites::HeldUnanswered,
     );
     let (state_sender, state) = oneshot::channel();
-    let level =
-        move |config: RuntimeConfig, metrics: &Metrics| -> Result<FakeLevel<T>, StartFailure> {
-            let ports = ServerPorts {
-                calls,
-                tokens,
-                gateway: fake_gateway().0,
-                scripts: tetral_runtime_ports::script_host::ScriptHost::absent(),
-                connector: tetral_runtime_ports::mcp_connector::McpConnector::absent(),
-            };
-            let mut level = ServerLevel::new(config, ports, metrics);
-            level.grpc_listen = grpc_listen;
-            level.http_listen = LOCAL;
-            let _ = state_sender.send((level.state(), metrics.clone()));
-            Ok(level)
+    let level = move |_: &tetral_runtime_kernel::Spawner,
+                      config: RuntimeConfig,
+                      metrics: &Metrics|
+          -> Result<FakeLevel<T>, StartFailure> {
+        let ports = ServerPorts {
+            calls,
+            tokens,
+            gateway: fake_gateway().0,
+            scripts: tetral_runtime_ports::script_host::ScriptHost::absent(),
+            connector: tetral_runtime_ports::mcp_connector::McpConnector::absent(),
         };
+        let mut level = ServerLevel::new(config, ports, metrics);
+        level.grpc_listen = grpc_listen;
+        level.http_listen = LOCAL;
+        let _ = state_sender.send((level.state(), metrics.clone()));
+        Ok(level)
+    };
     let start = process_start(&recorded.telemetry);
     let termination = start.termination.clone();
     let started = root.spawn(start_server(root.child(), start, config, level));

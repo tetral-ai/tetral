@@ -193,9 +193,10 @@ Session, the thread and the cause as a fixed code, and counts
 `tetral_session_internal_errors_total{cause}`
 (`workload.RecordInternalError`). Both are written once the outcome is
 stored: an outcome whose transaction rolls back leaves neither. The entry
-writes them for every request it answers `500`: the counter counts each one,
-and the log records of one cause within the default burst window are written
-as one, with the number held back in `diagnostic.suppressed`. The codes are listed in
+writes them for every request it answers `500`. The counter counts each one.
+The log names the first 32 of one cause in a window one by one, so that an
+operator can tell the Sessions apart, and counts the rest in
+`diagnostic.suppressed`. The codes are listed in
 [Agent Controller's README](../services/agent-controller/README.md#records-and-metrics).
 Something that is allowed to be lost leaves a record when it is lost.
 

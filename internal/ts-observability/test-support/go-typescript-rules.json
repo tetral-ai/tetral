@@ -6,6 +6,11 @@
       "want": { "written": 1, "suppressed": 2, "summaries": 1, "summary_suppressed_count": 2, "summary_error_code": "unavailable", "summary_error_message": "connection refused" }
     },
     {
+      "rule": "declared_burst",
+      "given": "one WARN failure whose event declares a burst of 2, written five times at one instant with a configured burst of 1, then a flush",
+      "want": { "written": 2, "suppressed": 3, "summaries": 1, "summary_suppressed_count": 3, "summary_error_code": "unavailable", "summary_error_message": "connection refused" }
+    },
+    {
       "rule": "repeated_traceparent",
       "given": "a gRPC call whose metadata holds two valid traceparent values",
       "traceparents": [

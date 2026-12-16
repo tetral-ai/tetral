@@ -861,13 +861,15 @@
         "session.id": "string",
         "thread.id": "string",
         "validation.member": "string",
-        "workspace.id": "string"
+        "workspace.id": "string",
+        "wait_ms": "integer"
       },
       "level": "INFO",
       "log_type": "app"
     },
     "provider_request_streamed_failed": {
       "audience": "operators",
+      "burst": 32,
       "errors": {
         "aborted": {
           "class": "grpc_status",
@@ -1045,7 +1047,8 @@
         "session.id": "string",
         "thread.id": "string",
         "validation.member": "string",
-        "workspace.id": "string"
+        "workspace.id": "string",
+        "wait_ms": "integer"
       },
       "level": "ERROR",
       "log_type": "app"
@@ -1396,7 +1399,10 @@
       "audience": "operators",
       "labels": {
         "cause": [
+          "auth_rejected",
           "overloaded",
+          "plan_required",
+          "quota_exhausted",
           "rate_limited"
         ],
         "provider": "the Gateway catalogue's provider ids"
@@ -1474,11 +1480,47 @@
       "labels": {},
       "type": "gauge"
     },
+    "providergateway_turns_oldest_queued_seconds": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
+    "providergateway_turns_queue_outcomes_total": {
+      "audience": "operators",
+      "labels": {
+        "outcome": [
+          "admitted",
+          "binding_expired",
+          "cancelled",
+          "overflow",
+          "shutdown_drained",
+          "timed_out"
+        ]
+      },
+      "type": "counter"
+    },
+    "providergateway_turns_queue_wait_seconds": {
+      "audience": "operators",
+      "buckets": "long",
+      "labels": {},
+      "type": "histogram"
+    },
+    "providergateway_turns_queued": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
+    "providergateway_turns_queued_bytes": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
     "providergateway_turns_rejected_total": {
       "audience": "operators",
       "labels": {
         "cause": [
-          "capacity"
+          "capacity",
+          "queue_timeout"
         ]
       },
       "type": "counter"

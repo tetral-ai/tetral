@@ -914,6 +914,123 @@
       "level": "DEBUG",
       "log_type": "app"
     },
+    "runtime_peer_call_abandoned": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "caller.cancelled": "boolean",
+        "component": "string",
+        "connection.generation": "integer",
+        "delivery": "string",
+        "grpc.method": "string",
+        "handoff.count": "integer",
+        "model_request.id": "string",
+        "output.started": "boolean",
+        "peer.service": "string",
+        "remote.acknowledged": "boolean",
+        "runtime.input.id": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "tool.use.event.id": "string",
+        "workspace.id": "string",
+        "write.id": "string"
+      }
+    },
+    "runtime_peer_call_failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "burst": 32,
+      "fields": {
+        "caller.cancelled": "boolean",
+        "component": "string",
+        "connection.generation": "integer",
+        "delivery": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "grpc.method": "string",
+        "handoff.count": "integer",
+        "model_request.id": "string",
+        "output.started": "boolean",
+        "peer.service": "string",
+        "remote.acknowledged": "boolean",
+        "rpc.grpc.status_code": "integer",
+        "rpc.grpc.status_name": "string",
+        "runtime.input.id": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "tool.use.event.id": "string",
+        "workspace.id": "string",
+        "write.id": "string"
+      },
+      "errors": {
+        "aborted": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        },
+        "canceled": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        },
+        "data_loss": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        },
+        "deadline_exceeded": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        },
+        "internal": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        },
+        "resource_exhausted": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        },
+        "unavailable": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        },
+        "unknown": {
+          "class": "dependency_error",
+          "message_safe": "a call to an Engine service ended without a known outcome",
+          "cause": true
+        }
+      }
+    },
+    "runtime_peer_connection_handed_off": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "connection.generation": "integer",
+        "delivery": "string",
+        "grpc.method": "string",
+        "handoff.count": "integer",
+        "model_request.id": "string",
+        "output.started": "boolean",
+        "peer.service": "string",
+        "remote.acknowledged": "boolean",
+        "runtime.input.id": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "tool.use.event.id": "string",
+        "workspace.id": "string",
+        "write.id": "string"
+      }
+    },
     "runtime_process_accepting": {
       "audience": "operators",
       "fields": {

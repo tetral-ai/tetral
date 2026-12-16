@@ -1,6 +1,8 @@
 import { MetricRegistry, OperationMetricsRegistry, operationMetricsText, PressurePoint, renderMetrics } from "@tetral/ts-observability";
 import type { Counter, Gauge, Histogram, OperationOutcome } from "@tetral/ts-observability";
 import type { ProviderAssemblyResources } from "./providers/block-assembler.js";
+import type { TurnQueueOutcome } from "./admission.js";
+import type { ProviderRejectionCause } from "./providers/pool.js";
 import { providerGatewayDeclarations } from "./logger.js";
 
 export class ProviderGatewayMetricsRegistry {
@@ -8,7 +10,13 @@ export class ProviderGatewayMetricsRegistry {
   readonly registry = new MetricRegistry(providerGatewayDeclarations);
   readonly #turnsInProgress: Gauge = this.registry.gauge("providergateway_turns_in_progress", "Provider turns admitted and not yet finished.");
   readonly #turnsLimit: Gauge = this.registry.gauge("providergateway_turns_limit", "Configured concurrent provider turn limit.");
-  readonly #turns = new PressurePoint(this.registry, "providergateway_turns", ["capacity"]);
+  readonly #turns = new PressurePoint(this.registry, "providergateway_turns", ["capacity", "queue_timeout"]);
+  readonly #turnsQueued: Gauge = this.registry.gauge("providergateway_turns_queued", "Provider turns waiting for a free turn slot.");
+  readonly #queuedBytes: Gauge = this.registry.gauge("providergateway_turns_queued_bytes", "Encoded request bytes of the provider turns waiting for a free turn slot.");
+  readonly #oldestQueued: Gauge = this.registry.gauge("providergateway_turns_oldest_queued_seconds", "Age of the oldest provider turn waiting for a free turn slot.");
+  readonly #queueWait: Histogram = this.registry.histogram("providergateway_turns_queue_wait_seconds", "Time a provider turn waited for a free turn slot, however the wait ended.");
+  readonly #queueOutcomes: Counter = this.registry.counter("providergateway_turns_queue_outcomes_total", "Provider turns that found no free turn slot, by what became of them.", ["outcome"]);
+  #oldestQueuedMs: () => number = () => 0;
   readonly #timeToFirstToken: Histogram = this.registry.histogram("providergateway_time_to_first_token_seconds", "Provider dispatch to the stream's first content fragment.", ["provider", "model", "first_kind"]);
   readonly #outputTokensPerSecond: Histogram = this.registry.histogram("providergateway_output_tokens_per_second", "Provider-reported output tokens over the first to last content fragment.", ["provider", "model"]);
   readonly #streamDuration: Histogram = this.registry.histogram("providergateway_stream_duration_seconds", "Provider dispatch to the end of its stream.", ["provider", "model", "outcome"]);
@@ -18,12 +26,24 @@ export class ProviderGatewayMetricsRegistry {
   constructor() {
     this.#turnsInProgress.set(0);
     this.registry.counter("providergateway_turns_rejected_total", "Work refused at this point, by cause.", ["cause"]).add(0, "capacity");
+    this.setQueuedTurns(0, 0);
   }
 
   setTurnLimit(limit: number): void { this.#turnsLimit.set(Math.max(0, limit)); }
   turnAdmitted(inFlight: number): void { this.#turns.admit(); this.#turnsInProgress.set(inFlight); }
   turnReleased(inFlight: number): void { this.#turnsInProgress.set(inFlight); }
-  turnRejected(): void { this.#turns.reject("capacity"); }
+  setQueuedTurns(turns: number, bytes: number): void { this.#turnsQueued.set(turns); this.#queuedBytes.set(bytes); }
+  setOldestQueuedTurn(ageMs: () => number): void { this.#oldestQueuedMs = ageMs; }
+  turnLeftQueue(outcome: TurnQueueOutcome, waitedSeconds: number): void {
+    this.#queueWait.observe(waitedSeconds);
+    this.#recordQueueOutcome(outcome);
+  }
+  turnNotQueued(outcome: TurnQueueOutcome): void { this.#recordQueueOutcome(outcome); }
+  #recordQueueOutcome(outcome: TurnQueueOutcome): void {
+    this.#queueOutcomes.add(1, outcome);
+    if (outcome === "overflow") this.#turns.reject("capacity");
+    if (outcome === "timed_out") this.#turns.reject("queue_timeout");
+  }
 
   observeRequest(outcome: OperationOutcome, durationSeconds: number): void { this.operations.observe("StreamProviderRequest", outcome, durationSeconds); }
   #assemblyResources: ProviderAssemblyResources = {retainedBytes:0,cumulativeContentBytes:0,segments:0,openBlocks:0,identities:0};
@@ -51,9 +71,8 @@ export class ProviderGatewayMetricsRegistry {
     }
   }
 
-  recordProviderRejection(provider: string, statusCode: number): void {
-    const cause = statusCode === 429 ? "rate_limited" : statusCode === 503 || statusCode === 529 ? "overloaded" : undefined;
-    if (cause !== undefined) this.#providerRejected.add(1, provider, cause);
+  recordProviderRejection(provider: string, cause: ProviderRejectionCause): void {
+    this.#providerRejected.add(1, provider, cause);
   }
 
   holdCompleteFrame(bytes: number): () => void {
@@ -95,6 +114,7 @@ export class ProviderGatewayMetricsRegistry {
 
   renderOwn(input: { readonly ready: boolean }): string {
     const memory = process.memoryUsage();
+    this.#oldestQueued.set(this.#oldestQueuedMs() / 1000);
     return [
       renderMetrics(this.registry.collect()),
       metric("providergateway_ready", "Provider Gateway readiness state.", "gauge", input.ready ? 1 : 0),

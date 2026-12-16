@@ -108,6 +108,7 @@ export function classifyOpenAIProviderError(input: ProviderSpecificErrorInput): 
         statusCode: input.statusCode,
       };
     case "insufficient_quota":
+    case "usage_limit_reached":
       return {
         code: "provider_quota_exhausted",
         message: "Provider quota is exhausted or the plan needs attention.",

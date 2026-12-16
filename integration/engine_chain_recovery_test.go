@@ -179,23 +179,34 @@ func TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndI
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
-	session := c.createSession(v.key, v.agent)
-	for _, id := range []string{"down once", "down twice", "down a third time"} {
-		v.provider.expect(providerExpectation{ID: id, Contains: "the lost message", Answer: providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"}})
+	session, beside := c.createSession(v.key, v.agent), c.createSession(v.key, v.agent)
+	lost := map[string]string{session: "the lost message", beside: "the message lost beside it"}
+	for to, message := range lost {
+		for _, id := range []string{"down once", "down twice", "down a third time"} {
+			v.provider.expect(providerExpectation{ID: id + ", " + message, Contains: message, Answer: providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"}})
+		}
+		v.provider.holds("the last retry, "+message, message, "a reply nobody reads")
+		c.sendMessage(v.key, to, message)
 	}
-	v.provider.holds("the last retry", "the lost message", "a reply nobody reads")
-	c.sendMessage(v.key, session, "the lost message")
-	v.provider.reached("the last retry", "arrived", 60*time.Second)
+	for _, message := range lost {
+		v.provider.reached("the last retry, "+message, "arrived", 60*time.Second)
+	}
 	v.killRuntime()
 	v.startRuntime()
 
-	want := []string{"session.thread_created", "user.message the lost message", "session.status_running"}
-	for range 3 {
-		want = append(append(want, failedRequest()...), "session.status_rescheduled")
+	var want []string
+	for _, to := range []string{beside, session} {
+		want = []string{"session.thread_created", "user.message " + lost[to], "session.status_running"}
+		for range 3 {
+			want = append(append(want, failedRequest()...), "session.status_rescheduled")
+		}
+		want = append(append(want, failedRequest()...), "session.error unknown_error: internal error", "session.status_idle retries_exhausted")
+		c.awaitTranscript(v.key, to, 60*time.Second, want...)
+		c.restsWithNothingOwedToARuntime(v, to, "idle stop=retries_exhausted run=false attempts=0 recovery=false")
 	}
-	want = append(append(want, failedRequest()...), "session.error unknown_error: internal error", "session.status_idle retries_exhausted")
-	c.awaitTranscript(v.key, session, 60*time.Second, want...)
-	c.restsWithNothingOwedToARuntime(v, session, "idle stop=retries_exhausted run=false attempts=0 recovery=false")
+	if logged, _ := c.failuresLogged("agent-controller", "session.internal_error", "runtime_lost"); !reflect.DeepEqual(logged, map[string]int{session: 1, beside: 1}) {
+		t.Fatalf("Agent Controller logged the lost turns of %v; want one of each Session, %s and %s", logged, session, beside)
+	}
 
 	v.provider.answers("next", "the next message", "the next reply")
 	c.sendMessage(v.key, session, "the next message")
@@ -205,8 +216,8 @@ func TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndI
 	}
 	v.readForTheNextMessageUnderNoRecovery(session)
 	c.awaitTranscript(v.key, session, 30*time.Second, append(want, answered("the next message", "the next reply")...)...)
-	if arrivals := v.provider.arrivals(); len(arrivals) != 5 {
-		t.Fatalf("the model was asked %d times; want four for the lost message, none after the repair, and one for the next message", len(arrivals))
+	if arrivals := v.provider.arrivals(); len(arrivals) != 9 {
+		t.Fatalf("the model was asked %d times; want four for each lost message, none after the repair, and one for the next message", len(arrivals))
 	}
 }
 

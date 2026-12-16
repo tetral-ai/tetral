@@ -208,6 +208,7 @@ fn each_answer_of_unknown_outcome_is_sent_a_second_time() {
         GrpcCode::DeadlineExceeded,
         GrpcCode::Internal,
         GrpcCode::Unknown,
+        GrpcCode::Cancelled,
     ] {
         run(TestClock::Paused, async {
             let (writer, mut agent_controller) = adapter();
@@ -689,6 +690,7 @@ fn a_commit_that_could_not_be_sent_is_sent_again_under_the_same_identity_and_a_r
     run(TestClock::Paused, async {
         let seen = vec![
             commit_answered(Commit::Input, vec![Err(GrpcCode::Unavailable), Ok(stale())]).await,
+            commit_answered(Commit::Input, vec![Err(GrpcCode::Cancelled), Ok(stale())]).await,
             commit_answered(Commit::Input, vec![Err(GrpcCode::InvalidArgument)]).await,
             commit_answered(Commit::Input, vec![Err(GrpcCode::AlreadyExists)]).await,
             commit_answered(
@@ -707,6 +709,7 @@ fn a_commit_that_could_not_be_sent_is_sent_again_under_the_same_identity_and_a_r
         assert_eq!(
             ends,
             vec![
+                (Ok(Committed::Input(InputCommit::Stale)), 2, true),
                 (Ok(Committed::Input(InputCommit::Stale)), 2, true),
                 (
                     Err(RuntimeFailure::AgentControllerCall(

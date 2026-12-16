@@ -420,34 +420,37 @@ describe("rules shared with the Go library", () => {
     }
   }
 
+  const limited = (event: string, burst: number | undefined, writes: number): Record<string, unknown> => {
+    const lines: string[] = [];
+    const table = parseDeclarations({
+      service: "failure-test",
+      events: { [event]: { level: burst === undefined ? "DEBUG" : "WARN", ...(burst === undefined ? {} : { burst }), log_type: "app", audience: "operators", fields: {}, errors: {
+        unavailable: { class: "dependency", message_safe: "dependency unavailable", cause: true },
+      } } },
+      operations: {}, metrics: {}, spans: {},
+    });
+    const logger = createTetralJsonLogger({
+      write: (line) => { lines.push(line); return true; }, serviceName: "failure-test", declarations: table,
+      monotonicClock: () => 0, diagnostics: { ...diagnosticDefaults, level: "debug" },
+    });
+    for (let repeat = 0; repeat < writes; repeat++) {
+      logger[burst === undefined ? "debug" : "warn"]({ event, ...semanticErrorFields({ errorCode: "unavailable", cause: causeOf(new Error("connection refused")) }) });
+    }
+    const suppressed = logger.stats().suppressed;
+    logger.flush();
+    logger.close();
+    const records = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const summaries = records.filter((record) => record.event === "diagnostic.suppressed");
+    return {
+      written: records.filter((record) => record.event === event).length, suppressed,
+      summaries: summaries.length, summary_suppressed_count: summaries[0]?.["suppressed.count"],
+      summary_error_code: summaries[0]?.["error.code"], summary_error_message: summaries[0]?.["error.message"],
+    };
+  };
+
   const probes: Record<string, (row: Row) => Record<string, unknown> | Promise<Record<string, unknown>>> = {
-    debug_failure_rate_limit: () => {
-      const lines: string[] = [];
-      const table = parseDeclarations({
-        service: "failure-test",
-        events: { "dependency.probed": { level: "DEBUG", log_type: "app", audience: "operators", fields: {}, errors: {
-          unavailable: { class: "dependency", message_safe: "dependency unavailable", cause: true },
-        } } },
-        operations: {}, metrics: {}, spans: {},
-      });
-      const logger = createTetralJsonLogger({
-        write: (line) => { lines.push(line); return true; }, serviceName: "failure-test", declarations: table,
-        monotonicClock: () => 0, diagnostics: { ...diagnosticDefaults, level: "debug" },
-      });
-      for (let repeat = 0; repeat < 3; repeat++) {
-        logger.debug({ event: "dependency.probed", ...semanticErrorFields({ errorCode: "unavailable", cause: causeOf(new Error("connection refused")) }) });
-      }
-      const suppressed = logger.stats().suppressed;
-      logger.flush();
-      logger.close();
-      const records = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
-      const summaries = records.filter((record) => record.event === "diagnostic.suppressed");
-      return {
-        written: records.filter((record) => record.event === "dependency.probed").length, suppressed,
-        summaries: summaries.length, summary_suppressed_count: summaries[0]?.["suppressed.count"],
-        summary_error_code: summaries[0]?.["error.code"], summary_error_message: summaries[0]?.["error.message"],
-      };
-    },
+    debug_failure_rate_limit: () => limited("dependency.probed", undefined, 3),
+    declared_burst: () => limited("dependency.flapped", 2, 5),
     repeated_traceparent: async (row) => {
       const sent = row.traceparents ?? [];
       const metadata = new Metadata();

@@ -241,7 +241,8 @@ export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralL
       }
       window.last = time;
       if (levels[level] > levels[window.level]) { window.level = level; window.emitted = 0; }
-      if (window.emitted >= cfg.burst) { window.suppressed++; counts.suppressed++; return; }
+      const burst = Math.max(cfg.burst, lookupEvent(options.declarations, event)?.burst ?? 0);
+      if (window.emitted >= burst) { window.suppressed++; counts.suppressed++; return; }
       window.emitted++; write(level, event, fields, time);
     } catch (error) {
       if (error instanceof UndeclaredNameError || error instanceof FailureRecordError) throw error;

@@ -66,6 +66,25 @@ func (c *engineChain) logRecords(name string) []map[string]any {
 	return records
 }
 
+func (c *engineChain) failuresLogged(process, event, code string) (bySession map[string]int, suppressed int) {
+	c.t.Helper()
+	bySession = map[string]int{}
+	for _, record := range c.logRecords(process) {
+		if record["error.code"] != code {
+			continue
+		}
+		if record["event"] == event {
+			session, _ := record["session.id"].(string)
+			bySession[session]++
+		}
+		if record["event.original"] == event {
+			count, _ := record["suppressed.count"].(float64)
+			suppressed += int(count)
+		}
+	}
+	return bySession, suppressed
+}
+
 func (c *engineChain) setCapacity(id string, capacity int) {
 	c.t.Helper()
 	path := filepath.Join(c.home, "runtimes", id+".json")

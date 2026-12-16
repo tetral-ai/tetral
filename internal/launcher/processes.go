@@ -144,6 +144,9 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 		}},
 		{name: "gateway", role: roletoken.RoleGateway, command: p.script("gateway"), ready: p.url(portGatewayHTTP) + "/ready", inherit: []string{
 			"TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS",
+			"TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_TURNS",
+			"TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_BYTES",
+			"TETRAL_PROVIDER_GATEWAY_MAX_QUEUE_WAIT_MS",
 			"TETRAL_MCP_CALL_TIMEOUT_MS",
 			"TETRAL_MCP_EXECUTION_TIMEOUT_MS",
 			"TETRAL_MCP_DISCOVERY_TIMEOUT_MS",

@@ -28,6 +28,7 @@ tetral-runtime-protocol = { path = "crates/protocol" }
 tetral-runtime-testkit = { path = "crates/testkit" }
 
 bytes = { version = "=1.12.2", default-features = false, features = ["std"] }
+h2 = { version = "=0.4.20" }
 getrandom = { version = "=0.3.4", default-features = false }
 http = { version = "=1.5.0" }
 http-body-util = { version = "=0.1.5" }

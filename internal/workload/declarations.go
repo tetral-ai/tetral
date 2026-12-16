@@ -23,6 +23,7 @@ type EventDeclaration struct {
 	Level    string                      `json:"level"`
 	LogType  string                      `json:"log_type"`
 	Audience string                      `json:"audience"`
+	Burst    *int                        `json:"burst,omitempty"`
 	Fields   map[string]string           `json:"fields"`
 	Errors   map[string]ErrorDeclaration `json:"errors,omitempty"`
 }
@@ -110,6 +111,9 @@ func ParseDeclarations(data []byte) (*Declarations, error) {
 		}
 		if !validAudience(event.Audience) {
 			return nil, fmt.Errorf("event %q has audience %q", name, event.Audience)
+		}
+		if event.Burst != nil && (*event.Burst < 1 || *event.Burst > 1000) {
+			return nil, fmt.Errorf("event %q declares a burst outside 1 to 1000", name)
 		}
 		for field, kind := range event.Fields {
 			if !slices.Contains([]string{"string", "integer", "number", "boolean"}, kind) {

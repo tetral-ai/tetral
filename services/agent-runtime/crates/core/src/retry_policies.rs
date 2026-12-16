@@ -69,6 +69,7 @@ pub fn a_thread_read_that_failed_is_asked_again(failure: &RuntimeFailure) -> boo
                 | GrpcCode::Aborted
                 | GrpcCode::Internal
                 | GrpcCode::Unknown
+                | GrpcCode::Cancelled
         )
     )
 }
@@ -88,6 +89,7 @@ pub fn outcome_unknown(failure: &RuntimeFailure) -> bool {
                 | GrpcCode::DeadlineExceeded
                 | GrpcCode::Internal
                 | GrpcCode::Unknown
+                | GrpcCode::Cancelled
         )
     )
 }

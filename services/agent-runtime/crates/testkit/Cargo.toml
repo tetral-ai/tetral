@@ -14,6 +14,7 @@ tetral-runtime-server = { workspace = true }
 tetral-runtime-ports = { workspace = true }
 tetral-runtime-protocol = { workspace = true }
 bytes = { workspace = true }
+h2 = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }

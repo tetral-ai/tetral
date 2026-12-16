@@ -451,7 +451,12 @@ impl Recorder {
             window.level = level;
             window.emitted = 0;
         }
-        if window.emitted >= self.config.burst {
+        let declared = self
+            .tables
+            .event(event)
+            .and_then(|declared| declared.burst)
+            .unwrap_or_default();
+        if window.emitted >= self.config.burst.max(declared) {
             window.suppressed += 1;
             self.suppressed.fetch_add(1, Ordering::Relaxed);
             return false;

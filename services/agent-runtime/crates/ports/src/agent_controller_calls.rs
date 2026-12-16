@@ -3,20 +3,21 @@ use std::sync::Arc;
 
 use http::uri::PathAndQuery;
 use prost::Message;
-use tetral_observability::current_traceparent;
+use tetral_observability::{current_traceparent, in_current_span};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_kernel::{Instant, now, within};
 use tonic::client::Grpc;
 use tonic::metadata::MetadataValue;
-use tonic::transport::Channel;
 use tonic_prost::ProstCodec;
 
 use crate::agent_controller_methods::AgentControllerMethod;
 use crate::agent_controller_policy::{
     AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
 };
+use crate::peer_call::PeerCall;
+use crate::peer_channel::PeerChannel;
 use crate::transport::agent_controller_message_bounds;
 
 const TRACEPARENT: &str = "traceparent";
@@ -39,14 +40,14 @@ pub trait AgentControllerCalls: Clone + Send + Sync + 'static {
 
 #[derive(Clone)]
 pub struct GrpcAgentControllerCalls<T: TokenPort> {
-    channel: Channel,
+    channel: PeerChannel,
     policies: Arc<AgentControllerMethodPolicies>,
     tokens: T,
 }
 
 impl<T: TokenPort> GrpcAgentControllerCalls<T> {
     pub fn new(
-        channel: Channel,
+        channel: PeerChannel,
         policies: AgentControllerMethodPolicies,
         tokens: T,
     ) -> GrpcAgentControllerCalls<T> {
@@ -118,24 +119,18 @@ impl<T: TokenPort> AgentControllerCalls for GrpcAgentControllerCalls<T> {
         let traceparent = current_traceparent().map(|traceparent| traceparent.to_string());
         let channel = self.channel.clone();
         let tokens = self.tokens.clone();
-        async move {
-            let exchange = async move {
-                let mut outgoing = tonic::Request::new(request);
-                if let Some(deadline) = deadline {
-                    outgoing.set_timeout(deadline.saturating_duration_since(now()));
-                }
-                caller(&tokens, &mut outgoing)?;
-                if let Some(value) = traceparent.and_then(|value| value.parse().ok()) {
-                    outgoing.metadata_mut().insert(TRACEPARENT, value);
-                }
-                let mut client = Grpc::new(channel)
+        in_current_span(async move {
+            let ids = M::ids(&request);
+            let mut outgoing = tonic::Request::new(request);
+            caller(&tokens, &mut outgoing)?;
+            if let Some(value) = traceparent.and_then(|value| value.parse().ok()) {
+                outgoing.metadata_mut().insert(TRACEPARENT, value);
+            }
+            let mut call = PeerCall::new(channel.peer(), M::NAME, ids, deadline);
+            let exchange = async {
+                Grpc::new(channel.dispatch(&mut call))
                     .max_encoding_message_size(bounds.send)
-                    .max_decoding_message_size(bounds.receive);
-                client
-                    .ready()
-                    .await
-                    .map_err(|_| RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable))?;
-                client
+                    .max_decoding_message_size(bounds.receive)
                     .unary(
                         outgoing,
                         path,
@@ -145,11 +140,16 @@ impl<T: TokenPort> AgentControllerCalls for GrpcAgentControllerCalls<T> {
                     .map(tonic::Response::into_inner)
                     .map_err(|status| status_failure(&status))
             };
-            match deadline {
+            let answer = match deadline {
                 None => exchange.await,
                 Some(deadline) => within_deadline(deadline, exchange).await,
+            };
+            match &answer {
+                Ok(_) => call.completed(),
+                Err(failure) => call.failed(failure.grpc_code().unwrap_or(GrpcCode::Unknown)),
             }
-        }
+            answer
+        })
     }
 }
 

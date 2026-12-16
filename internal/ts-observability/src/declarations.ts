@@ -14,6 +14,7 @@ export interface EventDeclaration {
   readonly level: DeclaredLevel;
   readonly log_type: "app" | "audit";
   readonly audience: Audience;
+  readonly burst?: number;
   readonly fields: Readonly<Record<string, FieldType>>;
   readonly errors?: Readonly<Record<string, ErrorDeclaration>>;
 }
@@ -50,11 +51,14 @@ export function parseDeclarations(value: unknown): Declarations {
   if (typeof table.service !== "string" || table.service === "") throw new Error("observability table has no service");
   const events = object(table.events, "events");
   for (const [name, raw] of Object.entries(events)) {
-    const event = object(raw, `event ${name}`, ["level", "log_type", "audience", "fields", "errors"]);
+    const event = object(raw, `event ${name}`, ["level", "log_type", "audience", "burst", "fields", "errors"]);
     if (!eventNamePattern.test(name)) throw new Error(`event ${name} is not a valid event name`);
     if (!levels.has(event.level as string)) throw new Error(`event ${name} has an invalid level`);
     if (event.log_type !== "app" && event.log_type !== "audit") throw new Error(`event ${name} has an invalid log_type`);
     if (!audiences.has(event.audience as string)) throw new Error(`event ${name} has an invalid audience`);
+    if (event.burst !== undefined && (!Number.isInteger(event.burst) || (event.burst as number) < 1 || (event.burst as number) > 1_000)) {
+      throw new Error(`event ${name} declares a burst outside 1 to 1000`);
+    }
     for (const [field, type] of Object.entries(object(event.fields, `event ${name} fields`))) {
       if (!fieldTypes.has(type as string)) throw new Error(`event ${name} field ${field} has an invalid type`);
     }

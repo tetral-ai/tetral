@@ -404,7 +404,7 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
         let attempt = owner.spawn_durable(
             WRITER_COMPONENT,
             deadline,
-            self.calls.call::<M>(request, None),
+            self.calls.call::<M>(request, Some(deadline)),
         );
         match attempt.end().await {
             AttemptEnd::Answered(Ok(response)) => answer(response),

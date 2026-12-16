@@ -62,7 +62,7 @@ export function createProviderGatewayApp(options: ProviderGatewayAppOptions): Pr
       targetBytes: options.config.requestMediaTargetBytes,
     },
     providerStreamer: options.providerStreamer,
-    maxConcurrentTurns: options.config.maxConcurrentTurns,
+    turnAdmission: options.config.turnAdmission,
     ...(options.assemblyBounds === undefined ? {} : {assemblyBounds:options.assemblyBounds}),
     ...(options.previewPublisher === undefined ? {} : {previewProducerFactory:(request:ProviderRequest)=>options.previewPublisher!.createProducer(request)}),
     ...(options.observeAssemblyResources === undefined ? {} : {observeAssemblyResources:options.observeAssemblyResources}),
