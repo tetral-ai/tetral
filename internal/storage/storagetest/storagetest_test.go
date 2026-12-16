@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -777,6 +778,49 @@ func TestDatabaseFailureClassificationPreservesSafeNativeAndContextDistinction(t
 				if !strings.Contains(err.Error(), "context="+test.caller) || !strings.Contains(err.Error(), "native="+test.native) {
 					t.Fatal("diagnostic failed to retain classified cause/context")
 				}
+			}
+		})
+	}
+}
+
+func TestARefusedConnectionKeepsItsSQLStateWhetherOrNotTheConnectionLimitCanBeRead(t *testing.T) {
+	ctx := context.Background()
+	source := NewPostgreSQLDB(t)
+	handleMu.RLock()
+	handle := handles[source]
+	handleMu.RUnlock()
+	control := openPool(handle.controlConfig)
+	defer func() { _ = control.Close() }()
+	if _, err := control.ExecContext(ctx, "ALTER ROLE "+handle.runtimeRole+" CONNECTION LIMIT 0"); err != nil {
+		t.Fatal(err)
+	}
+	refused := openPool(handle.runtimeConfig)
+	defer func() { _ = refused.Close() }()
+	refusal := refused.PingContext(ctx)
+	if postgres := (*pgconn.PgError)(nil); !errors.As(refusal, &postgres) || postgres.Code != "53300" {
+		t.Fatalf("a role with no connection left was answered %v; want SQLSTATE 53300", refusal)
+	}
+	limit, err := ConnectionLimit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := openPool(handle.controlConfig)
+	_ = closed.Close()
+	for _, test := range []struct {
+		name    string
+		control *sql.DB
+		limit   string
+	}{
+		{"the limit is read", control, strconv.Itoa(limit)},
+		{"the limit is refused too", refused, "unread"},
+		{"the limit fails for another reason", closed, "unread"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := connectFailure(ctx, "connect_clone_runtime", handle.database, refusal, test.control).Error()
+			want := `storagetest: database setup failed at stage "connect_clone_runtime" for database "` + handle.database +
+				`" (operation=setup.connect context=none native=postgresql sqlstate=53300 max_connections=` + test.limit + ")"
+			if got != want {
+				t.Fatalf("the refusal is reported as\n%s\nwant\n%s", got, want)
 			}
 		})
 	}

@@ -105,6 +105,46 @@ TASK_PARENTS = "task-parents"
 TASK_PARENTS_VARIABLE = "TETRAL_TESTS_TASK_PARENTS"
 
 
+NOT_RUN = re.compile(r"^## (.+)\n\nResult: not run: (.+(?:\n.+)*)", re.M)
+CONTAINER_FALLBACK = (
+    "run it in a container whose user is not root and has passwordless sudo "
+    "(docs/testing.md, \"Cases that need passwordless sudo\")"
+)
+
+
+def cases_not_run(acceptance, earlier=()):
+    """Each case that this run's acceptance records leave as not run, with its
+    test, its reason and, when the host only lacks `sudo -n`, where it can run."""
+    found = []
+    for path in sorted(set(acceptance.glob("*.md")) - set(earlier)):
+        text = path.read_text()
+        header = re.match(r"# (.+) on \S+ at \S+\n", text)
+        read = NOT_RUN.findall(text)
+        if len(read) != len(re.findall(r"^Result: not run", text, re.M)):
+            found.append({"test": header[1] if header else path.name,
+                          "reason": f"{path.name} leaves a case as not run in a form this script cannot read"})
+        for case, reason in read:
+            entry = {"test": header[1] if header else path.name, "case": case, "reason": " ".join(reason.split())}
+            if "sudo" in reason:
+                entry["fallback"] = CONTAINER_FALLBACK
+            found.append(entry)
+    return found
+
+
+def summary(report):
+    """What the run leaves unproven, for the end of its output."""
+    skipped = [{"test": f"{test['package']} {test['name']}", "reason": "go test skipped it"}
+               for test in report.get("tests", []) if test["result"] == "skip"]
+    open_cases = report.get("not_run", []) + skipped
+    lines = [f"{report['profile']}: {'passed' if report['success'] else 'did not pass'}, {len(open_cases)} not run"]
+    for entry in open_cases:
+        lines.append(f"  not run: {entry['test']}" + (f": {entry['case']}" if "case" in entry else ""))
+        lines.append(f"    reason: {entry['reason']}")
+        if "fallback" in entry:
+            lines.append(f"    instead: {entry['fallback']}")
+    return "\n".join(lines)
+
+
 class Stopped(Exception):
     """SIGINT or SIGTERM reached this script, or the run reached its limit."""
 
@@ -381,6 +421,7 @@ def main():
     evidence.mkdir(parents=True, exist_ok=True)
     acceptance = evidence / "acceptance"
     acceptance.mkdir(exist_ok=True)
+    earlier = set(acceptance.glob("*.md"))
     environment = dict(os.environ, TETRAL_ACCEPTANCE_DIR=str(acceptance))
     report = {
         "profile": args.profile, "commands": [], "selected_tests": [], "success": False,
@@ -489,6 +530,7 @@ def main():
             signal.alarm(0)
             report["success"] = True
             save()
+            print(summary(report), flush=True)
             return 0
         if platform.system() == "Linux":
             report["bwrap"] = check_bwrap()
@@ -566,7 +608,9 @@ def main():
             else:
                 own["path"].unlink(missing_ok=True)
             own["lock"].close()
+            report["not_run"] = cases_not_run(acceptance, earlier)
             save()
+            print(summary(report), flush=True)
     return 1 if "left" in report else 0
 
 

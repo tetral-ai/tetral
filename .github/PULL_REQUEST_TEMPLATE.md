@@ -1,34 +1,11 @@
-<!-- Fill via CONTRIBUTING.md (coding agents: the pr-selfcheck skill).
-     Fixed headings, fixed order. Write "none" where an axis does not apply —
-     do not delete headings. The sheet is the review's entry point: a PR that
-     cannot fill every heading truthfully is not ready for review. -->
+## Goal
 
-## Intent
-
-
-## Information flow
-
-
-## Life cycle
-
-
-## Ownership
-
-
-## Invariants
-
-
-## Deviations
-
-
-## Docs
-
+<!-- The problem, the scope, and the boundary whose behavior changes. -->
 
 ## Tests
 
+<!-- Red without the change and green with it, at the real boundary. Exact commands, counts and times. What was not observed. -->
 
-## Risk
+## Risk and revert
 
-
-## How to revert
-
+<!-- What could still go wrong, the settings that change it, and what a revert must undo. -->

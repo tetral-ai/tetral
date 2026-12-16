@@ -18,3 +18,6 @@ cross it.
   recovers expired registrations at its next start.
 - A failure records its stage and classified scalars, never the driver's
   error, SQL text or connection details.
+- A refused connection keeps its SQLSTATE and adds the server's
+  `max_connections`, or `unread` when that query is refused as well.
+  `connectionlimit` prints the same number for `scripts/chain.py`.

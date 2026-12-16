@@ -38,7 +38,7 @@ process that the test kills for real.
 | --- | --- | --- |
 | `make build` | Builds the four Go programs, the Gateway's bundle, the Runtime's release program, the code-mode host (through its builder) and the script host's release program into `bin/`, and installs the fake provider's packages. | Go, Bun, `rustup`, Python 3 |
 | `make lint` | `make lint-go` (`go vet` and golangci-lint over the root module), `make lint-runtime` (`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace and in the script host) and `make lint-gateway` (`bun run typecheck` in the Gateway). | golangci-lint v2.11.4 |
-| `make test` | The tests that need no infrastructure, below: `make test-go`, `make test-runtime` (after `code-mode-host` puts `bin/codex-code-mode-host` in place from its cache) and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3, and for `integration/static` Bun, npm, Buf v1.70.0 and `protoc-gen-prost` and `protoc-gen-tonic` (`./scripts/install-rust-proto-plugins.sh`) |
+| `make test` | The tests that need no infrastructure, below: `make test-go` (after `make test-scripts`, the tests of `scripts/`), `make test-runtime` (after `code-mode-host` puts `bin/codex-code-mode-host` in place from its cache) and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3, and for `integration/static` Bun, npm, Buf v1.70.0 and `protoc-gen-prost` and `protoc-gen-tonic` (`./scripts/install-rust-proto-plugins.sh`) |
 | `make test-db` | `go test -race` over `./internal/... ./services/... ./cmd/...`, every Go test that needs a database and the object store tests. | `TETRAL_TEST_DATABASE_URL`, `TETRAL_TEST_MINIO_ENDPOINT`, Docker, Bun |
 | `make test-gateway-db` | All Gateway files named `*-postgresql.test.ts`. | `TETRAL_TEST_DATABASE_URL` |
 | `make test-fakeprovider` | The fake provider's typecheck and tests. | Bun |
@@ -100,6 +100,25 @@ docker compose up -d --wait
 export TETRAL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:7799/postgres?sslmode=disable'
 go test -race -count=1 ./internal/... ./services/... ./cmd/...
 ```
+
+The compose file sets `max_connections=300`, enough for six Engine stacks.
+PostgreSQL reads it when it starts, and the data in the volume stays: `docker
+compose up -d --wait` replaces the container of an older checkout and keeps
+its volume. A container that was only restarted still has the old limit, as
+has any other PostgreSQL. `scripts/chain.py run` prints the server's real
+limit, and by hand it is:
+
+```sh
+docker compose exec postgres psql -U postgres -Atc 'SHOW max_connections'
+```
+
+A limit written into `postgresql.auto.conf` with `ALTER SYSTEM` does not count
+here, because the command line wins. When the volume itself must go, for
+example after a change of PostgreSQL's major version, `docker compose down -v`
+deletes it with all its data.
+
+A test that finds no free connection fails with `SQLSTATE 53300` (`remaining
+connection slots are reserved`) and the limit it could read, or `unread`.
 
 For disposable tests on Linux, the Go database job and the four CI
 integration shards put PostgreSQL data on a bounded tmpfs. Cloning and
@@ -279,6 +298,10 @@ python3 scripts/verify-cli.py <profile> --evidence-dir <directory>
 | `task-capacity` | the one test of 5,000 tasks on one stream | 4 min |
 | `reference` | `go vet`, `golangci-lint run` and `go test -race` inside `cli/reference` | 20 s |
 
+Each run ends with its result and names every case that did not run, with the
+reason and where it can run. `verification.json` holds the same list as
+`not_run`. A case that did not run is no pass.
+
 Run these four profiles before pushing a CLI change. Use `full-ledger`
 only for a focused replay check. It already runs in `functional`.
 The command needs the
@@ -364,6 +387,43 @@ only in `tests/container_tool_user.rs`: an `ubuntu:24.04` container named
 root can drop its tasks to another user, which a user namespace allows only
 with `newuidmap`. It needs Docker. A run killed with SIGKILL can leave that
 container running; `docker rm --force` of its name ends it.
+
+### Cases that need passwordless sudo
+
+A few cases put files of root in the way of the CLI. Without `sudo -n` they
+report `not run`. Run them in a container whose user is not root and has
+passwordless sudo, never by giving your own account that right:
+
+```sh
+docker build -t tetral-cli-sudo --build-arg USER_ID="$(id -u)" - <<'EOF'
+FROM ubuntu:24.04
+ARG USER_ID
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates fuse3 gcc git libc6-dev libssl-dev pkg-config procps python3 sudo \
+ && { getent passwd "$USER_ID" || useradd --uid "$USER_ID" tests; } \
+ && echo 'ALL ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tests
+EOF
+go_root=$(go env GOROOT) records=$(mktemp -d)
+checkout=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+docker run --rm --user "$(id -u):$(id -g)" --device /dev/fuse \
+  --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
+  --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+  -e HOME="$HOME" -e PATH="$HOME/.cargo/bin:$go_root/bin:/usr/bin:/bin" \
+  -e GOTOOLCHAIN=local -e TETRAL_ACCEPTANCE_DIR="$records" \
+  -v "$HOME/.cargo:$HOME/.cargo" -v "$HOME/.rustup:$HOME/.rustup:ro" \
+  -v "$HOME/go:$HOME/go" -v "$HOME/.cache/go-build:$HOME/.cache/go-build" \
+  -v "$go_root:$go_root:ro" -v /usr/bin/bwrap:/usr/bin/bwrap:ro \
+  -v "$checkout:$checkout" -v "$records:$records" -w "$PWD/cli" tetral-cli-sudo \
+  cargo nextest run --locked --no-fail-fast -E 'test(=close_reports_root_owned_residuals_and_replays_the_same_loss_and_cleanup_result)
+    | test(=an_unsafe_socket_directory_is_refused_and_changes_nothing)
+    | test(=an_unsafe_socket_directory_stops_server_run_and_stays_as_it_is)
+    | test(=each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_it)'
+grep -H 'Result: not run' "$records"/*.md
+```
+
+Run it at the repository root. The last command prints nothing when every case
+ran. The container mounts your Cargo and Go caches, so it needs no second
+download.
 
 ## Manual compatibility check
 
@@ -468,37 +528,54 @@ not remove fails the run and is named.
 
 ## Before a push
 
-The author of a change runs this check before pushing it, and coding agents
-reach it as the `verify` skill (`.claude/skills/verify`,
-`.agents/skills/verify`). It has three steps.
+The checks have two speeds: the fast ones while you work, and the full gate
+once, on the commit you open a pull request with. Coding agents reach both as
+the `verify` skill, whose default is the fast one.
 
-**1. The cheapest checks of what changed.**
+### Before a commit
+
+The cheapest checks of what changed:
 
 | What changed | What runs |
 | --- | --- |
 | a Go package | `go vet` and `golangci-lint run` over it, and `go test -race -count=1` of it, with `TETRAL_TEST_DATABASE_URL` set when its tests need a database |
 | `services/agent-runtime/`, `internal/rs-observability/` | `make lint-runtime`, and `cargo nextest run --locked -p <crate>` of each changed crate |
 | `services/gateway/` | `make lint-gateway`, `bun test` of each changed package, and `make test-gateway-db` when a store changed |
-| `cli/`, `protocol/` | `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>` with the profiles of [the CLI's tests](#the-clis-tests) |
+| `cli/`, `protocol/` | `cargo test` of the changed crate inside `cli/`, with `TETRAL_ACCEPTANCE_DIR` set |
+| `scripts/` | `make test-scripts` |
+| a path through several processes | the programs rebuilt, then `python3 scripts/chain.py run TestName` with the one or two tests of that path |
 
-**2. The five processes, once.** Any change of Engine's processes builds them
-and runs a whole-system test: the tests of the changed path when it has any,
-and in every case the shortest one, about 3 s:
+`python3 scripts/chain.py find WORD...` names the tests of a path
+([how both work](../integration/README.md#find-a-test-and-run-it)).
+
+### Before a pull request
+
+**1. Engine**, when anything but the CLI changed: `make build`, `make lint`
+and `make test`, and the tests that need a database of each changed package.
+
+**2. The five processes**, when a change reaches one of them. Run every new
+and changed whole-system test together, and in every case the shortest one,
+about 3 s:
 
 ```sh
-make build
-TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -count=1 -v ./integration \
-  -run '^TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle$'
+python3 scripts/chain.py run \
+  TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle \
+  TestNewOne TestChangedOne
 ```
 
-The test starts `tetral-server` in a home and on ports of its own, on the
-PostgreSQL of `TETRAL_TEST_DATABASE_URL` and the fake provider, sends a
-message through the public address and reads the answer and the rows; when
-it ends, it ends the processes and removes their directory. `pgrep -l
-'^tetral-'` then lists no process the run started.
+They share one `-race` process and two Engine stacks, as in a CI shard, so a
+test that only passes alone or on a larger machine fails here. The run starts
+`tetral-server` in a home and on ports of its own. When it ends, it ends the
+processes and removes their directory. `pgrep -l '^tetral-'` then lists no
+process the run started.
 
-**3. The record.** The `Tests` heading of the pull request names each command
-that ran, with its counts and its time, or `none` and the reason.
+**3. The CLI**, when `cli/` or `protocol/` changed:
+`python3 scripts/verify-cli.py <profile> --evidence-dir <dir>` with the four
+profiles of [the CLI's tests](#the-clis-tests). Read the cases it lists as not
+run.
+
+**4. The record.** The `Tests` heading of the pull request names each command
+that ran, with its counts and its time, and what did not run and why.
 
 ## CI
 
