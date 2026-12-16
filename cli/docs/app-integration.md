@@ -85,8 +85,8 @@ the applicable upstream project and runtime notices and stay with the shipped
 archive contents. On Linux it
 places `bwrap`, `COPYING`, `COPYING.libcap` and `COPYING.openssl` from the
 same archive beside them, since
-`tetral` runs tools through that `bwrap` when the machine has no usable
-system one. Acme signs its bundle and has a bundle identifier, and this one
+`tetral` runs tools through that `bwrap` when the first one on `PATH` is
+older than bubblewrap 0.9.0, as on Debian 12, or there is none. Acme signs its bundle and has a bundle identifier, and this one
 app launches every `tetral` command. There is no installer, no Tetral
 signature and no self-update. The version matrix in
 [`cli/README.md`](../README.md#versions) names what each release speaks.

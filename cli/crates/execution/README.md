@@ -78,12 +78,19 @@ which owns that task's process tree; the translation of a call's
   the task's paths in the App Server, the drive mounts this process serves
   among them. They run on blocking threads, never on the runtime's workers,
   so that the Drive sync owner that answers those reads can always run.
-- The `bwrap` is the one Codex's helper picks for the same command: the
-  system `bwrap` on `PATH` that passes the `--help` probe, otherwise the
-  bundled one beside `tetral`. A valid, nonzero `CODEX_BWRAP_SHA256` checks
-  its digest; the existing development mode with a missing or all-zero
-  digest skips that check. None,
-  WSL1 or a refusal of user namespaces rejects the call
+- The check picks the `bwrap` and the launch carries that choice: the first
+  `bwrap` on `PATH` that commands cannot change when its `--help` lists
+  `--as-pid-1`, `--perms` and `--argv0` (bubblewrap 0.9.0 or later),
+  otherwise the bundled one beside `tetral`. Codex's helper looks for a
+  `bwrap` again and would accept one without `--argv0`, under which `tetral`
+  cannot run as the helper's inner stage; after the choice of the bundled
+  one the launcher environment therefore has no `PATH` (`Available`,
+  `isolation/mod.rs`), so the helper finds only that one, while the command
+  still gets its own `PATH` from descriptor 4. A valid, nonzero
+  `CODEX_BWRAP_SHA256` checks its digest; the existing development mode with
+  a missing or all-zero digest skips that check. No usable `bwrap`, with a
+  message that names what the one on `PATH` lacks and what is wrong beside
+  `tetral`, WSL1 or a refusal of user namespaces rejects the call
   `sandbox_unavailable`; a command the transform cannot build rejects it
   `unsupported_policy`; neither starts a process (`isolation/linux.rs`).
   Every `bwrap` it could pick, like the running `tetral`, is a trusted
@@ -95,8 +102,8 @@ which owns that task's process tree; the translation of a call's
   naming that path, before any probe, and `tetral` as `codex-linux-sandbox`
   ends the command with that message before the launch. The check walks the
   App Server's `PATH`; the helper uses that same trusted launcher `PATH`,
-  independently of the task's requested environment (`isolation::planted_launcher`,
-  `isolation/linux.rs`).
+  or none with the bundled `bwrap`, independently of the task's requested
+  environment (`isolation::planted_launcher`, `isolation/linux.rs`).
 - A missing protected path stays uncreatable. The Codex crates mount an
   empty read-only entry at a missing top-level `.git` of a writable path, and
   at a missing `read` or `deny` path inside one, which `bwrap` must first

@@ -81,7 +81,14 @@ impl Default for Isolation {
 }
 
 #[derive(Debug)]
-pub struct Available(());
+pub struct Available(Launcher);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Launcher {
+    Platform,
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    Bundled,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
@@ -211,7 +218,7 @@ impl Isolation {
     ) -> Result<Available, PolicyRejection> {
         if let Mode::Container { .. } = self.mode {
             return if permissions.is_open() {
-                Ok(Available(()))
+                Ok(Available(Launcher::Platform))
             } else {
                 Err(PolicyRejection {
                     code: RejectionCode::UnsupportedPolicy,
@@ -224,21 +231,21 @@ impl Isolation {
         #[cfg(target_os = "macos")]
         let checked = {
             let _ = (permissions, cwd, tetral);
-            macos::check(self).await
+            macos::check(self).await.map(|()| Launcher::Platform)
         };
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let checked = {
             let _ = (permissions, cwd, tetral);
-            Err(Refusal::Unavailable(
+            Err::<Launcher, _>(Refusal::Unavailable(
                 "this system has no platform isolation".into(),
             ))
         };
-        checked.map(|()| Available(())).map_err(Refusal::rejection)
+        checked.map(Available).map_err(Refusal::rejection)
     }
 
     pub async fn launch(
         &self,
-        _available: &Available,
+        available: &Available,
         command: Command,
         permissions: &TaskPermissions,
         cwd: &Path,
@@ -260,6 +267,9 @@ impl Isolation {
         let environment = environment.map(OwnedFd::from).map(duplicate).transpose()?;
         let start_reader = duplicate(OwnedFd::from(start_reader))?;
         let mut launcher_environment = crate::env::launcher_environment(std::env::vars_os());
+        if available.0 == Launcher::Bundled {
+            launcher_environment.remove("PATH");
+        }
         if (permissions.profile().network_sandbox_policy().is_enabled()
             || self.mode != Mode::Sandboxed)
             && let Some((name, value)) = state::seams::harness_variable()
