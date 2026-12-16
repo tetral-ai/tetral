@@ -634,7 +634,8 @@ the isolated harness tests without starting the CLI.
   LAN address, and a `disabled` task across 20 seconds of the clock while
   the heartbeats are ACKed and a `direct` task connects; each unusable
   `bwrap`, one that the test user could have planted among them, rejected
-  before any process starts, by the harness and as a `tool.execute`; and the
+  before any process starts, by the harness and as a `tool.execute`; a
+  `bwrap` without `--argv0` passed over for the bundled one; and the
   bundled `bwrap` with its digest.
 - `tests/isolation_macos.rs`: real restricted processes on macOS under
   `sandbox-exec`: the shared probe tables by the harness and as calls of an
