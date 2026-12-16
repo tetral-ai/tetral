@@ -153,7 +153,7 @@ func TestAParentsRequestSentWhileTheGatewayRetiresTheConnectionOfItsSubAgentsRep
 }
 
 func TestASubAgentInterruptedWhileTheGatewayRetiresItsConnectionStaysStopped(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, by := range []string{"its parent", "the user"} {
 		t.Run("by "+by, func(t *testing.T) {
 			besideOtherTests(t)
@@ -204,7 +204,7 @@ func TestASubAgentInterruptedWhileTheGatewayRetiresItsConnectionStaysStopped(t *
 }
 
 func TestARequestTheGatewayTookAndThenCancelledIsNotSentAgain(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, when := range []string{"before its reply began", "after a part of its reply"} {
 		t.Run(when, func(t *testing.T) {
 			besideOtherTests(t)

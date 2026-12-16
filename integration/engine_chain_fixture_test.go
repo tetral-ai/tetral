@@ -124,12 +124,24 @@ var chainTestsRunning = sync.OnceValue(func() chan struct{} {
 	return make(chan struct{}, max(atOnce, 1))
 })
 
+var testsHoldingAStack sync.Map
+
 func besideOtherTests(t *testing.T) {
 	t.Helper()
+	for above := t.Name(); strings.Contains(above, "/"); {
+		above = above[:strings.LastIndex(above, "/")]
+		if _, holds := testsHoldingAStack.Load(above); holds {
+			t.Fatalf("%s holds an Engine stack until this subtest ends, so the two can wait for each other forever; have it call t.Parallel alone", above)
+		}
+	}
 	t.Parallel()
 	running := chainTestsRunning()
 	running <- struct{}{}
-	t.Cleanup(func() { <-running })
+	testsHoldingAStack.Store(t.Name(), true)
+	t.Cleanup(func() {
+		testsHoldingAStack.Delete(t.Name())
+		<-running
+	})
 }
 
 var portBlocks = struct {

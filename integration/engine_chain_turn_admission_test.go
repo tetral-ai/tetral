@@ -183,7 +183,7 @@ func TestAFreeTurnSlotGoesToTheWorkspaceWithFewerRunningTurnsAndWithinAWorkspace
 }
 
 func TestAWorkspaceThatFillsItsShareOfTheWaitingTurnsIsRefusedWhileAnothersSmallTurnStillWaitsAndRunsFirst(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	t.Run("by the number of its turns and then all workspaces together", func(t *testing.T) {
 		besideOtherTests(t)
 		w := newWaitingTurns(t, turnLimits(1, 3, 1<<26)...)
