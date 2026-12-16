@@ -121,6 +121,7 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 	c.init()
 	provider := c.withModel()
 	key := c.createWorkspace("first")
+	c.env = append(c.env, "TETRAL_LOG_SUMMARY_INTERVAL_MS=3600000")
 	c.start()
 	done := func(what string, answer publicAnswer) string {
 		t.Helper()
@@ -134,10 +135,15 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 	credential := done("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
 		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
 	}))
-	session := done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
-		"agent": c.createAgentOf(key, "agent", modelWithoutImages), "vault_ids": []any{vault},
-		"providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
-	}))
+	agent := c.createAgentOf(key, "agent", modelWithoutImages)
+	create := func() string {
+		t.Helper()
+		return done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
+			"agent": agent, "vault_ids": []any{vault},
+			"providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
+		}))
+	}
+	session := create()
 	want := []string{"session.thread_created"}
 	for _, refusal := range []struct {
 		id, message string
@@ -163,9 +169,34 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 			t.Fatalf("the next turn asked the model\n%s\nwant the refused message %q once", next.Body, earlier)
 		}
 	}
-	c.awaitTranscript(key, session, 30*time.Second, append(want, answered("the next message", "the next reply")...)...)
+	want = append(want, answered("the next message", "the next reply")...)
+	c.awaitTranscript(key, session, 30*time.Second, want...)
 	if arrivals := provider.arrivals(); len(arrivals) != 3 {
 		t.Fatalf("the model was asked %d times; want each refused request once and the answered one", len(arrivals))
+	}
+
+	beside := create()
+	shown := map[string][]string{session: want, beside: {"session.thread_created"}}
+	const refusals = 33
+	for refused := 3; refused <= refusals; refused++ {
+		to := session
+		if refused%2 == 1 {
+			to = beside
+		}
+		message := fmt.Sprintf("a message refused as number %d.", refused)
+		provider.expect(providerExpectation{ID: message, Credential: ownZaiKey, Contains: message, Answer: refusedWith(429, map[string]any{"code": "1113", "message": "no credit"})})
+		c.sendMessage(key, to, message)
+		shown[to] = append(append(shown[to], "user.message "+message, "session.status_running"), failedRequest()...)
+		shown[to] = append(shown[to], "session.error model_request_failed_error: The provider account of the Session's credential has no quota or credit left.", "session.status_idle end_turn")
+		c.awaitTranscript(key, to, 30*time.Second, shown[to]...)
+	}
+	if arrivals := provider.arrivals(); len(arrivals) != refusals+1 {
+		t.Fatalf("the model was asked %d times; want %d refused requests and the answered one", len(arrivals), refusals)
+	}
+	c.stop()
+	logged, suppressed := c.failuresLogged("gateway", "provider_request_streamed_failed", "credential_required")
+	if each := map[string]int{session: 17, beside: 15}; !reflect.DeepEqual(logged, each) || suppressed != 1 {
+		t.Fatalf("of %d refusals the Gateway logged %v by Session and counted %d more; want the first 32, %v, and one more", refusals, logged, suppressed, each)
 	}
 }
 

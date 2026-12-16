@@ -312,6 +312,7 @@
       "level": "WARN",
       "log_type": "app",
       "audience": "operators",
+      "burst": 32,
       "fields": {
         "delivery.max_tries": "integer",
         "delivery.tries": "integer",

@@ -1743,9 +1743,10 @@ quiet seconds and one `pressure.rejecting_ended` with the episode's
 after the last one. The turn's `provider_request_streamed` summary stays `INFO`
 for a refused admission, a request validation or caller denial and a
 cancellation; every other failed turn writes `ERROR`
-`provider_request_streamed_failed` instead. Provider stream counters, assembly
-gauges and pending-frame bytes keep their meaning. Stage durations are exported
-only through the operation histograms.
+`provider_request_streamed_failed` instead, the first 32 of one error code in a
+window each with its Session and the rest as a count. Provider stream counters,
+assembly gauges and pending-frame bytes keep their meaning. Stage durations are
+exported only through the operation histograms.
 
 Each provider stream, one credential attempt from its dispatch to its end,
 observes its model speed once when it ends, labelled by the catalogue's

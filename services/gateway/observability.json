@@ -869,6 +869,7 @@
     },
     "provider_request_streamed_failed": {
       "audience": "operators",
+      "burst": 32,
       "errors": {
         "aborted": {
           "class": "grpc_status",
