@@ -12,10 +12,12 @@ use codex_utils_path_uri::PathUri;
 use sha2::{Digest, Sha256};
 
 use super::probe::Probed;
-use super::{Isolation, Refusal};
+use super::{Isolation, Launcher, Refusal};
 use crate::policy::TaskPermissions;
 
 const BWRAP: &str = "bwrap";
+
+const REQUIRED_OPTIONS: [&str; 3] = ["--as-pid-1", "--perms", "--argv0"];
 
 const STICKY: u32 = 0o1000;
 
@@ -33,16 +35,14 @@ pub(super) async fn check(
     permissions: &TaskPermissions,
     cwd: &Path,
     tetral: &Path,
-) -> Result<(), Refusal> {
+) -> Result<Launcher, Refusal> {
     if let Some(planted) = planted_launcher() {
         return Err(Refusal::Unavailable(planted.into()));
     }
     let file_system = permissions.profile().file_system_sandbox_policy();
-    let Some(bwrap) = select(isolation, &file_system, cwd, tetral).await else {
-        return Err(Refusal::Unavailable(
-            "no bwrap is available: none on PATH passes the capability probe, and none beside tetral matches its digest".into(),
-        ));
-    };
+    let (launcher, bwrap) = select(isolation, &file_system, cwd, tetral)
+        .await
+        .map_err(|missing| Refusal::Unavailable(missing.into()))?;
     if is_wsl1() {
         return Err(Refusal::Unavailable(
             "WSL1 cannot create the namespaces that bwrap needs".into(),
@@ -70,7 +70,7 @@ pub(super) async fn check(
         {
             Err(Refusal::Unavailable("bwrap cannot create user namespaces on this machine; on Ubuntu, install the AppArmor profile that allows them for tetral".into()))
         }
-        _ => Ok(()),
+        _ => Ok(launcher),
     }
 }
 
@@ -191,26 +191,56 @@ async fn select(
     file_system: &FileSystemSandboxPolicy,
     cwd: &Path,
     tetral: &Path,
-) -> Option<PathBuf> {
+) -> Result<(Launcher, PathBuf), String> {
+    let on_path = match usable_on_path(isolation, file_system, cwd).await {
+        Ok(system) => return Ok((Launcher::Platform, system)),
+        Err(reason) => reason,
+    };
+    let bundled =
+        codex_linux_sandbox::find_bundled_bwrap_for_exe(tetral, cwd, |name| std::env::var_os(name))
+            .map(PathBuf::from);
+    let beside = match bundled {
+        Some(bundled) if digest_matches(&bundled) => return Ok((Launcher::Bundled, bundled)),
+        Some(changed) => format!(
+            "{} does not match the digest that this tetral was built with",
+            changed.display()
+        ),
+        None => "no bwrap is beside tetral".to_owned(),
+    };
+    Err(format!(
+        "no usable bwrap: {on_path}, and {beside}; put bubblewrap 0.9.0 or later on PATH, or the bwrap of this tetral's release archive beside tetral"
+    ))
+}
+
+async fn usable_on_path(
+    isolation: &Isolation,
+    file_system: &FileSystemSandboxPolicy,
+    cwd: &Path,
+) -> Result<PathBuf, String> {
     let lookup = (file_system.clone(), cwd.to_path_buf());
-    let system = tokio::task::spawn_blocking(move || {
+    let found = tokio::task::spawn_blocking(move || {
         codex_sandboxing::find_system_bwrap_in_path(&lookup.0, &lookup.1)
     })
     .await
     .ok()
-    .flatten();
-    if let Some(system) = system
-        && let Probed::Exited(help) = isolation.probe(&system, &["--help"]).await
-        && help.lists("--as-pid-1")
-        && help.lists("--perms")
-    {
-        return Some(system);
+    .flatten()
+    .ok_or("PATH has no bwrap that commands cannot change")?;
+    let Probed::Exited(help) = isolation.probe(&found, &["--help"]).await else {
+        return Err(format!("{} did not answer --help", found.display()));
+    };
+    let missing: Vec<&str> = REQUIRED_OPTIONS
+        .into_iter()
+        .filter(|option| !help.lists(option))
+        .collect();
+    if missing.is_empty() {
+        Ok(found)
+    } else {
+        Err(format!(
+            "{} does not support {}",
+            found.display(),
+            missing.join(", ")
+        ))
     }
-    let bundled = codex_linux_sandbox::find_bundled_bwrap_for_exe(tetral, cwd, |name| {
-        std::env::var_os(name)
-    })?
-    .into_path_buf();
-    digest_matches(&bundled).then_some(bundled)
 }
 
 pub(super) fn launch_profile(profile: &PermissionProfile) -> PermissionProfile {

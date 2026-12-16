@@ -509,7 +509,7 @@ fn each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_i
     case.pass();
 
     let mut case = record.case(
-        "bwrap files in directories that root owns: one root owns whose --help lacks --as-pid-1, alone on PATH, and one the test user owns, ahead of the system bwrap",
+        "bwrap files in directories that root owns: one whose --help lacks --as-pid-1 and one whose --help lacks --argv0, each alone on PATH, the second also with the bundled bwrap beside tetral, and one the test user owns, ahead of the system bwrap",
     );
     if !case.runs_as_non_root("root can modify every file, so it trusts no system bwrap") {
         return;
@@ -519,6 +519,11 @@ fn each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_i
         "echo 'usage: bwrap [OPTIONS...] [--] COMMAND [ARGS...]\n    --perms OCTAL'",
     )
     .join("bwrap");
+    let no_argv0 = fake_bwrap(
+        &scratch.join("no-argv0"),
+        "case \"$1\" in\n--help) echo 'usage: bwrap [OPTIONS...] [--] COMMAND [ARGS...]\n    --as-pid-1\n    --perms OCTAL' ;;\n*) echo 'bwrap: ran without --argv0' >&2; exit 1 ;;\nesac",
+    )
+    .join("bwrap");
     let user = (
         rustix::process::getuid().as_raw(),
         rustix::process::getgid().as_raw(),
@@ -526,11 +531,13 @@ fn each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_i
     let made = (|| {
         let help_directory = RootDirectory::new("tetral-old-help-bwrap")?;
         help_directory.install(&old_help, "bwrap", (0, 0))?;
+        let argv0_directory = RootDirectory::new("tetral-no-argv0-bwrap")?;
+        argv0_directory.install(&no_argv0, "bwrap", (0, 0))?;
         let user_directory = RootDirectory::new("tetral-user-bwrap")?;
         let user_bwrap = user_directory.install(&host_bwrap(), "bwrap", user)?;
-        Ok::<_, String>((help_directory, user_directory, user_bwrap))
+        Ok::<_, String>((help_directory, argv0_directory, user_directory, user_bwrap))
     })();
-    let (help_directory, user_directory, user_bwrap) = match made {
+    let (help_directory, argv0_directory, user_directory, user_bwrap) = match made {
         Ok(made) => made,
         Err(reason) => {
             case.not_run(reason);
@@ -538,6 +545,7 @@ fn each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_i
         }
     };
     let user_path = format!("{}:{SYSTEM_PATH}", user_directory.path().display());
+    let argv0_path = format!("{}:{SYSTEM_PATH}", argv0_directory.path().display());
     for offer in [
         Offer {
             name: "the only bwrap on PATH, owned by root, lacks --as-pid-1",
@@ -546,6 +554,22 @@ fn each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_i
             beside: None,
             command_path: SYSTEM_PATH,
             expected: Expected::Unavailable { planted: None },
+        },
+        Offer {
+            name: "the only bwrap on PATH, owned by root, lacks --argv0",
+            tetral: binaries::tetral(),
+            path: argv0_directory.path().to_str().unwrap(),
+            beside: None,
+            command_path: SYSTEM_PATH,
+            expected: Expected::Unavailable { planted: None },
+        },
+        Offer {
+            name: "a bwrap that lacks --argv0, owned by root, first on PATH, and the bundled bwrap beside a tetral in a directory of the test user",
+            tetral: digest_build,
+            path: &argv0_path,
+            beside: Some(host_bwrap_bytes.clone()),
+            command_path: SYSTEM_PATH,
+            expected: Expected::Runs { ignored: None },
         },
         Offer {
             name: "a copy of the host's bwrap that the test user owns, in a directory root owns, ahead of the system bwrap on PATH",
