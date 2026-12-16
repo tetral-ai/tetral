@@ -1192,7 +1192,7 @@ describe("ProviderGatewayServiceShell", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.providerError?.error).toMatchObject({
       code: "credential_required",
-      message: "The provider rejected the Session's credential.",
+      message: "The provider account of the Session's credential has no quota or credit left.",
       retryable: false,
     });
     expect(JSON.stringify(events)).not.toMatch(/balance|session-key-canary|platform|pool/i);

@@ -1398,7 +1398,10 @@
       "audience": "operators",
       "labels": {
         "cause": [
+          "auth_rejected",
           "overloaded",
+          "plan_required",
+          "quota_exhausted",
           "rate_limited"
         ],
         "provider": "the Gateway catalogue's provider ids"

@@ -43,11 +43,32 @@ export type PlatformKeySelection =
 
 export type ProviderFailureAction = "cooling" | "quarantine" | "retryable" | "fail-fast";
 
+export type ProviderRejectionCause = "auth_rejected" | "quota_exhausted" | "plan_required" | "rate_limited" | "overloaded";
+
 export interface ProviderFailureClassification {
   readonly action: ProviderFailureAction;
   readonly providerError: ProviderErrorInput;
   readonly cooldownMs?: number | undefined;
   readonly semanticSignal?: "deepseek_insufficient_balance" | undefined;
+  readonly accountCause?: "quota_exhausted" | "plan_required" | undefined;
+}
+
+export function providerRejectionCause(statusCode: number | undefined, accountCause?: ProviderFailureClassification["accountCause"]): ProviderRejectionCause | undefined {
+  if (accountCause !== undefined) return accountCause;
+  switch (statusCode) {
+    case 401:
+    case 403:
+      return "auth_rejected";
+    case 402:
+      return "quota_exhausted";
+    case 429:
+      return "rate_limited";
+    case 503:
+    case 529:
+      return "overloaded";
+    default:
+      return undefined;
+  }
 }
 
 export type ProviderFailureOrigin = "http_rejection" | "transport_failure";
@@ -260,15 +281,14 @@ export function classifyProviderFailure(
     }
   }
   if (providerId === "anthropic" && isAnthropicCreditExhaustion(input.statusCode, code, input.body)) {
-    return quarantine("provider_key_unavailable", "Provider key is not usable.", input.statusCode);
+    return { ...quarantine("provider_key_unavailable", "Provider key is not usable.", input.statusCode), accountCause: "quota_exhausted" };
   }
   if (providerId === "deepseek" && isDeepSeekInsufficientBalance(input.body)) {
-    return quarantine(
-      "provider_key_unavailable",
-      "Provider key is not usable.",
-      input.statusCode,
-      "deepseek_insufficient_balance",
-    );
+    return {
+      ...quarantine("provider_key_unavailable", "Provider key is not usable.", input.statusCode),
+      semanticSignal: "deepseek_insufficient_balance",
+      accountCause: "quota_exhausted",
+    };
   }
   if (input.timeout === true || input.networkError === true || (input.statusCode !== undefined && input.statusCode >= 500)) {
     return classification("retryable", "provider_stream_error", true, statusMessage(input.statusCode), input.statusCode);
@@ -315,7 +335,7 @@ export function classifyProviderFailure(
         (input.statusCode === 429 && code === "exceeded_current_quota_error") ||
         (input.statusCode === 403 && bodyText.toLowerCase().includes("balance"))
       ) {
-        return quarantine("provider_quota_exhausted", "Provider quota is exhausted.", input.statusCode);
+        return { ...quarantine("provider_quota_exhausted", "Provider quota is exhausted.", input.statusCode), accountCause: "quota_exhausted" };
       }
       break;
     case "zai":
@@ -326,7 +346,7 @@ export function classifyProviderFailure(
         return quarantine("provider_key_unavailable", "Provider key is not usable.", input.statusCode);
       }
       if (input.statusCode === 429 && (code === "1113" || ["1316", "1317", "1318", "1319", "1320", "1321"].includes(code))) {
-        return quarantine("provider_quota_exhausted", "Provider quota is exhausted.", input.statusCode);
+        return { ...quarantine("provider_quota_exhausted", "Provider quota is exhausted.", input.statusCode), accountCause: "quota_exhausted" };
       }
       break;
   }
@@ -392,27 +412,22 @@ function cooling(message: string, cooldownMs: number | undefined): ProviderFailu
   };
 }
 
-function quarantine(
-  code: string,
-  message: string,
-  statusCode: number | undefined,
-  semanticSignal?: ProviderFailureClassification["semanticSignal"],
-): ProviderFailureClassification {
-  return {
-    ...classification("quarantine", code, false, message, statusCode),
-    ...(semanticSignal === undefined ? {} : { semanticSignal }),
-  };
+function quarantine(code: string, message: string, statusCode: number | undefined): ProviderFailureClassification {
+  return classification("quarantine", code, false, message, statusCode);
 }
 
+const OpenAIAccountCauses: Readonly<Record<string, ProviderFailureClassification["accountCause"]>> = {
+  usage_not_included: "plan_required",
+  insufficient_quota: "quota_exhausted",
+  usage_limit_reached: "quota_exhausted",
+};
+
 function providerFailureFromOpenAIError(providerCode: string, providerError: ProviderErrorInput): ProviderFailureClassification {
-  const action: ProviderFailureAction = providerError.retryable === true
-    ? "retryable"
-    : providerCode === "usage_not_included" || providerCode === "insufficient_quota"
-      ? "quarantine"
-      : "fail-fast";
+  const accountCause = providerError.retryable === true ? undefined : OpenAIAccountCauses[providerCode];
   return {
-    action,
+    action: providerError.retryable === true ? "retryable" : accountCause === undefined ? "fail-fast" : "quarantine",
     providerError: normalizeProviderError(providerError),
+    ...(accountCause === undefined ? {} : { accountCause }),
   };
 }
 

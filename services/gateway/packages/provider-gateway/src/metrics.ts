@@ -2,6 +2,7 @@ import { MetricRegistry, OperationMetricsRegistry, operationMetricsText, Pressur
 import type { Counter, Gauge, Histogram, OperationOutcome } from "@tetral/ts-observability";
 import type { ProviderAssemblyResources } from "./providers/block-assembler.js";
 import type { TurnQueueOutcome } from "./admission.js";
+import type { ProviderRejectionCause } from "./providers/pool.js";
 import { providerGatewayDeclarations } from "./logger.js";
 
 export class ProviderGatewayMetricsRegistry {
@@ -70,9 +71,8 @@ export class ProviderGatewayMetricsRegistry {
     }
   }
 
-  recordProviderRejection(provider: string, statusCode: number): void {
-    const cause = statusCode === 429 ? "rate_limited" : statusCode === 503 || statusCode === 529 ? "overloaded" : undefined;
-    if (cause !== undefined) this.#providerRejected.add(1, provider, cause);
+  recordProviderRejection(provider: string, cause: ProviderRejectionCause): void {
+    this.#providerRejected.add(1, provider, cause);
   }
 
   holdCompleteFrame(bytes: number): () => void {

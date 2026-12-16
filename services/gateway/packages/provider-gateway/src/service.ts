@@ -27,8 +27,8 @@ import { describeGatewayModelLimits, lookupGatewayModel } from "./providers/cata
 import type { GatewayModelCatalogEntry } from "./providers/catalog.js";
 import { controlProviderStream } from "./providers/stream-control.js";
 import type { ProviderStreamWatchdogKind } from "./providers/stream-control.js";
-import { classifyProviderFailure, PlatformKeyPoolConstants, ProviderKeyFailureError } from "./providers/pool.js";
-import type { ProviderFailureClassification } from "./providers/pool.js";
+import { classifyProviderFailure, PlatformKeyPoolConstants, ProviderKeyFailureError, providerRejectionCause } from "./providers/pool.js";
+import type { ProviderFailureClassification, ProviderRejectionCause } from "./providers/pool.js";
 import type { ProviderCredentialResolver, ResolvedProviderCredential } from "./providers/credentials.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
 import { providerRequestMediaRefs } from "@tetral/gateway-lowering/src/request.js";
@@ -187,6 +187,7 @@ export class ProviderGatewayServiceShell {
     let providerStatusCode: number | undefined;
     let providerFailureOrigin: "http_rejection" | "transport_failure" | undefined;
     let gatewayRefusal: string | Error | undefined;
+    let rejectionCause: ProviderRejectionCause | undefined;
     let validationMember: string | undefined;
     let callerRole: string | undefined;
     let requestIdentity: Partial<{
@@ -270,6 +271,7 @@ export class ProviderGatewayServiceShell {
           },
           (origin) => { providerFailureOrigin = origin; },
           (reason) => { gatewayRefusal = reason; },
+          (cause) => { rejectionCause = cause; },
         )) {
           if (event.type === ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR) {
             failed = true;
@@ -345,6 +347,7 @@ export class ProviderGatewayServiceShell {
           const failure = {
             ...semanticErrorFields({ errorCode, cause: failureCause }),
             ...(providerStatusCode === undefined ? {} : { "provider.status_code": providerStatusCode }),
+            ...(rejectionCause === undefined ? {} : { reason: rejectionCause }),
           };
           if ((errorCode === "provider_cancelled" && callerSignal?.aborted === true) || notAdmitted || errorClass === "request_validation" || (errorClass === "grpc_status" && ["canceled", "invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode))) {
             this.options.logger.info({ ...record, ...failure });
@@ -462,6 +465,7 @@ export class ProviderGatewayServiceShell {
     abortOnTimeout: (timeout: ProviderTimeoutObservation) => void,
     recordFailureOrigin: (origin: "http_rejection" | "transport_failure") => void,
     recordGatewayRefusal: (reason: string | Error) => void,
+    recordRejectionCause: (cause: ProviderRejectionCause | undefined) => void,
   ): AsyncGenerator<ProviderStreamEvent> {
     const refusal = (error: ProviderErrorInput, cause?: unknown) => {
       if (error.message !== undefined) recordGatewayRefusal(cause === undefined ? error.message : new Error(error.message.replace(/\.$/, ""), { cause }));
@@ -578,7 +582,9 @@ export class ProviderGatewayServiceShell {
         return;
       } catch (error) {
         attemptOutcome = abortSignal.aborted ? "cancelled" : "error";
-        this.recordProviderRejection(catalogEntry, error);
+        const rejectionCause = rejectionCauseOf(error);
+        recordRejectionCause(rejectionCause);
+        this.recordProviderRejection(catalogEntry, rejectionCause);
         if (assembler.isTerminal) throw new GrpcStatusError(status.INTERNAL, "gateway provider stream failed after terminal");
         if (error instanceof GrpcStatusError) {
           throw error;
@@ -625,13 +631,7 @@ export class ProviderGatewayServiceShell {
         }
         if (resolvedCredential?.source === "session") {
           recordFailureOrigin(providerKeyFailure.origin);
-          yield* assembler.accept(providerErrorEvent(
-            providerKeyFailure.classification.action === "quarantine" ||
-            providerKeyFailure.classification.providerError.statusCode === 401 ||
-            providerKeyFailure.classification.providerError.statusCode === 403
-              ? sessionCredentialRejectedError(providerKeyFailure.classification.providerError.statusCode)
-              : providerKeyFailure.classification.providerError,
-          ));
+          yield* assembler.accept(providerErrorEvent(sessionProviderError(providerKeyFailure.classification)));
           return;
         }
         if (resolvedCredential?.source !== "platform") {
@@ -772,12 +772,9 @@ export class ProviderGatewayServiceShell {
     try { this.metrics.observeProviderStream(sample); } catch { }
   }
 
-  private recordProviderRejection(entry: GatewayModelCatalogEntry, error: unknown): void {
+  private recordProviderRejection(entry: GatewayModelCatalogEntry, cause: ProviderRejectionCause | undefined): void {
     try {
-      const statusCode = error instanceof ProviderKeyFailureError
-        ? error.origin === "http_rejection" ? error.classification.providerError.statusCode : undefined
-        : providerAttemptFailureInput(error).statusCode;
-      if (statusCode !== undefined) this.metrics.recordProviderRejection(entry.providerId, statusCode);
+      if (cause !== undefined) this.metrics.recordProviderRejection(entry.providerId, cause);
     } catch { }
   }
 }
@@ -816,14 +813,31 @@ function platformCredentialPoolUnavailableError(statusCode: number | undefined):
   };
 }
 
-function sessionCredentialRejectedError(statusCode: number | undefined): ProviderErrorInput {
+const SessionCredentialMessages = {
+  auth_rejected: "The provider rejected the Session's credential.",
+  quota_exhausted: "The provider account of the Session's credential has no quota or credit left.",
+  plan_required: "The plan of the Session's provider account does not include this model or feature.",
+} as const;
+
+function sessionProviderError(classification: ProviderFailureClassification): ProviderErrorInput {
+  const { statusCode } = classification.providerError;
+  const cause = providerRejectionCause(statusCode, classification.accountCause);
+  if (cause === undefined || cause === "rate_limited" || cause === "overloaded") return classification.providerError;
   return {
     code: "credential_required",
-    message: "The provider rejected the Session's credential.",
+    message: SessionCredentialMessages[cause],
     retryable: false,
     fatal: true,
     ...(statusCode === undefined ? {} : { statusCode }),
   };
+}
+
+function rejectionCauseOf(error: unknown): ProviderRejectionCause | undefined {
+  if (!(error instanceof ProviderKeyFailureError)) return providerRejectionCause(providerAttemptFailureInput(error).statusCode);
+  const { classification, origin } = error;
+  return origin === "http_rejection" || classification.semanticSignal !== undefined
+    ? providerRejectionCause(classification.providerError.statusCode, classification.accountCause)
+    : undefined;
 }
 
 interface ProviderTimeoutObservation {

@@ -346,15 +346,31 @@ selected again, and the Runtime closes only that turn.
 | 400/422 request-shape | fail fast to caller, do **not** rotate the key |
 | no status without that captured DeepSeek signal | `provider_stream_error`, `retryable = true`; Runtime owns the existing bounded turn retry |
 | context overflow (413, `context_length_exceeded`, message-pattern) | `code = context_overflow`, `retryable = false` (arms runtime reactive compaction) |
-| subscription/entitlement (`usage_not_included`, `insufficient_quota`, `invalid_prompt`) | `retryable = false`, human-actionable public message |
+| subscription/entitlement (`usage_not_included`, `insufficient_quota`, `usage_limit_reached`, `invalid_prompt`) | `retryable = false`, human-actionable public message |
 | 429 on providers that overload it (openai/moonshotai/zai) | parse the body `code`/`type` to split transient rate-limit (`COOLING`) from terminal quota (`QUARANTINE`) |
 
 `provider-error.error` carries only bounded fields (code, public message,
 retryable, fatal, status code, retry-after). Credentials, raw headers/bodies,
 stack traces, and signed URLs are stripped before the event leaves the process.
-Platform-key failover never repeats the failed key. A rejected session-supplied
-credential receives one attempt and credential-specific safe wording; it never
-enters the platform pool. The gateway does not own Runtime turn retries.
+Platform-key failover never repeats the failed key. The gateway does not own
+Runtime turn retries.
+
+A provider's refusal for the account has one cause, which
+`providerRejectionCause` reads from the classification, or from the status when
+the classification names none:
+
+| Cause | Read from | Told to a Session that runs on its own key |
+| --- | --- | --- |
+| `auth_rejected` | 401, 403 | `credential_required`: The provider rejected the Session's credential. |
+| `quota_exhausted` | 402; Anthropic's credit-balance 400; DeepSeek's `Insufficient Balance`; Moonshot's `exceeded_current_quota_error` and its 403 that names the balance; Z.ai's 1113 and 1316 to 1321; OpenAI's `insufficient_quota` and `usage_limit_reached` | `credential_required`: The provider account of the Session's credential has no quota or credit left. |
+| `plan_required` | OpenAI's `usage_not_included` | `credential_required`: The plan of the Session's provider account does not include this model or feature. |
+| `rate_limited` | any other 429 | `provider_rate_limited`, retryable |
+| `overloaded` | 503, 529 | `provider_stream_error`, retryable |
+
+The first three are final for a Session's own key: one attempt, no platform
+key in its place, and the Runtime ends the turn and keeps the Session. They
+share `credential_required` because the Runtime ends the thread on a final
+`provider_*` code it does not list.
 
 ### Process lifecycle
 
@@ -1745,8 +1761,11 @@ or `cancelled`), both durations with the long-operation buckets.
 `providergateway_tokens_total{provider,model,type}` adds the provider-reported
 usage: `input` all input tokens, `cached` the part of them read from the
 provider's cache, and `output`. `providergateway_provider_rejected_total{provider,cause}`
-counts each attempt the provider refused over HTTP, `rate_limited` for a `429`
-and `overloaded` for a `503` or `529`; a Gateway-local failure counts nothing.
+counts each attempt the provider refused for its account or its load, by
+[cause](#error-classification-packagesloweringsrcerrorsts): a spent quota is
+`quota_exhausted` also when it comes as a `429`, and `rate_limited` is a
+throttle alone. The failed turn's record carries the same cause as `reason`.
+A refusal of the request itself and a Gateway-local failure count nothing.
 A value that cannot be measured drops only its own sample.
 
 MCP operations are `RunMcpTool`, `ListMcpTools`, `shutdown_drain` and
