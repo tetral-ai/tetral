@@ -16,12 +16,12 @@ import type {
 } from "@grpc/grpc-js";
 import {
   ProviderGatewayServiceService,
+  ProviderRequest,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
   DescribeModelLimitsRequest,
   DescribeModelLimitsResponse,
   ProviderGatewayServiceServer,
-  ProviderRequest,
   ProviderStreamEvent,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { continueGrpcTraces } from "@tetral/ts-observability";
@@ -40,9 +40,21 @@ export type GatewayGrpcService = Pick<ProviderGatewayServiceShell, "streamProvid
 export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrpcServer {
   const server = new Server(grpcServerOptions());
   const handlers = new Set<Promise<void>>();
+  const requestBytes = new WeakMap<ProviderRequest, number>();
+  const definition: typeof ProviderGatewayServiceService = {
+    ...ProviderGatewayServiceService,
+    streamProviderRequest: {
+      ...ProviderGatewayServiceService.streamProviderRequest,
+      requestDeserialize: (encoded: Buffer) => {
+        const request = ProviderRequest.decode(encoded);
+        requestBytes.set(request, encoded.byteLength);
+        return request;
+      },
+    },
+  };
   const implementation: ProviderGatewayServiceServer = {
     streamProviderRequest: (call) => {
-      const handler = streamProviderRequest(service, call);
+      const handler = streamProviderRequest(service, call, requestBytes.get(call.request));
       handlers.add(handler);
       void handler.then(() => handlers.delete(handler), () => handlers.delete(handler));
     },
@@ -52,7 +64,7 @@ export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrp
       void handler.then(() => handlers.delete(handler), () => handlers.delete(handler));
     },
   };
-  server.addService(ProviderGatewayServiceService, continueGrpcTraces(ProviderGatewayServiceService, implementation));
+  server.addService(definition, continueGrpcTraces(definition, implementation));
   return {
     server,
     bind: async (address) =>
@@ -91,6 +103,7 @@ export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrp
 async function streamProviderRequest(
   service: GatewayGrpcService,
   call: ServerWritableStream<ProviderRequest, ProviderStreamEvent>,
+  requestBytes: number | undefined,
 ): Promise<void> {
   const abortController = new AbortController();
   const custody = new Set<Promise<void>>();
@@ -103,7 +116,7 @@ async function streamProviderRequest(
   call.once("error", abort);
   call.once("close", abort);
   try {
-    await writeProviderStreamEvents(call, service.streamProviderRequest(call.request, call.metadata, { abortSignal: abortController.signal }), {registerWriteCustody,deadline:event=>service.providerFrameDeadline(event),onDeadline:event=>{service.recordProviderWriteTimeout(event);abortController.abort(new DOMException("Provider request timed out.","AbortError"));},onWriteStarted:event=>service.recordCompleteFrameWriteStarted(event),onWriteCallback:event=>service.recordCompleteFrameWriteCallback(event),onWriteSettled:(event,outcome)=>service.recordCompleteFrameWrite(event,outcome)});
+    await writeProviderStreamEvents(call, service.streamProviderRequest(call.request, call.metadata, { abortSignal: abortController.signal, requestBytes }), {registerWriteCustody,deadline:event=>service.providerFrameDeadline(event),onDeadline:event=>{service.recordProviderWriteTimeout(event);abortController.abort(new DOMException("Provider request timed out.","AbortError"));},onWriteStarted:event=>service.recordCompleteFrameWriteStarted(event),onWriteCallback:event=>service.recordCompleteFrameWriteCallback(event),onWriteSettled:(event,outcome)=>service.recordCompleteFrameWrite(event,outcome)});
     if (!call.cancelled) {
       call.end();
     }

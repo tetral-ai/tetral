@@ -14,6 +14,7 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
+import type { TurnAdmissionLimits } from "../../src/admission.js";
 import { GrpcStatusError } from "../../src/errors.js";
 import { ProviderCredentialResolver } from "../../src/providers/credentials.js";
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
@@ -650,7 +651,7 @@ describe("ProviderGatewayServiceShell", () => {
     ]);
   });
 
-  test("a ninth concurrent turn is refused without queueing and its refusals form one episode", async () => {
+  test("a tenth concurrent turn of eight slots and one waiting place is refused and its refusals form one episode", async () => {
     let now = 0;
     const recording = recordingTelemetry({ serviceName: "provider-gateway", declarations: providerGatewayDeclarations, monotonicClock: () => now });
     const logs: unknown[] = [];
@@ -661,7 +662,7 @@ describe("ProviderGatewayServiceShell", () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     try {
       const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-        maxConcurrentTurns: 8,
+        turnAdmission: { maxConcurrentTurns: 8, maxQueuedTurns: 1, maxQueuedBytes: 1_048_576, maxQueueWaitMs: 30_000 },
         logger: writtenLogs(logs),
         providerStreamer: {
           stream: async function* () {
@@ -676,12 +677,14 @@ describe("ProviderGatewayServiceShell", () => {
       const pressure = () => recording.records().filter((record) => String(record.event).startsWith("pressure."));
       const admitted = Array.from({ length: 8 }, (_, n) => turn(n));
       await heldAll;
+      const waiting = turn(11);
 
       const refused = await turn(8);
       expect(refused).toHaveLength(1);
       expect(refused[0]?.providerError?.error).toMatchObject({ code: "provider_unavailable", retryable: true, fatal: false });
       expect(service.metricsText()).toContain("providergateway_turns_limit 8\n");
       expect(service.metricsText()).toContain("providergateway_turns_in_progress 8\n");
+      expect(service.metricsText()).toContain("providergateway_turns_queued 1\n");
       expect(service.metricsText()).toContain('providergateway_turns_rejected_total{cause="capacity"} 1\n');
       expect(service.metricsText()).toContain('tetral_long_operation_duration_seconds_count{service="provider-gateway",operation="StreamProviderRequest",outcome="rejected"} 1');
       expect(pressure()).toEqual([
@@ -692,9 +695,11 @@ describe("ProviderGatewayServiceShell", () => {
       ]);
 
       release();
-      await Promise.all(admitted);
+      await Promise.all([...admitted, waiting]);
+      expect(held).toBe(9);
       expect(service.metricsText()).toContain("providergateway_turns_in_progress 0\n");
-      expect(service.metricsText()).toContain('tetral_long_operation_duration_seconds_count{service="provider-gateway",operation="StreamProviderRequest",outcome="error"} 8');
+      expect(service.metricsText()).toContain("providergateway_turns_queued 0\n");
+      expect(service.metricsText()).toContain('tetral_long_operation_duration_seconds_count{service="provider-gateway",operation="StreamProviderRequest",outcome="error"} 9');
       now = 59_000;
       await turn(9);
       expect(pressure()).toEqual([expect.objectContaining({ event: "pressure.rejecting_started" })]);
@@ -1890,7 +1895,7 @@ function createService(
   ready = true,
   runtimeBindingTokenVerifier: RuntimeBindingTokenVerifier = { verify: () => true },
   overrides: {
-    readonly maxConcurrentTurns?: number | undefined;
+    readonly turnAdmission?: TurnAdmissionLimits | undefined;
     readonly credentialResolver?: ProviderCredentialResolver | undefined;
     readonly mediaSource?: RequestMediaSource | undefined;
     readonly providerStreamer?: ProviderRequestStreamer | undefined;

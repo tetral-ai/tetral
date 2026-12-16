@@ -8,6 +8,7 @@ import {
 
   ProviderContextRole,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { DefaultTurnAdmissionLimits } from "../../src/admission.js";
 import { ProviderKeyFailureError } from "../../src/providers/pool.js";
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
 import {
@@ -659,7 +660,7 @@ describe("ProviderClientRegistry provider streaming", () => {
     const dependencies = await buildProviderGatewayDependencies({
       config: {
         grpcBindAddress: "127.0.0.1:0",
-        maxConcurrentTurns: 8,
+        turnAdmission: DefaultTurnAdmissionLimits,
         requestMediaTriggerBytes: 26_214_400,
         requestMediaTargetBytes: 15_728_640,
         roleToken: "tetral-role.test",

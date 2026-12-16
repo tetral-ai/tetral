@@ -17,6 +17,8 @@ import { DefaultProviderAssemblyBounds } from "./providers/resource-policy.js";
 import { ProviderRequestKind, ProviderStreamEventType } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { MaxIdBytes, validateProviderRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { classifyProviderStreamError, ProviderRequestLoweringError, ProviderStreamTimeoutError, providerErrorEvent } from "@tetral/gateway-lowering/src/errors.js";
+import { DefaultTurnAdmissionLimits, TurnAdmissionQueue } from "./admission.js";
+import type { TurnAdmissionLimits, TurnRefusal } from "./admission.js";
 import { GrpcStatusError } from "./errors.js";
 import type { RuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import type { GatewayLogger } from "./logger.js";
@@ -36,7 +38,7 @@ import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, settle
 import type { RequestMediaBudget, RequestMediaSource } from "./media.js";
 import { ProviderGatewayMetricsRegistry } from "./metrics.js";
 import type { ProviderStageSample, ProviderStageOutcome, ProviderContentKind, ProviderStreamSample } from "./metrics.js";
-import { ProviderStreamEvent as ProviderStreamFrame } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { ProviderRequest as ProviderRequestMessage, ProviderStreamEvent as ProviderStreamFrame } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { PreviewRequestProducer } from "./providers/preview-publisher.js";
 
 export interface GatewayAuthenticator {
@@ -52,7 +54,7 @@ export interface ProviderGatewayServiceOptions {
   readonly credentialResolver?: ProviderCredentialResolver | undefined;
   readonly mediaSource?: RequestMediaSource | undefined;
   readonly mediaBudget?: RequestMediaBudget | undefined;
-  readonly maxConcurrentTurns?: number | undefined;
+  readonly turnAdmission?: TurnAdmissionLimits | undefined;
   readonly providerStreamTimeouts?: ProviderStreamTimeoutOptions | undefined;
   readonly metrics?: ProviderGatewayMetricsRegistry | undefined;
   readonly assemblyBounds?: ProviderAssemblyBounds;
@@ -63,7 +65,7 @@ export interface ProviderGatewayServiceOptions {
 
 export class ProviderGatewayServiceShell {
   private readonly providerStreamer: ProviderRequestStreamer;
-  private readonly admission: TurnAdmissionGate;
+  private readonly admission: TurnAdmissionQueue;
   private readonly metrics: ProviderGatewayMetricsRegistry;
   private stopping = false;
   private readonly frameDeadlines = new WeakMap<ProviderStreamEvent,{deadline:number;request:ProviderRequest;startedAt:number}>();
@@ -98,15 +100,15 @@ export class ProviderGatewayServiceShell {
   constructor(private readonly options: ProviderGatewayServiceOptions) {
     this.providerStreamer = options.providerStreamer ?? new CatalogGatedProviderStreamer();
     this.metrics = options.metrics ?? new ProviderGatewayMetricsRegistry();
-    this.admission = new TurnAdmissionGate(options.maxConcurrentTurns ?? 8, this.metrics);
+    this.admission = new TurnAdmissionQueue(options.turnAdmission ?? DefaultTurnAdmissionLimits, this.metrics, () => this.clock());
   }
 
   streamProviderRequest(
     request: ProviderRequest,
     metadata: Metadata,
-    options: { readonly abortSignal?: AbortSignal } = {},
+    options: ProviderRequestArrival = {},
   ): AsyncIterable<ProviderStreamEvent> {
-    return this.streamProviderRequestGenerator(request, metadata, options.abortSignal);
+    return this.streamProviderRequestGenerator(request, metadata, options);
   }
 
   async describeModelLimits(request: DescribeModelLimitsRequest, metadata: Metadata): Promise<DescribeModelLimitsResponse> {
@@ -146,7 +148,7 @@ export class ProviderGatewayServiceShell {
   private async *streamProviderRequestGenerator(
     request: ProviderRequest,
     metadata: Metadata,
-    abortSignal: AbortSignal | undefined,
+    arrival: ProviderRequestArrival,
   ): AsyncGenerator<ProviderStreamEvent> {
     let previewProducer: PreviewRequestProducer | undefined;
     let assemblyMetrics:ReturnType<ProviderGatewayMetricsRegistry["startContentAssembly"]> | undefined;
@@ -163,11 +165,11 @@ export class ProviderGatewayServiceShell {
       },
     });
     const processController = new AbortController();
-    const callerSignal = abortSignal;
-    abortSignal =
-      abortSignal === undefined
+    const callerSignal = arrival.abortSignal;
+    const abortSignal =
+      callerSignal === undefined
         ? processController.signal
-        : AbortSignal.any([abortSignal, processController.signal]);
+        : AbortSignal.any([callerSignal, processController.signal]);
     let done!: () => void;
     this.workers.set(
       processController,
@@ -177,7 +179,8 @@ export class ProviderGatewayServiceShell {
     );
     const started = performance.now();
     let requestOutcome: "ok" | "failed" = "failed";
-    let capacityRejected = false;
+    let notAdmitted = false;
+    let queueWaitMs: number | undefined;
     let errorClass = "runtime_error";
     let errorCode = "stream_incomplete";
     let failureCause: FailureCause = causeOf("the stream ended before its terminal event");
@@ -211,42 +214,43 @@ export class ProviderGatewayServiceShell {
       if (limits === undefined) {
         throw new Error("validated provider limits are absent");
       }
-      if (!this.options.runtimeBindingTokenVerifier.verify({
+      const bindingHolds = (): boolean => this.options.runtimeBindingTokenVerifier.verify({
         request,
         runtimeBindingToken: request.runtimeBindingToken,
         runtimeId: caller.runtimeId,
-      })) {
+      });
+      if (!bindingHolds()) {
         throw new GrpcStatusError(status.PERMISSION_DENIED, "runtime binding token rejected");
       }
-      const release = this.admission.tryAcquire();
-      if (release === undefined) {
-        capacityRejected = true;
+      const providerStartedAt = started;
+      const providerDeadline = providerStartedAt + limits.timeoutMs;
+      const admissionAskedAt = performance.now();
+      const admission = await this.admission.admit({
+        workspaceId: request.workspaceId,
+        requestBytes: () => arrival.requestBytes ?? ProviderRequestMessage.encode(request).finish().byteLength,
+        abortSignal,
+        remainingMs: providerDeadline - admissionAskedAt,
+        bindingHolds,
+      });
+      queueWaitMs = Math.round(performance.now() - admissionAskedAt);
+      if (admission.outcome !== "admitted") {
+        notAdmitted = true;
+        const refusal = turnRefusalError(admission.outcome);
         errorClass = "provider_error";
-        errorCode = "provider_unavailable";
-        failureCause = causeOf("Gateway provider capacity is exhausted.");
-        yield* assembler.accept(providerErrorEvent({
-          code: "provider_unavailable",
-          message: "Gateway provider capacity is exhausted.",
-          retryable: true,
-          fatal: false,
-          statusCode: 503,
-        }));
+        errorCode = refusal.code;
+        failureCause = causeOf(refusal.message);
+        yield* assembler.accept(providerErrorEvent(refusal));
         return;
       }
       const finishMetrics = this.metrics.startProviderStream();
       try { previewProducer = this.options.previewProducerFactory?.(request); } catch { }
       let failed = false;
       const providerAbortController = new AbortController();
-      const providerStartedAt = started;
-      const providerDeadline = providerStartedAt + limits.timeoutMs;
       let providerTimeoutLogged = false;
-      const forwardAbort = (): void => providerAbortController.abort(abortSignal?.reason ?? new DOMException("Provider request cancelled.", "AbortError"));
-      if (abortSignal?.aborted === true) {
-        forwardAbort();
-      } else {
-        abortSignal?.addEventListener("abort", forwardAbort, { once: true });
-      }
+      const forwardAbort = (): void => providerAbortController.abort(abortSignal.reason ?? new DOMException("Provider request cancelled.", "AbortError"));
+      abortSignal.addEventListener("abort", forwardAbort, { once: true });
       try {
+        if (abortSignal.aborted) throw providerAbortError(abortSignal);
         for await (const event of this.streamProviderAttempts(
           request,
           caller.runtimeId,
@@ -292,9 +296,9 @@ export class ProviderGatewayServiceShell {
         failureCause = causeOf(error);
         yield* assembler.accept(providerErrorEvent(classified));
       } finally {
-        abortSignal?.removeEventListener("abort", forwardAbort);
+        abortSignal.removeEventListener("abort", forwardAbort);
         finishMetrics(failed);
-        release();
+        admission.release();
       }
       requestOutcome = failed ? "failed" : "ok";
     } catch (error) {
@@ -316,9 +320,9 @@ export class ProviderGatewayServiceShell {
       this.workers.delete(processController);
       try {
         const outcome = requestOutcome === "ok" ? "success"
-          : abortSignal?.aborted === true ? "cancelled"
+          : abortSignal.aborted ? "cancelled"
           : errorCode === "provider_timeout" ? "timeout"
-          : errorClass === "request_validation" || (errorClass === "grpc_status" && ["invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode)) || capacityRejected ? "rejected" : "error";
+          : errorClass === "request_validation" || (errorClass === "grpc_status" && ["invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode)) || notAdmitted ? "rejected" : "error";
         this.metrics.observeRequest(outcome, (performance.now() - started) / 1000);
       } catch { }
       const record = {
@@ -332,6 +336,7 @@ export class ProviderGatewayServiceShell {
         ...(validationMember === undefined ? {} : { "validation.member": validationMember }),
         "request.outcome": requestOutcome,
         "duration.ms": Math.round(performance.now() - started),
+        ...(queueWaitMs === undefined ? {} : { wait_ms: queueWaitMs }),
       } as const;
       try {
         if (requestOutcome === "ok") {
@@ -341,7 +346,7 @@ export class ProviderGatewayServiceShell {
             ...semanticErrorFields({ errorCode, cause: failureCause }),
             ...(providerStatusCode === undefined ? {} : { "provider.status_code": providerStatusCode }),
           };
-          if ((errorCode === "provider_cancelled" && callerSignal?.aborted === true) || capacityRejected || errorClass === "request_validation" || (errorClass === "grpc_status" && ["canceled", "invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode))) {
+          if ((errorCode === "provider_cancelled" && callerSignal?.aborted === true) || notAdmitted || errorClass === "request_validation" || (errorClass === "grpc_status" && ["canceled", "invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode))) {
             this.options.logger.info({ ...record, ...failure });
           } else {
             this.options.logger.error({ ...record, event: "provider_request_streamed_failed", "event.kind": "provider_request_streamed_failed", ...failure });
@@ -358,6 +363,7 @@ export class ProviderGatewayServiceShell {
     closeStreams?: () => void,
   ): Promise<void> {
     this.stopping = true;
+    this.admission.close();
     const drainStarted = performance.now();
     const joined = Promise.all([...this.workers.values()]);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -786,6 +792,20 @@ function catalogUnavailableError(): ProviderErrorInput {
   };
 }
 
+const TurnRefusalMessages: Readonly<Record<Exclude<TurnRefusal, "cancelled">, string>> = {
+  overflow: "Gateway provider capacity is exhausted.",
+  timed_out: "The turn waited too long for Gateway provider capacity.",
+  binding_expired: "The turn's binding token expired while it waited for Gateway provider capacity.",
+  shutdown_drained: "The Gateway stopped while the turn waited for provider capacity.",
+};
+
+function turnRefusalError(refusal: TurnRefusal): ProviderErrorInput & { readonly code: string; readonly message: string } {
+  if (refusal === "cancelled") {
+    return { code: "provider_cancelled", message: "Provider request was cancelled.", retryable: false, fatal: false, statusCode: 499 };
+  }
+  return { code: "provider_unavailable", message: TurnRefusalMessages[refusal], retryable: true, fatal: false, statusCode: 503 };
+}
+
 function platformCredentialPoolUnavailableError(statusCode: number | undefined): ProviderErrorInput {
   return {
     code: "provider_unavailable",
@@ -963,6 +983,11 @@ function logProviderStreamIncomplete(
   }
 }
 
+export interface ProviderRequestArrival {
+  readonly abortSignal?: AbortSignal | undefined;
+  readonly requestBytes?: number | undefined;
+}
+
 export interface ProviderRequestStreamer {
   readonly joinIteratorReturn?: true;
   readonly stream: (input: ProviderRequestStreamInput) => AsyncIterable<NormalizedProviderEvent>;
@@ -1004,35 +1029,6 @@ class CatalogGatedProviderStreamer implements ProviderRequestStreamer {
       statusCode: 503,
     });
   }
-}
-
-class TurnAdmissionGate {
-  private inFlight = 0;
-
-  constructor(private readonly maxConcurrentTurns: number, private readonly metrics: ProviderGatewayMetricsRegistry) {
-    observeAdmission(() => metrics.setTurnLimit(maxConcurrentTurns));
-  }
-
-  tryAcquire(): (() => void) | undefined {
-    if (this.maxConcurrentTurns <= 0 || this.inFlight >= this.maxConcurrentTurns) {
-      observeAdmission(() => this.metrics.turnRejected());
-      return undefined;
-    }
-    this.inFlight += 1;
-    observeAdmission(() => this.metrics.turnAdmitted(this.inFlight));
-    let released = false;
-    return () => {
-      if (!released) {
-        released = true;
-        this.inFlight -= 1;
-        observeAdmission(() => this.metrics.turnReleased(this.inFlight));
-      }
-    };
-  }
-}
-
-function observeAdmission(observe: () => void): void {
-  try { observe(); } catch { }
 }
 
 const DefaultProviderChunkTimeoutMs = 30_000;

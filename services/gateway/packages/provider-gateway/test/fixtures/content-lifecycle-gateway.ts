@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { createHmac, createHash } from "node:crypto";
 import { publicStreamingScript, type PublicStreamingScenario } from "../../../../../../integration/testdata/public-streaming-provider.js";
+import { DefaultTurnAdmissionLimits } from "../../src/admission.js";
 import { createNatsPreviewPublisher } from "../../src/providers/preview-nats.js";
 import type { PreviewNatsConfig } from "../../src/providers/preview-config.js";
 import { createPublicStreamingPublisherControls, type PublicPublisherControl } from "../../../../../../integration/testdata/public-streaming-publisher.js";
@@ -318,7 +319,7 @@ function* sseScript(scenario:ContentLifecycleScenario,textCodeUnits:number,fragm
  }
  yield event({type:"message_delta",delta:{stop_reason:scenario==="interleaved"||durable||scenario==="tool-before-text"?"tool_use":"end_turn",stop_sequence:null},usage:{output_tokens:4}});yield event({type:"message_stop"});
 }
-function fixtureConfig():ProviderGatewayConfig {return {grpcBindAddress:"127.0.0.1:0",roleToken:testRoleKeys.token("gateway"),rolePublicKey:testRoleKeys.publicKey,runtimeBindingTokenHMACKey:ContentLifecycleBindingKey,drainTimeoutMs:30000,cancelJoinTimeoutMs:5000,vaultKeyHex:MasterKey,agentControllerGrpcAddress:"127.0.0.1:1",maxConcurrentTurns:8,requestMediaTriggerBytes:26_214_400,requestMediaTargetBytes:15_728_640};}
+function fixtureConfig():ProviderGatewayConfig {return {grpcBindAddress:"127.0.0.1:0",roleToken:testRoleKeys.token("gateway"),rolePublicKey:testRoleKeys.publicKey,runtimeBindingTokenHMACKey:ContentLifecycleBindingKey,drainTimeoutMs:30000,cancelJoinTimeoutMs:5000,vaultKeyHex:MasterKey,agentControllerGrpcAddress:"127.0.0.1:1",turnAdmission:DefaultTurnAdmissionLimits,requestMediaTriggerBytes:26_214_400,requestMediaTargetBytes:15_728_640};}
 
 function gate(held:boolean):{readonly wait:Promise<void>;readonly release:()=>void}{let release=()=>{};const wait=held?new Promise<void>(resolve=>{release=resolve;}):Promise.resolve();return {wait,release};}
 

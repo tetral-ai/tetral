@@ -1,10 +1,12 @@
 import { PreviewNatsEnvKeys, parsePreviewNatsConfig } from "./providers/preview-config.js";
 import type { PreviewNatsConfig } from "./providers/preview-config.js";
+import { DefaultTurnAdmissionLimits } from "./admission.js";
+import type { TurnAdmissionLimits } from "./admission.js";
 import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, validRequestMediaBudget } from "./media.js";
 
 export interface ProviderGatewayConfig {
   readonly grpcBindAddress: string;
-  readonly maxConcurrentTurns: number;
+  readonly turnAdmission: TurnAdmissionLimits;
   readonly requestMediaTriggerBytes: number;
   readonly requestMediaTargetBytes: number;
   readonly previewNats?: PreviewNatsConfig;
@@ -17,7 +19,7 @@ export interface ProviderGatewayConfig {
   readonly cancelJoinTimeoutMs: number;
 }
 
-export type ProviderGatewaySettings = Pick<ProviderGatewayConfig, "grpcBindAddress" | "maxConcurrentTurns" | "requestMediaTriggerBytes" | "requestMediaTargetBytes" | "previewNats">;
+export type ProviderGatewaySettings = Pick<ProviderGatewayConfig, "grpcBindAddress" | "turnAdmission" | "requestMediaTriggerBytes" | "requestMediaTargetBytes" | "previewNats">;
 
 export type ProviderGatewaySettingsResult =
   | { readonly ok: true; readonly settings: ProviderGatewaySettings }
@@ -27,20 +29,26 @@ export const ProviderGatewayEnvKeys = [
   ...PreviewNatsEnvKeys,
   "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR",
   "TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS",
+  "TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_TURNS",
+  "TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_BYTES",
+  "TETRAL_PROVIDER_GATEWAY_MAX_QUEUE_WAIT_MS",
   "TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES",
   "TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES",
 ] as const;
 
-export const DefaultMaxConcurrentTurns = 8;
+const MaxTimerDelayMs = 2_147_483_647;
 
 export function parseProviderGatewaySettings(env: Readonly<Record<string, string | undefined>>): ProviderGatewaySettingsResult {
   let previewNats: PreviewNatsConfig | undefined;
   try { previewNats = parsePreviewNatsConfig(env); }
   catch { return { ok: false, problem: "invalid provider gateway preview config" }; }
   const grpcBindAddress = env.TETRAL_PROVIDER_GATEWAY_GRPC_ADDR;
-  const maxConcurrentTurns = parsePositiveInteger(env.TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS, DefaultMaxConcurrentTurns);
-  if (grpcBindAddress === undefined || grpcBindAddress.length < 1 || grpcBindAddress.length > 512 || maxConcurrentTurns === undefined) {
+  if (grpcBindAddress === undefined || grpcBindAddress.length < 1 || grpcBindAddress.length > 512) {
     return { ok: false, problem: "invalid provider gateway config" };
+  }
+  const turnAdmission = parseTurnAdmission(env);
+  if (turnAdmission === undefined) {
+    return { ok: false, problem: "invalid provider gateway turn admission" };
   }
   const requestMediaTriggerBytes = parsePositiveInteger(env.TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES, DefaultRequestMediaTriggerBytes);
   const requestMediaTargetBytes = parsePositiveInteger(env.TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES, DefaultRequestMediaTargetBytes);
@@ -51,7 +59,27 @@ export function parseProviderGatewaySettings(env: Readonly<Record<string, string
   ) {
     return { ok: false, problem: "invalid provider gateway request media budget" };
   }
-  return { ok: true, settings: { grpcBindAddress, maxConcurrentTurns, requestMediaTriggerBytes, requestMediaTargetBytes, ...(previewNats === undefined ? {} : { previewNats }) } };
+  return { ok: true, settings: { grpcBindAddress, turnAdmission, requestMediaTriggerBytes, requestMediaTargetBytes, ...(previewNats === undefined ? {} : { previewNats }) } };
+}
+
+function parseTurnAdmission(env: Readonly<Record<string, string | undefined>>): TurnAdmissionLimits | undefined {
+  const defaults = DefaultTurnAdmissionLimits;
+  const maxConcurrentTurns = parsePositiveInteger(env.TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS, defaults.maxConcurrentTurns);
+  const maxQueuedTurns = env.TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_TURNS === "0"
+    ? 0
+    : parsePositiveInteger(env.TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_TURNS, defaults.maxQueuedTurns);
+  const maxQueuedBytes = parsePositiveInteger(env.TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_BYTES, defaults.maxQueuedBytes);
+  const maxQueueWaitMs = parsePositiveInteger(env.TETRAL_PROVIDER_GATEWAY_MAX_QUEUE_WAIT_MS, defaults.maxQueueWaitMs);
+  if (
+    maxConcurrentTurns === undefined ||
+    maxQueuedTurns === undefined ||
+    maxQueuedBytes === undefined ||
+    maxQueueWaitMs === undefined ||
+    maxQueueWaitMs > MaxTimerDelayMs
+  ) {
+    return undefined;
+  }
+  return { maxConcurrentTurns, maxQueuedTurns, maxQueuedBytes, maxQueueWaitMs };
 }
 
 function parsePositiveInteger(value: string | undefined, fallback: number): number | undefined {

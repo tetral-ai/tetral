@@ -39,7 +39,8 @@ for one part's service at the other part's address is answered
 
 One process is one failure domain and one event loop: a failure that ends the
 process ends both parts. Load is bounded inside it: provider-gateway admits
-at most `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` turns at once, and
+at most `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` turns at once and lets
+a bounded number wait ([turn admission](#turn-admission)), and
 every MCP phase has its time limit.
 
 The Runtime reaches provider-gateway at its own setting
@@ -59,7 +60,10 @@ address yet: no Runtime code calls `McpConnectorService`.
 | `TETRAL_DRAIN_TIMEOUT_MS`, `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS` | process | 30000, 5000 | the two phases of shutdown |
 | `TETRAL_DEPLOYMENT_ENVIRONMENT`, `TETRAL_SERVICE_VERSION`, `TETRAL_LOG_*`, `TETRAL_TRACE_SAMPLE_RATIO`, `TETRAL_DB_SLOW_QUERY_MS`, `OTEL_EXPORTER_OTLP_ENDPOINT` | process | | diagnostics |
 | `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR` | provider-gateway | required | its gRPC listener |
-| `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` | provider-gateway | 8 | turns admitted at once |
+| `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` | provider-gateway | 16 | turns that run at once |
+| `TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_TURNS` | provider-gateway | 32 | turns that wait for a slot at once; `0` refuses a turn that finds no free slot |
+| `TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_BYTES` | provider-gateway | 67108864 | encoded request bytes of the waiting turns together |
+| `TETRAL_PROVIDER_GATEWAY_MAX_QUEUE_WAIT_MS` | provider-gateway | 15000 | longest wait for a slot |
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES` | provider-gateway | 26214400 | encoded bytes of one request's images and PDFs past which the oldest are replaced by a note |
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES` | provider-gateway | 15728640 | encoded bytes that replacement brings a request down to; under 13981016 or not under the trigger, the Gateway does not start |
 | `TETRAL_NATS_*` | provider-gateway | off | stream previews |
@@ -128,12 +132,49 @@ runs only after the prior succeeds.
 | --- | --- | --- |
 | Authenticate | Verify the caller's role token (role `runtime`, Runtime ID in `tetral-runtime-id`) and the per-thread `runtime_binding_token` (scope triple, binding id/generation, Runtime ID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved; a token that does not verify answers `UNAUTHENTICATED` and its own error reaches only the operator record |
 | Readiness | Reject if the process is not ready | gRPC `UNAVAILABLE` ("gateway service not ready") — transient, runtime retries |
-| Admission | Bounded concurrent in-flight turns (`TurnAdmissionGate`, default 8, `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS`) | fast retryable `provider-error` rather than event-loop queueing |
 | Validate | `validateProviderRequest` (pure, in `packages/protocol`) | deterministic `INVALID_ARGUMENT` — **non-retryable** for that turn |
+| Admission | Take a turn slot, or wait for one (`TurnAdmissionQueue`, [below](#turn-admission)) | retryable `provider_unavailable` with no provider call |
 | Catalog lookup | Model → rules + client | unknown model → `provider_unavailable` (non-retryable) |
 | Lower | `lowerProviderRequest` (hop ①, pure, once per turn) | lowering failure closes the turn |
 | Credential + call | Resolve credential, attempt the provider stream inside the pool failover loop | see credential and pool tables |
 | Raise + assemble + write | Private normalized SDK records → `ProviderBlockAssembler` → complete protobuf frames; one frame held through its write callback and any required drain | partial blocks discarded; complete prefix retained |
+
+#### Turn admission
+
+`admission.ts` holds the turn slots and the turns that wait for one. A turn
+reaches it authenticated, validated and with its binding token verified. A
+turn takes a free slot at once, and one workspace alone may hold every slot.
+When none is free the turn waits, and a later arrival never passes a waiting
+turn of its own workspace. Each slot that comes free goes to the workspace
+with the fewest running turns; among equals, to the one whose last turn
+started longest ago; within the workspace, to its oldest waiting turn. Slots
+are shared, not tokens: a long turn counts as a short one, and no running turn
+is stopped for another.
+
+The waiting turns are bounded by their number, by their encoded request bytes
+and by how long each waits, since a request is decoded and held in memory
+before it is admitted. With `Q` waiting places and `M` waiting bytes, one
+workspace may hold at most `Q - 1` places and `M - floor(M / Q)` bytes when `Q`
+is 2 or more, so a burst of one workspace leaves room for another's small
+request. Several bursting workspaces together, or a request larger than the
+room left, are refused as any overflow is. A request larger than one
+workspace's share of the bytes never waits: it runs when a slot is free.
+
+A waiting turn ends in exactly one way:
+
+| `outcome` | What happened | Answer |
+| --- | --- | --- |
+| `admitted` | it was given a slot | the provider's |
+| `overflow` | it found the waiting places or bytes full | `provider_unavailable`, retryable |
+| `timed_out` | it waited `TETRAL_PROVIDER_GATEWAY_MAX_QUEUE_WAIT_MS`, or its own `limits.timeout_ms` passed | `provider_unavailable`, retryable |
+| `binding_expired` | its binding token had expired when its slot came | `provider_unavailable`, retryable: the Runtime takes a new token for each request |
+| `shutdown_drained` | the process began to stop, which starts no waiting turn | `provider_unavailable`, retryable |
+| `cancelled` | its caller left | `provider_cancelled` |
+
+Only `admitted` calls a provider, and a caller that leaves between the grant
+and the call still causes none. The turn's own time runs from its arrival, so
+the wait is part of it; the limits on a provider's silence start when the
+provider is called.
 
 The v2 wire carries `ThinkingStarted`, `TextComplete`, `ReasoningComplete`,
 `ToolCallComplete`, Finish and ProviderError. Every frame has a consecutive `frame_sequence` beginning at one. Requests
@@ -1671,13 +1712,20 @@ not evidence of client delivery or a valid Agent turn.
 Turn admission is the pressure point `providergateway_turns`:
 `providergateway_turns_in_progress` and `providergateway_turns_limit` expose
 admitted turns and the configured concurrent-turn limit, and
-`providergateway_turns_rejected_total{cause="capacity"}` counts each turn
-refused at the limit; a refused turn is never queued. Refusals are recorded by
+`providergateway_turns_rejected_total{cause}` counts each turn refused because
+the waiting turns were at a limit (`capacity`) or after its wait ran out
+(`queue_timeout`). `providergateway_turns_queued` and
+`providergateway_turns_queued_bytes` expose the waiting turns and their
+encoded bytes, `providergateway_turns_oldest_queued_seconds` the age of the
+oldest, `providergateway_turns_queue_wait_seconds` each wait however it ended,
+and `providergateway_turns_queue_outcomes_total{outcome}` what became of each
+turn that did not take a free slot at once. A turn's record carries its wait
+as `wait_ms`. No label names a workspace. Refusals are recorded by
 episode, one `WARN` `pressure.rejecting_started` at the first refusal after 60
 quiet seconds and one `pressure.rejecting_ended` with the episode's
 `pressure.rejected` count at the first admission or refusal 60 seconds or more
 after the last one. The turn's `provider_request_streamed` summary stays `INFO`
-for a capacity refusal, a request validation or caller denial and a
+for a refused admission, a request validation or caller denial and a
 cancellation; every other failed turn writes `ERROR`
 `provider_request_streamed_failed` instead. Provider stream counters, assembly
 gauges and pending-frame bytes keep their meaning. Stage durations are exported
