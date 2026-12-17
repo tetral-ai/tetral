@@ -135,7 +135,7 @@ describe("provider golden fixture provenance", () => {
 		"deepseek/deepseek-flash": "high",
 		"moonshotai/kimi-k3.1-pro": undefined,
 		"zai/glm-5.3": "max",
-		"stepfun/step-5": "high",
+		"stepfun/step-5": "max",
 	};
 	const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
 		openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },

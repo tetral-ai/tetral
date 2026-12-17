@@ -102,7 +102,7 @@ describe("stepfun step-5 request lowering", () => {
       expect(lowered.options.providerOptions.stepfun).toMatchObject({ reasoningEffort: effort });
     }
     const defaultVariant = lowerStepFunRequest(stepFunRequest());
-    expect(defaultVariant.options.providerOptions.stepfun).toMatchObject({ reasoningEffort: "high" });
+    expect(defaultVariant.options.providerOptions.stepfun).toMatchObject({ reasoningEffort: "max" });
     expect(() => lowerStepFunRequest(stepFunRequest({
       model: { providerId: "stepfun", modelId: "step-5", variant: "minimal" },
     }))).toThrow("unsupported model variant");

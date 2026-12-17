@@ -42,7 +42,7 @@ const defaultEffort: Record<string, string | undefined> = {
   "deepseek/deepseek-flash": "high",
   "moonshotai/kimi-k3.1-pro": undefined,
   "zai/glm-5.3": "max",
-  "stepfun/step-5": "high",
+  "stepfun/step-5": "max",
 };
 
 const anthropicRules = [AnthropicOpus55Rules, AnthropicFable52Rules, AnthropicSonnet55Rules, AnthropicHaiku55Rules];
@@ -72,7 +72,7 @@ describe("provider lowering rule invariants", () => {
     expect(OpenAIDefaultEffort).toBe("medium");
     expect(DeepSeekFlashDefaultEffort).toBe("high");
     expect(ZaiGLM53DefaultEffort).toBe("max");
-    expect(StepFunStep5DefaultEffort).toBe("high");
+    expect(StepFunStep5DefaultEffort).toBe("max");
   });
 
   test("kimi-k3.1-pro sends neither an effort nor a thinking option", () => {

@@ -281,9 +281,9 @@ request. It tells the fake provider a model once:
 ```
 
 A request of an agent that matches no expectation is then answered by the
-model, on any of the three routes of the five providers: the Messages route of
+model, on any of the three routes of the six providers: the Messages route of
 Anthropic and Kimi, the Responses route of OpenAI, and the Chat route of
-DeepSeek and ZAI. The model reads a request of the Responses or the Chat route
+DeepSeek, ZAI and StepFun. The model reads a request of the Responses or the Chat route
 as the Messages request with the same history: one message for each run of
 the same speaker, a call where the history holds one and its result in the
 next user message, so one history is decided alike on every route. It reads
@@ -421,16 +421,16 @@ Each arrival in `/_control/state` holds its `session`, its `thread` and the
 A release is rehearsed on the machine it will serve from with no model costs:
 the archive as it was built, its own `gateway.js` and the production
 transport, which checks TLS as it always does. Three things on that machine,
-none of them part of the release, send the five providers' requests here:
+none of them part of the release, send the six providers' requests here:
 
 | On the rehearsal machine | What it does |
 | --- | --- |
-| `/etc/hosts` gives `api.anthropic.com`, `api.openai.com`, `api.deepseek.com`, `api.kimi.com` and `api.z.ai` the free endpoint's address | the catalog's own addresses reach the free endpoint |
+| `/etc/hosts` gives `api.anthropic.com`, `api.openai.com`, `api.deepseek.com`, `api.kimi.com`, `api.z.ai` and `api.stepfun.com` the free endpoint's address | the catalog's own addresses reach the free endpoint |
 | a `bun` first on the `PATH` of `tetral.env` that runs the real Bun with `NODE_EXTRA_CA_CERTS` set to the rehearsal's test CA | the Gateway trusts the free endpoint's certificate; the launcher hands its processes `PATH` and no such setting, so the release stays as it was built |
 | an egress rule that lets the machine reach no address but the free endpoint's, on port 443 | no request can reach a paid provider |
 
 `bun rehearsal/front.ts <port> <provider-origin> <certificate> <key>` serves
-the fake provider over TLS, with a certificate the test CA signed for the five
+the fake provider over TLS, with a certificate the test CA signed for the six
 names. It sends each request on to the fake provider's origin, with the
 address the Gateway asked for in `x-tetral-test-asked-url`, and returns the
 answer as it comes. The control routes go through it too.
@@ -442,9 +442,9 @@ endpoint that holds no request yet. It fails unless all four hold:
 
 - the deployed release holds the archive's `checksums.txt` and passes
   `verify-install`; the archive's SHA-256 is recorded;
-- one Session of each of the five providers, with a key of its own, ends its
+- one Session of each of the six providers, with a key of its own, ends its
   turn with the answer scripted for it;
-- the free endpoint received exactly those five requests, each at its
+- the free endpoint received exactly those six requests, each at its
   provider's catalog host, on its route, with its key, and recorded no
   violation;
 - the Gateway's `providergateway_provider_streams_total` grew by the number

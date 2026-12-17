@@ -292,8 +292,8 @@ func TestEachProvidersMessageIsAnsweredByTheModelThroughTheFiveProcessesAndTheFa
 		if body["model"] != p.named {
 			t.Errorf("the request body of %s holds the model %v; want %s", p.id, body["model"], p.named)
 		}
-		if p.id == "stepfun" && body["reasoning_effort"] != "high" {
-			t.Errorf("the request body of stepfun holds the reasoning effort %v; want high", body["reasoning_effort"])
+		if p.id == "stepfun" && body["reasoning_effort"] != "max" {
+			t.Errorf("the request body of stepfun holds the reasoning effort %v; want max", body["reasoning_effort"])
 		}
 		v.provider.reached(p.id, "finished", 30*time.Second)
 		v.c.awaitTranscript(v.key, session, 30*time.Second,

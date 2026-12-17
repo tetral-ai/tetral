@@ -13,7 +13,7 @@ export const StepFunStep5RuleIds = [
   "stepfun-output-cap",
 ] as const;
 
-export const StepFunStep5DefaultEffort = "high" as const;
+export const StepFunStep5DefaultEffort = "max" as const;
 
 export const StepFunStep5Rules: ProviderRules = {
   ruleIds: StepFunStep5RuleIds,
