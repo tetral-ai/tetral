@@ -242,6 +242,9 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 		{provider: "zai", model: modelWithoutImages,
 			spent:     []providerAnswer{refusedWith(429, map[string]any{"code": "1113", "message": vendorWords})},
 			throttled: refusedWith(429, map[string]any{"code": "1302", "message": vendorWords})},
+		{provider: "stepfun", model: "stepfun/step-5",
+			spent:     []providerAnswer{{Kind: "json", Status: 402, Body: map[string]any{"code": 402, "msg": "Quota exhausted", "data": nil}}},
+			throttled: providerAnswer{Kind: "json", Status: 429, Body: map[string]any{"code": 429, "msg": vendorWords, "data": nil}}},
 	}
 	vault, _ := objectOf(t, "create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}), http.StatusOK)["id"].(string)
 	for _, s := range sessions {

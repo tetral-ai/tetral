@@ -1232,7 +1232,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	every := []string{"edit", "exec_command", "view_image", "write_stdin", "execute", "wait"}
 	asksBeforeAnEdit := map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}
 	withoutImages := map[string]map[string]any{"view_image": {"enabled": false}}
-	anthropic, openai, deepseek, kimi, zai := stormProviders[0], stormProviders[1], stormProviders[2], stormProviders[3], stormProviders[4]
+	anthropic, openai, deepseek, kimi, zai, stepfun := stormProviders[0], stormProviders[1], stormProviders[2], stormProviders[3], stormProviders[4], stormProviders[5]
 	shapes := []struct {
 		toolset                  map[string]any
 		tools                    []string
@@ -1245,7 +1245,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		{toolset: toolset("auto", asksBeforeAnEdit), tools: every, provider: openai, reviewed: true, asksBeforeAnEdit: true},
 		{toolset: toolset("auto", nil), tools: every, provider: deepseek, leads: true, reviewed: true},
 		{toolset: toolset("auto", nil), tools: every, provider: kimi, reviewed: true, denied: true},
-		{toolset: toolset("always_allow", nil), tools: every, provider: anthropic},
+		{toolset: toolset("always_allow", nil), tools: every, provider: stepfun},
 		{toolset: toolset("always_ask", nil), tools: every, provider: openai},
 		{toolset: toolset("always_allow", asksBeforeAnEdit), tools: every, provider: deepseek},
 		{toolset: toolset("always_allow", withoutImages), tools: []string{"edit", "exec_command", "write_stdin", "execute", "wait"}, provider: zai},
