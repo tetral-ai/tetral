@@ -2,6 +2,7 @@ import { AnthropicFable52Rules, AnthropicHaiku55Rules, AnthropicOpus55Rules, Ant
 import { DeepSeekFlashRules } from "./deepseek.js";
 import { MoonshotKimiK31ProRules } from "./moonshotai.js";
 import { OpenAIGPT62AstraRules, OpenAIGPT62SolRules, OpenAIGPT6LunaRules } from "./openai.js";
+import { StepFunStep5Rules } from "./stepfun.js";
 import { ZaiGLM53Rules } from "./zai.js";
 
 export const GatewayProviderRules = [
@@ -15,6 +16,7 @@ export const GatewayProviderRules = [
   DeepSeekFlashRules,
   MoonshotKimiK31ProRules,
   ZaiGLM53Rules,
+  StepFunStep5Rules,
 ] as const;
 export const GatewayAuxiliaryRuleIds = ["OAI-OAUTH"] as const;
 

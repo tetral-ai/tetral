@@ -2,7 +2,7 @@ import { classifyOpenAIProviderError, normalizeProviderError } from "@tetral/gat
 import { decryptAES256GCM } from "./crypto.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
 
-export type GatewayCatalogProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai";
+export type GatewayCatalogProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun";
 
 export type PlatformHostedProviderId = "anthropic" | "openai" | "deepseek";
 
@@ -349,6 +349,14 @@ export function classifyProviderFailure(
         return { ...quarantine("provider_quota_exhausted", "Provider quota is exhausted.", input.statusCode), accountCause: "quota_exhausted" };
       }
       break;
+    case "stepfun":
+      if (input.statusCode === 429) {
+        return cooling(rateLimitMessage(), retryAfterMs(input.headers?.["retry-after"]));
+      }
+      if (input.statusCode === 401 || input.statusCode === 403 || input.statusCode === 402) {
+        return quarantine("provider_key_unavailable", "Provider key is not usable.", input.statusCode);
+      }
+      break;
   }
   if (isFallbackRateLimit(input.statusCode, bodyText)) {
     return cooling(rateLimitMessage(), retryAfterMs(input.headers?.["retry-after"]) ?? resetHeaderMs(input.headers) ?? retryDelayFromTextMs(bodyText));
@@ -379,7 +387,7 @@ function isDeepSeekInsufficientBalance(body: unknown): boolean {
 }
 
 function isOpenAICompatibleFamily(providerId: GatewayCatalogProviderId): boolean {
-  return providerId === "openai" || providerId === "deepseek" || providerId === "zai";
+  return providerId === "openai" || providerId === "deepseek" || providerId === "zai" || providerId === "stepfun";
 }
 
 function validatePlatformProviderKeys(keys: readonly PlatformProviderKey[]): void {

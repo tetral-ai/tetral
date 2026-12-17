@@ -121,7 +121,7 @@ test("a request whose history leaves a call without its result, or holds a resul
   await paired.text();
 });
 
-test("the model reads one history alike from the route of each of the five providers, and holds each request to the key, address and model told for its Session", async () => {
+test("the model reads one history alike from the route of each of the six providers, and holds each request to the key, address and model told for its Session", async () => {
   const transport = throughLoopback(createProviderTransport(), fake.url);
   try {
     const registry = createProviderClientRegistry({ fetch: transport.fetch });
@@ -137,6 +137,7 @@ test("the model reads one history alike from the route of each of the five provi
       ["deepseek", "deepseek-flash", "deepseek-flash", "deepseek-api-key", "https://api.deepseek.com/chat/completions"],
       ["moonshotai", "kimi-k3.1-pro", "k3.1-pro", "moonshotai-code-api-key", "https://api.kimi.com/coding/v1/messages"],
       ["zai", "glm-5.3", "glm-5.3", "zai-coding-api-key", "https://api.z.ai/api/coding/paas/v4/chat/completions"],
+      ["stepfun", "step-5", "step-5", "stepfun-api-key", "https://api.stepfun.com/v1/chat/completions"],
     ] as const;
     const asks = async (providerId: (typeof providers)[number][0], modelId: string, supplyMode: (typeof providers)[number][3], key: string): Promise<void> => {
       const credential = { source: "session", authType: "provider_api_key", providerId, supplyMode, vaultId: "vlt_1", credentialId: `cred_${providerId}`, accessMode: "user_api_key", apiKey: key } as const;

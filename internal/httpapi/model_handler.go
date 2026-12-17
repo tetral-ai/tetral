@@ -19,7 +19,7 @@ type modelCatalogEntry struct {
 	MaxInputTokens int
 }
 
-const modelCatalogSize = 10
+const modelCatalogSize = 11
 
 func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 	return [modelCatalogSize]modelCatalogEntry{
@@ -33,6 +33,7 @@ func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 		{ID: "deepseek/deepseek-flash", DisplayName: "DeepSeek V4.1 Flash", CreatedAt: "2026-10-17T00:00:00Z", MaxTokens: 384000, MaxInputTokens: 1000000},
 		{ID: "moonshotai/kimi-k3.1-pro", DisplayName: "Kimi K3.1 Pro", CreatedAt: "2026-10-23T00:00:00Z", MaxTokens: 131072, MaxInputTokens: 1048576},
 		{ID: "zai/glm-5.3", DisplayName: "GLM-5.3", CreatedAt: "2026-08-18T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "stepfun/step-5", DisplayName: "Step 5", CreatedAt: "2026-12-18T00:00:00Z", MaxTokens: 65536, MaxInputTokens: 1000000},
 	}
 }
 

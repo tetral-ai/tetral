@@ -19,6 +19,7 @@ const lineup = [
   "deepseek/deepseek-flash",
   "moonshotai/kimi-k3.1-pro",
   "zai/glm-5.3",
+  "stepfun/step-5",
 ];
 
 function byModel<T>(value: (entry: (typeof GatewayModelCatalog)[number]) => T): Record<string, T> {
@@ -49,6 +50,7 @@ describe("Gateway model catalog", () => {
       "deepseek/deepseek-flash": ["deepseek-flash", "deepseek", "openai-compatible", ["deepseek-api-key"], ["https://api.deepseek.com"], true],
       "moonshotai/kimi-k3.1-pro": ["k3.1-pro", "moonshotai", "anthropic", ["moonshotai-code-api-key"], ["https://api.kimi.com/coding/v1"], false],
       "zai/glm-5.3": ["glm-5.3", "zai", "openai-compatible", ["zai-coding-api-key"], ["https://api.z.ai/api/coding/paas/v4"], false],
+      "stepfun/step-5": ["step-5", "stepfun", "openai-compatible", ["stepfun-api-key"], ["https://api.stepfun.com/v1"], false],
     });
   });
 
@@ -64,6 +66,7 @@ describe("Gateway model catalog", () => {
       "deepseek/deepseek-flash": [1_000_000, 384_000, 600, { aboveImageCount: 14, maxEdgePx: 4_096 }, 0],
       "moonshotai/kimi-k3.1-pro": [1_048_576, 131_072, 100, undefined, 0],
       "zai/glm-5.3": [1_000_000, 128_000, 0, undefined, 0],
+      "stepfun/step-5": [1_000_000, 65_536, 60, undefined, 0],
     });
   });
 

@@ -4,9 +4,10 @@ export type GatewaySupplyMode =
   | "openai-chatgpt-oauth"
   | "deepseek-api-key"
   | "moonshotai-code-api-key"
-  | "zai-coding-api-key";
+  | "zai-coding-api-key"
+  | "stepfun-api-key";
 
-export type GatewaySupplyProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai";
+export type GatewaySupplyProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun";
 
 export interface GatewayModelCatalogEntry {
   readonly providerId: string;
@@ -183,6 +184,20 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 128_000,
     imageCountLimit: 0,
+    pdfPageLimit: 0,
+  },
+  {
+    providerId: "stepfun",
+    modelId: "step-5",
+    apiModelId: "step-5",
+    supplyProviderId: "stepfun",
+    providerFamily: "openai-compatible",
+    supplyModes: ["stepfun-api-key"],
+    baseURLs: ["https://api.stepfun.com/v1"],
+    platformHosted: false,
+    modelContextWindowTokens: 1_000_000,
+    modelOutputTokenLimit: 65_536,
+    imageCountLimit: 60,
     pdfPageLimit: 0,
   },
 ];

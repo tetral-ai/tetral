@@ -79,7 +79,7 @@ names the problem and never a value.
 
 The part `provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
 (`ProviderGatewayService.StreamProviderRequest`), lowers a Tetral-internal
-request into the native API of a **closed ten-model catalog**, streams the
+request into the native API of a **closed eleven-model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
 provider failures into a bounded taxonomy. It resolves the request's credential
 by `request_kind` alone — never by inspecting messages or tools — decrypts it in
@@ -91,7 +91,7 @@ one durable write is sanctioned — provider OAuth rotation write-back through t
 credential update path. It never chooses or replaces a model; it uses exactly the
 `ModelRef` the runtime supplied.
 
-The ten catalog models, their provider model IDs, hosting, limits and default
+The eleven catalog models, their provider model IDs, hosting, limits and default
 efforts are the entries of `packages/provider-gateway/src/providers/catalog.ts`,
 in the lineup's order. Any other model — including other models of the same
 providers and every model that left the lineup — fails closed with
@@ -120,6 +120,8 @@ documentation:
 | Moonshot AI | release date October 23, 2026 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
 | Z.ai | text-only input, 1M context, 128K output | https://docs.z.ai/guides/llm/glm-5.3 |
 | Z.ai | release date 2026-08-18 | https://docs.z.ai/release-notes/new-released |
+| StepFun | ID `step-5`, 1M context, 64K output, image input (up to 60 images per request), no PDF input; reasoning effort low/medium/high/xhigh/max; JSON Schema structured output | https://platform.stepfun.com/docs (Step 5 model and API docs) |
+| StepFun | official API endpoint `https://api.stepfun.com/v1` | https://platform.stepfun.com/docs (Step 5 model and API docs) |
 
 ## States & lifecycle
 
@@ -296,8 +298,8 @@ frames retain their normal Runtime settlement semantics.
 ### Credential resolution by `request_kind`
 
 `packages/provider-gateway/src/providers/credentials.ts`. `platformHosted`
-providers are `anthropic`, `openai`, `deepseek`; `moonshotai` and `zai` are
-session-key only.
+providers are `anthropic`, `openai`, `deepseek`; `moonshotai`, `zai` and
+`stepfun` are session-key only.
 
 | `request_kind` | Source | Fail-closed rule |
 | --- | --- | --- |
@@ -348,6 +350,7 @@ selected again, and the Runtime closes only that turn.
 | context overflow (413, `context_length_exceeded`, message-pattern) | `code = context_overflow`, `retryable = false` (arms runtime reactive compaction) |
 | subscription/entitlement (`usage_not_included`, `insufficient_quota`, `usage_limit_reached`, `invalid_prompt`) | `retryable = false`, human-actionable public message |
 | 429 on providers that overload it (openai/moonshotai/zai) | parse the body `code`/`type` to split transient rate-limit (`COOLING`) from terminal quota (`QUARANTINE`) |
+| StepFun 429 / 401, 402, 403 (`{code, msg, data}` body) | 429 cools the key; 401/402/403 quarantines it; other statuses follow the generic rules |
 
 `provider-error.error` carries only bounded fields (code, public message,
 retryable, fatal, status code, retry-after). Credentials, raw headers/bodies,
@@ -532,7 +535,8 @@ it preserves the stated invariants and passes the named suites.
 
 - **Contract.** `ProviderRules` interface (`packages/lowering/src/rules/rules.ts`)
   with one implementation per provider (`anthropic.ts`, `openai.ts`,
-  `deepseek.ts`, `moonshotai.ts`, `zai.ts`; registry in `rules/index.ts`). The
+  `deepseek.ts`, `moonshotai.ts`, `zai.ts`, `stepfun.ts`; registry in
+  `rules/index.ts`). The
   interface is a fixed set of dimensions — reasoning handling, tool-call-id
   scrubbing, cache-control, media support, effort, request/tool options,
   provider options, headers, sampling, output-token strategy (`clamp`/`omit`),
@@ -569,7 +573,7 @@ it preserves the stated invariants and passes the named suites.
   output schema of a review goes to the OpenAI family with every property of
   each object required and no other property allowed, the form that the
   Responses API's strict JSON schema format accepts, and to every other family
-  as the request carries it. The ten-model set is closed.
+  as the request carries it. The eleven-model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.
@@ -579,7 +583,7 @@ it preserves the stated invariants and passes the named suites.
 - **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`,
   `routeEffectiveGatewayModelLimits` and `describeGatewayModelLimits` (the
   answer of `DescribeModelLimits`) in
-  `packages/provider-gateway/src/providers/catalog.ts` — the ten
+  `packages/provider-gateway/src/providers/catalog.ts` — the eleven
   `(provider_id, model_id)` pairs, each with supply mode, `platformHosted` flag,
   base URL, per-model output/context limits, image count, optional pixel rule
   and PDF page limit. `finish` carries the

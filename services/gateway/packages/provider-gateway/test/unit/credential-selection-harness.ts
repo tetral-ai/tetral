@@ -14,7 +14,7 @@ import { validProviderRequest } from "./fixtures.js";
 
 export const MasterKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-export type Provider = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai";
+export type Provider = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun";
 
 export const lineupModel: Readonly<Record<Provider, string>> = {
   anthropic: "claude-opus-5-5",
@@ -22,6 +22,7 @@ export const lineupModel: Readonly<Record<Provider, string>> = {
   deepseek: "deepseek-flash",
   moonshotai: "kimi-k3.1-pro",
   zai: "glm-5.3",
+  stepfun: "step-5",
 };
 
 export interface OutgoingRequest {

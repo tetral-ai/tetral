@@ -113,6 +113,11 @@ describe("Gateway model limits", () => {
       ["an OpenAI model of the approval review", { contextWindowTokens: 1_050_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 }],
       ["a model with a larger output limit", { contextWindowTokens: 1_000_000, outputTokenLimit: 384_000, nativeContextWindowTokens: 1_000_000 }],
     ]);
+    expect(await asked([
+      ["a session-key-only StepFun model", question({ model: model("stepfun", "step-5") }), caller()],
+    ])).toEqual([
+      ["a session-key-only StepFun model", { code: grpcStatus.FAILED_PRECONDITION, message: "credential_required" }],
+    ]);
   });
 
   test("a caller that is not the binding's Runtime, an unsupported question and a model with no usable credential are refused in the Gateway's own words", async () => {

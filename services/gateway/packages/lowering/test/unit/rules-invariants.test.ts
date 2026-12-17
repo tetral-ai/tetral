@@ -13,6 +13,7 @@ import {
   OpenAIGPT62SolRules,
   OpenAIGPT6LunaRules,
 } from "../../src/rules/openai.js";
+import { StepFunStep5DefaultEffort, StepFunStep5Rules } from "../../src/rules/stepfun.js";
 import { ZaiGLM53DefaultEffort, ZaiGLM53Rules } from "../../src/rules/zai.js";
 import { GatewayAuxiliaryRuleIds, GatewayProviderRules } from "../../src/rules/index.js";
 
@@ -27,6 +28,7 @@ const lineup = [
   "deepseek/deepseek-flash",
   "moonshotai/kimi-k3.1-pro",
   "zai/glm-5.3",
+  "stepfun/step-5",
 ];
 
 const defaultEffort: Record<string, string | undefined> = {
@@ -40,6 +42,7 @@ const defaultEffort: Record<string, string | undefined> = {
   "deepseek/deepseek-flash": "high",
   "moonshotai/kimi-k3.1-pro": undefined,
   "zai/glm-5.3": "max",
+  "stepfun/step-5": "high",
 };
 
 const anthropicRules = [AnthropicOpus55Rules, AnthropicFable52Rules, AnthropicSonnet55Rules, AnthropicHaiku55Rules];
@@ -69,6 +72,7 @@ describe("provider lowering rule invariants", () => {
     expect(OpenAIDefaultEffort).toBe("medium");
     expect(DeepSeekFlashDefaultEffort).toBe("high");
     expect(ZaiGLM53DefaultEffort).toBe("max");
+    expect(StepFunStep5DefaultEffort).toBe("high");
   });
 
   test("kimi-k3.1-pro sends neither an effort nor a thinking option", () => {
@@ -116,6 +120,7 @@ describe("provider lowering rule invariants", () => {
       "deepseek/deepseek-flash": "json_object",
       "moonshotai/kimi-k3.1-pro": "unsupported",
       "zai/glm-5.3": "unsupported",
+      "stepfun/step-5": "native_json_schema",
     });
   });
 
@@ -134,6 +139,7 @@ describe("provider lowering rule invariants", () => {
       "deepseek/deepseek-flash": imageOnly,
       "moonshotai/kimi-k3.1-pro": imageOnly,
       "zai/glm-5.3": { exactMimes: [], mimePrefixes: [] },
+      "stepfun/step-5": imageOnly,
     });
   });
 
@@ -198,6 +204,16 @@ describe("provider lowering rule invariants", () => {
       "zai-schema-passthrough",
       "zai-error-mapping",
       "zai-output-cap",
+    ]);
+    expect(StepFunStep5Rules.ruleIds).toEqual([
+      "stepfun-media-lowering",
+      "stepfun-reasoning-remap",
+      "stepfun-effort-lowering",
+      "stepfun-cache-absence",
+      "stepfun-sampling-defaults",
+      "stepfun-schema-passthrough",
+      "stepfun-error-mapping",
+      "stepfun-output-cap",
     ]);
     expect(GatewayAuxiliaryRuleIds).toEqual(["OAI-OAUTH"]);
   });

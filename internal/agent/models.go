@@ -17,6 +17,7 @@ var lineup = [...]string{
 	"deepseek/deepseek-flash",
 	"moonshotai/kimi-k3.1-pro",
 	"zai/glm-5.3",
+	"stepfun/step-5",
 }
 
 var contextWindowTokens = map[string]int64{
@@ -30,6 +31,7 @@ var contextWindowTokens = map[string]int64{
 	"deepseek/deepseek-flash":     1_000_000,
 	"moonshotai/kimi-k3.1-pro":    1_048_576,
 	"zai/glm-5.3":                 1_000_000,
+	"stepfun/step-5":              1_000_000,
 }
 
 const MinimumContextWindowTokens int64 = 32_000

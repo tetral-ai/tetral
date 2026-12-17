@@ -29,6 +29,7 @@ const providers = [
   { id: "deepseek", model: "deepseek/deepseek-flash", route: "openai-chat", host: "api.deepseek.com" },
   { id: "moonshotai", model: "moonshotai/kimi-k3.1-pro", route: "anthropic-messages", host: "api.kimi.com" },
   { id: "zai", model: "zai/glm-5.3", route: "openai-chat", host: "api.z.ai" },
+  { id: "stepfun", model: "stepfun/step-5", route: "openai-chat", host: "api.stepfun.com" },
 ] as const;
 
 const engine = arg("engine").replace(/\/$/, "");

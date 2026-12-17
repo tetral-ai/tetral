@@ -31,6 +31,7 @@ var modelLineup = []string{
 	"deepseek/deepseek-flash",
 	"moonshotai/kimi-k3.1-pro",
 	"zai/glm-5.3",
+	"stepfun/step-5",
 }
 
 func modelAnswer(t *testing.T, router http.Handler, path string, invalid bool) *httptest.ResponseRecorder {

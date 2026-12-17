@@ -198,6 +198,9 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       case "zai":
         yield* this.streamOpenAICompatible(input, entry, rules);
         return;
+      case "stepfun":
+        yield* this.streamOpenAICompatible(input, entry, rules);
+        return;
     }
     yield providerErrorEvent({
       code: "provider_unavailable",

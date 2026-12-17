@@ -42,6 +42,7 @@ var stormProviders = []stormProvider{
 	{"deepseek", "deepseek/deepseek-flash", "deepseek-flash", "https://api.deepseek.com/chat/completions"},
 	{"moonshotai", "moonshotai/kimi-k3.1-pro", "k3.1-pro", "https://api.kimi.com/coding/v1/messages"},
 	{"zai", "zai/glm-5.3", "glm-5.3", "https://api.z.ai/api/coding/paas/v4/chat/completions"},
+	{"stepfun", "stepfun/step-5", "step-5", "https://api.stepfun.com/v1/chat/completions"},
 }
 
 var stormProcesses = map[string]struct{ process, plural string }{

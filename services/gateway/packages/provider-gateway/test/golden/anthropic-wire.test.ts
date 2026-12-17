@@ -135,6 +135,7 @@ describe("provider golden fixture provenance", () => {
 		"deepseek/deepseek-flash": "high",
 		"moonshotai/kimi-k3.1-pro": undefined,
 		"zai/glm-5.3": "max",
+		"stepfun/step-5": "high",
 	};
 	const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
 		openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },
@@ -142,6 +143,7 @@ describe("provider golden fixture provenance", () => {
 		deepseek: { fixture: DeepSeekFixtureUrl, credential: sessionDeepSeekCredential },
 		moonshotai: { fixture: KimiK3FixtureUrl, credential: sessionKimiCredential },
 		zai: { fixture: ZaiFixtureUrl, credential: sessionZaiCredential },
+		stepfun: { fixture: ZaiFixtureUrl, credential: sessionStepfunCredential },
 	};
 
 	test("the lineup has a default effort for every catalog model", () => {
@@ -3667,5 +3669,18 @@ function sessionZaiCredential(): ResolvedProviderCredential {
 		credentialId: "cred_zai",
 		accessMode: "api_key",
 		apiKey: "sk-session-zai",
+	};
+}
+
+function sessionStepfunCredential(): ResolvedProviderCredential {
+	return {
+		source: "session",
+		authType: "provider_api_key",
+		providerId: "stepfun",
+		supplyMode: "stepfun-api-key",
+		vaultId: "vlt_1",
+		credentialId: "cred_stepfun",
+		accessMode: "api_key",
+		apiKey: "sk-session-stepfun",
 	};
 }
