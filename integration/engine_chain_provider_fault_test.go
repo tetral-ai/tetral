@@ -202,6 +202,7 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 
 type ownKeySession struct {
 	provider, model, key string
+	rejected             providerAnswer
 	spent                []providerAnswer
 	throttled            providerAnswer
 	session              string
@@ -243,6 +244,7 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 			spent:     []providerAnswer{refusedWith(429, map[string]any{"code": "1113", "message": vendorWords})},
 			throttled: refusedWith(429, map[string]any{"code": "1302", "message": vendorWords})},
 		{provider: "stepfun", model: "stepfun/step-5",
+			rejected:  providerAnswer{Kind: "json", Status: 401, Body: map[string]any{"code": 401, "msg": "Invalid API Key!", "data": nil}},
 			spent:     []providerAnswer{{Kind: "json", Status: 402, Body: map[string]any{"code": 402, "msg": "Quota exhausted", "data": nil}}},
 			throttled: providerAnswer{Kind: "json", Status: 429, Body: map[string]any{"code": 429, "msg": vendorWords, "data": nil}}},
 	}
@@ -267,7 +269,11 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 	}
 	requests := 0
 	for _, s := range sessions {
-		refuse(s, "a message refused for its key", refusedWith(401, map[string]any{"type": "authentication_error", "message": vendorWords}), "The provider rejected the Session's credential.")
+		rejected := s.rejected
+		if rejected.Kind == "" {
+			rejected = refusedWith(401, map[string]any{"type": "authentication_error", "message": vendorWords})
+		}
+		refuse(s, "a message refused for its key", rejected, "The provider rejected the Session's credential.")
 		for n, answer := range s.spent {
 			refuse(s, fmt.Sprintf("a message refused for the quota %d", n+1), answer, "The provider account of the Session's credential has no quota or credit left.")
 		}
