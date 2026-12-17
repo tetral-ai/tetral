@@ -27,7 +27,8 @@ RELEASE_ONLY = {
     ".github/workflows/cli-release.yml", ".github/workflows/release.yml",
 }
 VERIFICATION_DOCS = {
-    "docs/testing.md", ".agents/skills/verify/SKILL.md", ".claude/skills/verify/SKILL.md",
+    "docs/testing.md", ".agents/skills/verify/SKILL.md",
+    ".claude/skills/verify",
 }
 
 

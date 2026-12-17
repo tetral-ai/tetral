@@ -44,6 +44,8 @@ jobs:
         if: matrix.profile != 'reference'
       - if: matrix.profile == 'reference'
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+      - if: matrix.profile == 'reference'
+        run: python3 -m unittest discover -s scripts/tests -p test_verify_cli.py
       - if: matrix.profile != 'reference'
         name: Install bubblewrap and allow unprivileged user namespaces
         run: |

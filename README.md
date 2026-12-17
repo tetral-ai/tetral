@@ -145,7 +145,7 @@ start the whole system are in [integration](integration/README.md).
 Contributions are welcome from any authorship — human, AI, or both — as
 long as you can explain them. Start with [AGENTS.md](AGENTS.md) for the
 repository map and build commands, then [CONTRIBUTING.md](CONTRIBUTING.md)
-for the pre-PR self-check every contribution runs.
+for what a pull request carries.
 
 ## Contact
 

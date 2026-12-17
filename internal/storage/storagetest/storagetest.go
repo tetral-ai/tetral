@@ -40,6 +40,10 @@ const (
 	rolePrefix        = "tetral_test_role_"
 	registryLease     = 10 * time.Minute
 	heartbeatInterval = 30 * time.Second
+
+	sqlstateTooManyConnections = "53300"
+	connectionLimitTimeout     = 5 * time.Second
+
 	testSeedName      = "Default Test Fixture"
 	testSeedCreatedAt = "2026-01-01T00:00:00Z"
 	cloneRoleFlags    = "LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT"
@@ -149,7 +153,7 @@ func PrepareTemplate(ctx context.Context, controlDSN string) (string, error) {
 	control := openPool(config)
 	defer func() { _ = control.Close() }()
 	if err := control.PingContext(ctx); err != nil {
-		return "", &DatabaseSetupError{Stage: "connect_control_database"}
+		return "", connectFailure(ctx, "connect_control_database", "", err, control)
 	}
 	_, digest, err := ensureProcessTemplate(ctx, control, config)
 	return digest, err
@@ -177,11 +181,29 @@ func ConnectionLimit(ctx context.Context) (int, error) {
 	}
 	control := openPool(config)
 	defer func() { _ = control.Close() }()
-	var limit int
-	if err := control.QueryRowContext(ctx, "SELECT current_setting('max_connections')::int").Scan(&limit); err != nil {
-		return 0, &DatabaseSetupError{Stage: "read_connection_limit"}
+	limit, err := readConnectionLimit(ctx, control)
+	if err != nil {
+		return 0, &DatabaseSetupError{Stage: "read_connection_limit", diagnostic: classifyDatabaseFailure(ctx, "setup.read_connection_limit", err)}
 	}
 	return limit, nil
+}
+
+func readConnectionLimit(ctx context.Context, db *sql.DB) (limit int, err error) {
+	err = db.QueryRowContext(ctx, "SELECT current_setting('max_connections')::int").Scan(&limit)
+	return limit, err
+}
+
+func connectFailure(ctx context.Context, stage, database string, err error, control *sql.DB) *DatabaseSetupError {
+	failure := classifyDatabaseFailure(ctx, "setup.connect", err)
+	if failure.sqlstate == sqlstateTooManyConnections {
+		failure.connectionLimit = "unread"
+		asking, cancel := context.WithTimeout(context.WithoutCancel(ctx), connectionLimitTimeout)
+		defer cancel()
+		if limit, limitErr := readConnectionLimit(asking, control); limitErr == nil {
+			failure.connectionLimit = strconv.Itoa(limit)
+		}
+	}
+	return &DatabaseSetupError{Stage: stage, Database: database, diagnostic: failure}
 }
 
 func OpenRuntimeRoleDBWithTracer(t testing.TB, source *sql.DB, tracer pgx.QueryTracer) *sql.DB {
@@ -290,8 +312,9 @@ func provisionDatabase(ctx context.Context, initialize bool) (*provisionedDataba
 
 	controlDB := openPool(controlConfig)
 	if err := controlDB.PingContext(ctx); err != nil {
+		failure := connectFailure(ctx, "connect_control_database", "", err, controlDB)
 		_ = controlDB.Close()
-		return nil, &DatabaseSetupError{Stage: "connect_control_database"}
+		return nil, failure
 	}
 	cloneTemplate := ""
 	baselineDigest := "empty"
@@ -343,10 +366,11 @@ func provisionDatabase(ctx context.Context, initialize bool) (*provisionedDataba
 	adminConfig.Database = databaseName
 	adminDB := openPool(adminConfig)
 	if err := adminDB.PingContext(ctx); err != nil {
+		failure := connectFailure(ctx, "connect_clone_admin", databaseName, err, controlDB)
 		_ = adminDB.Close()
 		_ = cleanupRegisteredClone(context.Background(), controlDB, registration)
 		_ = controlDB.Close()
-		return nil, &DatabaseSetupError{Stage: "connect_clone_admin", Database: databaseName}
+		return nil, failure
 	}
 	if err := grantClonePrivileges(ctx, controlDB, adminDB, registration); err != nil {
 		_ = adminDB.Close()
@@ -381,11 +405,12 @@ func provisionDatabase(ctx context.Context, initialize bool) (*provisionedDataba
 	}
 	runtimeDB := openPool(runtimeConfig)
 	if err := runtimeDB.PingContext(ctx); err != nil {
+		failure := connectFailure(ctx, "connect_clone_runtime", databaseName, err, controlDB)
 		_ = runtimeDB.Close()
 		_ = adminDB.Close()
 		_ = cleanupRegisteredClone(context.Background(), controlDB, registration)
 		_ = controlDB.Close()
-		return nil, &DatabaseSetupError{Stage: "connect_clone_runtime", Database: databaseName}
+		return nil, failure
 	}
 
 	handle := &cloneHandle{
@@ -454,8 +479,8 @@ func ensureProcessRun(ctx context.Context, config *pgx.ConnConfig) (string, erro
 		processStop = make(chan struct{})
 		db := openPool(config)
 		if err := db.PingContext(ctx); err != nil {
+			processRunErr = connectFailure(ctx, "connect_run_registry", "", err, db)
 			_ = db.Close()
-			processRunErr = &DatabaseSetupError{Stage: "connect_run_registry"}
 			return
 		}
 		if err := ensureRegistry(ctx, db); err != nil {
@@ -1244,7 +1269,7 @@ func (e *DatabaseCleanupError) Error() string {
 }
 
 type databaseFailure struct {
-	operation, context, native, sqlstate string
+	operation, context, native, sqlstate, connectionLimit string
 }
 
 func classifyDatabaseFailure(ctx context.Context, operation string, err error) databaseFailure {
@@ -1278,7 +1303,8 @@ func classifyDatabaseFailure(ctx context.Context, operation string, err error) d
 
 func databaseFailureOperationAllowed(value string) bool {
 	switch value {
-	case "run_heartbeat.connect", "run_heartbeat.lock", "run_heartbeat.update", "run_heartbeat.affected_rows",
+	case "setup.connect", "setup.read_connection_limit",
+		"run_heartbeat.connect", "run_heartbeat.lock", "run_heartbeat.update", "run_heartbeat.affected_rows",
 		"cleanup.workload_no_login", "cleanup.role_no_login", "cleanup.role_connect_revoke", "cleanup.public_connect_revoke",
 		"cleanup.sessions_terminate", "cleanup.database_drop", "cleanup.role_drop", "cleanup.workload_role_drop":
 		return true
@@ -1340,6 +1366,9 @@ func (d databaseFailure) suffix() string {
 	result := fmt.Sprintf(" (operation=%s context=%s native=%s", d.operation, d.context, d.native)
 	if d.native == "postgresql" && validDatabaseSQLState(d.sqlstate) {
 		result += " sqlstate=" + d.sqlstate
+		if d.connectionLimit != "" {
+			result += " max_connections=" + d.connectionLimit
+		}
 	}
 	return result + ")"
 }

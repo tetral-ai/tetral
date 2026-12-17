@@ -219,17 +219,38 @@ API key, which every request carries as `X-Api-Key`.
 deploy/promote.sh tetral-engine-v1.1.0-linux-amd64.tar.gz <the SHA-256 staging recorded>
 ```
 
-checks the archive against that SHA-256 and changes nothing when it differs;
-unpacks it, and when `/opt/tetral/releases/` already holds a directory of
-the same name, uses it only when every file, link and mode in it is the
-archive's, and otherwise changes nothing; runs `verify-install`; when the
-release is already the current one, stops there. Otherwise it stops the
-target in its order, so that no process writes from then on; runs the new
-release's `migrate`; points `/opt/tetral/current` at the new release; starts
-the target and waits, up to 180 s, until every process is ready or systemd
-reports a unit failed. The service is away from the stop to the readiness of
-the new processes. When the migration fails or the new processes are not
-ready, it stops them, puts the release before back and starts it.
+checks the archive against that SHA-256, unpacks it into
+`/opt/tetral/releases/`, runs `verify-install` and asks systemd which units
+belong to `tetral.target`. A directory of the same name there is used only
+when every file, link and mode in it is the archive's. If any of these checks
+fails, the running release is not touched. Then the script:
+
+1. **Stops every Engine unit and waits for it.** The stop names
+   `tetral.target` and each member: the entry, every Runtime instance, the
+   Script Host, the Gateway and Agent Controller, also one that runs without
+   being enabled. The backup units are not among them. systemd keeps
+   [the order above](#the-units). The script goes on only once each member is
+   inactive or failed and has no process. If one is left, it exits with an
+   error before the migration and leaves `current` as it was.
+2. **Runs the new release's `migrate`** and points `/opt/tetral/current` at
+   the new release.
+3. **Starts the same units and checks which release runs.** Within 180 s
+   `tetral-server status` must report the schema and every process ready, and
+   each unit's process must run from the new release: `/proc/<pid>/exe` is
+   the program in its `bin/`, and for the Gateway, which Bun runs, the
+   command line names its `bin/gateway.js`. A process that is ready but
+   belongs to another release fails the promotion at once, as does a unit
+   that systemd reports failed.
+
+The service is away from the stop to the readiness of the new processes. An
+idle stop takes seconds. Under load the stop can take as long as the units'
+`TimeoutStopSec` allow, 13.5 minutes in all with the values above.
+
+When the migration or the check fails, the script stops the new processes the
+same way, puts the release before back, starts it and checks it the same way.
+It exits with an error even when that release serves again. On a first
+installation there is no release to put back, and the units stay stopped.
+
 `/opt/tetral/previous` names the release to roll back to only while that
 release's own `tetral-server status schema` accepts the database: after a
 promotion the release that served before it, after a failed one the
@@ -237,17 +258,43 @@ promotion the release that served before it, after a failed one the
 root, it runs each `tetral-server` command as the user `tetral`
 (`TETRAL_USER` names another), so that the home stays that user's.
 
+Promoting the release that is already current changes nothing. It succeeds
+only when every unit is ready and runs from that release. Otherwise it lists
+the units that do not and exits with an error.
+
 ```bash
 deploy/rollback.sh
 ```
 
-swaps `current` and `previous` the same way, and changes nothing when
-`previous` does not serve the schema the database has. Neither script
-changes the schema back: a release serves the schema of the release after it
-([`database/README.md`](../database/README.md)), so the old programs run on
-the new schema. That holds for one release back; a rollback over two
+swaps `current` and `previous` with the same stop and the same check of the
+processes, and changes nothing when `previous` does not serve the schema the
+database has. If the release it starts fails the check, the script leaves it
+as the current one, with its processes as they are for inspection. Neither
+script changes the schema back: a release serves the schema of the release
+after it ([`database/README.md`](../database/README.md)), so the old programs
+run on the new schema. That holds for one release back; a rollback over two
 releases restores a backup instead. The workflow `promote` runs either script
 on a server over SSH when started by hand ([CI](testing.md#ci)).
+
+### When the units do not all run the current release
+
+The scripts name each unit that is down or runs another release. Read that
+unit's journal first. Then restart the units on the release that `current`
+names:
+
+```bash
+readlink /opt/tetral/current
+systemctl reset-failed 'tetral-*'
+systemctl restart tetral.target
+```
+
+`reset-failed` clears the limit on starts of a unit that failed too often.
+The restart replaces the process of every unit that runs and starts the
+enabled ones that are down. Then run `promote.sh` again with the archive of
+the current release and its SHA-256. It changes nothing and succeeds only
+when every unit is ready and runs from that release. Use the restart, not a
+stop and a start: `systemctl stop tetral.target` alone returns before the
+units have ended, and a start right after it can leave old processes running.
 
 ## Backup and restore
 

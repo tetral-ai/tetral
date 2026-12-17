@@ -1,4 +1,4 @@
-.PHONY: build release pack-release engine-programs runtime-programs agent-runtime script-host code-mode-host gateway-deps test test-go test-go-unraced test-runtime test-rust test-gateway test-fakeprovider test-db test-db-pr test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
+.PHONY: build release pack-release engine-programs runtime-programs agent-runtime script-host code-mode-host gateway-deps test test-scripts test-go test-go-unraced test-runtime test-rust test-gateway test-fakeprovider test-db test-db-pr test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -77,13 +77,16 @@ GO_OBJECT_STORE_TESTS = ^(TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey|TestT
 test:
 	$(MAKE) -j$(TEST_JOBS) test-runtime test-gateway test-go
 
+test-scripts:
+	python3 -m unittest discover -s scripts/tests
+
 gateway-deps:
 	cd services/gateway && bun install --frozen-lockfile
 
-test-go: gateway-deps
+test-go: gateway-deps test-scripts
 	go test -count=1 -skip '$(GO_OBJECT_STORE_TESTS)' $$($(GO_UNIT_PACKAGES))
 
-test-go-unraced: gateway-deps
+test-go-unraced: gateway-deps test-scripts
 	go test -count=1 $$($(GO_UNRACED_UNIT_PACKAGES))
 
 test-runtime: code-mode-host
@@ -125,6 +128,7 @@ lint:
 
 lint-go:
 	go vet ./...
+	go vet -tags=default_age ./integration
 	golangci-lint run ./...
 
 .PHONY: lint-agent-runtime lint-script-host
