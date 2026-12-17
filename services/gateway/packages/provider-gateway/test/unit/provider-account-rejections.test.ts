@@ -25,9 +25,9 @@ const creditTooLow = `Your credit balance is too low to access the Anthropic API
 
 type Told = "auth_rejected" | "quota_exhausted" | "plan_required" | "rate_limited";
 const ofTheAccount: ReadonlyArray<readonly [GatewayCatalogProviderId, number, unknown, Told]> = [
-  ["stepfun", 401, error({ code: 401, msg: "Invalid API Key!" }), "auth_rejected"],
-  ["stepfun", 402, error({ code: 402, msg: "Quota exhausted" }), "quota_exhausted"],
-  ["stepfun", 429, error({ code: 429, msg: "Too many requests" }), "rate_limited"],
+  ["stepfun", 401, { code: 401, msg: `Invalid API Key! ${VendorWords}`, data: null }, "auth_rejected"],
+  ["stepfun", 402, { code: 402, msg: `Quota exhausted ${VendorWords}`, data: null }, "quota_exhausted"],
+  ["stepfun", 429, { code: 429, msg: `Too many requests ${VendorWords}`, data: null }, "rate_limited"],
   ["zai", 401, error({ code: "1001" }), "auth_rejected"],
   ["zai", 429, error({ code: "1113" }), "quota_exhausted"],
   ["zai", 429, error({ code: "1316" }), "quota_exhausted"],

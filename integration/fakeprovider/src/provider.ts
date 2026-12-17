@@ -119,7 +119,8 @@ export async function startFakeProvider(options: { readonly port: number; readon
       const asked = new URL(request.url);
       const headers = new Headers(request.headers);
       for (const name of [AskedURLHeader, "host", "connection", "content-length", "transfer-encoding", "accept-encoding"]) headers.delete(name);
-      return fetch(replies.url + asked.pathname + asked.search, { method: request.method, headers, body, signal });
+      const answered = await fetch(replies.url + asked.pathname + asked.search, { method: request.method, headers, body, signal });
+      return await withChatReasoning(answered, answer, body, asked.pathname);
     });
     replyTurn = turn.catch(() => undefined);
     return turn;
@@ -387,6 +388,146 @@ export async function startFakeProvider(options: { readonly port: number; readon
       await replies.close();
     },
   };
+}
+
+async function withChatReasoning(
+  answered: Response,
+  answer: Extract<Answer, { kind: "reply" | "error" }>,
+  requestBody: string,
+  pathname: string,
+): Promise<Response> {
+  if (!pathname.endsWith("/chat/completions") || answer.kind !== "reply" || !answer.events.some((event) => event.type === "reasoning")) {
+    return answered;
+  }
+  let stream = false;
+  try {
+    stream = (JSON.parse(requestBody) as { stream?: unknown }).stream === true;
+  } catch {
+    return answered;
+  }
+  const headers = new Headers(answered.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  headers.delete("transfer-encoding");
+  if (!stream) {
+    const body = await answered.json() as { choices?: Array<{ message?: Record<string, unknown> }> };
+    const message = body.choices?.[0]?.message;
+    if (message !== undefined && typeof message === "object" && message !== null) {
+      message.reasoning_content = answer.events
+        .filter((event): event is Extract<ReplyEvent, { type: "reasoning" }> => event.type === "reasoning")
+        .map((event) => event.text)
+        .join("");
+    }
+    return new Response(JSON.stringify(body), { status: answered.status, statusText: answered.statusText, headers });
+  }
+  const raw = await answered.text();
+  return new Response(chatStreamWithReasoning(raw, answer.events), { status: answered.status, statusText: answered.statusText, headers });
+}
+
+function chatStreamWithReasoning(raw: string, events: readonly ReplyEvent[]): string {
+  const frames: Record<string, unknown>[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    const payload = line.slice(5).trim();
+    if (payload === "[DONE]" || payload === "") continue;
+    frames.push(JSON.parse(payload) as Record<string, unknown>);
+  }
+  const role = frames[0];
+  if (role === undefined) return raw;
+  const queue = frames.slice(1);
+  const output: Record<string, unknown>[] = [role];
+  const template = {
+    id: role.id,
+    object: role.object,
+    created: role.created,
+    model: role.model,
+    ...(role.system_fingerprint !== undefined ? { system_fingerprint: role.system_fingerprint } : {}),
+  };
+  const wantsUsage = Object.hasOwn(role, "usage");
+  const reasoningChunk = (piece: string): Record<string, unknown> => ({
+    ...template,
+    choices: [{ index: 0, delta: { content: null, reasoning_content: piece }, logprobs: null, finish_reason: null }],
+    ...(wantsUsage ? { usage: null } : {}),
+  });
+  let cursor = 0;
+  let aligned = true;
+  for (const event of events) {
+    if (event.type === "reasoning") {
+      for (const piece of chatTextChunks(event.text)) output.push(reasoningChunk(piece));
+      continue;
+    }
+    if (event.type === "text") {
+      const count = chatTextChunks(event.text).length;
+      if (cursor + count > queue.length) { aligned = false; break; }
+      output.push(...queue.slice(cursor, cursor + count));
+      cursor += count;
+      continue;
+    }
+    if (event.type === "tool_call") {
+      const count = 1 + chatJsonChunks(JSON.stringify(event.arguments)).length;
+      if (cursor + count > queue.length) { aligned = false; break; }
+      output.push(...queue.slice(cursor, cursor + count));
+      cursor += count;
+      continue;
+    }
+  }
+  if (!aligned) {
+    output.length = 1;
+    for (const event of events) {
+      if (event.type !== "reasoning") continue;
+      for (const piece of chatTextChunks(event.text)) output.push(reasoningChunk(piece));
+    }
+    output.push(...queue);
+  } else {
+    output.push(...queue.slice(cursor));
+  }
+  return [...output.map((frame) => `data: ${JSON.stringify(frame)}`), "data: [DONE]"].map((line) => line + "\n\n").join("");
+}
+
+function chatTextChunks(value: string): string[] {
+  if (value.length === 0) return [];
+  const pieces: string[] = [];
+  let start = 0;
+  let index = 0;
+  while (index < value.length) {
+    while (index < value.length && /\s/.test(value[index]!)) index += 1;
+    const wordStart = index;
+    while (index < value.length && !/\s/.test(value[index]!)) index += 1;
+    if (index === wordStart) break;
+    while (index < value.length && /\s/.test(value[index]!)) index += 1;
+    pieces.push(value.slice(start, index));
+    start = index;
+  }
+  return pieces.length > 0 ? pieces : [value];
+}
+
+function chatJsonChunks(value: string): string[] {
+  if (value.length === 0) return [];
+  const pieces: string[] = [];
+  let start = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    const boundary = char === "," || char === ":" || char === "{" || char === "[" || char === "}" || char === "]";
+    if (!boundary) continue;
+    if (index + 1 - start < 8 && index !== value.length - 1) continue;
+    pieces.push(value.slice(start, index + 1));
+    start = index + 1;
+  }
+  if (start < value.length) pieces.push(value.slice(start));
+  if (pieces.length === 0) pieces.push(value);
+  return pieces;
 }
 
 function routeOf(pathname: string): Route | "" {

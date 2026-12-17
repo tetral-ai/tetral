@@ -279,7 +279,7 @@ func TestEachProvidersMessageIsAnsweredByTheModelThroughTheFiveProcessesAndTheFa
 			route = "anthropic-messages"
 		}
 		from := "Hello from " + p.id + "."
-		v.provider.expect(providerExpectation{ID: p.id, Route: route, Credential: p.key(), Contains: message, Answer: textReply(from)})
+		v.provider.expect(providerExpectation{ID: p.id, Route: route, Credential: p.key(), Contains: message, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "reasoning", Text: "weighing " + p.id}, {Type: "text", Text: from}}}})
 		v.c.sendMessage(v.key, session, message)
 		asked := v.provider.reached(p.id, "arrived", 30*time.Second)
 		if got, want := []string{asked.URL, asked.Method, asked.Route, asked.Credential}, []string{p.url, http.MethodPost, route, p.key()}; !reflect.DeepEqual(got, want) {
@@ -301,6 +301,7 @@ func TestEachProvidersMessageIsAnsweredByTheModelThroughTheFiveProcessesAndTheFa
 			"user.message "+message,
 			"session.status_running",
 			"span.model_request_start",
+			"agent.thinking",
 			"agent.message "+from,
 			"span.model_request_end is_error=false",
 			"session.status_idle end_turn",
