@@ -58,6 +58,14 @@ const routes: readonly {
     key: "test-stepfun-session-key",
     reasoning: "weighing",
   },
+  {
+    route: "anthropic-messages",
+    url: "https://api.minimax.cn/anthropic/v1/messages",
+    model: { providerId: "minimax", modelId: "minimax-m4", variant: "" },
+    credential: { ...session, providerId: "minimax", supplyMode: "minimax-coding-api-key", credentialId: "cred_minimax", apiKey: "test-minimax-session-key" },
+    key: "test-minimax-session-key",
+    reasoning: "weighing",
+  },
 ];
 
 test("the production client reads each wire format's reply through the production transport, under the address and credential of its route", async () => {

@@ -890,6 +890,7 @@ func TestAModelsContextWindowIsAnIntegerFromTheLeastWindowToTheModelsOwn(t *test
 		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000000}`:  new(int64(1_000_000)),
 		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens": 1048576 }`: new(int64(1_048_576)),
 		`{"id":"stepfun/step-5","context_window_tokens": 1000000 }`:           new(int64(1_000_000)),
+		`{"id":"minimax/minimax-m4","context_window_tokens": 1000000 }`:       new(int64(1_000_000)),
 		`{"id":"anthropic/claude-haiku-5-5","context_window_tokens":200000}`:  new(int64(200_000)),
 	} {
 		request, err := create(model)
@@ -932,6 +933,7 @@ func TestAModelsContextWindowIsAnIntegerFromTheLeastWindowToTheModelsOwn(t *test
 		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000001}`: "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5",
 		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens":1048577}`:  "model.context_window_tokens must be between 32000 and 1048576 for moonshotai/kimi-k3.1-pro",
 		`{"id":"stepfun/step-5","context_window_tokens":1000001}`:            "model.context_window_tokens must be between 32000 and 1000000 for stepfun/step-5",
+		`{"id":"minimax/minimax-m4","context_window_tokens":1000001}`:        "model.context_window_tokens must be between 32000 and 1000000 for minimax/minimax-m4",
 		`{"id":"openai/gpt-6.2-astra","context_window":200000}`:              "model.context_window is an unknown field",
 	} {
 		_, err := create(model)

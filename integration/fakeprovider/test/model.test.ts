@@ -121,7 +121,7 @@ test("a request whose history leaves a call without its result, or holds a resul
   await paired.text();
 });
 
-test("the model reads one history alike from the route of each of the six providers, and holds each request to the key, address and model told for its Session", async () => {
+test("the model reads one history alike from the route of each of the seven providers, and holds each request to the key, address and model told for its Session", async () => {
   const transport = throughLoopback(createProviderTransport(), fake.url);
   try {
     const registry = createProviderClientRegistry({ fetch: transport.fetch });
@@ -136,8 +136,9 @@ test("the model reads one history alike from the route of each of the six provid
       ["openai", "gpt-6.2-astra", "gpt-6.2-astra", "openai-api-key", "https://api.openai.com/v1/responses"],
       ["deepseek", "deepseek-flash", "deepseek-flash", "deepseek-api-key", "https://api.deepseek.com/chat/completions"],
       ["moonshotai", "kimi-k3.1-pro", "k3.1-pro", "moonshotai-code-api-key", "https://api.kimi.com/coding/v1/messages"],
-      ["zai", "glm-5.3", "glm-5.3", "zai-coding-api-key", "https://api.z.ai/api/coding/paas/v4/chat/completions"],
+      ["zai", "glm-5.4", "glm-5.4", "zai-coding-api-key", "https://api.z.ai/api/coding/paas/v4/chat/completions"],
       ["stepfun", "step-5", "step-5", "stepfun-api-key", "https://api.stepfun.com/v1/chat/completions"],
+      ["minimax", "minimax-m4", "MiniMax-M4", "minimax-coding-api-key", "https://api.minimax.cn/anthropic/v1/messages"],
     ] as const;
     const asks = async (providerId: (typeof providers)[number][0], modelId: string, supplyMode: (typeof providers)[number][3], key: string): Promise<void> => {
       const credential = { source: "session", authType: "provider_api_key", providerId, supplyMode, vaultId: "vlt_1", credentialId: `cred_${providerId}`, accessMode: "user_api_key", apiKey: key } as const;
@@ -162,10 +163,10 @@ test("the model reads one history alike from the route of each of the six provid
     await tell({ seed: "7", max_tool_rounds: 4, sessions: [{ marker: "wire-session", tools: ["exec_command"], credential: "test-openai-wire-key", url: "https://api.deepseek.com/" }] });
     await asks("openai", "gpt-6.2-astra", "openai-api-key", "test-openai-wire-key");
     await tell({ seed: "7", max_tool_rounds: 4, sessions: [{ marker: "wire-session", tools: ["exec_command"], credential: "test-zai-wire-key", model: "glm-5.2" }] });
-    await asks("zai", "glm-5.3", "zai-coding-api-key", "test-zai-wire-key");
+    await asks("zai", "glm-5.4", "zai-coding-api-key", "test-zai-wire-key");
     expect((await fake.state()).violations).toEqual([
       "a request of wire-session was sent to https://api.openai.com/v1/responses; want an address under https://api.deepseek.com/",
-      "a request of wire-session asked the model glm-5.3; want glm-5.2",
+      "a request of wire-session asked the model glm-5.4; want glm-5.2",
     ]);
   } finally {
     await transport.close(new Date(Date.now() + 2_000));

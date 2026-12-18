@@ -5,9 +5,10 @@ export type GatewaySupplyMode =
   | "deepseek-api-key"
   | "moonshotai-code-api-key"
   | "zai-coding-api-key"
-  | "stepfun-api-key";
+  | "stepfun-api-key"
+  | "minimax-coding-api-key";
 
-export type GatewaySupplyProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun";
+export type GatewaySupplyProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun" | "minimax";
 
 export interface GatewayModelCatalogEntry {
   readonly providerId: string;
@@ -174,8 +175,8 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
   },
   {
     providerId: "zai",
-    modelId: "glm-5.3",
-    apiModelId: "glm-5.3",
+    modelId: "glm-5.4",
+    apiModelId: "glm-5.4",
     supplyProviderId: "zai",
     providerFamily: "openai-compatible",
     supplyModes: ["zai-coding-api-key"],
@@ -183,8 +184,9 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     platformHosted: false,
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 128_000,
-    imageCountLimit: 0,
-    pdfPageLimit: 0,
+    imageCountLimit: 100,
+    imagePixelRule: { aboveImageCount: 0, maxEdgePx: 6_000 },
+    pdfPageLimit: 100,
   },
   {
     providerId: "stepfun",
@@ -198,6 +200,20 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 65_536,
     imageCountLimit: 60,
+    pdfPageLimit: 0,
+  },
+  {
+    providerId: "minimax",
+    modelId: "minimax-m4",
+    apiModelId: "MiniMax-M4",
+    supplyProviderId: "minimax",
+    providerFamily: "anthropic",
+    supplyModes: ["minimax-coding-api-key"],
+    baseURLs: ["https://api.minimax.cn/anthropic/v1"],
+    platformHosted: false,
+    modelContextWindowTokens: 1_000_000,
+    modelOutputTokenLimit: 262_144,
+    imageCountLimit: 200,
     pdfPageLimit: 0,
   },
 ];

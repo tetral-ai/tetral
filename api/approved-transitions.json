@@ -7,8 +7,8 @@
     },
     {
       "from_sha256": "f3450f537689114d1dfe7e24a78da475939e3cfff17e5d07bf65d9095bdb6fce",
-      "to_sha256": "922e497468c0e578fa9035a6483072f6a01477a347b4cb43aa6e8439e2eceb68",
-      "reason": "adds stepfun/step-5 to the closed model catalog enum in EngineAgentModelID and ModelInfo.id"
+      "to_sha256": "5bf442d5a72b2f2c2e2c4fbfcba7e29a0a820ecf2d66c887e8999922e50d141b",
+      "reason": "adds stepfun/step-5 and minimax/minimax-m4 and replaces zai/glm-5.3 with zai/glm-5.4 in the closed model catalog enum in EngineAgentModelID and ModelInfo.id"
     }
   ]
 }

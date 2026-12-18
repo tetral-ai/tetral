@@ -41,8 +41,9 @@ var stormProviders = []stormProvider{
 	{"openai", "openai/gpt-6.2-astra", "gpt-6.2-astra", "https://api.openai.com/v1/responses"},
 	{"deepseek", "deepseek/deepseek-flash", "deepseek-flash", "https://api.deepseek.com/chat/completions"},
 	{"moonshotai", "moonshotai/kimi-k3.1-pro", "k3.1-pro", "https://api.kimi.com/coding/v1/messages"},
-	{"zai", "zai/glm-5.3", "glm-5.3", "https://api.z.ai/api/coding/paas/v4/chat/completions"},
+	{"zai", "zai/glm-5.4", "glm-5.4", "https://api.z.ai/api/coding/paas/v4/chat/completions"},
 	{"stepfun", "stepfun/step-5", "step-5", "https://api.stepfun.com/v1/chat/completions"},
+	{"minimax", "minimax/minimax-m4", "MiniMax-M4", "https://api.minimax.cn/anthropic/v1/messages"},
 }
 
 var stormProcesses = map[string]struct{ process, plural string }{
@@ -1232,7 +1233,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	every := []string{"edit", "exec_command", "view_image", "write_stdin", "execute", "wait"}
 	asksBeforeAnEdit := map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}
 	withoutImages := map[string]map[string]any{"view_image": {"enabled": false}}
-	anthropic, openai, deepseek, kimi, zai, stepfun := stormProviders[0], stormProviders[1], stormProviders[2], stormProviders[3], stormProviders[4], stormProviders[5]
+	anthropic, openai, deepseek, kimi, zai, stepfun, minimax := stormProviders[0], stormProviders[1], stormProviders[2], stormProviders[3], stormProviders[4], stormProviders[5], stormProviders[6]
 	shapes := []struct {
 		toolset                  map[string]any
 		tools                    []string
@@ -1254,6 +1255,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		{toolset: toolset("always_allow", nil), tools: every, provider: deepseek, ephemeral: true},
 		{toolset: toolset("always_allow", nil), tools: every, provider: anthropic, ephemeral: true},
 		{toolset: toolset("always_allow", nil), tools: every, provider: kimi, silent: true},
+		{toolset: toolset("always_allow", nil), tools: every, provider: minimax},
 	}
 	reviews := &stormReviews{policy: filepath.Join(t.TempDir(), "policy.md"), version: 1, streams: map[string][]*followedEvents{}, tasks: map[string]string{}, released: map[int]bool{}, allReleased: map[*stormSession]int{}}
 	if err := os.WriteFile(reviews.policy, []byte(fmt.Sprintf(stormPolicyWords, 1)+"\n"), 0o600); err != nil {

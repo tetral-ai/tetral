@@ -134,8 +134,9 @@ describe("provider golden fixture provenance", () => {
 		"anthropic/claude-haiku-5-5": "medium",
 		"deepseek/deepseek-flash": "high",
 		"moonshotai/kimi-k3.1-pro": undefined,
-		"zai/glm-5.3": "max",
+		"zai/glm-5.4": "max",
 		"stepfun/step-5": "max",
+		"minimax/minimax-m4": "max",
 	};
 	const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
 		openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },
@@ -144,6 +145,7 @@ describe("provider golden fixture provenance", () => {
 		moonshotai: { fixture: KimiK3FixtureUrl, credential: sessionKimiCredential },
 		zai: { fixture: ZaiFixtureUrl, credential: sessionZaiCredential },
 		stepfun: { fixture: ZaiFixtureUrl, credential: sessionStepfunCredential },
+		minimax: { fixture: KimiK3FixtureUrl, credential: sessionMinimaxCredential },
 	};
 
 	test("the lineup has a default effort for every catalog model", () => {
@@ -1529,12 +1531,12 @@ describe("Session provider golden wire path", () => {
 
 			expect(mock.requests).toHaveLength(1);
 			const captured = mock.requests[0]!;
-			await expectCapturedRequestFixture(captured, "zai/basic-turn.http.json", { providerId: "zai", modelId: "glm-5.3", effort: "high" });
+			await expectCapturedRequestFixture(captured, "zai/basic-turn.http.json", { providerId: "zai", modelId: "glm-5.4", effort: "high" });
 			expect(captured.method).toBe("POST");
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.3",
+				model: "glm-5.4",
 				stream: true,
 				stream_options: { include_usage: true },
 				max_tokens: 1024,
@@ -1990,7 +1992,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.3",
+				model: "glm-5.4",
 				stream: true,
 			});
 			expect(result.events).toHaveLength(0);
@@ -2085,7 +2087,7 @@ describe("recorded exchanges replayed under each lineup model of their base reco
 			directory: "zai",
 			fixture: ZaiFixtureUrl,
 			credential: sessionZaiCredential,
-			models: [{ providerId: "zai", modelId: "glm-5.3", effort: "high", request: () => zaiGoldenRequest() }],
+			models: [{ providerId: "zai", modelId: "glm-5.4", effort: "high", request: () => zaiGoldenRequest() }],
 		},
 	];
 
@@ -3385,7 +3387,7 @@ function zaiGoldenRequest(
 	return validProviderRequest({
 		requestId: "req_live_zai_1",
 		modelRequestId: "mreq_live_zai_1",
-		model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
+		model: { providerId: "zai", modelId: "glm-5.4", variant: "high" },
 		sessionId: "sesn_live_zai_fixture",
 		system: [
 			{
@@ -3682,5 +3684,18 @@ function sessionStepfunCredential(): ResolvedProviderCredential {
 		credentialId: "cred_stepfun",
 		accessMode: "api_key",
 		apiKey: "sk-session-stepfun",
+	};
+}
+
+function sessionMinimaxCredential(): ResolvedProviderCredential {
+	return {
+		source: "session",
+		authType: "provider_api_key",
+		providerId: "minimax",
+		supplyMode: "minimax-coding-api-key",
+		vaultId: "vlt_1",
+		credentialId: "cred_minimax",
+		accessMode: "api_key",
+		apiKey: "sk-session-minimax",
 	};
 }

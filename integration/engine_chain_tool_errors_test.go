@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -147,48 +146,4 @@ func TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShow
 	server.ends(2, 0, "it is done\n")
 	v.provider.reached("ended", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 3)
-}
-
-func TestAModelThatTakesNoImageIsRefusedItsViewOfAnImageAndNoMachineIsAsked(t *testing.T) {
-	besideOtherTests(t)
-	v := newConversation(t)
-	c := v.c
-	laptop := c.connectMachine(v.key, "laptop")
-	made := func(what string, answer publicAnswer) string {
-		t.Helper()
-		if answer.status != http.StatusOK && answer.status != http.StatusCreated {
-			t.Fatalf("%s = %d %s", what, answer.status, answer.body)
-		}
-		id, _ := answer.json(t)["id"].(string)
-		return id
-	}
-	vault := made("create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(v.key), map[string]any{"display_name": "the developer's own keys"}))
-	credential := made("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(v.key), map[string]any{
-		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
-	}))
-	agent := made("create the agent", c.call(http.MethodPost, "/v1/agents", apiKey(v.key), map[string]any{
-		"name": "takes no image", "model": modelWithoutImages, "tools": []any{toolset("always_allow", nil)}}))
-	created := c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
-		"agent": agent, "vault_ids": []any{vault}, "providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
-		"computers": []any{map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"}},
-	})
-	session := made("create the Session", created)
-	held, _ := created.json(t)["computers"].([]any)
-	computer, _ := held[0].(map[string]any)["id"].(string)
-
-	const refusal = "view_image is not allowed because you do not support image inputs"
-	v.provider.expect(providerExpectation{ID: "views", Route: "openai-chat", Credential: ownZaiKey, Contains: "look at it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
-		callOf("view_image", map[string]any{"path": "/home/dev/project/a.png", "computer_id": computer}),
-	}}})
-	v.provider.expect(providerExpectation{ID: "told", Route: "openai-chat", Credential: ownZaiKey, Contains: refusal, Answer: textReply("I cannot see it.")})
-	c.sendMessage(v.key, session, "look at it")
-	v.provider.reached("told", "finished", 30*time.Second)
-	c.awaitIdle(v.key, session, 1)
-	if got, want := c.results(v.key, session), []string{"error " + refusal}; !reflect.DeepEqual(got, want) {
-		t.Errorf("the results are %q; want %q", got, want)
-	}
-	if got := c.sessionErrors(v.key, session); len(got) != 0 {
-		t.Errorf("the Session shows the errors %q; want none", got)
-	}
-	laptop.wasSentNoOtherTool()
 }

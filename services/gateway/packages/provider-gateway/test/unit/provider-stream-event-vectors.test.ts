@@ -247,7 +247,7 @@ async function recordedGLM(): Promise<Served> {
     validProviderRequest({
       requestId: "req_glm_recorded_stream",
       modelRequestId: "mreq_glm_recorded_stream",
-      model: { providerId: "zai", modelId: "glm-5.3", variant: "" },
+      model: { providerId: "zai", modelId: "glm-5.4", variant: "" },
       tools: [
         {
           name: "Search",

@@ -2,7 +2,7 @@ import { classifyOpenAIProviderError, normalizeProviderError } from "@tetral/gat
 import { decryptAES256GCM } from "./crypto.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
 
-export type GatewayCatalogProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun";
+export type GatewayCatalogProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun" | "minimax";
 
 export type PlatformHostedProviderId = "anthropic" | "openai" | "deepseek" | "stepfun";
 
@@ -355,6 +355,17 @@ export function classifyProviderFailure(
       }
       if (input.statusCode === 401 || input.statusCode === 403 || input.statusCode === 402) {
         return quarantine("provider_key_unavailable", "Provider key is not usable.", input.statusCode);
+      }
+      break;
+    case "minimax":
+      if (input.statusCode === 429 && code === "rate_limit_error") {
+        return cooling(rateLimitMessage(), retryAfterMs(input.headers?.["retry-after"]) ?? DefaultCooldownMs);
+      }
+      if (input.statusCode === 401 || input.statusCode === 403) {
+        return quarantine("provider_key_unavailable", "Provider key is not usable.", input.statusCode);
+      }
+      if (input.statusCode === 402 && code === "billing_error") {
+        return { ...quarantine("provider_quota_exhausted", "Provider quota is exhausted.", input.statusCode), accountCause: "quota_exhausted" };
       }
       break;
   }

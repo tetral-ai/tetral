@@ -8,6 +8,7 @@
   "anthropic/claude-haiku-5-5": { "exactMimes": ["application/pdf"], "mimePrefixes": ["image/"] },
   "deepseek/deepseek-flash": { "exactMimes": [], "mimePrefixes": ["image/"] },
   "moonshotai/kimi-k3.1-pro": { "exactMimes": [], "mimePrefixes": ["image/"] },
-  "zai/glm-5.3": { "exactMimes": [], "mimePrefixes": [] },
-  "stepfun/step-5": { "exactMimes": [], "mimePrefixes": ["image/"] }
+  "zai/glm-5.4": { "exactMimes": ["application/pdf"], "mimePrefixes": ["image/"] },
+  "stepfun/step-5": { "exactMimes": [], "mimePrefixes": ["image/"] },
+  "minimax/minimax-m4": { "exactMimes": [], "mimePrefixes": ["image/"] }
 }

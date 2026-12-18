@@ -19,7 +19,7 @@ type modelCatalogEntry struct {
 	MaxInputTokens int
 }
 
-const modelCatalogSize = 11
+const modelCatalogSize = 12
 
 func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 	return [modelCatalogSize]modelCatalogEntry{
@@ -32,8 +32,9 @@ func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 		{ID: "anthropic/claude-haiku-5-5", DisplayName: "Claude Haiku 5.5", Line: "haiku", CreatedAt: "2026-10-07T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
 		{ID: "deepseek/deepseek-flash", DisplayName: "DeepSeek V4.1 Flash", CreatedAt: "2026-10-17T00:00:00Z", MaxTokens: 384000, MaxInputTokens: 1000000},
 		{ID: "moonshotai/kimi-k3.1-pro", DisplayName: "Kimi K3.1 Pro", CreatedAt: "2026-10-23T00:00:00Z", MaxTokens: 131072, MaxInputTokens: 1048576},
-		{ID: "zai/glm-5.3", DisplayName: "GLM-5.3", CreatedAt: "2026-08-18T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "zai/glm-5.4", DisplayName: "GLM-5.4", CreatedAt: "2026-11-23T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
 		{ID: "stepfun/step-5", DisplayName: "Step 5", CreatedAt: "2026-12-18T00:00:00Z", MaxTokens: 65536, MaxInputTokens: 1000000},
+		{ID: "minimax/minimax-m4", DisplayName: "MiniMax M4", CreatedAt: "2026-12-03T00:00:00Z", MaxTokens: 262144, MaxInputTokens: 1000000},
 	}
 }
 

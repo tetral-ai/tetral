@@ -115,6 +115,11 @@ describe("Gateway model limits", () => {
       ["a model with a larger output limit", { contextWindowTokens: 1_000_000, outputTokenLimit: 384_000, nativeContextWindowTokens: 1_000_000 }],
       ["a StepFun model of an agent", { contextWindowTokens: 1_000_000, outputTokenLimit: 65_536, nativeContextWindowTokens: 1_000_000 }],
     ]);
+    expect(await asked([
+      ["a session-key-only MiniMax model", question({ model: model("minimax", "minimax-m4") }), caller()],
+    ])).toEqual([
+      ["a session-key-only MiniMax model", { code: grpcStatus.FAILED_PRECONDITION, message: "credential_required" }],
+    ]);
   });
 
   test("a caller that is not the binding's Runtime, an unsupported question and a model with no usable credential are refused in the Gateway's own words", async () => {

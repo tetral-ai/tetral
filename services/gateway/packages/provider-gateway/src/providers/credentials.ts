@@ -489,7 +489,7 @@ function failClosed(code: string, message: string): Extract<ProviderCredentialRe
 }
 
 function gatewaySupplyProviderId(value: string): GatewaySupplyProviderId | undefined {
-  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "moonshotai" || value === "zai" || value === "stepfun" ? value : undefined;
+  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "moonshotai" || value === "zai" || value === "stepfun" || value === "minimax" ? value : undefined;
 }
 
 function platformHostedProviderId(value: string): PlatformHostedProviderId | undefined {
@@ -514,6 +514,8 @@ function apiKeySupplyMode(providerId: GatewaySupplyProviderId): ResolvedSessionA
       return "zai-coding-api-key";
     case "stepfun":
       return "stepfun-api-key";
+    case "minimax":
+      return "minimax-coding-api-key";
   }
 }
 

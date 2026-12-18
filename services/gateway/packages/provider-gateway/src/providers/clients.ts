@@ -201,6 +201,9 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       case "stepfun":
         yield* this.streamOpenAICompatible(input, entry, rules);
         return;
+      case "minimax":
+        yield* this.streamAnthropicFamily(input, entry, rules);
+        return;
     }
     yield providerErrorEvent({
       code: "provider_unavailable",

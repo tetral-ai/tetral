@@ -135,7 +135,7 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 	credential := done("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
 		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
 	}))
-	agent := c.createAgentOf(key, "agent", modelWithoutImages)
+	agent := c.createAgentOf(key, "agent", zaiModel)
 	create := func() string {
 		t.Helper()
 		return done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
@@ -240,13 +240,16 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 				refusedWith(403, map[string]any{"type": "permission_denied_error", "message": "the balance is not enough"}),
 			},
 			throttled: refusedWith(429, map[string]any{"type": "rate_limit_reached_error", "message": vendorWords})},
-		{provider: "zai", model: modelWithoutImages,
+		{provider: "zai", model: zaiModel,
 			spent:     []providerAnswer{refusedWith(429, map[string]any{"code": "1113", "message": vendorWords})},
 			throttled: refusedWith(429, map[string]any{"code": "1302", "message": vendorWords})},
 		{provider: "stepfun", model: "stepfun/step-5",
 			rejected:  providerAnswer{Kind: "json", Status: 401, Body: map[string]any{"code": 401, "msg": "Invalid API Key!", "data": nil}},
 			spent:     []providerAnswer{{Kind: "json", Status: 402, Body: map[string]any{"code": 402, "msg": "Quota exhausted", "data": nil}}},
 			throttled: providerAnswer{Kind: "json", Status: 429, Body: map[string]any{"code": 429, "msg": vendorWords, "data": nil}}},
+		{provider: "minimax", model: "minimax/minimax-m4",
+			spent:     []providerAnswer{refusedWith(402, map[string]any{"type": "billing_error", "message": vendorWords})},
+			throttled: refusedWith(429, map[string]any{"type": "rate_limit_error", "message": vendorWords})},
 	}
 	vault, _ := objectOf(t, "create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}), http.StatusOK)["id"].(string)
 	for _, s := range sessions {

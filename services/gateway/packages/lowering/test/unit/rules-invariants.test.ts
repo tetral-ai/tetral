@@ -6,6 +6,7 @@ import {
   AnthropicSonnet55Rules,
 } from "../../src/rules/anthropic.js";
 import { DeepSeekFlashDefaultEffort, DeepSeekFlashRules } from "../../src/rules/deepseek.js";
+import { MinimaxM4DefaultEffort, MinimaxM4Rules } from "../../src/rules/minimax.js";
 import { MoonshotKimiK31ProRules } from "../../src/rules/moonshotai.js";
 import {
   OpenAIDefaultEffort,
@@ -14,7 +15,7 @@ import {
   OpenAIGPT6LunaRules,
 } from "../../src/rules/openai.js";
 import { StepFunStep5DefaultEffort, StepFunStep5Rules } from "../../src/rules/stepfun.js";
-import { ZaiGLM53DefaultEffort, ZaiGLM53Rules } from "../../src/rules/zai.js";
+import { ZaiGLM54DefaultEffort, ZaiGLM54Rules } from "../../src/rules/zai.js";
 import { GatewayAuxiliaryRuleIds, GatewayProviderRules } from "../../src/rules/index.js";
 
 const lineup = [
@@ -27,8 +28,9 @@ const lineup = [
   "anthropic/claude-haiku-5-5",
   "deepseek/deepseek-flash",
   "moonshotai/kimi-k3.1-pro",
-  "zai/glm-5.3",
+  "zai/glm-5.4",
   "stepfun/step-5",
+  "minimax/minimax-m4",
 ];
 
 const defaultEffort: Record<string, string | undefined> = {
@@ -41,8 +43,9 @@ const defaultEffort: Record<string, string | undefined> = {
   "anthropic/claude-haiku-5-5": "medium",
   "deepseek/deepseek-flash": "high",
   "moonshotai/kimi-k3.1-pro": undefined,
-  "zai/glm-5.3": "max",
+  "zai/glm-5.4": "max",
   "stepfun/step-5": "max",
+  "minimax/minimax-m4": "max",
 };
 
 const anthropicRules = [AnthropicOpus55Rules, AnthropicFable52Rules, AnthropicSonnet55Rules, AnthropicHaiku55Rules];
@@ -71,8 +74,9 @@ describe("provider lowering rule invariants", () => {
     }
     expect(OpenAIDefaultEffort).toBe("medium");
     expect(DeepSeekFlashDefaultEffort).toBe("high");
-    expect(ZaiGLM53DefaultEffort).toBe("max");
+    expect(ZaiGLM54DefaultEffort).toBe("max");
     expect(StepFunStep5DefaultEffort).toBe("max");
+    expect(MinimaxM4DefaultEffort).toBe("max");
   });
 
   test("kimi-k3.1-pro sends neither an effort nor a thinking option", () => {
@@ -119,8 +123,9 @@ describe("provider lowering rule invariants", () => {
       "anthropic/claude-haiku-5-5": "native_json_schema",
       "deepseek/deepseek-flash": "json_object",
       "moonshotai/kimi-k3.1-pro": "unsupported",
-      "zai/glm-5.3": "unsupported",
+      "zai/glm-5.4": "unsupported",
       "stepfun/step-5": "native_json_schema",
+      "minimax/minimax-m4": "unsupported",
     });
   });
 
@@ -138,8 +143,9 @@ describe("provider lowering rule invariants", () => {
       "anthropic/claude-haiku-5-5": imageAndPdf,
       "deepseek/deepseek-flash": imageOnly,
       "moonshotai/kimi-k3.1-pro": imageOnly,
-      "zai/glm-5.3": { exactMimes: [], mimePrefixes: [] },
+      "zai/glm-5.4": imageAndPdf,
       "stepfun/step-5": imageOnly,
+      "minimax/minimax-m4": imageOnly,
     });
   });
 
@@ -194,8 +200,8 @@ describe("provider lowering rule invariants", () => {
       "kimi-terminal-cache-usage",
       "kimi-output-cap",
     ]);
-    expect(ZaiGLM53Rules.ruleIds).toEqual([
-      "zai-unsupported-media",
+    expect(ZaiGLM54Rules.ruleIds).toEqual([
+      "zai-media-lowering",
       "zai-reasoning-remap",
       "zai-thinking-mode",
       "zai-effort-lowering",
@@ -214,6 +220,18 @@ describe("provider lowering rule invariants", () => {
       "stepfun-schema-passthrough",
       "stepfun-error-mapping",
       "stepfun-output-cap",
+    ]);
+    expect(MinimaxM4Rules.ruleIds).toEqual([
+      "minimax-media-lowering",
+      "minimax-reasoning-metadata",
+      "minimax-cache-placement",
+      "minimax-adaptive-thinking",
+      "minimax-effort-lowering",
+      "minimax-tool-streaming-absence",
+      "minimax-sampling-defaults",
+      "minimax-schema-passthrough",
+      "minimax-error-mapping",
+      "minimax-output-cap",
     ]);
     expect(GatewayAuxiliaryRuleIds).toEqual(["OAI-OAUTH"]);
   });

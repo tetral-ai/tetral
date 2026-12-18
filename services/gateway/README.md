@@ -79,7 +79,7 @@ names the problem and never a value.
 
 The part `provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
 (`ProviderGatewayService.StreamProviderRequest`), lowers a Tetral-internal
-request into the native API of a **closed eleven-model catalog**, streams the
+request into the native API of a **closed twelve-model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
 provider failures into a bounded taxonomy. It resolves the request's credential
 by `request_kind` alone — never by inspecting messages or tools — decrypts it in
@@ -91,7 +91,7 @@ one durable write is sanctioned — provider OAuth rotation write-back through t
 credential update path. It never chooses or replaces a model; it uses exactly the
 `ModelRef` the runtime supplied.
 
-The eleven catalog models, their provider model IDs, hosting, limits and default
+The twelve catalog models, their provider model IDs, hosting, limits and default
 efforts are the entries of `packages/provider-gateway/src/providers/catalog.ts`,
 in the lineup's order. Any other model — including other models of the same
 providers and every model that left the lineup — fails closed with
@@ -118,10 +118,13 @@ documentation:
 | DeepSeek | release date 2026-10-17 | https://api-docs.deepseek.com/updates |
 | Moonshot AI | ID `k3.1-pro`, context 1,048,576, image input; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images | https://www.kimi.com/code/docs/en/kimi-code/models.html, https://platform.moonshot.ai/docs/models |
 | Moonshot AI | release date October 23, 2026 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
-| Z.ai | text-only input, 1M context, 128K output | https://docs.z.ai/guides/llm/glm-5.3 |
-| Z.ai | release date 2026-08-18 | https://docs.z.ai/release-notes/new-released |
+| Z.ai | ID `glm-5.4`, 1M context, 128K output, text/image/video/file input: images under 5 MB each and at most 6000×6000 px, files such as PDF up to 50; no image count or PDF page count stated, so the defaults of 100 images and 100 pages; reasoning effort low/high/max with default max | https://docs.z.ai/guides/llm/glm-5.4, https://docs.z.ai/api-reference/llm/chat-completion, https://docs.z.ai/guides/overview/migrate-to-glm-new |
+| Z.ai | release date 2026-11-23 | https://z.ai/blog/glm-5.4 |
 | StepFun | ID `step-5`, 1M context, 64K output, image input (up to 60 images per request), no PDF input; reasoning effort low/medium/high/xhigh/max; JSON Schema structured output | https://platform.stepfun.com/docs (Step 5 model and API docs) |
 | StepFun | official API endpoint `https://api.stepfun.com/v1` | https://platform.stepfun.com/docs (Step 5 model and API docs) |
+| MiniMax | ID `MiniMax-M4`, 1M context, 256K maximum output (128K default), text/image input up to 200 images per request, no PDF input; adaptive thinking only, effort low/medium/high/xhigh/max with default max | https://platform.minimax.io/docs/guides/text-models-matrix, https://platform.minimax.io/docs/api-reference/text-chat-anthropic |
+| MiniMax | release date 2026-12-03 | https://platform.minimax.io/docs/release-notes/models |
+| MiniMax | coding-plan (M Plan) Anthropic-compatible endpoint `https://api.minimax.cn/anthropic/v1` | https://platform.minimaxi.com/docs/m-plan/opencode, https://platform.minimaxi.com/docs/api-reference/text-anthropic-api |
 
 ## States & lifecycle
 
@@ -298,8 +301,8 @@ frames retain their normal Runtime settlement semantics.
 ### Credential resolution by `request_kind`
 
 `packages/provider-gateway/src/providers/credentials.ts`. `platformHosted`
-providers are `anthropic`, `openai`, `deepseek` and `stepfun`; `moonshotai` and
-`zai` are session-key only. A `stepfun` Session that binds its own
+providers are `anthropic`, `openai`, `deepseek` and `stepfun`; `moonshotai`,
+`zai` and `minimax` are session-key only. A `stepfun` Session that binds its own
 `stepfun-api-key` credential keeps using it, and the platform pool serves only
 `stepfun` Sessions with no bound credential, like the other hosted providers.
 
@@ -353,6 +356,7 @@ selected again, and the Runtime closes only that turn.
 | subscription/entitlement (`usage_not_included`, `insufficient_quota`, `usage_limit_reached`, `invalid_prompt`) | `retryable = false`, human-actionable public message |
 | 429 on providers that overload it (openai/moonshotai/zai) | parse the body `code`/`type` to split transient rate-limit (`COOLING`) from terminal quota (`QUARANTINE`) |
 | StepFun 429 / 401, 402, 403 (`{code, msg, data}` body) | 429 cools the key; 401/402/403 quarantines it; other statuses follow the generic rules |
+| MiniMax 429 `rate_limit_error`, 401/403, 402 `billing_error`, 5xx | 429 cools the key; 401/403/402 quarantine it; 5xx retries; Anthropic-shaped `{type:"error", error:{…}}` body |
 
 `provider-error.error` carries only bounded fields (code, public message,
 retryable, fatal, status code, retry-after). Credentials, raw headers/bodies,
@@ -537,8 +541,8 @@ it preserves the stated invariants and passes the named suites.
 
 - **Contract.** `ProviderRules` interface (`packages/lowering/src/rules/rules.ts`)
   with one implementation per provider (`anthropic.ts`, `openai.ts`,
-  `deepseek.ts`, `moonshotai.ts`, `zai.ts`, `stepfun.ts`; registry in
-  `rules/index.ts`). The
+  `deepseek.ts`, `moonshotai.ts`, `zai.ts`, `stepfun.ts`, `minimax.ts`;
+  registry in `rules/index.ts`). The
   interface is a fixed set of dimensions — reasoning handling, tool-call-id
   scrubbing, cache-control, media support, effort, request/tool options,
   provider options, headers, sampling, output-token strategy (`clamp`/`omit`),
@@ -575,7 +579,7 @@ it preserves the stated invariants and passes the named suites.
   output schema of a review goes to the OpenAI family with every property of
   each object required and no other property allowed, the form that the
   Responses API's strict JSON schema format accepts, and to every other family
-  as the request carries it. The eleven-model set is closed.
+  as the request carries it. The twelve-model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.
@@ -585,7 +589,7 @@ it preserves the stated invariants and passes the named suites.
 - **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`,
   `routeEffectiveGatewayModelLimits` and `describeGatewayModelLimits` (the
   answer of `DescribeModelLimits`) in
-  `packages/provider-gateway/src/providers/catalog.ts` — the eleven
+  `packages/provider-gateway/src/providers/catalog.ts` — the twelve
   `(provider_id, model_id)` pairs, each with supply mode, `platformHosted` flag,
   base URL, per-model output/context limits, image count, optional pixel rule
   and PDF page limit. `finish` carries the

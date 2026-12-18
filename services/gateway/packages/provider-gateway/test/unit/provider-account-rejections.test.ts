@@ -15,8 +15,9 @@ const Models: Readonly<Record<GatewayCatalogProviderId, string>> = {
   openai: "gpt-6.2-astra",
   deepseek: "deepseek-flash",
   moonshotai: "kimi-k3.1-pro",
-  zai: "glm-5.3",
+  zai: "glm-5.4",
   stepfun: "step-5",
+  minimax: "minimax-m4",
 };
 
 const VendorWords = "vendor-body-canary";
@@ -28,6 +29,10 @@ const ofTheAccount: ReadonlyArray<readonly [GatewayCatalogProviderId, number, un
   ["stepfun", 401, { code: 401, msg: `Invalid API Key! ${VendorWords}`, data: null }, "auth_rejected"],
   ["stepfun", 402, { code: 402, msg: `Quota exhausted ${VendorWords}`, data: null }, "quota_exhausted"],
   ["stepfun", 429, { code: 429, msg: `Too many requests ${VendorWords}`, data: null }, "rate_limited"],
+  ["minimax", 401, error({ type: "authentication_error" }), "auth_rejected"],
+  ["minimax", 403, error({ type: "permission_error" }), "auth_rejected"],
+  ["minimax", 402, error({ type: "billing_error" }), "quota_exhausted"],
+  ["minimax", 429, error({ type: "rate_limit_error" }), "rate_limited"],
   ["zai", 401, error({ code: "1001" }), "auth_rejected"],
   ["zai", 429, error({ code: "1113" }), "quota_exhausted"],
   ["zai", 429, error({ code: "1316" }), "quota_exhausted"],

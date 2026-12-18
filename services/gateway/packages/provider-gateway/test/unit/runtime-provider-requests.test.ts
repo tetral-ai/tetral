@@ -339,7 +339,7 @@ const families: readonly Family[] = [
 	{
 		family: "openai-compatible",
 		providerId: "zai",
-		modelId: "glm-5.3",
+		modelId: "glm-5.4",
 		credential: credential("zai", "zai-coding-api-key", "api_key"),
 		stream: new URL("../golden/fixtures/zai-glm-5.2-live-2026-07-04.sse", import.meta.url),
 	},

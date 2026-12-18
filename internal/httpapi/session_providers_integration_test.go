@@ -15,7 +15,7 @@ func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesN
 	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	kimi := env.createAgent(t, "moonshotai/kimi-k3.1-pro")
-	glm := env.createAgent(t, "zai/glm-5.3")
+	glm := env.createAgent(t, "zai/glm-5.4")
 	luna := env.createAgent(t, "openai/gpt-6-luna")
 	unlisted := env.createAgent(t, "anthropic/claude-opus-5-5")
 	listingUnlisted := env.createAgent(t, "anthropic/claude-opus-5-5", unlisted)
@@ -39,7 +39,7 @@ func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesN
 		{"a listed Agent on a model outside the lineup", listingUnlisted, nil, http.StatusBadRequest, []string{"model must be one of openai/gpt-6.2-astra"}},
 		{"an entry for a provider no model of the Session uses", listingKimi, map[string]string{"anthropic": anthropicKey, "moonshotai": moonshotKey, "zai": zaiKey}, http.StatusBadRequest, []string{"zai"}},
 		{"a main model of a provider with no entry", kimi, nil, http.StatusBadRequest, []string{"moonshotai/kimi-k3.1-pro", "moonshotai"}},
-		{"a listed Agent of a provider with no entry", listingGLM, nil, http.StatusBadRequest, []string{"zai/glm-5.3", "zai"}},
+		{"a listed Agent of a provider with no entry", listingGLM, nil, http.StatusBadRequest, []string{"zai/glm-5.4", "zai"}},
 		{"a credential of a vault the Session does not bind", env.agentID, map[string]string{"anthropic": unboundKey}, http.StatusForbidden, nil},
 	}
 	for _, tc := range refused {
