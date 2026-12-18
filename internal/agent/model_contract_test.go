@@ -31,8 +31,12 @@ func TestEveryModelEnumOfTheFileIsTheLineup(t *testing.T) {
 					text, _ := value.(string)
 					got = append(got, text)
 				}
-				if !slices.Equal(got, SupportedModelIDs()) {
-					t.Errorf("%s.enum = %v; want the lineup %v", path, got, SupportedModelIDs())
+				want, named := SupportedModelIDs(), "the lineup"
+				if path == "$.components.schemas.EngineAgentRecordedModelID" {
+					want, named = RecordedModelIDs(), "the lineup and the retired models"
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s.enum = %v; want %s %v", path, got, named, want)
 				}
 			}
 			for key, child := range typed {
@@ -45,8 +49,8 @@ func TestEveryModelEnumOfTheFileIsTheLineup(t *testing.T) {
 		}
 	}
 	walk("$", file)
-	if modelEnums != 2 {
-		t.Fatalf("the file has %d enums of model IDs; want 2 (EngineAgentModelID and ModelInfo.id)", modelEnums)
+	if modelEnums != 3 {
+		t.Fatalf("the file has %d enums of model IDs; want 3 (EngineAgentModelID and ModelInfo.id, the lineup, and EngineAgentRecordedModelID)", modelEnums)
 	}
 }
 

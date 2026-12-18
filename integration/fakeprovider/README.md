@@ -73,7 +73,7 @@ A test scripts it through `/_control`:
 
 | Call | What it does |
 | --- | --- |
-| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `review`: see "A reviewer's request"), whether it is `held`, and its `answer` |
+| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, and its `answer` |
 | `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
@@ -129,9 +129,12 @@ An answer is one of:
 - `reply`: reasoning, text and tool calls (`{"type": "tool_call", "name": …,
   "arguments": {…}}`), sent in the route's own stream; on the Chat route
   reasoning is sent as `reasoning_content` in each stream chunk and in the
-  message of a non-streaming reply, in the order of the reply's events; with `cut` the
-  stream is cut after a number of parts, by a `disconnect` or by a `stall`
-  that never goes on; with `pause_after_tool_calls: n` the stream stays open
+  message of a non-streaming reply, in the order of the reply's events, each
+  frame as it comes, so a held, stalled or cut reply sends what came before
+  and holds up no other reply; with `cut` the
+  stream is cut after a number of parts (words and tool arguments, on every
+  route; a thought is not counted, so the thoughts before the last part are
+  sent), by a `disconnect` or by a `stall` that never goes on; with `pause_after_tool_calls: n` the stream stays open
   once `n` whole tool calls were sent, with nothing after them, until the
   test releases or cuts it. The pause needs a route whose stream marks a
   call's end, the Messages or the Responses route; with `usage`

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/schemaidentity"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/catalogtest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -63,8 +64,8 @@ func TestTheBuiltProgramsServeTheirDatabaseAgainAfterTheNextVersionUpgradedItAnd
 		return snapshot
 	}
 	upgraded, stamps := catalog(), stamped()
-	if c.count(`SELECT count(*) FROM tetral_schema_migrations`) != 2 {
-		t.Fatalf("the upgrade left the stamps %q; want two versions", stamps)
+	if c.count(`SELECT count(*) FROM tetral_schema_migrations`) != len(schemaidentity.History())+1 {
+		t.Fatalf("the upgrade left the stamps %q; want this version's %d and the next one", stamps, len(schemaidentity.History()))
 	}
 
 	files, err := filepath.Glob(filepath.Join(c.home, "runtimes", "*.json"))

@@ -1,11 +1,23 @@
 package storage
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/tetral-ai/tetral/internal/schemaidentity"
+)
 
 func TestCurrentSchemaIdentity(t *testing.T) {
 	t.Parallel()
-	actual := checksumPostgreSQLSchemaSteps(postgresqlBaselineSteps())
-	if actual != PostgreSQLSchemaVersionOneChecksum {
-		t.Fatalf("current schema checksum: %s", actual)
+	for _, version := range []struct {
+		number int64
+		steps  []postgresqlSchemaStep
+		pinned string
+	}{
+		{1, postgresqlBaselineSteps(), schemaidentity.PostgreSQLSchemaVersionOneChecksum},
+		{2, postgresqlVersionTwoSteps(), schemaidentity.PostgreSQLSchemaVersionTwoChecksum},
+	} {
+		if actual := checksumPostgreSQLSchemaSteps(version.steps); actual != version.pinned {
+			t.Errorf("schema version %d checksum: %s", version.number, actual)
+		}
 	}
 }

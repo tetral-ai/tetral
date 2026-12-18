@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/id"
@@ -36,10 +37,8 @@ func CreateWorkspace(ctx context.Context, home Home, name string) (string, error
 }
 
 func AddProviderKey(ctx context.Context, home Home, provider, keyID string, secret io.Reader) (string, error) {
-	switch provider {
-	case "anthropic", "openai", "deepseek", "stepfun":
-	default:
-		return "", fmt.Errorf("the provider must be anthropic, openai, deepseek or stepfun")
+	if !agent.IsPlatformHostedProvider(provider) {
+		return "", fmt.Errorf("the provider must be %s", strings.Join(agent.PlatformHostedProviders(), ", "))
 	}
 	if keyID == "" {
 		keyID = id.New("pfk_")
@@ -76,11 +75,37 @@ func AddProviderKey(ctx context.Context, home Home, provider, keyID string, secr
 		return "", fmt.Errorf("the database cannot be reached: %w", err)
 	}
 	defer func() { _ = opened.Client.Close() }()
-	if _, err := opened.RawDatabaseForExcludedStores.ExecContext(ctx, `INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
-		VALUES ($1, $2, $3, 1, 0, $2, 'active', NULL, clock_timestamp())
-		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`,
-		keyID, provider, sealed); err != nil {
+	stored, err := opened.RawDatabaseForExcludedStores.ExecContext(ctx, providerKeyInsert(provider), keyID, provider, sealed)
+	if err != nil {
 		return "", fmt.Errorf("the provider key cannot be stored")
 	}
+	if rows, err := stored.RowsAffected(); err != nil || rows != 1 {
+		return "", fmt.Errorf("the key ID %s names a key of a provider whose keys are kept in the other table; choose another key ID", keyID)
+	}
 	return keyID, nil
+}
+
+const (
+	versionOneProviderKeyInsert = `INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
+		SELECT $1, $2, $3, 1, 0, $2, 'active', NULL, clock_timestamp()
+		 WHERE NOT EXISTS (SELECT 1 FROM platform_provider_keys_v2 WHERE key_id = $1)
+		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`
+	laterProviderKeyInsert = `INSERT INTO platform_provider_keys_v2 (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
+		SELECT $1, $2, $3, 1, 0, $2, 'active', NULL, clock_timestamp()
+		 WHERE NOT EXISTS (SELECT 1 FROM platform_provider_keys WHERE key_id = $1)
+		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`
+)
+
+// providerKeyInsert stores a provider's platform key in the table that holds
+// its keys, unless the other table holds the key ID. Schema version one's
+// table holds the three providers it names, and the release before reads it
+// alone; every other provider's keys are in the table version two added, so a
+// rollback never meets a provider it refuses.
+func providerKeyInsert(provider string) string {
+	switch provider {
+	case "anthropic", "openai", "deepseek":
+		return versionOneProviderKeyInsert
+	default:
+		return laterProviderKeyInsert
+	}
 }

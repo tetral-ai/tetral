@@ -829,7 +829,7 @@ const (
 		disabled_reason TEXT,
 		updated_at TIMESTAMPTZ NOT NULL,
 		CONSTRAINT platform_provider_keys_id_shape CHECK (key_id LIKE 'pfk\_%' ESCAPE '\'),
-		CONSTRAINT platform_provider_keys_provider_shape CHECK (provider_id IN ('anthropic', 'openai', 'deepseek', 'stepfun')),
+		CONSTRAINT platform_provider_keys_provider_shape CHECK (provider_id IN ('anthropic', 'openai', 'deepseek')),
 		CONSTRAINT platform_provider_keys_encrypted_key_shape CHECK (octet_length(encrypted_key) > 0),
 		CONSTRAINT platform_provider_keys_weight_shape CHECK (weight >= 0),
 		CONSTRAINT platform_provider_keys_priority_shape CHECK (priority >= 0),

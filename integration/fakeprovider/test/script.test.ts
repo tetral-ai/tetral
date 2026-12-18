@@ -26,14 +26,15 @@ test("a request that no expectation matches is answered as a failure, recorded, 
   expect(state.unmet).toEqual(["other"]);
 });
 
-test("an expectation is met only by a request on its route and under its credential", async () => {
+test("an expectation is met only by a request on its route, under its credential and for its model", async () => {
   await fake.expect({ id: "another route", route: "openai-chat", answer: { kind: "reply", events: [{ type: "text", text: "for the chat route" }] } });
   await fake.expect({ id: "another credential", route: "anthropic-messages", credential: "another key", answer: { kind: "reply", events: [{ type: "text", text: "for another key" }] } });
-  await fake.expect({ id: "this request", route: "anthropic-messages", credential: "key-of-the-messages-route", answer: { kind: "reply", events: [{ type: "text", text: "matched" }] } });
+  await fake.expect({ id: "a sibling model", route: "anthropic-messages", credential: "key-of-the-messages-route", model: "claude-haiku-5-5", answer: { kind: "reply", events: [{ type: "text", text: "for a sibling" }] } });
+  await fake.expect({ id: "this request", route: "anthropic-messages", credential: "key-of-the-messages-route", model: "claude-opus-5-5", answer: { kind: "reply", events: [{ type: "text", text: "matched" }] } });
   expect(await (await fetch(`${fake.url}/v1/messages`, messages("which expectation"))).text()).toContain("matched");
   const state = await fake.state();
   expect([state.arrivals.map((arrival) => [arrival.expectation, arrival.route, arrival.credential]), state.unmet, state.violations]).toEqual([
-    [["this request", "anthropic-messages", "key-of-the-messages-route"]], ["another route", "another credential"], [],
+    [["this request", "anthropic-messages", "key-of-the-messages-route"]], ["another route", "another credential", "a sibling model"], [],
   ]);
 });
 

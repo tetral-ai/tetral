@@ -338,7 +338,15 @@ pinned Agent version and each listed Agent, reject any ID outside the lineup
 `moonshotai/kimi-k3.1-pro`, `zai/glm-5.4`, `stepfun/step-5`,
 `minimax/minimax-m4`. A stored Agent version whose model
 left the lineup is refused the same way by an update that omits `model` and by a
-Session create; an update that names a lineup model succeeds. `model.speed`,
+Session create; an update that names a lineup model succeeds. Such a version
+still reads as it was stored: an Agent's recorded model is
+`EngineAgentRecordedModelID` in the API file, the lineup followed by the
+models that left it (`agent.RecordedModelIDs()`, now `zai/glm-5.3`), while
+requests take only the lineup. A Session that may use a model that left the
+lineup, as its Agent's own or a listed Agent's, takes only `user.interrupt`:
+any other event is refused with `400 invalid_request_error` naming the model,
+before anything of the request is stored, and no model is asked
+(`sessionevent.WithModelOutOfTheLineup`). `model.speed`,
 `approval_mode`, a Session's `budget` and `deployment_id` do not exist: a
 request that carries one is `400 invalid_request_error`, and no answer holds
 one.

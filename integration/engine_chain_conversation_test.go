@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -247,64 +246,5 @@ func TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsId
 	)
 	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
 		t.Fatalf("the provider was asked %d times; want once", len(arrivals))
-	}
-}
-
-func TestEachProvidersMessageIsAnsweredByTheModelThroughTheFiveProcessesAndTheFakeProvider(t *testing.T) {
-	besideOtherTests(t)
-	v := newConversation(t)
-	done := func(what string, answer publicAnswer) string {
-		t.Helper()
-		if answer.status != http.StatusOK && answer.status != http.StatusCreated {
-			t.Fatalf("%s = %d %s", what, answer.status, answer.body)
-		}
-		id, _ := answer.json(t)["id"].(string)
-		return id
-	}
-	vault := done("create the vault", v.c.call(http.MethodPost, "/v1/vaults", apiKey(v.key), map[string]any{"display_name": "the developer's own keys"}))
-	for _, p := range stormProviders {
-		credential := done("store the key of "+p.id, v.c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(v.key), map[string]any{
-			"auth": map[string]any{"type": "provider_api_key", "provider_id": p.id, "access_mode": "user_api_key", "token": p.key()},
-		}))
-		agent := v.c.createAgentOf(v.key, p.id+" agent", p.model)
-		session := done("create the Session of "+p.id, v.c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
-			"agent": agent, "vault_ids": []any{vault},
-			"providers": map[string]any{p.id: map[string]any{"credential_id": credential}},
-		}))
-		message := "hello " + p.id
-		route := "openai-chat"
-		if strings.HasSuffix(p.url, "/responses") {
-			route = "openai-responses"
-		} else if strings.HasSuffix(p.url, "/messages") {
-			route = "anthropic-messages"
-		}
-		from := "Hello from " + p.id + "."
-		v.provider.expect(providerExpectation{ID: p.id, Route: route, Credential: p.key(), Contains: message, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "reasoning", Text: "weighing " + p.id}, {Type: "text", Text: from}}}})
-		v.c.sendMessage(v.key, session, message)
-		asked := v.provider.reached(p.id, "arrived", 30*time.Second)
-		if got, want := []string{asked.URL, asked.Method, asked.Route, asked.Credential}, []string{p.url, http.MethodPost, route, p.key()}; !reflect.DeepEqual(got, want) {
-			t.Fatalf("the provider %s was asked as %v; want %v", p.id, got, want)
-		}
-		var body map[string]any
-		if err := json.Unmarshal([]byte(asked.Body), &body); err != nil {
-			t.Fatalf("the request body of %s is no JSON: %v", p.id, err)
-		}
-		if body["model"] != p.named {
-			t.Errorf("the request body of %s holds the model %v; want %s", p.id, body["model"], p.named)
-		}
-		if p.id == "stepfun" && body["reasoning_effort"] != "max" {
-			t.Errorf("the request body of stepfun holds the reasoning effort %v; want max", body["reasoning_effort"])
-		}
-		v.provider.reached(p.id, "finished", 30*time.Second)
-		v.c.awaitTranscript(v.key, session, 30*time.Second,
-			"session.thread_created",
-			"user.message "+message,
-			"session.status_running",
-			"span.model_request_start",
-			"agent.thinking",
-			"agent.message "+from,
-			"span.model_request_end is_error=false",
-			"session.status_idle end_turn",
-		)
 	}
 }

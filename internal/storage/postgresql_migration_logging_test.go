@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/tetral-ai/tetral/internal/schemaidentity"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
@@ -61,8 +62,17 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 		t.Fatal(err)
 	}
 	records = migrationLogRecords(t, &logs)
-	if len(records) != 2 || records[1]["msg"] != "schema.migration.completed" || records[1]["transaction.outcome"] != "committed" || records[1]["schema.version"] != float64(1) {
-		t.Fatalf("retry records = %#v", records)
+	if len(records) != 2*len(schemaidentity.History()) {
+		t.Fatalf("retry records = %#v; want a start and a completion of each version", records)
+	}
+	for index, record := range records {
+		version, msg := float64(index/2+1), "schema.migration.started"
+		if index%2 == 1 {
+			msg = "schema.migration.completed"
+		}
+		if record["msg"] != msg || record["schema.version"] != version || (index%2 == 1 && record["transaction.outcome"] != "committed") {
+			t.Fatalf("retry record %d = %#v; want %s of version %v", index, record, msg, version)
+		}
 	}
 	if err := storage.VerifySchema(ctx, db); err != nil {
 		t.Fatal(err)

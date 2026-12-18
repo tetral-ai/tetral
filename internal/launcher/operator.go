@@ -550,7 +550,7 @@ func VerifyRestore(ctx context.Context, home Home, out io.Writer) error {
 			opened++
 		}
 	}
-	keys, err := db.QueryContext(ctx, `SELECT encrypted_key FROM platform_provider_keys`)
+	keys, err := db.QueryContext(ctx, `SELECT encrypted_key FROM platform_provider_keys UNION ALL SELECT encrypted_key FROM platform_provider_keys_v2`)
 	if err != nil {
 		note("the provider keys cannot be read: %v", err)
 	} else {

@@ -1,10 +1,14 @@
 import postgresqlContractJSON from "../../../../../database/postgresql.json";
 
 export const PostgreSQLSchemaVersionOneChecksum =
-	"be2aaf23989eddbca121580fec178dc0bcad906188fdebb56f2fd5037bc062ad";
+	"adaef29ce3eb6260895dde33ee164084db0c4be76cf9f0046e169c313bfa7792";
+
+export const PostgreSQLSchemaVersionTwoChecksum =
+	"0d92b48e76d038d79d04ee0a9c7c40aefabc6a9cb2f35006f5bd6a5adac6e716";
 
 const PostgreSQLSchemaRegistry = [
 	PostgreSQLSchemaVersionOneChecksum,
+	PostgreSQLSchemaVersionTwoChecksum,
 ] as const;
 
 const LaterVersionsAccepted = 1;

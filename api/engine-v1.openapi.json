@@ -18972,7 +18972,7 @@
         ],
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/EngineAgentModelID"
+            "$ref": "#/components/schemas/EngineAgentRecordedModelID"
           },
           "context_window_tokens": {
             "type": "integer",
@@ -19017,6 +19017,25 @@
           "minimax/minimax-m4"
         ],
         "description": "Engine model catalog ID (`provider/model`). Surrounding whitespace is trimmed on input."
+      },
+      "EngineAgentRecordedModelID": {
+        "type": "string",
+        "enum": [
+          "openai/gpt-6.2-astra",
+          "openai/gpt-6.2-sol",
+          "openai/gpt-6-luna",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-fable-5-2",
+          "anthropic/claude-sonnet-5-5",
+          "anthropic/claude-haiku-5-5",
+          "deepseek/deepseek-flash",
+          "moonshotai/kimi-k3.1-pro",
+          "zai/glm-5.4",
+          "stepfun/step-5",
+          "minimax/minimax-m4",
+          "zai/glm-5.3"
+        ],
+        "description": "The model an Agent version was made with: a model of the catalog, or one the catalog no longer offers (`zai/glm-5.3`). A version on a model no longer offered reads as it was stored; a Session cannot be created with it, and a Session that may use it takes only `user.interrupt`."
       },
       "EngineAgentModelParams": {
         "oneOf": [

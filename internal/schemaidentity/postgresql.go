@@ -1,7 +1,8 @@
 package schemaidentity
 
 const (
-	PostgreSQLSchemaVersionOneChecksum = "be2aaf23989eddbca121580fec178dc0bcad906188fdebb56f2fd5037bc062ad"
+	PostgreSQLSchemaVersionOneChecksum = "adaef29ce3eb6260895dde33ee164084db0c4be76cf9f0046e169c313bfa7792"
+	PostgreSQLSchemaVersionTwoChecksum = "0d92b48e76d038d79d04ee0a9c7c40aefabc6a9cb2f35006f5bd6a5adac6e716"
 )
 
 type Identity struct {
@@ -10,5 +11,8 @@ type Identity struct {
 }
 
 func History() []Identity {
-	return []Identity{{Version: 1, Checksum: PostgreSQLSchemaVersionOneChecksum}}
+	return []Identity{
+		{Version: 1, Checksum: PostgreSQLSchemaVersionOneChecksum},
+		{Version: 2, Checksum: PostgreSQLSchemaVersionTwoChecksum},
+	}
 }

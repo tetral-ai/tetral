@@ -77,3 +77,32 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
     await admin.close();
   }
 });
+
+test.skipIf(databaseURL === undefined)("platform keys are read from both key tables, a later version's unknown provider is left aside, and an unknown provider of version one's table is refused", async () => {
+  const schema = `gateway_keys_${randomBytes(6).toString("hex")}`;
+  const sql = new Bun.SQL({ url: databaseURL!, max: 1 });
+  try {
+    await sql.unsafe(`CREATE SCHEMA ${schema}`);
+    await sql.unsafe(`SET search_path TO ${schema}`);
+    for (const table of ["platform_provider_keys", "platform_provider_keys_v2"]) {
+      await sql.unsafe(`CREATE TABLE ${table} (
+        key_id text PRIMARY KEY, provider_id text NOT NULL, encrypted_key bytea NOT NULL, weight int NOT NULL DEFAULT 1,
+        priority int NOT NULL DEFAULT 0, cache_scope text NOT NULL, status text NOT NULL DEFAULT 'active',
+        disabled_reason text, updated_at timestamptz NOT NULL DEFAULT now()
+      )`);
+    }
+    const key = new Uint8Array([1, 2, 3]);
+    await sql`INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, cache_scope) VALUES ('pfk_anthropic', 'anthropic', ${key}, 'anthropic')`;
+    await sql`INSERT INTO platform_provider_keys_v2 (key_id, provider_id, encrypted_key, cache_scope) VALUES ('pfk_stepfun', 'stepfun', ${key}, 'stepfun'), ('pfk_later', 'a-provider-of-a-later-version', ${key}, 'later')`;
+    const store = new SQLGatewayCredentialStore(sql as unknown as GatewayCredentialSQL);
+
+    const rows = await store.loadPlatformProviderKeyRows();
+    expect(rows.map((row) => [row.keyId, row.providerId])).toEqual([["pfk_anthropic", "anthropic"], ["pfk_stepfun", "stepfun"]]);
+
+    await sql`INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, cache_scope) VALUES ('pfk_unknown', 'not-a-provider', ${key}, 'unknown')`;
+    await expect(store.loadPlatformProviderKeyRows()).rejects.toThrow("platform provider key row has unsupported provider_id");
+  } finally {
+    await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await sql.close();
+  }
+});

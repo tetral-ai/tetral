@@ -2,6 +2,10 @@ import { fstatSync, writeSync } from "node:fs";
 import { encryptAES256GCM } from "../packages/provider-gateway/src/providers/crypto.js";
 
 type PlatformProviderId = "anthropic" | "openai" | "deepseek" | "stepfun";
+
+// Version one's table names only these three; a key of any other provider is
+// stored in platform_provider_keys_v2, which the release before never reads.
+const VersionOneProviders: ReadonlySet<PlatformProviderId> = new Set(["anthropic", "openai", "deepseek"]);
 type PlatformKeyStatusCommand = "disable" | "enable";
 
 export interface PlatformKeySQL {
@@ -70,41 +74,41 @@ export async function runPlatformKeyCLI(options: PlatformKeyCLIOptions): Promise
       }
       const encrypted = await encryptAES256GCM(plaintext, parsed.masterKeyHex, options.randomBytes);
       observePhase(options.observePhase, "query_begin");
-      const rows = await sql<readonly { readonly key_id: string }[]>`
-        INSERT INTO platform_provider_keys (
-          key_id,
-          provider_id,
-          encrypted_key,
-          weight,
-          priority,
-          cache_scope,
-          status,
-          disabled_reason,
-          updated_at
-        )
-        VALUES (
-          ${parsed.keyId},
-          ${parsed.providerId},
-          ${encrypted},
-          ${parsed.weight},
-          ${parsed.priority},
-          ${parsed.cacheScope},
-          'active',
-          NULL,
-          now()
-        )
-        ON CONFLICT (key_id) DO UPDATE SET
-          provider_id = EXCLUDED.provider_id,
-          encrypted_key = EXCLUDED.encrypted_key,
-          weight = EXCLUDED.weight,
-          priority = EXCLUDED.priority,
-          cache_scope = EXCLUDED.cache_scope,
-          status = 'active',
-          disabled_reason = NULL,
-          updated_at = now()
-        RETURNING key_id
-      `;
+      const rows = VersionOneProviders.has(parsed.providerId)
+        ? await sql<readonly { readonly key_id: string }[]>`
+          INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
+          SELECT ${parsed.keyId}, ${parsed.providerId}, ${encrypted}, ${parsed.weight}, ${parsed.priority}, ${parsed.cacheScope}, 'active', NULL, now()
+           WHERE NOT EXISTS (SELECT 1 FROM platform_provider_keys_v2 WHERE key_id = ${parsed.keyId})
+          ON CONFLICT (key_id) DO UPDATE SET
+            provider_id = EXCLUDED.provider_id,
+            encrypted_key = EXCLUDED.encrypted_key,
+            weight = EXCLUDED.weight,
+            priority = EXCLUDED.priority,
+            cache_scope = EXCLUDED.cache_scope,
+            status = 'active',
+            disabled_reason = NULL,
+            updated_at = now()
+          RETURNING key_id
+        `
+        : await sql<readonly { readonly key_id: string }[]>`
+          INSERT INTO platform_provider_keys_v2 (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
+          SELECT ${parsed.keyId}, ${parsed.providerId}, ${encrypted}, ${parsed.weight}, ${parsed.priority}, ${parsed.cacheScope}, 'active', NULL, now()
+           WHERE NOT EXISTS (SELECT 1 FROM platform_provider_keys WHERE key_id = ${parsed.keyId})
+          ON CONFLICT (key_id) DO UPDATE SET
+            provider_id = EXCLUDED.provider_id,
+            encrypted_key = EXCLUDED.encrypted_key,
+            weight = EXCLUDED.weight,
+            priority = EXCLUDED.priority,
+            cache_scope = EXCLUDED.cache_scope,
+            status = 'active',
+            disabled_reason = NULL,
+            updated_at = now()
+          RETURNING key_id
+        `;
       observePhase(options.observePhase, "query_complete");
+      if (rows.length === 0) {
+        throw new PlatformKeyCLIError(`platform key ${parsed.keyId} is stored for a provider of the other key table; choose another key ID`);
+      }
       assertOneRow(rows, parsed.keyId);
       await writeText(options.stdout, `upserted ${parsed.keyId} for ${parsed.providerId}\n`);
       return 0;
@@ -179,23 +183,35 @@ export function parsePlatformKeyArgs(argv: readonly string[], env: Record<string
 async function updatePlatformKeyStatus(sql: PlatformKeySQL, command: ParsedStatusCommand): Promise<void> {
   if (command.command === "disable") {
     const rows = await sql<readonly { readonly key_id: string }[]>`
-      UPDATE platform_provider_keys
-         SET status = 'disabled',
-             disabled_reason = ${command.disabledReason ?? "operator_disabled"},
-             updated_at = now()
-       WHERE key_id = ${command.keyId}
-       RETURNING key_id
+      WITH first AS (
+        UPDATE platform_provider_keys
+           SET status = 'disabled', disabled_reason = ${command.disabledReason ?? "operator_disabled"}, updated_at = now()
+         WHERE key_id = ${command.keyId}
+        RETURNING key_id
+      ), later AS (
+        UPDATE platform_provider_keys_v2
+           SET status = 'disabled', disabled_reason = ${command.disabledReason ?? "operator_disabled"}, updated_at = now()
+         WHERE key_id = ${command.keyId}
+        RETURNING key_id
+      )
+      SELECT key_id FROM first UNION ALL SELECT key_id FROM later
     `;
     assertOneRow(rows, command.keyId);
     return;
   }
   const rows = await sql<readonly { readonly key_id: string }[]>`
-    UPDATE platform_provider_keys
-       SET status = 'active',
-           disabled_reason = NULL,
-           updated_at = now()
-     WHERE key_id = ${command.keyId}
-     RETURNING key_id
+    WITH first AS (
+      UPDATE platform_provider_keys
+         SET status = 'active', disabled_reason = NULL, updated_at = now()
+       WHERE key_id = ${command.keyId}
+      RETURNING key_id
+    ), later AS (
+      UPDATE platform_provider_keys_v2
+         SET status = 'active', disabled_reason = NULL, updated_at = now()
+       WHERE key_id = ${command.keyId}
+      RETURNING key_id
+    )
+    SELECT key_id FROM first UNION ALL SELECT key_id FROM later
   `;
   assertOneRow(rows, command.keyId);
 }

@@ -223,4 +223,8 @@ started by hand.
   existing name is refused and no key is made.
 - `provider-key add PROVIDER [--key-id ID]` reads a model key from standard
   input, encrypts it with `vault.key` and stores it in the platform key pool;
-  PROVIDER is `anthropic`, `openai`, `deepseek` or `stepfun`.
+  PROVIDER is `anthropic`, `openai`, `deepseek` or `stepfun`. The keys of the
+  first three go to `platform_provider_keys`, the release before's table, and
+  every other provider's to `platform_provider_keys_v2`
+  ([internal/storage](../storage/README.md#platform-provider-keys)); a key ID
+  the other table holds is refused.

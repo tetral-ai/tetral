@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -382,6 +383,23 @@ type sessionModel struct {
 }
 
 func (s *Service) sessionModels(ctx context.Context, ws workspace.ID, resolved *agent.Agent) ([]sessionModel, error) {
+	modelIDs, err := s.modelIDsOf(ctx, ws, resolved)
+	if err != nil {
+		return nil, err
+	}
+	models := make([]sessionModel, 0, len(modelIDs))
+	for _, modelID := range modelIDs {
+		if !agent.IsSupportedModel(modelID) {
+			return nil, &ValidationError{Message: agent.UnsupportedModelMessage()}
+		}
+		models = append(models, sessionModel{ID: modelID, Provider: agent.ModelProvider(modelID)})
+	}
+	return models, nil
+}
+
+// modelIDsOf lists each model a Session of the Agent may use: the Agent's own
+// and that of each Agent it lists, at the version it pins.
+func (s *Service) modelIDsOf(ctx context.Context, ws workspace.ID, resolved *agent.Agent) ([]string, error) {
 	modelIDs := []string{resolved.Model}
 	if resolved.Multiagent != nil && resolved.Multiagent.Subagents != nil {
 		for _, listed := range resolved.Multiagent.Subagents.PredefinedAgents {
@@ -395,14 +413,37 @@ func (s *Service) sessionModels(ctx context.Context, ws workspace.ID, resolved *
 			modelIDs = append(modelIDs, version.Model)
 		}
 	}
-	models := make([]sessionModel, 0, len(modelIDs))
+	return modelIDs, nil
+}
+
+// ModelOutOfTheLineup names a model the Session may use that has left the
+// lineup, or "" when the lineup offers each of them or no such Session can be
+// read, which the caller answers as it would otherwise. A Session keeps the
+// Agent versions it was created with, so the answer changes only with the
+// lineup of the running version.
+func (s *Service) ModelOutOfTheLineup(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
+	stored, err := s.store.Get(ctx, ws, sessionID)
+	var missing *NotFoundError
+	if errors.As(err, &missing) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	resolved, err := s.agents.GetVersion(ctx, ws, stored.AgentID, stored.AgentVersion)
+	if err != nil {
+		return "", err
+	}
+	modelIDs, err := s.modelIDsOf(ctx, ws, resolved)
+	if err != nil {
+		return "", err
+	}
 	for _, modelID := range modelIDs {
 		if !agent.IsSupportedModel(modelID) {
-			return nil, &ValidationError{Message: agent.UnsupportedModelMessage()}
+			return modelID, nil
 		}
-		models = append(models, sessionModel{ID: modelID, Provider: agent.ModelProvider(modelID)})
 	}
-	return models, nil
+	return "", nil
 }
 
 func validateProviderSelectors(models []sessionModel, providers ProviderSelectors, vaultIDs []string) ([]ProviderCredentialSelectorForAdmission, error) {

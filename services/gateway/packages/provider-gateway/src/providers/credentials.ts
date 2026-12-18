@@ -142,6 +142,10 @@ interface PlatformProviderKeySQLRow {
   readonly status: string;
   readonly disabled_reason?: string | null | undefined;
   readonly updated_at: string;
+  // A row of platform_provider_keys_v2, the table of providers that schema
+  // version one does not name. A later version may store a provider this one
+  // does not know there; its row is left aside, so a rollback keeps serving.
+  readonly later: boolean;
 }
 
 export class SQLGatewayCredentialStore implements GatewayCredentialStore {
@@ -189,20 +193,14 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
   async loadPlatformProviderKeyRows(): Promise<readonly EncryptedPlatformProviderKeyRow[]> {
     return await this.sqlSource.withSQL(async (sql) => {
       const rows = await sql<readonly PlatformProviderKeySQLRow[]>`
-        SELECT
-          key_id,
-          provider_id,
-          encrypted_key,
-          weight,
-          priority,
-          cache_scope,
-          status,
-          disabled_reason,
-          updated_at
-        FROM platform_provider_keys
+        SELECT key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at, false AS later
+          FROM platform_provider_keys
+        UNION ALL
+        SELECT key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at, true AS later
+          FROM platform_provider_keys_v2
         ORDER BY provider_id, status, priority, key_id
       `;
-      return rows.map(platformProviderKeyRowFromSQL);
+      return rows.flatMap((row) => row.later && platformHostedProviderId(row.provider_id) === undefined ? [] : [platformProviderKeyRowFromSQL(row)]);
     });
   }
 }

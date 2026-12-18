@@ -75,6 +75,7 @@ type providerExpectation struct {
 	Route      string          `json:"route,omitempty"`
 	Credential string          `json:"credential,omitempty"`
 	Contains   string          `json:"contains,omitempty"`
+	Model      string          `json:"model,omitempty"`
 	Thread     string          `json:"thread,omitempty"`
 	Review     *providerReview `json:"review,omitempty"`
 	Held       bool            `json:"held,omitempty"`

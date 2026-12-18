@@ -32,6 +32,7 @@ export interface Expectation {
   readonly route?: Route;
   readonly credential?: string;
   readonly contains?: string;
+  readonly model?: string;
   readonly thread?: string;
   readonly review?: ReviewMatch;
   readonly held?: boolean;
@@ -420,68 +421,92 @@ async function withChatReasoning(
     }
     return new Response(JSON.stringify(body), { status: answered.status, statusText: answered.statusText, headers });
   }
-  const raw = await answered.text();
-  return new Response(chatStreamWithReasoning(raw, answer.events), { status: answered.status, statusText: answered.statusText, headers });
+  if (answered.body === null) return answered;
+  return new Response(chatStreamWithReasoning(answered.body, answer.events), { status: answered.status, statusText: answered.statusText, headers });
 }
 
-function chatStreamWithReasoning(raw: string, events: readonly ReplyEvent[]): string {
-  const frames: Record<string, unknown>[] = [];
-  for (const line of raw.split("\n")) {
-    if (!line.startsWith("data:")) continue;
-    const payload = line.slice(5).trim();
-    if (payload === "[DONE]" || payload === "") continue;
-    frames.push(JSON.parse(payload) as Record<string, unknown>);
-  }
-  const role = frames[0];
-  if (role === undefined) return raw;
-  const queue = frames.slice(1);
-  const output: Record<string, unknown>[] = [role];
-  const template = {
-    id: role.id,
-    object: role.object,
-    created: role.created,
-    model: role.model,
-    ...(role.system_fingerprint !== undefined ? { system_fingerprint: role.system_fingerprint } : {}),
-  };
-  const wantsUsage = Object.hasOwn(role, "usage");
-  const reasoningChunk = (piece: string): Record<string, unknown> => ({
+// chatStreamWithReasoning writes the reply's reasoning, which the emulator's
+// Chat route leaves out, between the emulator's frames as each arrives. The
+// emulator counts a cut in content chunks (words and tool arguments), never in
+// reasoning, on every route: a cut after N chunks ends this stream after the
+// Nth and the reasoning before it, as on the Messages route. Nothing is read
+// ahead, so a stalled reply delivers what it has and holds up no other reply.
+function chatStreamWithReasoning(body: ReadableStream<Uint8Array>, events: readonly ReplyEvent[]): ReadableStream<Uint8Array> {
+  const plan: Array<{ readonly reasoning: string } | { readonly frames: number }> = events.map((event) => {
+    if (event.type === "reasoning") return { reasoning: event.text };
+    if (event.type === "text") return { frames: chatTextChunks(event.text).length };
+    return { frames: 1 + chatJsonChunks(JSON.stringify(event.arguments)).length };
+  });
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let carry = "";
+  let template: Record<string, unknown> | undefined;
+  let wantsUsage = false;
+  let left = 0;
+  const reasoningFrame = (piece: string): string => `data: ${JSON.stringify({
     ...template,
     choices: [{ index: 0, delta: { content: null, reasoning_content: piece }, logprobs: null, finish_reason: null }],
     ...(wantsUsage ? { usage: null } : {}),
+  })}\n\n`;
+  const before = (frame: string): string[] => {
+    const payload = frame.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim() ?? "";
+    if (template === undefined && payload !== "" && payload !== "[DONE]") {
+      const role = JSON.parse(payload) as Record<string, unknown>;
+      template = {
+        id: role.id,
+        object: role.object,
+        created: role.created,
+        model: role.model,
+        ...(role.system_fingerprint !== undefined ? { system_fingerprint: role.system_fingerprint } : {}),
+      };
+      wantsUsage = Object.hasOwn(role, "usage");
+      return [];
+    }
+    if (left > 0) {
+      left -= 1;
+      return [];
+    }
+    const reasoning: string[] = [];
+    while (plan.length > 0) {
+      const next = plan.shift()!;
+      if ("reasoning" in next) {
+        reasoning.push(...chatTextChunks(next.reasoning).map(reasoningFrame));
+        continue;
+      }
+      if (next.frames === 0) continue;
+      left = next.frames - 1;
+      break;
+    }
+    return reasoning;
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) {
+          carry += decoder.decode();
+          if (carry !== "") controller.enqueue(encoder.encode(carry));
+          controller.close();
+          return;
+        }
+        carry += decoder.decode(part.value, { stream: true });
+        const out: string[] = [];
+        for (let end = carry.indexOf("\n\n"); end >= 0; end = carry.indexOf("\n\n")) {
+          const frame = carry.slice(0, end + 2);
+          carry = carry.slice(end + 2);
+          out.push(...before(frame), frame);
+        }
+        if (out.length > 0) {
+          controller.enqueue(encoder.encode(out.join("")));
+          return;
+        }
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
   });
-  let cursor = 0;
-  let aligned = true;
-  for (const event of events) {
-    if (event.type === "reasoning") {
-      for (const piece of chatTextChunks(event.text)) output.push(reasoningChunk(piece));
-      continue;
-    }
-    if (event.type === "text") {
-      const count = chatTextChunks(event.text).length;
-      if (cursor + count > queue.length) { aligned = false; break; }
-      output.push(...queue.slice(cursor, cursor + count));
-      cursor += count;
-      continue;
-    }
-    if (event.type === "tool_call") {
-      const count = 1 + chatJsonChunks(JSON.stringify(event.arguments)).length;
-      if (cursor + count > queue.length) { aligned = false; break; }
-      output.push(...queue.slice(cursor, cursor + count));
-      cursor += count;
-      continue;
-    }
-  }
-  if (!aligned) {
-    output.length = 1;
-    for (const event of events) {
-      if (event.type !== "reasoning") continue;
-      for (const piece of chatTextChunks(event.text)) output.push(reasoningChunk(piece));
-    }
-    output.push(...queue);
-  } else {
-    output.push(...queue.slice(cursor));
-  }
-  return [...output.map((frame) => `data: ${JSON.stringify(frame)}`), "data: [DONE]"].map((line) => line + "\n\n").join("");
 }
 
 function chatTextChunks(value: string): string[] {
@@ -551,7 +576,17 @@ function matches(expectation: Expectation, route: Route | "", credential: string
   return (expectation.route === undefined || expectation.route === route) &&
     (expectation.credential === undefined || expectation.credential === credential) &&
     (expectation.thread === undefined || expectation.thread === thread) &&
-    (expectation.contains === undefined || body.includes(expectation.contains));
+    (expectation.contains === undefined || body.includes(expectation.contains)) &&
+    (expectation.model === undefined || expectation.model === modelOf(body));
+}
+
+function modelOf(body: string): string {
+  try {
+    const model = (JSON.parse(body) as { model?: unknown }).model;
+    return typeof model === "string" ? model : "";
+  } catch {
+    return "";
+  }
 }
 
 function withUsage(frame: Uint8Array, usage: Usage, route: Route | ""): Uint8Array {

@@ -109,7 +109,10 @@ type postgresqlMigrationQueryer interface {
 }
 
 func postgresqlMigrationRegistry() []postgresqlMigration {
-	return []postgresqlMigration{{version: 1, checksum: schemaidentity.PostgreSQLSchemaVersionOneChecksum, steps: postgresqlBaselineSteps()}}
+	return []postgresqlMigration{
+		{version: 1, checksum: schemaidentity.PostgreSQLSchemaVersionOneChecksum, steps: postgresqlBaselineSteps()},
+		{version: 2, checksum: schemaidentity.PostgreSQLSchemaVersionTwoChecksum, steps: postgresqlVersionTwoSteps()},
+	}
 }
 
 const laterVersionsAccepted = 1

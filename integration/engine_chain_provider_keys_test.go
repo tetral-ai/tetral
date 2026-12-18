@@ -32,6 +32,25 @@ func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAft
 	if strings.Contains(string(sealed), secret) {
 		t.Fatal("the stored key holds the secret in clear")
 	}
+	// A provider that schema version one does not name has its keys in the
+	// table version two added, which the release before never reads; a key ID
+	// names one key across both tables.
+	stepSecret := "sk-step-made-up-" + strings.Repeat("s7", 12)
+	if output, err := c.command(ctx, strings.NewReader(stepSecret+"\n"), nil, "provider-key", "add", "stepfun", "--key-id", "pfk_k9"); err == nil || !strings.Contains(output, "the key ID pfk_k9 names a key of a provider whose keys are kept in the other table") {
+		t.Fatalf("provider-key add stepfun under the ID of the anthropic key: %v, printed %q; want a refusal", err, strings.ReplaceAll(output, stepSecret, "<secret>"))
+	}
+	if output, err := c.command(ctx, strings.NewReader(stepSecret+"\n"), nil, "provider-key", "add", "stepfun", "--key-id", "pfk_s7"); err != nil || strings.TrimSpace(output) != "provider key pfk_s7 stored" {
+		t.Fatalf("provider-key add stepfun: %v, printed %q; want the key ID", err, strings.ReplaceAll(output, stepSecret, "<secret>"))
+	}
+	if got := c.count(`SELECT count(*) FROM platform_provider_keys WHERE provider_id='stepfun'`); got != 0 {
+		t.Fatalf("version one's table holds %d keys of stepfun; want none", got)
+	}
+	if got := c.count(`SELECT count(*) FROM platform_provider_keys_v2 WHERE key_id='pfk_s7' AND provider_id='stepfun' AND status='active'`); got != 1 {
+		t.Fatalf("the later table holds %d active stepfun keys pfk_s7; want one", got)
+	}
+	if got := c.count(`SELECT count(*) FROM platform_provider_keys WHERE key_id='pfk_k9' AND provider_id='anthropic'`); got != 1 {
+		t.Fatalf("the refused stepfun key changed the anthropic key pfk_k9: %d rows; want one", got)
+	}
 
 	c.stop()
 	c.start()
@@ -39,6 +58,7 @@ func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAft
 		t.Fatalf("command lines holding the secret: %v", holders)
 	}
 	c.noLogOrOutputHolds("the provider key", secret)
+	c.noLogOrOutputHolds("the stepfun provider key", stepSecret)
 	if files := c.homeFilesHolding(secret); len(files) != 0 {
 		t.Fatalf("files under the home holding the secret: %v", files)
 	}
@@ -63,6 +83,9 @@ func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAft
 			}
 		}()
 		if _, err := c.admin.Exec(`DELETE FROM platform_provider_keys WHERE key_id='pfk_k9'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.admin.Exec(`DELETE FROM platform_provider_keys_v2 WHERE key_id='pfk_s7'`); err != nil {
 			t.Fatal(err)
 		}
 		c.start()

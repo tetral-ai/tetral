@@ -105,9 +105,16 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 	)
 	vaultService := vault.NewService(vaultStore, credentialStore)
 
+	agentService := agent.NewService(
+		agentStore,
+		agent.WithPageTokenSecret(eventPageTokenSecret),
+	)
+	sessionService := session.NewService(agentService, vaultService, sessionStore)
+
 	sessionEventService := sessionevent.NewService(
 		sessionevent.NewPostgreSQLStore(cfg.RuntimeClient, sessionevent.WithAttachmentBlobs(blobStore)),
 		sessionevent.WithLimits(runtimeControlConfig.SessionEventLimits),
+		sessionevent.WithModelOutOfTheLineup(sessionService.ModelOutOfTheLineup),
 	)
 	eventReader := eventstream.NewPostgreSQLReader(
 		cfg.RuntimeClient,
@@ -122,12 +129,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 		httpapi.WithSessionEventPayloadRenderer(eventReader.RenderPayload),
 	)
 	sessionEventListHandler := eventstream.NewListHandler(eventReader)
-
-	agentService := agent.NewService(
-		agentStore,
-		agent.WithPageTokenSecret(eventPageTokenSecret),
-	)
-	sessionService := session.NewService(agentService, vaultService, sessionStore)
 
 	routerOpts := []httpapi.RouterOption{
 		httpapi.WithAdmission(cfg.Admission),

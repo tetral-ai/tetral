@@ -91,3 +91,72 @@ test("the Chat route returns reasoning_content on a non-streaming reply", async 
     await fake.close();
   }
 }, 20_000);
+
+const chatFrames = async (answer: Response): Promise<{ readonly frames: string[]; readonly broken: boolean }> => {
+  const reader = answer.body!.getReader();
+  let text = "";
+  let broken = false;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      text += new TextDecoder().decode(part.value);
+    }
+  } catch {
+    broken = true;
+  }
+  const frames = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).map((payload) => {
+    if (payload === "[DONE]") return "done";
+    const delta = (JSON.parse(payload) as { choices?: Array<{ delta?: Record<string, unknown> }> }).choices?.[0]?.delta ?? {};
+    if (typeof delta.reasoning_content === "string") return `thought ${delta.reasoning_content.trim()}`;
+    if (typeof delta.content === "string" && delta.content !== "") return `word ${delta.content.trim()}`;
+    return delta.role === undefined ? "end" : "role";
+  });
+  return { frames, broken };
+};
+
+test("a Chat reply with reasoning cut after two words delivers its thoughts and those two words, as the Messages route counts a cut", async () => {
+  const fake = await scriptedProvider();
+  try {
+    await fake.expect({
+      id: "chat-cut-reasoning",
+      route: "openai-chat",
+      credential: "test-chat-key",
+      answer: { kind: "reply", events: [{ type: "reasoning", text: "first second" }, { type: "text", text: "one two three" }], cut: { kind: "disconnect", after_chunks: 2 } },
+    });
+    const answer = await ask(fake.url, true);
+    expect(answer.status).toBe(200);
+    expect(await chatFrames(answer)).toEqual({ frames: ["role", "thought first", "thought second", "word one", "word two"], broken: true });
+  } finally {
+    await fake.close();
+  }
+}, 20_000);
+
+test("a stalled Chat reply with reasoning delivers what came before the stall, and another reply is answered meanwhile", async () => {
+  const fake = await scriptedProvider();
+  try {
+    await fake.expect({
+      id: "chat-stalled-reasoning",
+      route: "openai-chat",
+      credential: "test-chat-key",
+      contains: "hello chat",
+      answer: { kind: "reply", events: [{ type: "reasoning", text: "thinking" }, { type: "text", text: "one two" }], cut: { kind: "stall", after_chunks: 1 } },
+    });
+    await fake.expect({ id: "chat-beside", route: "openai-chat", credential: "test-chat-key", contains: "beside", answer: { kind: "reply", events: [{ type: "text", text: "beside words" }] } });
+    const within = <T>(promise: Promise<T>, what: string): Promise<T> => Promise.race([promise, Bun.sleep(5_000).then(() => { throw new Error(`${what} within 5 s`); })]);
+    const stalled = await within(ask(fake.url, true), "no headers of the stalled reply");
+    const reader = stalled.body!.getReader();
+    let before = "";
+    while (!before.includes("one")) before += new TextDecoder().decode((await within(reader.read(), "no frames before the stall")).value);
+    expect(before).toContain("\"reasoning_content\":\"thinking\"");
+    const beside = await within(fetch(`${fake.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer test-chat-key" },
+      body: JSON.stringify({ model: "step-5", stream: true, messages: [{ role: "user", content: "beside" }] }),
+    }).then(chatFrames), "no answer to the other reply");
+    expect(beside.frames).toEqual(["role", "word beside", "word words", "end", "done"]);
+    await reader.cancel();
+  } finally {
+    await fake.close();
+  }
+}, 20_000);

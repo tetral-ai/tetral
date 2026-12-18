@@ -320,8 +320,8 @@ Runtime/Agent Controller, never persisted here.
 ### Platform key state machine (per-replica, in-memory)
 
 `packages/provider-gateway/src/providers/pool.ts`. The pool reads
-`platform_provider_keys` **read-only** (30 s cache); rows are written by an
-operator, never by the serving path.
+`platform_provider_keys` and `platform_provider_keys_v2` **read-only** (30 s
+cache); rows are written by an operator, never by the serving path.
 
 | From | Trigger | To | Notes |
 | --- | --- | --- | --- |
@@ -634,10 +634,16 @@ it preserves the stated invariants and passes the named suites.
 ### Platform key pool
 
 - **Contract.** `PlatformKeyPool` and the failure classifier in
-  `packages/provider-gateway/src/providers/pool.ts`, reading
-  `platform_provider_keys` (encrypted key, weight, priority, one `cache_scope`
-  per provider). The operator tool that populates the table is a separate
-  deliverable script.
+  `packages/provider-gateway/src/providers/pool.ts`, reading the keys
+  (encrypted key, weight, priority, one `cache_scope` per provider) of two
+  tables of one shape. `platform_provider_keys`, of schema version one, holds
+  the keys of Anthropic, OpenAI and DeepSeek, the providers its `CHECK` names;
+  `platform_provider_keys_v2`, of version two, holds those of every other
+  provider. A row of the later table whose provider this release does not host
+  is left aside, so a later release can add a provider there and a rollback to
+  this one still serves; a row of version one's table with a provider this
+  release does not know stops the start. The operator tools that populate the
+  tables are `scripts/platform-key.ts` and `tetral-server provider-key add`.
 - **Lifecycle.** Whole-pool read on a 30 s cache; per-replica cooldown/quarantine
   memory is the only pool state in the process.
 - **Refresh.** `CachedPlatformCredentialPool` (`providers/credentials.ts`) lets
@@ -649,12 +655,14 @@ it preserves the stated invariants and passes the named suites.
   cross-scope pool destroys cache hits. No user-visible failure occurs while a
   healthy key exists. User-credential sessions never enter the pool.
 - **Onboarding a platform-hosted provider.** Only relevant when the new model's
-  provider is `platformHosted`. The operator script populates
-  `platform_provider_keys`, so extending it to a new provider means seeding that
-  provider's keys with a chosen `cache_scope` — pick the scope the provider's
-  prompt cache is keyed on (workspace or organization) and use it for every key
-  of that provider, since a cross-scope pool refuses to start. The
-  `provider_id` `CHECK` on the table must already have been widened.
+  provider is `platformHosted`. Its keys go to `platform_provider_keys_v2`,
+  whose `CHECK` takes any provider ID of the right shape, so no schema version
+  is needed: seed that provider's keys with a chosen `cache_scope` — pick the
+  scope the provider's prompt cache is keyed on (workspace or organization)
+  and use it for every key of that provider, since a cross-scope pool refuses
+  to start. Never widen the `CHECK` of version one's table: the release before
+  verifies that constraint at startup and refuses a database where it differs,
+  so a rollback would not start.
 - **Conformance.** `packages/provider-gateway/test/unit/platform-pool.test.ts`,
   `platform-key-cli.test.ts` (operator-tooling ↔ runtime decrypt round-trip).
 
@@ -1507,10 +1515,13 @@ branch; `mcp-connector` contains no lowering; neither touches sandboxes.
 
 ## Operations: platform provider keys
 
-These procedures are for platform administrators operating the
-`platform_provider_keys` pool used by platform-hosted provider access. Gateway
-replicas read this table through the 30 second pool cache; the streaming data
-plane never writes credential rows.
+These procedures are for platform administrators operating the platform key
+pool used by platform-hosted provider access: `platform_provider_keys` for
+Anthropic, OpenAI and DeepSeek, `platform_provider_keys_v2` for StepFun and any
+later provider. The CLI picks the table from `--provider`, refuses a key ID
+that the other table holds, and `disable` and `enable` find a key in either.
+Gateway replicas read both tables through the 30 second pool cache; the
+streaming data plane never writes credential rows.
 
 Keep the database URL and `ENGINE_VAULT_KEY` in the operator environment or a
 secret manager shell session. The plaintext provider key must enter the CLI on
@@ -1582,6 +1593,9 @@ Repeat with `--provider openai`, `--provider deepseek`, and
 ```sql
 SELECT key_id, provider_id, weight, priority, cache_scope, status
 FROM platform_provider_keys
+UNION ALL
+SELECT key_id, provider_id, weight, priority, cache_scope, status
+FROM platform_provider_keys_v2
 ORDER BY provider_id, priority, key_id;
 ```
 

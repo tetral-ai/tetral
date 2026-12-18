@@ -3,7 +3,8 @@
 This directory owns the machine-readable PostgreSQL isolation contract shared by
 Go services, Bun services and test infrastructure.
 
-- `postgresql.json` enumerates the live Version 1 Workspace-RLS surface used by
+- `postgresql.json` enumerates the Workspace-RLS surface of the live schema
+  (versions one and two; its own `version` is the format of the file) used by
   Go and TypeScript readiness checks. Workspace is the sole database tenant
   dimension; Session and Thread isolation remains explicit relational and
   lifecycle ownership inside a Workspace. Ordinary Workspace tables get one
