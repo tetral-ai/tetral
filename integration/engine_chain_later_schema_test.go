@@ -104,8 +104,8 @@ func TestTheBuiltProgramsServeTheirDatabaseAgainAfterTheNextVersionUpgradedItAnd
 	if failed := c.recordsOf(`"event":"upkeep.pass.failed"`) + c.recordsOf(`"event":"schema.migration.failed"`); failed != "" {
 		t.Fatalf("on the next version's database the programs recorded%s", failed)
 	}
-	if migrations := strings.Count(c.recordsOf(`"event":"schema.migration.started"`), "\n"); migrations != 1 {
-		t.Fatalf("the programs of this version began %d migrations; want the one of the first init and none on the next version's database", migrations)
+	if migrations := strings.Count(c.recordsOf(`"event":"schema.migration.started"`), "\n"); migrations != len(schemaidentity.History()) {
+		t.Fatalf("the programs of this version began %d migrations; want one for each of the %d versions of the first init and none on the next version's database", migrations, len(schemaidentity.History()))
 	}
 	c.stop()
 
