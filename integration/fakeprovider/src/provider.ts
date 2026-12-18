@@ -431,12 +431,20 @@ async function withChatReasoning(
 // reasoning, on every route: a cut after N chunks ends this stream after the
 // Nth and the reasoning before it, as on the Messages route. Nothing is read
 // ahead, so a stalled reply delivers what it has and holds up no other reply.
+// A Chat provider sends a response's reasoning_content before its content and
+// its calls, and the Gateway's Chat reader takes one thought per response: a
+// thought after words or a call opens again the one it closed, and the stream is
+// refused as incomplete. So every thought of a reply goes before its first word
+// or call, in the order the reply gave them.
 function chatStreamWithReasoning(body: ReadableStream<Uint8Array>, events: readonly ReplyEvent[]): ReadableStream<Uint8Array> {
-  const plan: Array<{ readonly reasoning: string } | { readonly frames: number }> = events.map((event) => {
-    if (event.type === "reasoning") return { reasoning: event.text };
-    if (event.type === "text") return { frames: chatTextChunks(event.text).length };
-    return { frames: 1 + chatJsonChunks(JSON.stringify(event.arguments)).length };
-  });
+  const plan: Array<{ readonly reasoning: string } | { readonly frames: number }> = [
+    ...events.flatMap((event) => event.type === "reasoning" ? [{ reasoning: event.text }] : []),
+    ...events.flatMap((event) => {
+      if (event.type === "reasoning") return [];
+      if (event.type === "text") return [{ frames: chatTextChunks(event.text).length }];
+      return [{ frames: 1 + chatJsonChunks(JSON.stringify(event.arguments)).length }];
+    }),
+  ];
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();

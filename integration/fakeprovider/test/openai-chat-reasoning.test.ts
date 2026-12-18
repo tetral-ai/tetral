@@ -8,7 +8,7 @@ const ask = (url: string, stream: boolean): Promise<Response> => fetch(`${url}/v
   body: JSON.stringify({ model: "step-5", stream, messages: [{ role: "user", content: "hello chat" }] }),
 });
 
-test("the Chat route streams reasoning_content in the order the reply gave its thoughts, words and calls", async () => {
+test("the Chat route streams every thought of a reply as reasoning_content before its first word or call, as a Chat provider does", async () => {
   const fake = await scriptedProvider();
   try {
     await fake.expect({
@@ -58,8 +58,7 @@ test("the Chat route streams reasoning_content in the order the reply gave its t
     expect(text).toBe("the answer");
     expect(JSON.parse(argumentsJson)).toEqual({ path: "/tmp/a", lines: 3 });
     expect([...new Set(order)]).toEqual(["reasoning", "text", "tool_call"]);
-    expect(order.indexOf("reasoning")).toBeLessThan(order.indexOf("text"));
-    expect(order.lastIndexOf("reasoning")).toBeLessThan(order.indexOf("tool_call"));
+    expect(order.lastIndexOf("reasoning")).toBeLessThan(order.indexOf("text"));
     expect(await fake.state()).toMatchObject({ unmet: [], violations: [] });
   } finally {
     await fake.close();

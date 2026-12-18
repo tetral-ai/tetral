@@ -129,12 +129,14 @@ An answer is one of:
 - `reply`: reasoning, text and tool calls (`{"type": "tool_call", "name": …,
   "arguments": {…}}`), sent in the route's own stream; on the Chat route
   reasoning is sent as `reasoning_content` in each stream chunk and in the
-  message of a non-streaming reply, in the order of the reply's events, each
-  frame as it comes, so a held, stalled or cut reply sends what came before
-  and holds up no other reply; with `cut` the
+  message of a non-streaming reply, every thought of the reply before its
+  first word or call, as a Chat provider sends them (the Gateway refuses a
+  Chat stream with a thought after words or a call), each frame as it comes,
+  so a held, stalled or cut reply sends what came before and holds up no
+  other reply; with `cut` the
   stream is cut after a number of parts (words and tool arguments, on every
-  route; a thought is not counted, so the thoughts before the last part are
-  sent), by a `disconnect` or by a `stall` that never goes on; with `pause_after_tool_calls: n` the stream stays open
+  route; a thought is not counted), by a `disconnect` or by a `stall` that
+  never goes on; with `pause_after_tool_calls: n` the stream stays open
   once `n` whole tool calls were sent, with nothing after them, until the
   test releases or cuts it. The pause needs a route whose stream marks a
   call's end, the Messages or the Responses route; with `usage`
