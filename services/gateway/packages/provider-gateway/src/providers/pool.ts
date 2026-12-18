@@ -4,7 +4,7 @@ import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js"
 
 export type GatewayCatalogProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun";
 
-export type PlatformHostedProviderId = "anthropic" | "openai" | "deepseek";
+export type PlatformHostedProviderId = "anthropic" | "openai" | "deepseek" | "stepfun";
 
 export interface EncryptedPlatformProviderKeyRow {
   readonly keyId: string;
@@ -159,7 +159,7 @@ export class PlatformKeyPool {
 
   replaceKeys(keys: readonly PlatformProviderKey[]): void {
     validatePlatformProviderKeys(keys);
-    for (const providerId of ["anthropic", "openai", "deepseek"] as const) {
+    for (const providerId of ["anthropic", "openai", "deepseek", "stepfun"] as const) {
       this.keysByProvider.set(providerId, keys.filter((key) => key.providerId === providerId));
     }
   }

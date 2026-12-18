@@ -15,6 +15,7 @@ describe("Gateway platform-key ops CLI", () => {
     const result = await runActualPlatformKeyCLI(["--help"]);
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("Usage:\n");
+    expect(result.stdout).toContain("--provider anthropic|openai|deepseek|stepfun");
     expect(result.stdout).toContain("insert reads the plaintext provider key from stdin only.\n");
     expect(result.stderr).toBe("");
   });
@@ -384,6 +385,24 @@ describe("Gateway platform-key ops CLI", () => {
       masterKeyHex: MasterKeyHex,
     });
 
+    expect(parsePlatformKeyArgs([
+      "insert",
+      "--provider",
+      "stepfun",
+      "--key-id",
+      "pfk_stepfun_ops",
+      "--cache-scope",
+      "stepfun-account",
+    ], {
+      TETRAL_DATABASE_URL: DatabaseUrl,
+      ENGINE_VAULT_KEY: MasterKeyHex,
+    })).toMatchObject({
+      command: "insert",
+      providerId: "stepfun",
+      keyId: "pfk_stepfun_ops",
+      cacheScope: "stepfun-account",
+    });
+
     expect(() => parsePlatformKeyArgs([
       "insert",
       "--provider",
@@ -395,7 +414,7 @@ describe("Gateway platform-key ops CLI", () => {
     ], {
       TETRAL_DATABASE_URL: DatabaseUrl,
       ENGINE_VAULT_KEY: MasterKeyHex,
-    })).toThrow("provider must be one of anthropic, openai, or deepseek");
+    })).toThrow("provider must be one of anthropic, openai, deepseek, or stepfun");
     expect(() => parsePlatformKeyArgs(["disable", "--key-id", "session_key"], { TETRAL_DATABASE_URL: DatabaseUrl })).toThrow("key-id must start with pfk_");
   });
 

@@ -298,8 +298,10 @@ frames retain their normal Runtime settlement semantics.
 ### Credential resolution by `request_kind`
 
 `packages/provider-gateway/src/providers/credentials.ts`. `platformHosted`
-providers are `anthropic`, `openai`, `deepseek`; `moonshotai`, `zai` and
-`stepfun` are session-key only.
+providers are `anthropic`, `openai`, `deepseek` and `stepfun`; `moonshotai` and
+`zai` are session-key only. A `stepfun` Session that binds its own
+`stepfun-api-key` credential keeps using it, and the platform pool serves only
+`stepfun` Sessions with no bound credential, like the other hosted providers.
 
 | `request_kind` | Source | Fail-closed rule |
 | --- | --- | --- |
@@ -1550,12 +1552,13 @@ so a successful observed run is not proof that the failure has been repaired.
 
 Run this before first traffic, after the platform master key exists.
 
-1. Create platform API keys in the Anthropic, OpenAI, and DeepSeek provider
-   consoles.
+1. Create platform API keys in the Anthropic, OpenAI, DeepSeek, and StepFun
+   provider consoles.
 2. Record each provider's cache scope:
    - Anthropic: workspace id.
    - OpenAI: organization id.
    - DeepSeek: operator-chosen account label.
+   - StepFun: operator-chosen account label.
 3. Insert one or more active keys for each platform-hosted provider:
 
 ```bash
@@ -1566,8 +1569,9 @@ printf '%s' "$ANTHROPIC_API_KEY" \
       --cache-scope "$ANTHROPIC_WORKSPACE_ID"
 ```
 
-Repeat with `--provider openai` and `--provider deepseek`. All active keys for
-one provider must share the same `cache_scope`.
+Repeat with `--provider openai`, `--provider deepseek`, and
+`--provider stepfun`. All active keys for one provider must share the same
+`cache_scope`.
 
 4. Verify rows are active:
 

@@ -194,7 +194,7 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     providerFamily: "openai-compatible",
     supplyModes: ["stepfun-api-key"],
     baseURLs: ["https://api.stepfun.com/v1"],
-    platformHosted: false,
+    platformHosted: true,
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 65_536,
     imageCountLimit: 60,

@@ -37,9 +37,9 @@ func CreateWorkspace(ctx context.Context, home Home, name string) (string, error
 
 func AddProviderKey(ctx context.Context, home Home, provider, keyID string, secret io.Reader) (string, error) {
 	switch provider {
-	case "anthropic", "openai", "deepseek":
+	case "anthropic", "openai", "deepseek", "stepfun":
 	default:
-		return "", fmt.Errorf("the provider must be anthropic, openai or deepseek")
+		return "", fmt.Errorf("the provider must be anthropic, openai, deepseek or stepfun")
 	}
 	if keyID == "" {
 		keyID = id.New("pfk_")

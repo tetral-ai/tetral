@@ -93,7 +93,7 @@ export interface ResolvedPlatformCredential {
   readonly source: "platform";
   readonly authType: "provider_api_key";
   readonly providerId: PlatformHostedProviderId;
-  readonly supplyMode: Extract<GatewaySupplyMode, "anthropic-api-key" | "openai-api-key" | "deepseek-api-key">;
+  readonly supplyMode: Extract<GatewaySupplyMode, "anthropic-api-key" | "openai-api-key" | "deepseek-api-key" | "stepfun-api-key">;
   readonly platformKey: PlatformProviderKey;
 }
 
@@ -497,7 +497,7 @@ function platformHostedProviderId(value: string): PlatformHostedProviderId | und
 }
 
 function isPlatformHostedProviderId(value: string): value is PlatformHostedProviderId {
-  return value === "anthropic" || value === "openai" || value === "deepseek";
+  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "stepfun";
 }
 
 function apiKeySupplyMode(providerId: GatewaySupplyProviderId): ResolvedSessionAPIKeyCredential["supplyMode"] | undefined {
@@ -525,6 +525,8 @@ function platformSupplyMode(providerId: PlatformHostedProviderId): ResolvedPlatf
       return "openai-api-key";
     case "deepseek":
       return "deepseek-api-key";
+    case "stepfun":
+      return "stepfun-api-key";
   }
 }
 

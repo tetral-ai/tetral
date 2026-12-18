@@ -533,6 +533,7 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 		{keyID: "pfk_anthropic_1", providerID: "anthropic", status: "active"},
 		{keyID: "pfk_openai_1", providerID: "openai", status: "disabled"},
 		{keyID: "pfk_deepseek_1", providerID: "deepseek", status: "active"},
+		{keyID: "pfk_stepfun_1", providerID: "stepfun", status: "active"},
 	}
 	for _, row := range validRows {
 		if _, err := db.ExecContext(context.Background(),

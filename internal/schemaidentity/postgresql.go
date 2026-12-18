@@ -1,7 +1,7 @@
 package schemaidentity
 
 const (
-	PostgreSQLSchemaVersionOneChecksum = "adaef29ce3eb6260895dde33ee164084db0c4be76cf9f0046e169c313bfa7792"
+	PostgreSQLSchemaVersionOneChecksum = "be2aaf23989eddbca121580fec178dc0bcad906188fdebb56f2fd5037bc062ad"
 )
 
 type Identity struct {

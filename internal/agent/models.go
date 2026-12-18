@@ -36,7 +36,7 @@ var contextWindowTokens = map[string]int64{
 
 const MinimumContextWindowTokens int64 = 32_000
 
-var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek"}
+var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek", "stepfun"}
 
 func SupportedModelIDs() []string { return slices.Clone(lineup[:]) }
 

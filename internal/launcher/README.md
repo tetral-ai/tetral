@@ -222,4 +222,5 @@ started by hand.
   transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An
   existing name is refused and no key is made.
 - `provider-key add PROVIDER [--key-id ID]` reads a model key from standard
-  input, encrypts it with `vault.key` and stores it in the platform key pool.
+  input, encrypts it with `vault.key` and stores it in the platform key pool;
+  PROVIDER is `anthropic`, `openai`, `deepseek` or `stepfun`.

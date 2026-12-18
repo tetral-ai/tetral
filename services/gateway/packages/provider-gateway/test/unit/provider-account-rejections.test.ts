@@ -57,7 +57,7 @@ const ofTheAccount: ReadonlyArray<readonly [GatewayCatalogProviderId, number, un
 ];
 
 const onPlatformKeys = ofTheAccount.flatMap(([provider, statusCode, body, told]) =>
-  provider === "anthropic" || provider === "deepseek" || (provider === "openai" && statusCode === 429) ? [[provider, statusCode, body, told] as const] : []);
+  provider === "anthropic" || provider === "deepseek" || provider === "stepfun" || (provider === "openai" && statusCode === 429) ? [[provider, statusCode, body, told] as const] : []);
 
 const toldToTheSession = {
   auth_rejected: { code: "credential_required", message: "The provider rejected the Session's credential.", retryable: false, fatal: true },

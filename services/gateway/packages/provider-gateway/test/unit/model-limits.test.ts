@@ -108,15 +108,12 @@ describe("Gateway model limits", () => {
       ["an Anthropic model of an agent", question(), caller()],
       ["an OpenAI model of the approval review", question({ requestKind: reviewer, model: model("openai", "gpt-6-luna") }), caller()],
       ["a model with a larger output limit", question({ model: model("deepseek", "deepseek-flash") }), caller()],
+      ["a StepFun model of an agent", question({ model: model("stepfun", "step-5") }), caller()],
     ])).toEqual([
       ["an Anthropic model of an agent", { contextWindowTokens: 1_000_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_000_000 }],
       ["an OpenAI model of the approval review", { contextWindowTokens: 1_050_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 }],
       ["a model with a larger output limit", { contextWindowTokens: 1_000_000, outputTokenLimit: 384_000, nativeContextWindowTokens: 1_000_000 }],
-    ]);
-    expect(await asked([
-      ["a session-key-only StepFun model", question({ model: model("stepfun", "step-5") }), caller()],
-    ])).toEqual([
-      ["a session-key-only StepFun model", { code: grpcStatus.FAILED_PRECONDITION, message: "credential_required" }],
+      ["a StepFun model of an agent", { contextWindowTokens: 1_000_000, outputTokenLimit: 65_536, nativeContextWindowTokens: 1_000_000 }],
     ]);
   });
 
