@@ -793,6 +793,32 @@ func (t *postgresqlTransaction) InsertSessionProviderAuth(ctx context.Context, s
 	return err
 }
 
+func (t *postgresqlTransaction) ListSessionBoundCredentials(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := t.tx.QueryRows(ctx,
+		`SELECT c.id
+		   FROM session_provider_auth spa
+		   JOIN credentials c ON c.workspace_id = spa.workspace_id AND c.vault_id = spa.vault_id AND c.id = spa.credential_id
+		  WHERE spa.workspace_id = $1
+		    AND spa.session_id = $2
+		    AND c.auth_public_json::jsonb ? 'endpoint_id'`,
+		string(t.workspaceID),
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var bound []string
+	for rows.Next() {
+		var credentialID string
+		if err := rows.Scan(&credentialID); err != nil {
+			return nil, err
+		}
+		bound = append(bound, credentialID)
+	}
+	return bound, rows.Err()
+}
+
 func (t *postgresqlTransaction) ListSessionProviderAuth(ctx context.Context, sessionID string) (ProviderSelectors, error) {
 	rows, err := t.tx.QueryRows(ctx,
 		`SELECT provider_id, credential_id
@@ -831,7 +857,7 @@ func (t *postgresqlTransaction) GetProviderCredentialForAdmission(ctx context.Co
 		`WITH bound_vaults AS (
 			SELECT jsonb_array_elements_text($3::jsonb) AS vault_id
 		)
-		SELECT c.id, c.vault_id, c.auth_type, COALESCE(c.provider_id, ''), COALESCE(c.access_mode, ''), c.archived_at, c.revoked_at
+		SELECT c.id, c.vault_id, c.auth_type, COALESCE(c.provider_id, ''), COALESCE(c.access_mode, ''), COALESCE(c.auth_public_json::jsonb->>'endpoint_id', ''), c.archived_at, c.revoked_at
 		  FROM credentials c
 		  JOIN bound_vaults bv ON bv.vault_id = c.vault_id
 		 WHERE c.workspace_id = $1 AND c.id = $2
@@ -850,7 +876,7 @@ func (t *postgresqlTransaction) GetProviderCredentialForAdmission(ctx context.Co
 		var credential ProviderCredentialForAdmission
 		var archivedAt sql.NullTime
 		var revokedAt sql.NullTime
-		if scanErr := rows.Scan(&credential.ID, &credential.VaultID, &credential.AuthType, &credential.ProviderID, &credential.AccessMode, &archivedAt, &revokedAt); scanErr != nil {
+		if scanErr := rows.Scan(&credential.ID, &credential.VaultID, &credential.AuthType, &credential.ProviderID, &credential.AccessMode, &credential.EndpointID, &archivedAt, &revokedAt); scanErr != nil {
 			return nil, scanErr
 		}
 		credential.Archived = archivedAt.Valid

@@ -157,7 +157,7 @@ func TestAChangeOfTheFileThatMayBreakAClientIsFoundAndOneThatOnlyAddsOrDescribes
 		{name: "a query parameter removed", edit: func(t *testing.T, file document) {
 			list := operation(t, file, "/v1/models", "get")
 			list["parameters"] = list["parameters"].([]any)[:1]
-		}, found: []string{"/paths/~1v1~1models/get/parameters/query page: removed", "/paths/~1v1~1models/get/parameters/header X-Tetral-Workspace-Id: removed"}},
+		}, found: []string{"/paths/~1v1~1models/get/parameters/query page: removed", "/paths/~1v1~1models/get/parameters/query include: removed", "/paths/~1v1~1models/get/parameters/header X-Tetral-Workspace-Id: removed"}},
 		{name: "a query parameter a request must now send", edit: func(t *testing.T, file document) {
 			list := operation(t, file, "/v1/models", "get")
 			list["parameters"] = append(list["parameters"].([]any), parameter("line", true))

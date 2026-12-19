@@ -215,6 +215,53 @@ API key, which every request carries as `X-Api-Key`.
    result, an `agent.message` and `session.status_idle`. A Session that does
    not reach idle is read as [below](#a-session-that-does-not-move).
 
+## Provider endpoints
+
+The operator may send the keys of chosen workspaces to an address of its own
+in place of the provider's. It is off until `TETRAL_PROVIDER_ENDPOINTS_FILE`
+in `/etc/tetral/tetral.env` names the file by its absolute path; the entry and
+the Gateway both read it. Keep the file in `/etc/tetral/` (mode 0640, group
+`tetral`), where the backup's settings include it. It holds addresses and
+model names, never a key:
+
+```json
+{"endpoints": {"team-one": {
+  "provider_id": "stepfun",
+  "base_url": "https://models.example.internal/v1",
+  "models": {"stepfun/step-5": "the-name-the-address-knows"},
+  "allow": [{"workspace_id": "<workspace id>", "metadata": {"team": "one"}}]
+}}}
+```
+
+- The ID is 1 to 64 lowercase letters, digits and hyphens and never a
+  provider's ID. `base_url` has the form of the provider's own address in the
+  Gateway's catalog, https, with no credentials, query, fragment or trailing
+  slash. `models` maps each public model the address serves to the name sent
+  there. Each `allow` rule is a workspace and the metadata pairs a credential
+  must carry; a rule with no metadata admits the whole workspace. A file the
+  entry or the Gateway refuses stops it at start.
+- A workspace stores a key there with `auth.endpoint_id`. The credential's
+  workspace and metadata must meet exactly one rule: the key is bound to that
+  rule and to `base_url`, a rotation keeps both, and the credential's metadata
+  can no longer drop or change a pair of the rule. A key never moves; another
+  endpoint takes a new credential.
+- A Session may use the key only in that workspace, with metadata that holds
+  every pair of the rule, and only for models the endpoint maps; its metadata
+  can no longer drop or change such a pair. The Gateway checks the same at each
+  model request and sends the key only to `base_url`, never to the provider's
+  own address and never a platform key in its place.
+- A change takes effect when the entry and the Gateway restart
+  (`systemctl restart tetral.target`). Removing a key's rule, changing the
+  rule's workspace or metadata, or changing the endpoint's `base_url` stops the
+  key: each turn of its Sessions ends with `session.error`
+  `credential_unavailable` and nothing is sent. Putting the rule and address
+  back as they were makes it usable again.
+- The Approval Reviewer of such a Session uses the platform key pool, as every
+  Reviewer does, so a review sends the transcript to the platform's provider.
+- A Gateway of a release before endpoints finds no key where it reads an
+  ordinary one, so after going back to such a release these Sessions end with
+  `credential_unavailable` and their keys are never sent.
+
 ## Upgrade and rollback
 
 ```bash

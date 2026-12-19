@@ -6799,6 +6799,18 @@
             "description": "`next_page` of the previous page; empty means the first page."
           },
           {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "endpoints"
+              ]
+            },
+            "description": "Adds each model's `endpoints`."
+          },
+          {
             "name": "X-Tetral-Workspace-Id",
             "in": "header",
             "required": false,
@@ -11833,6 +11845,18 @@
             "description": "Whether to include archived credentials in the results."
           },
           {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "compatible_models"
+              ]
+            },
+            "description": "Adds `auth.compatible_models` to each provider API key."
+          },
+          {
             "name": "X-Tetral-Workspace-Id",
             "in": "header",
             "required": false,
@@ -12311,6 +12335,18 @@
               "type": "string"
             },
             "description": "Unique identifier of the credential to retrieve."
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "compatible_models"
+              ]
+            },
+            "description": "Adds `auth.compatible_models` to a provider API key."
           },
           {
             "name": "X-Tetral-Workspace-Id",
@@ -14472,7 +14508,7 @@
         "x-enum-descriptions": [
           "The credential successfully authenticated against its MCP server.",
           "The probe reached the MCP server and was rejected, and a refresh (if attempted) did not recover it.",
-          "The probe could not determine validity — for example, a transport error or a successful refresh that was not re-probed."
+          "The probe could not determine validity \u2014 for example, a transport error or a successful refresh that was not re-probed."
         ]
       },
       "DeletedCredential": {
@@ -14538,7 +14574,7 @@
         }
       },
       "EventDeltaEvent": {
-        "description": "An incremental update to an event that is still being streamed. Deltas are best-effort and may stop early; when the buffered event with id == event_id is produced it carries the complete content. A model request that ends early (an error or interrupt) produces no buffered event — its terminal span.model_request_end closes the preview. Only sent on stream connections that opt in via event_deltas; never appears in event history.",
+        "description": "An incremental update to an event that is still being streamed. Deltas are best-effort and may stop early; when the buffered event with id == event_id is produced it carries the complete content. A model request that ends early (an error or interrupt) produces no buffered event \u2014 its terminal span.model_request_end closes the preview. Only sent on stream connections that opt in via event_deltas; never appears in event history.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -14588,7 +14624,7 @@
             "format": "uint32"
           },
           "content": {
-            "description": "A partial element of the content array at index, typed like the element itself — the same shape the buffered agent.message carries in content.",
+            "description": "A partial element of the content array at index, typed like the element itself \u2014 the same shape the buffered agent.message carries in content.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/TextBlock"
@@ -14653,7 +14689,7 @@
             ]
           },
           "event": {
-            "description": "The previewed event's type and id. The event type determines which delta types the preview's event_delta events carry: agent.message events stream content_delta fragments; agent.thinking previews are start-only — no deltas follow, and the buffered agent.thinking with the same id concludes them.",
+            "description": "The previewed event's type and id. The event type determines which delta types the preview's event_delta events carry: agent.message events stream content_delta fragments; agent.thinking previews are start-only \u2014 no deltas follow, and the buffered agent.thinking with the same id concludes them.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/EventStartEvent_Event"
@@ -14697,7 +14733,7 @@
             ]
           },
           "id": {
-            "description": "The id the buffered agent.thinking will carry if it is emitted. Start-only — no event_delta events follow.",
+            "description": "The id the buffered agent.thinking will carry if it is emitted. Start-only \u2014 no event_delta events follow.",
             "type": "string"
           }
         }
@@ -15463,6 +15499,17 @@
           },
           "access_mode": {
             "type": "string"
+          },
+          "endpoint_id": {
+            "type": "string",
+            "description": "The operator's endpoint the key is bound to; absent for a key of the provider's own endpoint."
+          },
+          "compatible_models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineResponseModelID"
+            },
+            "description": "With `include=compatible_models`: the models of the current lineup the key serves now. Empty once the credential is archived or revoked, or once its endpoint no longer admits it as it was bound."
           }
         },
         "required": [
@@ -15492,6 +15539,11 @@
           "token": {
             "type": "string",
             "minLength": 1
+          },
+          "endpoint_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "description": "The endpoint the key is sent to: the provider's own, named by the provider's ID, or one the operator configured. Omitted means the provider's own. A key on an operator's endpoint is bound when it is stored, to the endpoint and to the rule of the endpoint that the credential's workspace and metadata meet; no endpoint this credential may be bound to fails 400 invalid_request_error."
           }
         },
         "required": [
@@ -15524,6 +15576,11 @@
           "token": {
             "type": "string",
             "minLength": 1
+          },
+          "endpoint_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Accepted only when equal to the stored value: a key's endpoint never changes. A rotated key keeps it."
           }
         }
       },
@@ -16038,7 +16095,7 @@
         "required": []
       },
       "SessionDeletedEvent": {
-        "description": "Emitted when a session has been deleted. Terminates any active event stream — no further events will be emitted for this session.",
+        "description": "Emitted when a session has been deleted. Terminates any active event stream \u2014 no further events will be emitted for this session.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -17924,6 +17981,13 @@
               }
             ],
             "description": "The model's line within its provider, such as `opus`; null for a model of no line. A line a later release adds reads the same way."
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelEndpoint"
+            },
+            "description": "With `include=endpoints`: the endpoints a provider API key may name for this model. A key that names none uses the one marked default."
           }
         }
       },
@@ -21807,6 +21871,28 @@
           "type",
           "custom_tool_use_id"
         ]
+      },
+      "ModelEndpoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "default"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The value of `auth.endpoint_id`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean",
+            "description": "The endpoint of a key that names none."
+          }
+        }
       }
     },
     "securitySchemes": {

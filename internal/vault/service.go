@@ -2,7 +2,10 @@ package vault
 
 import (
 	"context"
+	"errors"
 
+	"github.com/tetral-ai/tetral/internal/agent"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -22,6 +25,7 @@ type CredentialStoreBackend interface {
 	List(context.Context, workspace.ID, string, ListOptions) (CredentialListResult, error)
 	Update(context.Context, workspace.ID, string, string, CredentialPatch) (*CredentialMetadata, error)
 	UpdateWithLockedCredential(context.Context, workspace.ID, string, string, LockedCredentialPatchFunc) (*CredentialMetadata, error)
+	DecryptCredential(context.Context, workspace.ID, string) (*CredentialAuth, error)
 	Archive(context.Context, workspace.ID, string, string) (*CredentialMetadata, error)
 	Delete(context.Context, workspace.ID, string, string) (*DeleteResult, error)
 }
@@ -36,6 +40,7 @@ type Service struct {
 	vaults            VaultStoreBackend
 	credentials       CredentialStoreBackend
 	mcpOAuthValidator MCPOAuthValidator
+	endpoints         providerendpoint.Endpoints
 }
 
 func NewService(vaults VaultStoreBackend, credentials CredentialStoreBackend, opts ...ServiceOption) *Service {
@@ -48,6 +53,10 @@ func NewService(vaults VaultStoreBackend, credentials CredentialStoreBackend, op
 		opt(service)
 	}
 	return service
+}
+
+func WithEndpoints(endpoints providerendpoint.Endpoints) ServiceOption {
+	return func(service *Service) { service.endpoints = endpoints }
 }
 
 func WithMCPOAuthValidator(validator MCPOAuthValidator) ServiceOption {
@@ -86,11 +95,52 @@ func (s *Service) CreateCredential(ctx context.Context, ws workspace.ID, vaultID
 	if err := s.validateLiveVault(ctx, ws, vaultID); err != nil {
 		return nil, err
 	}
+	if request.Auth.EndpointID == request.Auth.ProviderID {
+		request.Auth.EndpointID = ""
+	}
+	if endpoint := request.Auth.EndpointID; endpoint != "" {
+		binding, ok := s.endpoints.Bind(endpoint, request.Auth.ProviderID, string(ws), request.Metadata)
+		if !ok {
+			return nil, &ValidationError{Message: "auth.endpoint_id names no endpoint this credential may be bound to"}
+		}
+		request.Auth.EndpointBinding = &binding
+	}
 	return s.credentials.Create(ctx, ws, vaultID, request)
 }
 
 func (s *Service) GetCredential(ctx context.Context, ws workspace.ID, vaultID string, credentialID string) (*CredentialMetadata, error) {
 	return s.credentials.GetMetadata(ctx, ws, vaultID, credentialID)
+}
+
+// EndpointBinding is nil for a key of its provider's own endpoint.
+func (s *Service) EndpointBinding(ctx context.Context, ws workspace.ID, credentialID string) (*providerendpoint.Binding, error) {
+	auth, err := s.credentials.DecryptCredential(ctx, ws, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	return auth.EndpointBinding, nil
+}
+
+func (s *Service) WithCompatibleModels(ctx context.Context, ws workspace.ID, credentials ...*CredentialMetadata) error {
+	for _, credential := range credentials {
+		if credential.Auth.Type != credentialAuthTypeProviderAPIKey {
+			continue
+		}
+		models := []string{}
+		binding, err := s.EndpointBinding(ctx, ws, credential.ID)
+		var unavailable *ValidationError
+		switch {
+		case errors.As(err, &unavailable):
+		case err != nil:
+			return err
+		case binding != nil:
+			models = s.endpoints.CompatibleModels(*binding, credential.Auth.ProviderID)
+		default:
+			models = agent.ProviderModels(credential.Auth.ProviderID)
+		}
+		credential.Auth.CompatibleModels = &models
+	}
+	return nil
 }
 
 func (s *Service) ListCredentials(ctx context.Context, ws workspace.ID, vaultID string, options ListOptions) (CredentialListResult, error) {

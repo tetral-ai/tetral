@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/tetral-ai/tetral/internal/agent"
 )
 
 type modelCatalogEntry struct {
@@ -39,16 +41,23 @@ func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 }
 
 type modelInfoResponse struct {
-	ID             string  `json:"id"`
-	Type           string  `json:"type"`
-	DisplayName    string  `json:"display_name"`
-	CreatedAt      string  `json:"created_at"`
-	MaxTokens      int     `json:"max_tokens"`
-	MaxInputTokens *int    `json:"max_input_tokens"`
-	Lifecycle      string  `json:"lifecycle"`
-	DeprecatedAt   *string `json:"deprecated_at"`
-	RetiresAt      *string `json:"retires_at"`
-	Line           *string `json:"line"`
+	ID             string                  `json:"id"`
+	Type           string                  `json:"type"`
+	DisplayName    string                  `json:"display_name"`
+	CreatedAt      string                  `json:"created_at"`
+	MaxTokens      int                     `json:"max_tokens"`
+	MaxInputTokens *int                    `json:"max_input_tokens"`
+	Lifecycle      string                  `json:"lifecycle"`
+	DeprecatedAt   *string                 `json:"deprecated_at"`
+	RetiresAt      *string                 `json:"retires_at"`
+	Line           *string                 `json:"line"`
+	Endpoints      []modelEndpointResponse `json:"endpoints,omitempty"`
+}
+
+type modelEndpointResponse struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Default bool   `json:"default"`
 }
 
 type modelListPage struct {
@@ -74,6 +83,11 @@ func listModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	endpoints, err := included(r, "endpoints")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	start, err := modelPageStart(catalog[:], query.Get("page"))
 	if err != nil {
 		writeError(w, r, err)
@@ -86,7 +100,13 @@ func listModels(w http.ResponseWriter, r *http.Request) {
 	end := min(start+limit, len(catalog))
 	page := modelListPage{Data: make([]modelInfoResponse, 0, end-start)}
 	for _, entry := range catalog[start:end] {
-		page.Data = append(page.Data, modelResponse(entry))
+		row := modelResponse(entry)
+		if endpoints {
+			for _, endpoint := range agent.PublicEndpoints(entry.ID) {
+				row.Endpoints = append(row.Endpoints, modelEndpointResponse{ID: endpoint.ID, Label: endpoint.Label, Default: endpoint.Default})
+			}
+		}
+		page.Data = append(page.Data, row)
 	}
 	if end < len(catalog) {
 		next := base64.RawURLEncoding.EncodeToString([]byte(modelPagePrefix + catalog[end-1].ID))

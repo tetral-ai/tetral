@@ -105,7 +105,7 @@ All public endpoints require an admitted credential.
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
 | Vaults + Credentials | Live create/list/get/update/archive/delete |
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
-| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400` |
+| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400`. `include=endpoints` adds to each row `endpoints`, the values a provider API key may give `auth.endpoint_id` for the model: today the provider's own, its ID being the provider's and `default` true, the one a key that names none uses. An operator's endpoints are never listed |
 | API keys | Owned by the `auth` service |
 
 ### Session computers
@@ -319,6 +319,21 @@ provider. Admission checks it at create:
 | every key is the provider of the main model or of the model of an Agent that `multiagent.subagents.predefined_agents` lists, read at its pinned version; `providers` with entries needs `vault_ids` | `400 invalid_request_error` |
 | each entry's credential is in one of the Session's `vault_ids`, belongs to the authenticated workspace, is neither archived nor revoked, has the auth type `provider_api_key` or `provider_oauth`, and is for that provider | `403 permission_error` |
 | each model the Session may use, the main model and each listed Agent's model, is in the lineup, and its provider has an entry or is platform-hosted (`agent.PlatformHostedProviders()`: `anthropic`, `openai`, `deepseek`, `stepfun`, `minimax`) | `400 invalid_request_error` naming the model and its provider; nothing is created |
+| a credential bound to an operator's endpoint: its rule and address are configured as when the key was stored, the rule's workspace is the Session's, the Session's metadata holds every pair of the rule, and the endpoint maps every model the Session may use of that provider | `403 permission_error` "the endpoint of the provider credential does not admit this Session"; nothing is created |
+
+A provider API key names its endpoint with `auth.endpoint_id`: omitted, or the
+provider's ID, is the provider's own and shows none. An operator's endpoint
+([handbook](../../../docs/bootstrap.md#provider-endpoints)) binds the key at
+create to the one rule that the credential's workspace and metadata meet, or
+answers `400 invalid_request_error` "auth.endpoint_id names no endpoint this
+credential may be bound to", the same for an unknown, refused or ambiguous
+endpoint, and no provider is called. The endpoint never changes (`400`
+"auth.endpoint_id is immutable"); a rotation keeps it. A metadata update of
+the credential, or of a Session that uses it, that drops or changes a pair of
+the rule is `403 permission_error`. `include=compatible_models` on a
+credential's read or list adds `auth.compatible_models` to each provider API
+key: the lineup's models it serves now, none once it is archived or revoked or
+its rule or address changed.
 
 A Session holds one `session_provider_auth` row for each entry. Admission reads
 no platform key and never calls a provider to test a credential; the Gateway

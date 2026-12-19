@@ -13,6 +13,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -25,9 +26,14 @@ type Service struct {
 
 	sessionIDStrategy func() string
 	threadIDStrategy  func() string
+	endpoints         providerendpoint.Endpoints
 }
 
 type Option func(*Service)
+
+func WithEndpoints(endpoints providerendpoint.Endpoints) Option {
+	return func(service *Service) { service.endpoints = endpoints }
+}
 
 func WithClock(clock func() time.Time) Option {
 	return func(s *Service) { s.clock = clock }
@@ -149,7 +155,7 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 			return err
 		}
 		for _, selector := range providerSelectors {
-			if err := s.insertSessionProviderAuth(ctx, tx, sessionID, request.VaultIDs, selector, now); err != nil {
+			if err := s.insertSessionProviderAuth(ctx, tx, stored, selector, now); err != nil {
 				return err
 			}
 		}
@@ -248,6 +254,11 @@ func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string,
 		}
 		if err := validateMetadataPatch(metadataBase, request.MetadataPatch); err != nil {
 			return err
+		}
+		if request.MetadataPresent || request.MetadataPatch != nil {
+			if err := s.endpointsAdmitMetadata(ctx, tx, current, patchedMetadata(metadataBase, request.MetadataPatch)); err != nil {
+				return err
+			}
 		}
 		runtimeAgentConfig, err := s.resolveRuntimeAgentConfigPatch(ctx, ws, current, request)
 		if err != nil {
@@ -461,7 +472,13 @@ func validateProviderSelectors(models []sessionModel, providers ProviderSelector
 		if selector.CredentialID == "" {
 			return nil, &ValidationError{Message: fmt.Sprintf("providers.%s.credential_id is required", providerID)}
 		}
-		selectors = append(selectors, ProviderCredentialSelectorForAdmission{ProviderID: providerID, CredentialID: selector.CredentialID})
+		var modelIDs []string
+		for _, model := range models {
+			if model.Provider == providerID {
+				modelIDs = append(modelIDs, model.ID)
+			}
+		}
+		selectors = append(selectors, ProviderCredentialSelectorForAdmission{ProviderID: providerID, CredentialID: selector.CredentialID, Models: modelIDs})
 	}
 	for _, model := range models {
 		if _, ok := providers[model.Provider]; ok || agent.IsPlatformHostedProvider(model.Provider) {
@@ -475,12 +492,23 @@ func validateProviderSelectors(models []sessionModel, providers ProviderSelector
 type ProviderCredentialSelectorForAdmission struct {
 	ProviderID   string
 	CredentialID string
+	Models       []string
 }
 
-func (s *Service) insertSessionProviderAuth(ctx context.Context, tx Transaction, sessionID string, boundVaultIDs []string, selector ProviderCredentialSelectorForAdmission, now time.Time) error {
+func (s *Service) insertSessionProviderAuth(ctx context.Context, tx Transaction, stored *Session, selector ProviderCredentialSelectorForAdmission, now time.Time) error {
+	sessionID, boundVaultIDs := stored.ID, stored.VaultIDs
 	credential, err := tx.GetProviderCredentialForAdmission(ctx, selector.CredentialID, boundVaultIDs)
 	if err != nil {
 		return err
+	}
+	if credential.EndpointID != "" {
+		binding, err := s.vaults.EndpointBinding(ctx, stored.WorkspaceID, credential.ID)
+		if err != nil {
+			return err
+		}
+		if binding == nil || !s.endpoints.Admits(*binding, credential.ProviderID, string(stored.WorkspaceID), selector.Models, stored.Metadata) {
+			return endpointRefusal()
+		}
 	}
 	if credential.Archived {
 		return providerCredentialInaccessibleError()
@@ -505,6 +533,27 @@ func (s *Service) insertSessionProviderAuth(ctx context.Context, tx Transaction,
 		AccessMode:   credential.AccessMode,
 		UpdatedAt:    now,
 	})
+}
+
+func endpointRefusal() error {
+	return &PermissionError{Message: "the endpoint of the provider credential does not admit this Session"}
+}
+
+func (s *Service) endpointsAdmitMetadata(ctx context.Context, tx Transaction, current *Session, metadata map[string]string) error {
+	bound, err := tx.ListSessionBoundCredentials(ctx, current.ID)
+	if err != nil {
+		return err
+	}
+	for _, credentialID := range bound {
+		binding, err := s.vaults.EndpointBinding(ctx, current.WorkspaceID, credentialID)
+		if err != nil {
+			return err
+		}
+		if binding == nil || !binding.Labelled(metadata) {
+			return endpointRefusal()
+		}
+	}
+	return nil
 }
 
 func providerCredentialInaccessibleError() *PermissionError {

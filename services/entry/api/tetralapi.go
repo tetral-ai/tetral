@@ -19,6 +19,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/httpapi"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/vault"
@@ -83,6 +84,10 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	endpoints, err := providerendpoint.Load(cfg.Env.Getenv(providerendpoint.Setting))
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Metrics == nil {
 		cfg.Metrics = workload.NewRegistry(observability.ServiceName)
 	}
@@ -103,13 +108,13 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 		cfg.RuntimeClient,
 		session.WithPageTokenSecret(eventPageTokenSecret),
 	)
-	vaultService := vault.NewService(vaultStore, credentialStore)
+	vaultService := vault.NewService(vaultStore, credentialStore, vault.WithEndpoints(endpoints))
 
 	agentService := agent.NewService(
 		agentStore,
 		agent.WithPageTokenSecret(eventPageTokenSecret),
 	)
-	sessionService := session.NewService(agentService, vaultService, sessionStore)
+	sessionService := session.NewService(agentService, vaultService, sessionStore, session.WithEndpoints(endpoints))
 
 	sessionEventService := sessionevent.NewService(
 		sessionevent.NewPostgreSQLStore(cfg.RuntimeClient, sessionevent.WithAttachmentBlobs(blobStore)),

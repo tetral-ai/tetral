@@ -35,6 +35,7 @@ export interface Expectation {
   readonly contains?: string;
   readonly model?: string;
   readonly thread?: string;
+  readonly listener?: string;
   readonly review?: ReviewMatch;
   readonly held?: boolean;
   readonly answer: Answer;
@@ -51,6 +52,7 @@ export interface Arrival {
   readonly decision: string;
   readonly sequence: number;
   readonly at: number;
+  readonly listener: string;
   readonly url: string;
   readonly method: string;
   readonly route: Route | "";
@@ -74,6 +76,7 @@ export interface FakeProvider {
 }
 
 const StallMs = 3_600_000;
+const DefaultListener = "default";
 
 interface Scripted {
   readonly expectation: Expectation;
@@ -129,7 +132,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     return turn;
   };
 
-  const provider = async (request: Request): Promise<Response> => {
+  const provider = async (request: Request, listener: string): Promise<Response> => {
     const body = await request.text();
     const asked = new URL(request.url);
     const route = routeOf(asked.pathname);
@@ -137,7 +140,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const thread = threadOf(body);
     const read: ReviewRead = route === "openai-responses" ? readReview(body) : { kind: "agent" };
     const review = read.kind === "reviewer" ? read.review : undefined;
-    const met = scripted.filter((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, thread, body, review));
+    const met = scripted.filter((candidate) => candidate.arrival === undefined && matches(candidate.expectation, listener, route, credential, thread, body, review));
     let entry = read.kind === "malformed" || (review !== undefined && met.length > 1) ? undefined : met[0];
     let decided: { session: string; decision: string } = { session: "", decision: "" };
     let refused: string | undefined;
@@ -175,6 +178,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
       decision: decided.decision,
       sequence: arrivals.length + 1,
       at: Date.now(),
+      listener,
       url: request.headers.get(AskedURLHeader) ?? "",
       method: request.method,
       route,
@@ -307,6 +311,14 @@ export async function startFakeProvider(options: { readonly port: number; readon
       if (asked.get("without") !== "bodies") return Response.json(all);
       return Response.json({ ...all, arrivals: all.arrivals.map(({ body: _, headers: __, reply: ___, ...arrival }) => arrival) });
     }
+    if (request.method === "POST" && path.length === 1 && path[0] === "receivers") {
+      const { names } = await request.json() as { names?: unknown };
+      if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || name === DefaultListener || receivers.has(name))) {
+        return Response.json({ error: "receivers are new names other than " + DefaultListener }, { status: 400 });
+      }
+      for (const name of names as string[]) receivers.set(name, listen(0, (request) => provider(request, name)));
+      return Response.json(Object.fromEntries([...receivers].map(([name, receiver]) => [name, `http://127.0.0.1:${receiver.port}`])));
+    }
     if (request.method === "POST" && path.length === 1 && path[0] === "model") {
       const given = await request.json() as Model;
       if (typeof given.seed !== "string" || !/^[0-9]+$/.test(given.seed)) {
@@ -374,24 +386,27 @@ export async function startFakeProvider(options: { readonly port: number; readon
     return Response.json({ error: "no such control route" }, { status: 404 });
   };
 
-  const server = Bun.serve({
+  const listen = (port: number, fetch: (request: Request) => Promise<Response>) => Bun.serve({
     hostname: "127.0.0.1",
-    port: options.port,
+    port,
     idleTimeout: 0,
-    async fetch(request) {
-      const path = new URL(request.url).pathname.split("/").filter((part) => part !== "");
-      if (path[0] === "_control" && path[1] === "mcp") return mcp.control(request, path.slice(2).map(decodeURIComponent));
-      if (path[0] === "_control") return control(request, path.slice(1).map(decodeURIComponent));
-      return provider(request);
-    },
+    fetch,
     error(error) {
       violations.push(`the fake provider failed: ${String(error)}`);
       return Response.json({ error: "the fake provider failed" }, { status: 599 });
     },
   });
+  const receivers = new Map<string, ReturnType<typeof listen>>();
+  const server = listen(options.port, async (request) => {
+    const path = new URL(request.url).pathname.split("/").filter((part) => part !== "");
+    if (path[0] === "_control" && path[1] === "mcp") return mcp.control(request, path.slice(2).map(decodeURIComponent));
+    if (path[0] === "_control") return control(request, path.slice(1).map(decodeURIComponent));
+    return provider(request, DefaultListener);
+  });
   return {
     url: `http://127.0.0.1:${server.port}`,
     close: async () => {
+      for (const receiver of receivers.values()) await receiver.stop(true);
       await server.stop(true);
       await mcp.close();
       await replies.close();
@@ -666,10 +681,11 @@ function credentialOf(headers: Headers): string {
   return authorization.toLowerCase().startsWith("bearer ") ? authorization.slice(7) : authorization;
 }
 
-function matches(expectation: Expectation, route: Route | "", credential: string, thread: string, body: string, review: Review | undefined): boolean {
+function matches(expectation: Expectation, listener: string, route: Route | "", credential: string, thread: string, body: string, review: Review | undefined): boolean {
   if ((expectation.review === undefined) !== (review === undefined)) return false;
   if (expectation.review !== undefined && review !== undefined && !matchesReview(expectation.review, review)) return false;
-  return (expectation.route === undefined || expectation.route === route) &&
+  return (expectation.listener === undefined || expectation.listener === listener) &&
+    (expectation.route === undefined || expectation.route === route) &&
     (expectation.credential === undefined || expectation.credential === credential) &&
     (expectation.thread === undefined || expectation.thread === thread) &&
     (expectation.contains === undefined || body.includes(expectation.contains)) &&

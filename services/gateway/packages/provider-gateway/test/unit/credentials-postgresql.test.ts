@@ -26,7 +26,8 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
       auth_type text, provider_id text, access_mode text, encrypted_auth bytea,
       archived_at text, revoked_at text
     )`);
-    for (const table of ["session_provider_auth", "credentials"]) {
+    await admin.unsafe(`CREATE TABLE sessions (workspace_id text NOT NULL, id text NOT NULL, metadata_json text NOT NULL)`);
+    for (const table of ["session_provider_auth", "credentials", "sessions"]) {
       await admin.unsafe(`ALTER TABLE ${table} OWNER TO ${role}`);
     }
     await admin`INSERT INTO session_provider_auth VALUES (
@@ -35,7 +36,8 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
     await admin`INSERT INTO credentials VALUES (
       'wksp_rls', 'vlt_rls', 'cred_rls', 'provider_api_key', 'anthropic', 'user_api_key', ${new Uint8Array([1, 2, 3])}, NULL, NULL
     )`;
-    for (const table of ["session_provider_auth", "credentials"]) {
+    await admin`INSERT INTO sessions VALUES ('wksp_rls', 'sesn_rls', '{"team":"a"}')`;
+    for (const table of ["session_provider_auth", "credentials", "sessions"]) {
       await admin.unsafe(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       await admin.unsafe(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
       await admin.unsafe(`CREATE POLICY workspace_scope ON ${table}
@@ -50,7 +52,7 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
     const store = new SQLGatewayCredentialStore(app as unknown as GatewayCredentialSQL);
 
     await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_rls", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toMatchObject(
-      { providerId: "anthropic", credentialId: "cred_rls", archived: false, revoked: false },
+      { providerId: "anthropic", credentialId: "cred_rls", archived: false, revoked: false, sessionMetadata: { team: "a" } },
     );
     await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_other", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toBeUndefined();
     const seen = async (sql: Bun.SQL) => ({ ...(await sql`SELECT count(*)::int AS rows, COALESCE(current_setting('tetral.workspace_id', true), '') AS setting, pg_backend_pid() AS backend FROM credentials`)[0] }) as { rows: number; setting: string; backend: number };
