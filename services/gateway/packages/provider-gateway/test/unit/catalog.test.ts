@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { GatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
-import { ModelMediaModelIds } from "@tetral/gateway-protocol/src/model-media.js";
+import { GatewayProviderRules, lookupGatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
+import { ModelMediaModelIds, modelMediaSupport } from "@tetral/gateway-protocol/src/model-media.js";
 import {
   describeGatewayModelLimits,
   GatewayModelCatalog,
@@ -71,6 +71,16 @@ describe("Gateway model catalog", () => {
       "stepfun/step-5": [1_000_000, 65_536, 60, undefined, 0],
       "minimax/minimax-m4": [1_000_000, 262_144, 200, undefined, 0],
     });
+  });
+
+  test("takes a PDF or an image exactly where the model's limits allow one, in its lowering record as in the media table", () => {
+    for (const entry of GatewayModelCatalog) {
+      const id = `${entry.providerId}/${entry.modelId}`;
+      const support = modelMediaSupport(entry.providerId, entry.modelId);
+      expect(lookupGatewayProviderRules(entry.providerId, entry.modelId)?.supportedMedia, id).toEqual(support);
+      expect(support.exactMimes.includes("application/pdf"), id).toBe(entry.pdfPageLimit > 0);
+      expect(support.mimePrefixes.includes("image/"), id).toBe(entry.imageCountLimit > 0);
+    }
   });
 
   test("gives an OpenAI model the same limits on both supply routes", () => {

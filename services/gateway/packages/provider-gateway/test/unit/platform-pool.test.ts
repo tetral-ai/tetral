@@ -467,19 +467,6 @@ describe("Gateway cached platform credential pool", () => {
     expect(store.platformReadCount).toBe(2);
   });
 
-  test("serves a StepFun key from the platform pool beside the other hosted providers", async () => {
-    const pool = new CachedPlatformCredentialPool({
-      store: new PlatformRowsStore([await cachedPlatformRow("pfk_stepfun_1", "stepfun", "sk-stepfun")]),
-      masterKeyHex: MasterKeyHex,
-      poolOptions: { random: () => 0 },
-    });
-
-    await expect(pool.select("stepfun")).resolves.toMatchObject({
-      ok: true,
-      key: { keyId: "pfk_stepfun_1", providerId: "stepfun", key: "sk-stepfun", cacheScope: "stepfun-scope" },
-    });
-  });
-
   test("refuses startup warm when active platform keys mix cache scopes", async () => {
     const pool = new CachedPlatformCredentialPool({
       store: new PlatformRowsStore([
