@@ -22,12 +22,48 @@ python3 scripts/chain.py run TestName 'TestOther/one case'
 Do not run whole suites here, and do not repeat a run whose inputs have not
 changed.
 
+A change to a shape that others read (a column a query selects, a table, a
+wire or record field, a generated file) also runs its unchanged callers. Find
+them by the changed name, not by the changed tests: `git grep -n NAME` and
+`python3 scripts/chain.py find WORD...`. A test that seeds its own copy of a
+table or stands in for a peer, such as the seed of
+`integration/protected_store_test.go`, keeps the old shape until it is run.
+
 ## Before a pull request (once, on the final commit)
 
 Run the full gate: [Before a pull request](../../../docs/testing.md#before-a-pull-request).
 It includes all new and changed whole-system tests together in one process
 under CI's limit of two Engine stacks. Tests that pass alone can wait for each
 other there.
+
+Gated files are compared with the pull request's base, not with the branch's
+previous commit. An approval in `api/approved-transitions.json` names the
+exact base and final API files ([api/README.md](../../../api/README.md)), so
+every later change of the API file needs the gate run again on the final
+commit, and the approval moved to the final file once its findings and reason
+are checked again.
+
+## When a change removes or moves a test
+
+Show what the test caught before it goes: change the product behaviour it
+guarded, one change at a time, and name the shared check that fails instead,
+such as a whole-system journey, the catalog-wide wire test in
+`services/gateway/packages/provider-gateway/test/golden/anthropic-wire.test.ts`
+or the rule invariants in
+`services/gateway/packages/lowering/test/unit/rules-invariants.test.ts`.
+
+A shared check that stays green does not make a change unobservable. Capture
+what the receiver gets, such as the outbound provider request, and sort each
+change that survives:
+
+- the bytes are unchanged
+- only an input no supported caller sends differs
+- a supported route sends something else
+
+The last kind needs an expectation at the receiver in a shared check, keyed
+by provider, family or capability, never a copy of a record or a test per
+model. Keep a focused test only for a gap that no shared check reaches, and
+record why each removed case is no longer needed.
 
 ## When the change is itself a check
 
@@ -46,7 +82,9 @@ wrong outcome.
 ## The record
 
 A skip, a case that did not run and a result from another revision are not
-passes. Name them. Put the commands, counts and times under the pull request's
-`Tests` heading. When someone else continues the work, hand over one record:
+passes. Name them. A hosted job that fails stops its later steps, and the jobs
+that need it are skipped: those checks did not run on that revision. Put the
+commands, counts and times under the pull request's `Tests` heading. When
+someone else continues the work, hand over one record:
 
 `goal | artifact (revision, digest, evidence link) | trigger and actual peer (distinguish absent trigger vs observed failure) | receiver counts and next action | control | unknown and next owner`
