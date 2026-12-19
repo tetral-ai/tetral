@@ -328,14 +328,15 @@ func TestARecordOfAModelOutsideTheLineupReadsOnEveryPageBesideOthersWhileNoReque
 			t.Errorf("a new Session of the Agent of %s: %d %s; want 400", r.model, refused.status, refused.body)
 		}
 		before := c.inputs(r.session)
-		refused := c.callMeantToBeRefused(http.MethodPost, "/v1/sessions/"+r.session+"/events", apiKey(key), map[string]any{"events": []any{
-			map[string]any{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": "a message to " + r.model}}},
-		}})
-		if refused.status != http.StatusBadRequest || !strings.Contains(string(refused.body), "the model "+r.model+" of this Session is no longer offered") {
-			t.Errorf("a message to the Session of %s: %d %s; want 400 naming the model", r.model, refused.status, refused.body)
+		message := map[string]any{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": "a message to " + r.model}}}
+		for _, events := range [][]any{{message}, {map[string]any{"type": "user.interrupt"}, message}} {
+			refused := c.callMeantToBeRefused(http.MethodPost, "/v1/sessions/"+r.session+"/events", apiKey(key), map[string]any{"events": events})
+			if refused.status != http.StatusBadRequest || !strings.Contains(string(refused.body), "the model "+r.model+" of this Session is no longer offered") {
+				t.Errorf("a message among %d events to the Session of %s: %d %s; want 400 naming the model", len(events), r.model, refused.status, refused.body)
+			}
 		}
 		if after := c.inputs(r.session); after != before {
-			t.Errorf("the refused message changed the inputs of the Session of %s from %s to %s", r.model, before, after)
+			t.Errorf("the refused messages changed the inputs of the Session of %s from %s to %s", r.model, before, after)
 		}
 		c.awaitTranscript(key, r.session, 5*time.Second, "session.thread_created")
 		if interrupted := c.call(http.MethodPost, "/v1/sessions/"+r.session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{"type": "user.interrupt"}}}); interrupted.status != http.StatusOK {
