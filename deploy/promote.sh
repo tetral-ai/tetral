@@ -234,6 +234,18 @@ go_back() {
     echo "promote: there is no release to go back to; $name is left stopped for inspection" >&2
     exit 1
   fi
+  local checked said
+  if ! checked=$(server "$current/bin/tetral-server" --home "$home" status schema 2>&1); then
+    said=$(sed -n 's/^schema: //p' <<<"$checked" | tail -n 1)
+    case "$said" in
+      *"not match this binary" | *"is ahead of this binary")
+        keep_previous "$current"
+        echo "promote: $(basename "$current") does not serve the schema $name migrated the database to ($said), so $name is left current and stopped. Fix what kept it from becoming ready and promote it again, or restore the backup taken before the upgrade; nothing is restored automatically" >&2
+        exit 1
+        ;;
+    esac
+    echo "promote: whether $(basename "$current") serves the schema could not be checked (${said:-$(tail -n 1 <<<"$checked")}); going back to it" >&2
+  fi
   switch "$current"
   if came_up "$current"; then
     echo "promote: went back to $(basename "$current"), which serves again" >&2

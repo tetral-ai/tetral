@@ -328,7 +328,7 @@ describe("Gateway platform-key ops CLI", () => {
     expect(disabled).toBe(0);
     expect(disableSQL.queries).toHaveLength(1);
     expect(disableSQL.queries[0]!.text).toContain("SET status = 'disabled'");
-    expect(disableSQL.queries[0]!.values).toEqual(["leak_response", "pfk_anthropic_ops", "leak_response", "pfk_anthropic_ops"]);
+    expect(disableSQL.queries[0]!.values).toEqual(["leak_response", "pfk_anthropic_ops"]);
     expect(disableSQL.closed).toBe(true);
 
     const enableSQL = createFakeSQL();
@@ -342,7 +342,7 @@ describe("Gateway platform-key ops CLI", () => {
     expect(enableSQL.queries).toHaveLength(1);
     expect(enableSQL.queries[0]!.text).toContain("SET status = 'active'");
     expect(enableSQL.queries[0]!.text).toContain("disabled_reason = NULL");
-    expect(enableSQL.queries[0]!.values).toEqual(["pfk_anthropic_ops", "pfk_anthropic_ops"]);
+    expect(enableSQL.queries[0]!.values).toEqual(["pfk_anthropic_ops"]);
     expect(enableSQL.closed).toBe(true);
   });
 

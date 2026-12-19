@@ -108,6 +108,7 @@ echo "server $release $* [cwd=$OLDPWD user=$(id -un) running=$running]" >>calls
 case "$*" in
   migrate) [ ! -e migration-fails ] ;;
   status) [ ! -e "unready/$release" ] ;;
+  "status schema") if [ -e "schema/$release" ]; then echo "schema: $(cat "schema/$release")"; exit 1; fi ;;
 esac
 `
 
@@ -134,7 +135,7 @@ func newDeployHost(t *testing.T) *deployHost {
 	}
 	for _, path := range []string{h.prefix, h.proc, h.fake, filepath.Join(h.prefix, "releases"),
 		filepath.Join(h.fake, "units"), filepath.Join(h.fake, "stale"), filepath.Join(h.fake, "stuck"),
-		filepath.Join(h.fake, "down"), filepath.Join(h.fake, "unready")} {
+		filepath.Join(h.fake, "down"), filepath.Join(h.fake, "unready"), filepath.Join(h.fake, "schema")} {
 		h.must(os.MkdirAll(path, 0o755)) //nolint:gosec
 	}
 	members := []string{runtimeUnit2, entryUnit, "tetral-agent-controller.service", gatewayUnit, "tetral-script-host.service", runtimeUnit1}
@@ -403,6 +404,41 @@ func TestAPromotionThatCannotMigrateOrServeStopsEveryUnitAgainAndRestoresTheOldR
 			h.expectMigrations(1)
 			h.expectSlots(oldRelease, "")
 			h.expectRunning(oldRelease, allMembers()...)
+		})
+	}
+}
+
+func TestAPromotionThatMigratedAndDidNotServeGoesBackOnlyToAReleaseNotKnownToRefuseTheSchema(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		said, current string
+		says          []string
+	}{
+		"the old release refuses the schema": {"postgresql schema constraints do not match this binary", newRelease,
+			[]string{"does not serve the schema " + newRelease + " migrated the database to", "nothing is restored automatically"}},
+		"the check cannot reach the database": {"the database cannot be reached", oldRelease,
+			[]string{"could not be checked (the database cannot be reached)", "went back to " + oldRelease}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newDeployHost(t)
+			h.serve(oldRelease)
+			h.write("unready/"+newRelease, "")
+			h.write("schema/"+oldRelease, c.said)
+			output, code := h.promote(newRelease)
+			expectResult(t, output, code, 1, c.says...)
+			h.expectMigrations(1)
+			h.expectStops(2, allMembers()...)
+			h.expectSlots(c.current, "")
+			if c.current == oldRelease {
+				h.expectRunning(oldRelease, allMembers()...)
+				return
+			}
+			for _, unit := range allMembers() {
+				if state := h.units()[unit]; !strings.HasPrefix(state, "inactive") && !strings.HasPrefix(state, "failed") {
+					t.Errorf("%s is %q, want it stopped", unit, state)
+				}
+			}
 		})
 	}
 }

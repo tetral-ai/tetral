@@ -533,6 +533,9 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 		{keyID: "pfk_anthropic_1", providerID: "anthropic", status: "active"},
 		{keyID: "pfk_openai_1", providerID: "openai", status: "disabled"},
 		{keyID: "pfk_deepseek_1", providerID: "deepseek", status: "active"},
+		{keyID: "pfk_stepfun_1", providerID: "stepfun", status: "active"},
+		{keyID: "pfk_minimax_1", providerID: "minimax", status: "active"},
+		{keyID: "pfk_later_1", providerID: "a-provider-of-a-later-release", status: "active"},
 	}
 	for _, row := range validRows {
 		if _, err := db.ExecContext(context.Background(),
@@ -557,9 +560,9 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 			      VALUES ('key_anthropic', 'anthropic', decode('01', 'hex'), 'cache_scope_a', '2026-07-01T00:00:00Z')`,
 		},
 		{
-			name: "unsupported provider",
+			name: "provider ID of another shape",
 			sql: `INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, cache_scope, updated_at)
-			      VALUES ('pfk_moonshotai', 'moonshotai', decode('01', 'hex'), 'cache_scope_a', '2026-07-01T00:00:00Z')`,
+			      VALUES ('pfk_moonshotai', 'Moonshot AI', decode('01', 'hex'), 'cache_scope_a', '2026-07-01T00:00:00Z')`,
 		},
 		{
 			name: "empty encrypted key",
@@ -593,34 +596,6 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 				t.Fatalf("invalid platform provider key row %q inserted successfully", row.name)
 			}
 		})
-	}
-}
-
-func TestTheKeysOfProvidersThatVersionOneDoesNotNameTakeAnyProviderButThoseThree(t *testing.T) {
-	t.Parallel()
-	db, schema := newIsolatedPostgreSQLSchemaDB(t)
-	if columns, want := readColumnNames(t, db, schema, "platform_provider_keys_v2"), readColumnNames(t, db, schema, "platform_provider_keys"); !slices.Equal(columns, want) {
-		t.Fatalf("platform_provider_keys_v2 columns = %v; want those of platform_provider_keys %v", columns, want)
-	}
-	assertPrimaryKeyColumns(t, db, schema, "platform_provider_keys_v2", []string{"key_id"})
-	insert := func(keyID, providerID string) error {
-		_, err := db.ExecContext(context.Background(),
-			`INSERT INTO platform_provider_keys_v2 (key_id, provider_id, encrypted_key, cache_scope, updated_at)
-			 VALUES ($1, $2, decode('01', 'hex'), $2, '2026-12-18T00:00:00Z')`, keyID, providerID)
-		return err
-	}
-	for _, providerID := range []string{"stepfun", "a-provider-of-a-later-version"} {
-		if err := insert("pfk_"+providerID, providerID); err != nil {
-			t.Fatalf("a key of %s: %v", providerID, err)
-		}
-	}
-	for _, providerID := range []string{"anthropic", "openai", "deepseek", "", "StepFun", "step fun"} {
-		if err := insert("pfk_refused_"+strings.ReplaceAll(providerID, " ", "_"), providerID); err == nil {
-			t.Fatalf("a key of %q was stored; version one's table holds the first three and no other name is a provider", providerID)
-		}
-	}
-	if err := insert("key_stepfun", "stepfun"); err == nil {
-		t.Fatal("a key ID without pfk_ was stored")
 	}
 }
 

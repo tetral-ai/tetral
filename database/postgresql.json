@@ -66,7 +66,6 @@
   ],
   "global_tables": [
     "platform_provider_keys",
-    "platform_provider_keys_v2",
     "installation_keys",
     "tetral_schema_migrations",
     "workspaces",
@@ -2530,63 +2529,6 @@
     },
     {
       "table": "platform_provider_keys",
-      "name": "weight",
-      "type": "integer",
-      "not_null": true,
-      "default": "1"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "cache_scope",
-      "type": "text",
-      "not_null": true
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "disabled_reason",
-      "type": "text",
-      "not_null": false
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "encrypted_key",
-      "type": "bytea",
-      "not_null": true
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "key_id",
-      "type": "text",
-      "not_null": true
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "priority",
-      "type": "integer",
-      "not_null": true,
-      "default": "0"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "provider_id",
-      "type": "text",
-      "not_null": true
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "status",
-      "type": "text",
-      "not_null": true,
-      "default": "'active'::text"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "updated_at",
-      "type": "timestamp with time zone",
-      "not_null": true
-    },
-    {
-      "table": "platform_provider_keys_v2",
       "name": "weight",
       "type": "integer",
       "not_null": true,
@@ -6705,7 +6647,7 @@
     {
       "table": "platform_provider_keys",
       "name": "platform_provider_keys_provider_shape",
-      "definition": "CHECK ((provider_id = ANY (ARRAY['anthropic'::text, 'openai'::text, 'deepseek'::text])))"
+      "definition": "CHECK ((provider_id ~ '^[a-z][a-z0-9-]*$'::text))"
     },
     {
       "table": "platform_provider_keys",
@@ -6715,46 +6657,6 @@
     {
       "table": "platform_provider_keys",
       "name": "platform_provider_keys_weight_shape",
-      "definition": "CHECK ((weight >= 0))"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_cache_scope_shape",
-      "definition": "CHECK ((cache_scope <> ''::text))"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_encrypted_key_shape",
-      "definition": "CHECK ((octet_length(encrypted_key) > 0))"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_id_shape",
-      "definition": "CHECK ((key_id ~~ like_escape('pfk\\_%'::text, '\\'::text)))"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_pkey",
-      "definition": "PRIMARY KEY (key_id)"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_priority_shape",
-      "definition": "CHECK ((priority >= 0))"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_provider_shape",
-      "definition": "CHECK (((provider_id ~ '^[a-z][a-z0-9-]*$'::text) AND (provider_id <> ALL (ARRAY['anthropic'::text, 'openai'::text, 'deepseek'::text]))))"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_status_shape",
-      "definition": "CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text])))"
-    },
-    {
-      "table": "platform_provider_keys_v2",
-      "name": "platform_provider_keys_v2_weight_shape",
       "definition": "CHECK ((weight >= 0))"
     },
     {

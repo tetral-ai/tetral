@@ -75,32 +75,11 @@ func AddProviderKey(ctx context.Context, home Home, provider, keyID string, secr
 		return "", fmt.Errorf("the database cannot be reached: %w", err)
 	}
 	defer func() { _ = opened.Client.Close() }()
-	stored, err := opened.RawDatabaseForExcludedStores.ExecContext(ctx, providerKeyInsert(provider), keyID, provider, sealed)
-	if err != nil {
+	if _, err := opened.RawDatabaseForExcludedStores.ExecContext(ctx, `INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
+		VALUES ($1, $2, $3, 1, 0, $2, 'active', NULL, clock_timestamp())
+		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`,
+		keyID, provider, sealed); err != nil {
 		return "", fmt.Errorf("the provider key cannot be stored")
 	}
-	if rows, err := stored.RowsAffected(); err != nil || rows != 1 {
-		return "", fmt.Errorf("the key ID %s names a key of a provider whose keys are kept in the other table; choose another key ID", keyID)
-	}
 	return keyID, nil
-}
-
-const (
-	versionOneProviderKeyInsert = `INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
-		SELECT $1, $2, $3, 1, 0, $2, 'active', NULL, clock_timestamp()
-		 WHERE NOT EXISTS (SELECT 1 FROM platform_provider_keys_v2 WHERE key_id = $1)
-		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`
-	laterProviderKeyInsert = `INSERT INTO platform_provider_keys_v2 (key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at)
-		SELECT $1, $2, $3, 1, 0, $2, 'active', NULL, clock_timestamp()
-		 WHERE NOT EXISTS (SELECT 1 FROM platform_provider_keys WHERE key_id = $1)
-		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`
-)
-
-func providerKeyInsert(provider string) string {
-	switch provider {
-	case "anthropic", "openai", "deepseek":
-		return versionOneProviderKeyInsert
-	default:
-		return laterProviderKeyInsert
-	}
 }

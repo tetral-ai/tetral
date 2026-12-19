@@ -249,9 +249,17 @@ idle stop takes seconds. Under load the stop can take as long as the units'
 `TimeoutStopSec` allow, 13.5 minutes in all with the values above.
 
 When the migration or the check fails, the script stops the new processes the
-same way, puts the release before back, starts it and checks it the same way.
-It exits with an error even when that release serves again. On a first
-installation there is no release to put back, and the units stay stopped.
+same way and asks the release before, with its `tetral-server status schema`,
+whether it serves the schema. If it does, the script puts it back, starts it and
+checks it the same way. If it says the schema does not match it, as alpha.4 says
+of a database the release after it migrated, the script leaves the new release
+current and its units stopped: fix what kept it from becoming ready and promote
+it again, or restore the backup taken before the upgrade. If the answer is not
+one of these, for example when the database cannot be reached, the script says
+so and puts the release before back as above. It exits with an error in each
+case, even when that release serves again, and never restores a backup itself.
+On a first installation there is no release to put back, and the units stay
+stopped.
 
 `/opt/tetral/previous` names the release to roll back to only while that
 release's own `tetral-server status schema` accepts the database: after a
@@ -275,7 +283,14 @@ as the current one, with its processes as they are for inspection. Neither
 script changes the schema back: a release serves the schema of the release
 after it ([`database/README.md`](../database/README.md)), so the old programs
 run on the new schema. That holds for one release back; a rollback over two
-releases restores a backup instead. The workflow `promote` runs either script
+releases restores a backup instead. During the alpha one upgrade breaks it:
+v0.1.0-alpha.4 does not serve the schema of the release after it, which
+changes a constraint of its key table
+([internal/storage](../internal/storage/README.md#platform-provider-keys)).
+Take a backup just before that upgrade (`systemctl start tetral-backup`, and
+wait for it to succeed); going back to alpha.4 afterwards is the
+[restore](#backup-and-restore) of that backup, which loses what was written
+since. The workflow `promote` runs either script
 on a server over SSH when started by hand ([CI](testing.md#ci)).
 
 ### When the units do not all run the current release
