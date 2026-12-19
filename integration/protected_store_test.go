@@ -117,7 +117,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 		testProtectedNotificationLifecycle(ctx, t, p, sql, root2)
 	})
 	seed := `CREATE TABLE session_provider_auth (workspace_id text, session_id text, provider_id text,vault_id text,credential_id text,access_mode text,deleted_at text,updated_at text);
- CREATE TABLE sessions (workspace_id text,id text,vault_ids_json text);
+ CREATE TABLE sessions (workspace_id text,id text,vault_ids_json text,metadata_json text NOT NULL DEFAULT '{}');
  CREATE TABLE credentials (workspace_id text,vault_id text,id text,auth_type text,provider_id text,access_mode text,encrypted_auth bytea,archived_at text,revoked_at text,auth_public_json text,updated_at text,expires_at text,mcp_server_url text);
  CREATE TABLE transport_effects(value text);
  INSERT INTO session_provider_auth VALUES ('wksp_fixture','sesn_fixture','anthropic','vlt_fixture','cred_provider','user_api_key',NULL,'2026-10-02T00:00:00Z');
