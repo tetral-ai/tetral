@@ -147,6 +147,28 @@ describe("provider golden fixture provenance", () => {
 		stepfun: { fixture: ZaiFixtureUrl, credential: sessionStepfunCredential },
 		minimax: { fixture: KimiK3FixtureUrl, credential: sessionMinimaxCredential },
 	};
+	const reviewerEfforts: Readonly<Record<string, readonly string[]>> = {
+		openai: ["none", "low", "medium", "high", "xhigh"],
+		anthropic: ["low", "medium", "high", "xhigh", "max"],
+		deepseek: ["low", "medium", "high", "max"],
+		stepfun: ["low", "medium", "high", "xhigh", "max"],
+	};
+	const messagesModes: Readonly<Record<string, { readonly thinking: unknown; readonly eagerInputStreaming: true | undefined }>> = {
+		anthropic: { thinking: { type: "adaptive", display: "summarized" }, eagerInputStreaming: true },
+		moonshotai: { thinking: undefined, eagerInputStreaming: undefined },
+		minimax: { thinking: { type: "adaptive" }, eagerInputStreaming: undefined },
+	};
+	const providersWithASchemaDialect = new Set(["openai", "moonshotai"]);
+	const searchSchema = {
+		type: "object",
+		properties: {
+			query: { type: "string" },
+			named: { $ref: "#/$defs/name", description: "a referenced name" },
+			pair: { type: "array", items: [{ type: "string" }, { type: "number" }] },
+		},
+		required: ["query"],
+		$defs: { name: { type: "string" } },
+	};
 
 	test("the lineup has a default effort for every catalog model", () => {
 		expect(GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`)).toEqual(Object.keys(lineupDefaultEffort));
@@ -154,7 +176,7 @@ describe("provider golden fixture provenance", () => {
 
 	for (const entry of GatewayModelCatalog) {
 		const lineupModelId = `${entry.providerId}/${entry.modelId}`;
-		test(`a request built for ${lineupModelId} leaves under its provider model ID with its output limit, default effort and a JSON function tool`, async () => {
+		test(`a request built for ${lineupModelId} carries on the wire what its provider, family and reviewer efforts call for`, async () => {
 			const replay = providerReplay[entry.providerId]!;
 			const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
 			const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -165,12 +187,22 @@ describe("provider golden fixture provenance", () => {
 							requestId: "req_lineup_model",
 							modelRequestId: "mreq_lineup_model",
 							model: { providerId: entry.providerId, modelId: entry.modelId, variant: "" },
+							system: [
+								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "stable one", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, text: "stable two", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_SESSION },
+								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+							],
+							context: [
+								{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "first" } }] },
+								{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT, content: [{ text: { text: "an answer" } }] },
+								{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "second" } }] },
+							],
 							tools: [
 								{
 									name: "Search",
 									description: "Search.",
 									function: {
-										inputSchemaJson: JSON.stringify({ type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
+										inputSchemaJson: JSON.stringify(searchSchema),
 										outputSchemaJson: undefined,
 									},
 								},
@@ -184,6 +216,9 @@ describe("provider golden fixture provenance", () => {
 				const { body, headers } = mock.requests[0]!;
 				expect(body.model).toBe(entry.apiModelId);
 				expect(capturedEffort(body, entry.providerFamily)).toBe(lineupDefaultEffort[lineupModelId]);
+				for (const sampling of ["temperature", "top_p", "top_k"]) {
+					expect(body).not.toHaveProperty(sampling);
+				}
 				const tools = body.tools as readonly Record<string, unknown>[];
 				expect(tools).toHaveLength(1);
 				if (entry.providerId === "openai") {
@@ -195,9 +230,43 @@ describe("provider golden fixture provenance", () => {
 					expect(tools[0]).not.toHaveProperty("type");
 					expect(headers["anthropic-beta"] ?? "").not.toContain("interleaved-thinking-2025-05-14");
 					expect(headers["anthropic-beta"] ?? "").not.toContain("fine-grained-tool-streaming-2025-05-14");
+					const marked = (blocks: unknown) => (blocks as readonly Record<string, unknown>[]).map((block) => block.cache_control !== undefined);
+					expect(marked(body.system)).toEqual([true, true, false]);
+					expect((body.messages as readonly { readonly content: unknown }[]).map((message) => marked(message.content).at(-1))).toEqual([false, true, true]);
+					expect(JSON.stringify(body).match(/"cache_control"/g)).toHaveLength(4);
+					expect(body.thinking).toEqual(messagesModes[entry.providerId]!.thinking);
+					expect(tools[0]!.eager_input_streaming).toBe(messagesModes[entry.providerId]!.eagerInputStreaming);
 				} else {
 					expect(body.max_tokens).toBe(entry.modelOutputTokenLimit);
 					expect(tools[0]).toMatchObject({ type: "function", function: { name: "Search" } });
+				}
+				if (!providersWithASchemaDialect.has(entry.providerId)) {
+					expect(entry.providerFamily === "anthropic" ? tools[0]!.input_schema : (tools[0]!.function as Record<string, unknown>).parameters).toEqual(searchSchema);
+				}
+				for (const effort of reviewerEfforts[entry.providerId] ?? [""]) {
+					const sent = mock.requests.length;
+					let refusal = "";
+					try {
+						await collectEvents(
+							registry.stream({
+								request: validProviderRequest({
+									requestId: `req_lineup_review_${effort}`,
+									modelRequestId: `mreq_lineup_review_${effort}`,
+									requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+									model: { providerId: entry.providerId, modelId: entry.modelId, variant: effort },
+									outputSchemaJson: JSON.stringify({ type: "object", properties: { outcome: { type: "string" } }, required: ["outcome"] }),
+								}),
+								credential: replay.credential(),
+							}),
+						);
+					} catch (error) {
+						refusal = String(error);
+					}
+					if (mock.requests.length === sent) {
+						expect(refusal).toContain("does not support the required structured output");
+					} else {
+						expect(capturedEffort(mock.requests.at(-1)!.body, entry.providerFamily), `reviewer effort ${effort}`).toBe(effort);
+					}
 				}
 			} finally {
 				await mock.close();
