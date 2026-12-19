@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import cases from "../../../../../../internal/providerendpoint/testdata/files.json";
-import { endpointRoute, loadProviderEndpoints } from "../../src/providers/endpoints.js";
+import { endpointRoute, LiveProviderEndpoints } from "../../src/providers/endpoints.js";
 
 test("the Gateway refuses the same endpoint files as Entry and names no value of them", () => {
   const folder = join(mkdtempSync(join(tmpdir(), "endpoints-")), "sentinel-path");
@@ -13,7 +13,7 @@ test("the Gateway refuses the same endpoint files as Entry and names no value of
   const judged = (cases as readonly { case: string; valid: boolean; file?: unknown; raw?: string }[]).map((c) => {
     writeFileSync(path, c.raw ?? JSON.stringify(c.file));
     try {
-      loadProviderEndpoints(path);
+      new LiveProviderEndpoints(path);
       return `${c.case}: valid`;
     } catch (error) {
       const told = `${String(error)} ${String((error as Error).cause ?? "")}`;

@@ -111,6 +111,23 @@ export async function runGatewayCommand(options: { readonly processBoundary?: Ex
       throw new Error("gateway service startup error");
     }
     releaseSignals = registerProcessSignalHandlers(shutdown);
+    const endpoints = config.providerGateway.endpoints;
+    const reloadEndpoints = (): void => {
+      if (endpoints === undefined) return;
+      const status = endpoints.reload();
+      const fields = { operation: "provider_endpoints.reload", component: "gateway", "endpoints.sha256": status.sha256 };
+      if (status.refused === "") {
+        logger.info({ event: "provider_endpoints.reloaded", "event.kind": "provider_endpoints.reloaded", ...fields });
+      } else {
+        logger.error({ event: "provider_endpoints.reload_refused", "event.kind": "provider_endpoints.reload_refused", ...fields, ...semanticErrorFields({ errorCode: "config_error", cause: causeOf(status.refused) }) });
+      }
+    };
+    process.on("SIGHUP", reloadEndpoints);
+    const releaseProcessSignals = releaseSignals;
+    releaseSignals = () => {
+      process.off("SIGHUP", reloadEndpoints);
+      releaseProcessSignals();
+    };
     phase = "listener";
     await providerGateway.app.start();
     await mcpConnector.start();
@@ -127,6 +144,7 @@ export async function runGatewayCommand(options: { readonly processBoundary?: Ex
     httpServer = createGatewayHttpServer(config.httpBindAddress, {
       health: () => ({ ok: true }),
       ready: () => ({ ready }),
+      ...(endpoints === undefined ? {} : { endpoints: () => endpoints.status() }),
       metricsText: () => {
         const held = owner.stats();
         pool.generations.set(held.generations);

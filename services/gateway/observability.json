@@ -727,6 +727,39 @@
       "level": "WARN",
       "log_type": "app"
     },
+    "provider_endpoints.reload_refused": {
+      "audience": "operators",
+      "errors": {
+        "config_error": {
+          "class": "config_error",
+          "message_safe": "provider endpoints reload refused",
+          "cause": true
+        }
+      },
+      "fields": {
+        "component": "string",
+        "endpoints.sha256": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    },
+    "provider_endpoints.reloaded": {
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "endpoints.sha256": "string",
+        "event.kind": "string",
+        "operation": "string"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
     "provider_request_streamed": {
       "audience": "operators",
       "errors": {

@@ -40,7 +40,7 @@ type Service struct {
 	vaults            VaultStoreBackend
 	credentials       CredentialStoreBackend
 	mcpOAuthValidator MCPOAuthValidator
-	endpoints         providerendpoint.Endpoints
+	endpoints         *providerendpoint.Live
 }
 
 func NewService(vaults VaultStoreBackend, credentials CredentialStoreBackend, opts ...ServiceOption) *Service {
@@ -55,7 +55,7 @@ func NewService(vaults VaultStoreBackend, credentials CredentialStoreBackend, op
 	return service
 }
 
-func WithEndpoints(endpoints providerendpoint.Endpoints) ServiceOption {
+func WithEndpoints(endpoints *providerendpoint.Live) ServiceOption {
 	return func(service *Service) { service.endpoints = endpoints }
 }
 
@@ -99,7 +99,7 @@ func (s *Service) CreateCredential(ctx context.Context, ws workspace.ID, vaultID
 		request.Auth.EndpointID = ""
 	}
 	if endpoint := request.Auth.EndpointID; endpoint != "" {
-		binding, ok := s.endpoints.Bind(endpoint, request.Auth.ProviderID, string(ws), request.Metadata)
+		binding, ok := s.endpoints.Endpoints().Bind(endpoint, request.Auth.ProviderID, string(ws), request.Metadata)
 		if !ok {
 			return nil, &ValidationError{Message: "auth.endpoint_id names no endpoint this credential may be bound to"}
 		}
@@ -134,7 +134,7 @@ func (s *Service) WithCompatibleModels(ctx context.Context, ws workspace.ID, cre
 		case err != nil:
 			return err
 		case binding != nil:
-			models = s.endpoints.CompatibleModels(*binding, credential.Auth.ProviderID)
+			models = s.endpoints.Endpoints().CompatibleModels(*binding, credential.Auth.ProviderID)
 		default:
 			models = agent.ProviderModels(credential.Auth.ProviderID)
 		}

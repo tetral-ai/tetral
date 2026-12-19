@@ -2,6 +2,7 @@ export interface GatewayHealthState {
   readonly health: () => { readonly ok: true };
   readonly ready: () => { readonly ready: boolean };
   readonly metricsText: () => string;
+  readonly endpoints?: () => unknown;
 }
 
 export interface GatewayHttpServer {
@@ -23,6 +24,9 @@ export function createGatewayHttpServer(address: string, state: GatewayHealthSta
       if (path === "/ready" || path === "/readyz") {
         const ready = state.ready().ready;
         return Response.json({ ready }, { status: ready ? 200 : 503 });
+      }
+      if (path === "/endpoints" && state.endpoints !== undefined) {
+        return Response.json(state.endpoints(), { status: 200 });
       }
       if (path === "/metrics") {
         return new Response(state.metricsText(), {

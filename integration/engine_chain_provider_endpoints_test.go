@@ -2,6 +2,8 @@ package integration
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -39,7 +42,7 @@ func TestAKeyBoundToAnEndpointIsSentOnlyThereForTheWorkspaceLabelsAndModelsItsRu
 	teamA, teamB := map[string]string{"team": "a"}, map[string]string{"team": "b"}
 	provider.receivers(map[string]string{
 		"one": "https://one.endpoints.test", "two": "https://two.endpoints.test", "moved": "https://moved.endpoints.test",
-		"dedicated": "https://dedicated.endpoints.test", "opus": "https://opus.endpoints.test",
+		"dedicated": "https://dedicated.endpoints.test", "opus": "https://opus.endpoints.test", "three": "https://three.endpoints.test",
 	})
 	endpoints := map[string]providerEndpoint{
 		"one":       {"stepfun", "https://one.endpoints.test/v1", map[string]string{"stepfun/step-5": "step-one"}, []endpointRule{{w1, teamA}, {w1, teamB}}},
@@ -48,17 +51,58 @@ func TestAKeyBoundToAnEndpointIsSentOnlyThereForTheWorkspaceLabelsAndModelsItsRu
 		"opus-only": {"anthropic", "https://opus.endpoints.test", map[string]string{"anthropic/claude-opus-5-5": "opus-only"}, []endpointRule{{w1, nil}}},
 	}
 	file := filepath.Join(t.TempDir(), "provider-endpoints.json")
-	operate := func() {
+	gatewayFile := filepath.Join(filepath.Dir(file), "gateway-endpoints.json")
+	write := func(data []byte, paths ...string) {
+		t.Helper()
+		for _, path := range paths {
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	contents := func() []byte {
 		t.Helper()
 		data, err := json.Marshal(map[string]any{"endpoints": endpoints})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(file, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		return data
 	}
-	c.env = append(c.env, "TETRAL_PROVIDER_ENDPOINTS_FILE="+file)
+	operate := func() { write(contents(), file, gatewayFile) }
+	setting := "TETRAL_PROVIDER_ENDPOINTS_FILE=" + file
+	reloadEndpoints := func(env []string, args ...string) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		return c.command(ctx, nil, env, append([]string{"reload-endpoints"}, args...)...)
+	}
+	var gatewayPID int
+	pidOf := func(name string) int {
+		t.Helper()
+		if name != "gateway" || gatewayPID == 0 {
+			return c.pid(name)
+		}
+		if !anyThreadRuns(gatewayPID) {
+			return 0
+		}
+		return gatewayPID
+	}
+	lives := func() map[string]int {
+		t.Helper()
+		pids := map[string]int{}
+		for _, name := range []string{"entry", "gateway", "agent-controller", "runtime-1"} {
+			pids[name] = pidOf(name)
+		}
+		return pids
+	}
+	operate()
+	c.start()
+	started := lives()
+	if output, err := reloadEndpoints([]string{setting}); err == nil || !strings.Contains(output, "entry was started without TETRAL_PROVIDER_ENDPOINTS_FILE; restart it to turn endpoints on; nothing was signalled") || !maps.Equal(lives(), started) {
+		t.Fatalf("a reload of an Engine started without endpoints: %v\n%s", err, output)
+	}
+	c.stop()
+	c.env = append(c.env, setting)
 	one, _ := json.Marshal(endpoints["one"])
 	two, _ := json.Marshal(endpoints["two"])
 	if err := os.WriteFile(file, fmt.Appendf(nil, `{"endpoints": {"one": %s, "one": %s}}`, one, two), 0o600); err != nil {
@@ -82,10 +126,38 @@ func TestAKeyBoundToAnEndpointIsSentOnlyThereForTheWorkspaceLabelsAndModelsItsRu
 	}
 	operate()
 	c.start()
+	env := c.env
+	c.env = append(slices.Clone(env), "TETRAL_PROVIDER_ENDPOINTS_FILE="+gatewayFile) // as a drop-in of its systemd unit would name a copy of the file
+	c.replaces("gateway", syscall.SIGTERM)
+	c.env = env
+	gatewayPID = c.pid("gateway")
+	if err := os.Remove(filepath.Join(c.home, "run", "gateway.pid")); err != nil { // systemd writes none
+		t.Fatal(err)
+	}
+	started = lives()
+	digest := func() string {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])[:12]
+	}
+	reload := func() {
+		t.Helper()
+		if output, err := reloadEndpoints(nil); err != nil || !strings.Contains(output, "provider endpoints "+digest()+" active in entry and gateway") {
+			t.Fatalf("reload-endpoints: %v\n%s", err, output)
+		}
+		if got := lives(); !maps.Equal(got, started) {
+			t.Fatalf("a reload replaced a process: %v; the processes were %v", got, started)
+		}
+	}
 
 	const (
 		keyA, keyARotated, keyB, keyA2 = "test-key-a-on-one", "test-key-a-on-one-rotated", "test-key-b-on-one", "test-key-a-on-two"
 		keyOwn, keyOpus, keyDedicated  = "test-key-own-stepfun", "test-key-opus-only", "test-key-dedicated"
+		keyThree                       = "test-key-a-on-three"
 		unbindable                     = "auth.endpoint_id names no endpoint this credential may be bound to"
 		notAdmitted                    = "the endpoint of the provider credential does not admit this Session"
 		relabelRefused                 = "the endpoint of the provider credential does not admit this change"
@@ -257,32 +329,143 @@ func TestAKeyBoundToAnEndpointIsSentOnlyThereForTheWorkspaceLabelsAndModelsItsRu
 		c.sendMessage(first, sa, message)
 		await(first, sa, append(append([]string{"user.message " + message, "session.status_running"}, failedRequest()...), notAdmittedTold, "session.status_idle end_turn")...)
 	}
-	operateAgain := func(change func(one *providerEndpoint)) {
+	change := func(change func(one *providerEndpoint)) {
 		t.Helper()
 		one := endpoints["one"]
 		one.Allow = slices.Clone(one.Allow)
 		change(&one)
 		endpoints["one"] = one
-		c.stop()
 		operate()
-		c.start()
 	}
-	operateAgain(func(one *providerEndpoint) { one.Allow[0].Metadata = map[string]string{"team": "a", "tier": "new"} })
-	notSent("team a asks after its rule took another label")
+	hangUp := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if err := syscall.Kill(pidOf(name), syscall.SIGHUP); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	checked := func(want ...string) string {
+		t.Helper()
+		var output string
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			output, _ = reloadEndpoints(nil, "--check")
+			found := 0
+			for _, line := range want {
+				if strings.Contains(output, line) {
+					found++
+				}
+			}
+			if found == len(want) {
+				return output
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("reload-endpoints --check printed\n%s\nwant every line of %q", output, want)
+			}
+		}
+	}
+
+	const inFlight = "team a asks while its rule takes another label"
+	provider.expect(providerExpectation{ID: inFlight, Contains: inFlight, Held: true,
+		Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "text", Text: "Checking " + inFlight + "."}, callOf("exec_command", map[string]any{"cmd": "date"})}}})
+	c.sendMessage(first, sa, inFlight)
+	provider.reached(inFlight, "arrived", 30*time.Second)
+	change(func(one *providerEndpoint) { one.Allow[0].Metadata = map[string]string{"team": "a", "tier": "new"} })
+	reload()
+	provider.release(inFlight)
+	await(first, sa, append(append([]string{"user.message " + inFlight, "session.status_running", "span.model_request_start",
+		"agent.tool_use exec_command deny", "agent.tool_result error computer_id is required: name one of this session's computers.", "agent.message Checking " + inFlight + ".",
+		"span.model_request_end is_error=false"}, failedRequest()...), notAdmittedTold, "session.status_idle end_turn")...)
 	turn(first, sb, "team b asks beside the changed rule")
-	operateAgain(func(one *providerEndpoint) { one.Allow[0] = endpointRule{w2, teamA} })
+
+	good := digest()
+	write(fmt.Appendf(nil, `{"endpoints": {"one": %s, "one": %s}}`, one, two), file, gatewayFile)
+	if output, err := reloadEndpoints(nil); err == nil || !strings.Contains(output, "repeats a key; nothing was signalled") {
+		t.Fatalf("reload-endpoints of a file that names the endpoint one twice: %v\n%s", err, output)
+	}
+	c.expectsErrors("entry", "provider_endpoints.reload_refused")
+	c.expectsErrors("gateway", "provider_endpoints.reload_refused")
+	hangUp("entry", "gateway")
+	refused := checked("entry (process "+fmt.Sprint(started["entry"])+"): endpoints "+good, "gateway (process "+fmt.Sprint(started["gateway"])+"): endpoints "+good, "the last reload was refused: TETRAL_PROVIDER_ENDPOINTS_FILE: ")
+	for _, value := range []string{file, "one.endpoints.test", "two.endpoints.test"} {
+		if strings.Contains(refused, value) || c.recordsOf(value) != "" {
+			t.Errorf("the refused reload names %s:%s\n%s", value, c.recordsOf(value), refused)
+		}
+	}
+	turn(first, sb, "team b asks while the file is refused")
+	if got := fmt.Sprint(compatible(first, v1, kb)); got != "[stepfun/step-5]" {
+		t.Errorf("B's key serves %s while the file is refused; want [stepfun/step-5]", got)
+	}
+	operate()
+	reload()
+
+	before := digest()
+	change(func(one *providerEndpoint) { one.Allow[0] = endpointRule{w2, teamA} })
+	gateway := started["gateway"]
+	if err := syscall.Kill(gateway, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	paused, refusal := reloadEndpoints(nil, "--wait", "2")
+	if err := syscall.Kill(gateway, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	if refusal == nil || !strings.Contains(paused, "gateway does not answer within 2s; nothing was signalled") {
+		t.Fatalf("reload-endpoints while the Gateway is paused: %v\n%s", refusal, paused)
+	}
+	checked("entry (process "+fmt.Sprint(started["entry"])+"): endpoints "+before, "gateway (process "+fmt.Sprint(gateway)+"): endpoints "+before)
+	reload()
 	notSent("team a asks after its rule moved to another workspace")
-	operateAgain(func(one *providerEndpoint) {
+	change(func(one *providerEndpoint) {
 		one.Allow[0] = endpointRule{w1, teamA}
 		one.BaseURL = "https://moved.endpoints.test/v1"
 	})
+	reload()
 	notSent("team a asks after the endpoint moved")
-	operateAgain(func(one *providerEndpoint) { one.BaseURL = "https://one.endpoints.test/v1" })
+	change(func(one *providerEndpoint) { one.BaseURL = "https://one.endpoints.test/v1" })
+	reload()
 	turn(first, sa, "team a asks once the endpoint is back")
-	delete(endpoints, "one")
-	c.stop()
+
+	endpoints["three"] = providerEndpoint{"stepfun", "https://three.endpoints.test/v1", map[string]string{"stepfun/step-5": "step-three"}, []endpointRule{{w1, teamA}}}
 	operate()
-	c.start()
+	if got := c.callMeantToBeRefused(http.MethodPost, "/v1/vaults/"+v1+"/credentials", apiKey(first), keyBody("stepfun", "three", "test-key-never-stored", teamA)); got.status != http.StatusBadRequest || !strings.Contains(string(got.body), unbindable) {
+		t.Fatalf("a key on the endpoint three before the reload: %d %s; want 400 saying %q", got.status, got.body, unbindable)
+	}
+	reload()
+	s3 := session(first, sessionBody(step, v1, "stepfun", credential(first, v1, "stepfun", "three", keyThree, teamA), teamA))
+	turn(first, s3, "team a asks on the endpoint three")
+
+	failsWith := func(output string, err error, lines ...string) {
+		t.Helper()
+		for _, line := range append(lines, "provider endpoints "+digest()+" are not active in both processes") {
+			if err == nil || !strings.Contains(output, line) {
+				t.Fatalf("reload-endpoints: %v; want a failure saying %q\n%s", err, line, output)
+			}
+		}
+		t.Logf("reload-endpoints failed: %v\n%s", err, output)
+	}
+	before = digest()
+	delete(endpoints, "one")
+	write(contents(), file)
+	output, err = reloadEndpoints(nil)
+	failsWith(output, err, "entry (process "+fmt.Sprint(started["entry"])+"): endpoints "+digest(), "gateway (process "+fmt.Sprint(gateway)+"): endpoints "+before,
+		"the gateway still sends keys under endpoints "+before+": a rule the file no longer holds may still be used")
+	turn(first, sa, "team a asks while only the entry removed its endpoint")
+	if err := os.Remove(gatewayFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(gatewayFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err = reloadEndpoints(nil, "--wait", "2")
+	failsWith(output, err, "gateway (process "+fmt.Sprint(gateway)+") did not answer within 2s of the signal: it last served endpoints "+before+"; what it serves now is unknown",
+		"the gateway may still send keys under endpoints "+before+": a rule the file no longer holds may still be used")
+	write(contents(), gatewayFile)
+	checked("gateway (process " + fmt.Sprint(gateway) + "): endpoints " + digest())
+	if err := os.Remove(gatewayFile); err != nil {
+		t.Fatal(err)
+	}
+	write(contents(), gatewayFile)
+	reload()
 	notSent("team a asks after its endpoint was removed")
 	if got := fmt.Sprint(compatible(first, v1, ka)); got != "[]" {
 		t.Errorf("A's key serves %s after its endpoint was removed; want []", got)
@@ -296,20 +479,24 @@ func TestAKeyBoundToAnEndpointIsSentOnlyThereForTheWorkspaceLabelsAndModelsItsRu
 		received[arrival.Expectation] = append(received[arrival.Expectation], arrival.Listener+" "+arrival.Credential+" "+wireModel(arrival.Body))
 	}
 	want := map[string][]string{
-		"team a on one asks":                    {"one " + keyA + " step-one"},
-		"team a on one asks told":               {"one " + keyA + " step-one"},
-		"team b on one asks":                    {"one " + keyB + " step-one"},
-		"team b on one asks told":               {"one " + keyB + " step-one"},
-		"team a on two asks":                    {"two " + keyA2 + " step-two"},
-		"team a on two asks told":               {"two " + keyA2 + " step-two"},
-		"own key labelled a asks":               {"default " + keyOwn + " step-5"},
-		"Engine key labelled a asks":            {"default " + stepfunPlatformKey + " step-5"},
-		"opus-only asks":                        {"opus " + keyOpus + " opus-only"},
-		"dedicated asks":                        {"dedicated " + keyDedicated + " m4-dedicated"},
-		"team a asks with the rotated key":      {"one " + keyARotated + " step-one"},
-		refusedMessage:                          {"one " + keyARotated + " step-one"},
-		"team b asks beside the changed rule":   {"one " + keyB + " step-one"},
-		"team a asks once the endpoint is back": {"one " + keyARotated + " step-one"},
+		"team a on one asks":                                    {"one " + keyA + " step-one"},
+		"team a on one asks told":                               {"one " + keyA + " step-one"},
+		"team b on one asks":                                    {"one " + keyB + " step-one"},
+		"team b on one asks told":                               {"one " + keyB + " step-one"},
+		"team a on two asks":                                    {"two " + keyA2 + " step-two"},
+		"team a on two asks told":                               {"two " + keyA2 + " step-two"},
+		"own key labelled a asks":                               {"default " + keyOwn + " step-5"},
+		"Engine key labelled a asks":                            {"default " + stepfunPlatformKey + " step-5"},
+		"opus-only asks":                                        {"opus " + keyOpus + " opus-only"},
+		"dedicated asks":                                        {"dedicated " + keyDedicated + " m4-dedicated"},
+		"team a asks with the rotated key":                      {"one " + keyARotated + " step-one"},
+		refusedMessage:                                          {"one " + keyARotated + " step-one"},
+		inFlight:                                                {"one " + keyARotated + " step-one"},
+		"team b asks beside the changed rule":                   {"one " + keyB + " step-one"},
+		"team b asks while the file is refused":                 {"one " + keyB + " step-one"},
+		"team a asks once the endpoint is back":                 {"one " + keyARotated + " step-one"},
+		"team a asks on the endpoint three":                     {"three " + keyThree + " step-three"},
+		"team a asks while only the entry removed its endpoint": {"one " + keyARotated + " step-one"},
 	}
 	if !maps.EqualFunc(received, want, slices.Equal) {
 		t.Fatalf("the receivers were sent\n%s\nwant\n%s", sentLines(received), sentLines(want))

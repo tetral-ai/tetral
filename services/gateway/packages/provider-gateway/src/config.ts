@@ -1,7 +1,6 @@
 import { PreviewNatsEnvKeys, parsePreviewNatsConfig } from "./providers/preview-config.js";
 import type { PreviewNatsConfig } from "./providers/preview-config.js";
-import { loadProviderEndpoints, ProviderEndpointsSetting } from "./providers/endpoints.js";
-import type { ProviderEndpoints } from "./providers/endpoints.js";
+import { LiveProviderEndpoints, ProviderEndpointsSetting } from "./providers/endpoints.js";
 import { DefaultTurnAdmissionLimits } from "./admission.js";
 import type { TurnAdmissionLimits } from "./admission.js";
 import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, validRequestMediaBudget } from "./media.js";
@@ -12,7 +11,7 @@ export interface ProviderGatewayConfig {
   readonly requestMediaTriggerBytes: number;
   readonly requestMediaTargetBytes: number;
   readonly previewNats?: PreviewNatsConfig;
-  readonly endpoints?: ProviderEndpoints;
+  readonly endpoints?: LiveProviderEndpoints;
   readonly roleToken: string;
   readonly rolePublicKey: string;
   readonly runtimeBindingTokenHMACKey: string;
@@ -63,8 +62,8 @@ export function parseProviderGatewaySettings(env: Readonly<Record<string, string
   ) {
     return { ok: false, problem: "invalid provider gateway request media budget" };
   }
-  let endpoints: ProviderEndpoints;
-  try { endpoints = loadProviderEndpoints(env[ProviderEndpointsSetting]); }
+  let endpoints: LiveProviderEndpoints;
+  try { endpoints = new LiveProviderEndpoints(env[ProviderEndpointsSetting]); }
   catch { return { ok: false, problem: "invalid provider endpoints file" }; }
   return { ok: true, settings: { grpcBindAddress, turnAdmission, requestMediaTriggerBytes, requestMediaTargetBytes, endpoints, ...(previewNats === undefined ? {} : { previewNats }) } };
 }

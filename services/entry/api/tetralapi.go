@@ -46,6 +46,7 @@ type RouterConfig struct {
 	Admission     auth.Admitter
 	HTTPMetrics   *workload.HTTPMetrics
 	Metrics       *workload.Registry
+	Endpoints     *providerendpoint.Live
 }
 
 type osEnv struct{}
@@ -84,10 +85,7 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	endpoints, err := providerendpoint.Load(cfg.Env.Getenv(providerendpoint.Setting))
-	if err != nil {
-		return nil, err
-	}
+	endpoints := cfg.Endpoints
 	if cfg.Metrics == nil {
 		cfg.Metrics = workload.NewRegistry(observability.ServiceName)
 	}

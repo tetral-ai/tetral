@@ -26,12 +26,12 @@ type Service struct {
 
 	sessionIDStrategy func() string
 	threadIDStrategy  func() string
-	endpoints         providerendpoint.Endpoints
+	endpoints         *providerendpoint.Live
 }
 
 type Option func(*Service)
 
-func WithEndpoints(endpoints providerendpoint.Endpoints) Option {
+func WithEndpoints(endpoints *providerendpoint.Live) Option {
 	return func(service *Service) { service.endpoints = endpoints }
 }
 
@@ -506,7 +506,7 @@ func (s *Service) insertSessionProviderAuth(ctx context.Context, tx Transaction,
 		if err != nil {
 			return err
 		}
-		if binding == nil || !s.endpoints.Admits(*binding, credential.ProviderID, string(stored.WorkspaceID), selector.Models, stored.Metadata) {
+		if binding == nil || !s.endpoints.Endpoints().Admits(*binding, credential.ProviderID, string(stored.WorkspaceID), selector.Models, stored.Metadata) {
 			return endpointRefusal()
 		}
 	}

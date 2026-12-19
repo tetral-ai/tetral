@@ -105,7 +105,7 @@ export interface ProviderCredentialResolverOptions {
   readonly store: GatewayCredentialStore;
   readonly platformPool: PlatformCredentialPool;
   readonly masterKeyHex: string;
-  readonly endpoints?: ProviderEndpoints | undefined;
+  readonly endpoints?: { readonly current: ProviderEndpoints } | undefined;
 }
 
 export interface PlatformCredentialPool {
@@ -380,7 +380,7 @@ export class ProviderCredentialResolver {
     if (typeof apiKey !== "string" || apiKey.length === 0) {
       return credentialUnavailable();
     }
-    const endpoint = binding === undefined ? undefined : endpointRoute(this.options.endpoints ?? new Map(), binding, {
+    const endpoint = binding === undefined ? undefined : endpointRoute(this.options.endpoints?.current ?? new Map(), binding, {
       providerId: entry.providerId,
       modelId: entry.modelId,
       workspaceId,

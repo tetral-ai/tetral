@@ -180,6 +180,18 @@ secrets stay valid.
   another release left. It fails unless all of them are ready, and
   with `--wait` asks again until they are, the time has passed, or the
   process `--pid` names has ended.
+- `reload-endpoints [--wait SECONDS] [--check]` has the entry and the
+  Gateway take the provider endpoints file again (`internal/providerendpoint`).
+  It reads the file `TETRAL_PROVIDER_ENDPOINTS_FILE` names in its own
+  environment and signals nothing when it refuses the file, or when either
+  process does not answer `/endpoints` on its internal listener within
+  `--wait` (30 s), was started without the setting, or does not hold this
+  home's lock file `run/<name>.lock`, which is how it knows a process started by
+  `exec`, which has no PID file. It then sends both `SIGHUP` and succeeds only
+  when both answer a reload with the SHA-256 of the bytes it read. Otherwise it
+  fails, names each process's endpoints and the risk the one left behind
+  carries, and calls a process that has not answered since the signal unknown.
+  `--check` signals nothing.
 - `exec NAME` replaces itself with one process of the home, under the same
   PID, with exactly the environment `start` would give it, in the same
   folder, and its output where `exec`'s own went. It writes no PID file and

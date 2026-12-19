@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/workload"
@@ -52,29 +53,30 @@ var idShape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
 func ValidID(id string) bool { return idShape.MatchString(id) }
 
-// Load refuses the file with a configuration error that names fields and the
-// endpoint's place in the file, never a value of the file or its path.
-func Load(path string) (Endpoints, error) {
+// Read returns the endpoints and the SHA-256 of the bytes it read, empty for no
+// file. It refuses the file with a configuration error that names fields and
+// the endpoint's place in the file, never a value of the file or its path.
+func Read(path string) (Endpoints, string, error) {
 	if path == "" {
-		return Endpoints{}, nil
+		return Endpoints{}, "", nil
 	}
 	if !filepath.IsAbs(path) {
-		return nil, problem(errors.New("the path is not absolute"))
+		return nil, "", problem(errors.New("the path is not absolute"))
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // the operator names the file
 	if err != nil {
-		return nil, problem(errors.New("the file cannot be read"))
+		return nil, "", problem(errors.New("the file cannot be read"))
 	}
 	endpoints, order, err := read(data)
 	if err != nil {
-		return nil, problem(err)
+		return nil, "", problem(err)
 	}
 	for n, id := range order {
 		if err := endpoints[id].check(id); err != nil {
-			return nil, problem(fmt.Errorf("endpoint %d: %w", n+1, err))
+			return nil, "", problem(fmt.Errorf("endpoint %d: %w", n+1, err))
 		}
 	}
-	return endpoints, nil
+	return endpoints, digest(data), nil
 }
 
 func problem(err error) error {
@@ -244,7 +246,7 @@ func (e Endpoint) check(id string) error {
 		if !agent.IsSupportedModel(model) || provider != e.ProviderID {
 			return errors.New("models names a model that is not one of the lineup of provider_id")
 		}
-		if upstream == "" || len(upstream) > 256 {
+		if upstream == "" || utf8.RuneCountInString(upstream) > 256 {
 			return errors.New("models sends a model under a name that is not 1 to 256 characters")
 		}
 	}
@@ -259,7 +261,7 @@ func (e Endpoint) check(id string) error {
 			return fmt.Errorf("allow %d: metadata holds more than 16 pairs", n+1)
 		}
 		for key, value := range rule.Metadata {
-			if key == "" || len(key) > 64 || len(value) > 512 {
+			if key == "" || utf8.RuneCountInString(key) > 64 || utf8.RuneCountInString(value) > 512 {
 				return fmt.Errorf("allow %d: metadata holds a key outside 1 to 64 characters or a value over 512", n+1)
 			}
 		}

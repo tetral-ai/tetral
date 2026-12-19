@@ -26,7 +26,7 @@ the process owns once, and each part no longer owns
 | role | `gateway`: one role token, with which both parts call Agent Controller |
 | logger and telemetry | `service.name` is `gateway`; a record's `component` names the part. One table declares every record, operation and metric: `services/gateway/observability.json` |
 | database pool | opened and schema-verified once, used by both parts, closed last |
-| operations listener | `TETRAL_GATEWAY_HTTP_ADDR`: `/health`, `/ready` (also under their older names `/healthz`, `/readyz`), `/metrics` (`packages/gateway/src/http-server.ts`). Ready means both parts' gRPC listeners are bound |
+| operations listener | `TETRAL_GATEWAY_HTTP_ADDR`: `/health`, `/ready` (also under their older names `/healthz`, `/readyz`), `/metrics`, and `/endpoints` when the provider endpoints are configured (`packages/gateway/src/http-server.ts`). Ready means both parts' gRPC listeners are bound |
 | metrics text | one text; the operation histograms of both parts are one family, told apart by the label `service`, which holds the part's name; each scrape also sets the database pool gauges `db_pool_generations`, `db_pool_operations_in_progress` and `db_pool_max_open_connections` from the pool owner's `stats()` |
 | shutdown | one deadline for both parts (below) |
 
@@ -67,7 +67,7 @@ address yet: no Runtime code calls `McpConnectorService`.
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES` | provider-gateway | 26214400 | encoded bytes of one request's images and PDFs past which the oldest are replaced by a note |
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES` | provider-gateway | 15728640 | encoded bytes that replacement brings a request down to; under 13981016 or not under the trigger, the Gateway does not start |
 | `TETRAL_NATS_*` | provider-gateway | off | stream previews |
-| `TETRAL_PROVIDER_ENDPOINTS_FILE` | provider-gateway | off | the operator's provider endpoints ([handbook](../../docs/bootstrap.md#provider-endpoints)); a file it refuses stops the Gateway at start |
+| `TETRAL_PROVIDER_ENDPOINTS_FILE` | provider-gateway | off | the operator's provider endpoints ([handbook](../../docs/bootstrap.md#provider-endpoints)); a file it refuses stops the Gateway at start, and on `SIGHUP` it reads the file again and keeps the last one it took when it refuses the new one |
 | `TETRAL_MCP_CONNECTOR_GRPC_ADDR` | mcp-connector | required | its gRPC listener |
 | `TETRAL_MCP_MAX_CONNECTIONS` | mcp-connector | 256 | MCP connections held at once, open or opening |
 | `TETRAL_MCP_MAX_CALLS` | mcp-connector | 64 | tool calls out at once |
@@ -308,16 +308,21 @@ that binds its own credential (`stepfun-api-key`, `minimax-api-key`) keeps using
 it, and the platform pool serves only Sessions of the provider with no bound
 credential, like the other hosted providers.
 
-A Session API key bound to an operator's endpoint is stored as
-`endpoint_token` beside its `endpoint_binding`, never as `token`, so a Gateway
-that knows no endpoints finds no key and fails closed. The Gateway reads the
-endpoint file apart from Entry and sends such a key only while the binding's
-rule and `base_url` are configured as they were when the key was stored, the
-request's workspace is the rule's, the Session's metadata holds every pair of
-the rule, and the endpoint maps the request's model. It then sends the request
-to that `base_url` under the mapped name; otherwise the request fails closed
-with `credential_unavailable` and no provider is called. Every other step, the
-model's rules, limits and lowering, is the catalog model's.
+A Session API key bound to an operator's endpoint is stored as `endpoint_token`
+beside its `endpoint_binding`, never as `token`, so a Gateway that knows no
+endpoints finds no key and fails closed. The Gateway reads the endpoint file
+apart from Entry and checks each model request under the endpoints it serves
+when the request starts. `/endpoints` on the operations listener answers its
+process ID, whether endpoints are on, the SHA-256 of the file it serves, how
+many reloads it took and why the last one was refused, if it was;
+`tetral-server reload-endpoints` signals and reads it. It sends such a key only
+while the binding's rule and `base_url` are configured as they were when the
+key was stored, the request's workspace is the rule's, the Session's metadata
+holds every pair of the rule, and the endpoint maps the request's model. It
+then sends the request to that `base_url` under the mapped name; otherwise the
+request fails closed with `credential_unavailable` and no provider is called.
+Every other step, the model's rules, limits and lowering, is the catalog
+model's.
 
 | `request_kind` | Source | Fail-closed rule |
 | --- | --- | --- |
@@ -405,7 +410,7 @@ changes the public contract.
 thing the process writes there outside its records.
 
 Ops plane is bare `Bun.serve` on a separate port (`/health`, `/ready`,
-their older names `/healthz` and `/readyz`, `/metrics`; `packages/gateway/src/http-server.ts`). SIGTERM withdraws
+their older names `/healthz` and `/readyz`, `/metrics`, `/endpoints`; `packages/gateway/src/http-server.ts`). SIGTERM withdraws
 readiness and admission immediately. Provider and MCP allow a configured 30-second business drain
 (`TETRAL_DRAIN_TIMEOUT_MS`), followed by a configured five-second
 cancellation and join phase (`TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`).

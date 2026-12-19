@@ -8,11 +8,15 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/diskguard"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/ratelimit"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
@@ -36,6 +40,10 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 		return fail(diagnosticErr)
 	}
 	cfg, err := ConfigFromEnv(env)
+	if err != nil {
+		return fail(err)
+	}
+	endpoints, err := providerendpoint.Open(env.Getenv(providerendpoint.Setting))
 	if err != nil {
 		return fail(err)
 	}
@@ -76,7 +84,7 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	defer workload.ProcessCleanup(ctx, authApp.Close)
 	apiRouter, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{
 		RuntimeClient: opened.Client, VaultKey: cfg.API.VaultKey, DataDir: cfg.API.DataDir,
-		Logger: logger, Env: env, BlobStore: blobs, Admission: authApp.Admission, HTTPMetrics: httpMetrics, Metrics: serviceMetrics,
+		Logger: logger, Env: env, BlobStore: blobs, Admission: authApp.Admission, HTTPMetrics: httpMetrics, Metrics: serviceMetrics, Endpoints: endpoints,
 	})
 	if err != nil {
 		return fail(err)
@@ -124,14 +132,46 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 		_ = publicListener.Close()
 		return fail(workload.WithStartupFailureCause(workload.StartupFailureCauseListener, err))
 	}
+	defer reloadsOnHangUp(ctx, logger, endpoints)()
 	readiness.MarkReady()
 	return serve(ctx, cfg, logger, readiness, hubApp, disk, httpMetrics.Operations,
 		listening{publicListener, cfg.HTTPAddress, EnvHTTPAddress, public, cfg.MaxConnections},
-		listening{metricsListener, cfg.MetricsAddress, EnvMetricsAddress, metricsRouter(readiness, disk, collectors...), 0})
+		listening{metricsListener, cfg.MetricsAddress, EnvMetricsAddress, metricsRouter(readiness, disk, endpoints, collectors...), 0})
 }
 
-func metricsRouter(readiness *workload.Readiness, disk *diskguard.Guard, collectors ...workload.HealthRouterOption) http.Handler {
-	return workload.HealthRouter(readiness, append(collectors, workload.WithMetricsCollector("disk", disk.Metrics))...)
+func metricsRouter(readiness *workload.Readiness, disk *diskguard.Guard, endpoints *providerendpoint.Live, collectors ...workload.HealthRouterOption) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/endpoints", endpoints)
+	mux.Handle("/", workload.HealthRouter(readiness, append(collectors, workload.WithMetricsCollector("disk", disk.Metrics))...))
+	return mux
+}
+
+// reloadsOnHangUp takes the provider endpoints file again at each SIGHUP, which
+// tetral-server reload-endpoints sends once this process answers /endpoints.
+func reloadsOnHangUp(ctx context.Context, logger *slog.Logger, endpoints *providerendpoint.Live) func() {
+	hangUps := make(chan os.Signal, 1)
+	signal.Notify(hangUps, syscall.SIGHUP)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hangUps:
+				status, err := endpoints.Reload()
+				if err != nil {
+					workload.WriteFailure(ctx, logger, "provider_endpoints.reload_refused", "config_error", workload.CauseOf(err), "operation", "provider_endpoints.reload", "endpoints.sha256", status.SHA256)
+				} else {
+					logger.Info("provider_endpoints.reloaded", "operation", "provider_endpoints.reload", "endpoints.sha256", status.SHA256)
+				}
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(hangUps)
+		<-done
+	}
 }
 
 type listening struct {
