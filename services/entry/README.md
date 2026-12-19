@@ -122,7 +122,13 @@ host is watched there.
 ## Settings
 
 `TETRAL_ENTRY_HTTP_ADDR` (public), `TETRAL_ENTRY_METRICS_ADDR` (`/ready`,
-`/health`, `/metrics`), `TETRAL_ENTRY_PAGE_TOKEN_KEY` (32 bytes as 64
+`/health`, `/metrics`, and `/endpoints`: the process ID, whether the provider
+endpoints are on, the SHA-256 of the file it serves, its reload count and the
+last refusal), `TETRAL_PROVIDER_ENDPOINTS_FILE` (the
+[provider endpoints](../../docs/bootstrap.md#provider-endpoints); a file it
+refuses stops the entry at start, and on `SIGHUP` it reads the file again and
+keeps the last one it took when it refuses the new one; binding a key,
+listing its models and admitting a Session each use the file it serves then), `TETRAL_ENTRY_PAGE_TOKEN_KEY` (32 bytes as 64
 hexadecimal characters, signs list cursors), `TETRAL_DATABASE_URL`,
 `ENGINE_VAULT_KEY`, `ENGINE_DATA_DIR`, the object store's settings, and the
 settings each part's README names. `tetral-server start` sets them all.
