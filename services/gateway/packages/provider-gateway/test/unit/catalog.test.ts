@@ -73,13 +73,15 @@ describe("Gateway model catalog", () => {
     });
   });
 
-  test("takes a PDF or an image exactly where the model's limits allow one, in its lowering record as in the media table", () => {
+  test("takes exactly the media the model's limits allow, a PDF and images and nothing else, in its lowering record as in the media table", () => {
     for (const entry of GatewayModelCatalog) {
       const id = `${entry.providerId}/${entry.modelId}`;
       const support = modelMediaSupport(entry.providerId, entry.modelId);
       expect(lookupGatewayProviderRules(entry.providerId, entry.modelId)?.supportedMedia, id).toEqual(support);
-      expect(support.exactMimes.includes("application/pdf"), id).toBe(entry.pdfPageLimit > 0);
-      expect(support.mimePrefixes.includes("image/"), id).toBe(entry.imageCountLimit > 0);
+      expect(support, id).toEqual({
+        exactMimes: entry.pdfPageLimit > 0 ? ["application/pdf"] : [],
+        mimePrefixes: entry.imageCountLimit > 0 ? ["image/"] : [],
+      });
     }
   });
 
