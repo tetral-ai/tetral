@@ -251,8 +251,8 @@ model names, never a key:
   can no longer drop or change such a pair. The Gateway checks the same at each
   model request and sends the key only to `base_url`, never to the provider's
   own address and never a platform key in its place.
-- After a change of the file, have the entry and the Gateway take it, with no
-  restart:
+- After a change of the file's contents, have the entry and the Gateway take
+  it, with no restart:
 
   ```bash
   systemd-run --wait --pipe --uid=tetral -p EnvironmentFile=/etc/tetral/tetral.env \
@@ -260,21 +260,23 @@ model names, never a key:
   ```
 
   It reads the file named in `tetral.env` as the units do and checks it. It
-  signals nothing when the file is refused, or when either process does not
-  answer, was started without the setting or is not the process of this home.
-  Otherwise it sends both a `SIGHUP` and succeeds only when both serve the
-  bytes it read: `provider endpoints <digest> active in entry and gateway`.
-  Any other outcome fails and names each process's endpoints. A process that
-  serves other bytes, because it refused the file and kept its last one or
-  read another file, is named with the risk it leaves, such as `the gateway
-  still sends keys under endpoints <digest>: a rule the file no longer holds
-  may still be used`. One that does not answer within `--wait` (30 s) of the
-  signal is named with the endpoints it last served, and what it serves then
-  is unknown. Fix the cause and run the command again until it succeeds;
-  `--check` signals nothing and says what each serves now. Under
-  `tetral-server start`, run it with the environment the processes started
-  with. The entry and the Gateway take `SIGHUP` as this reload, never as an
-  end.
+  signals nothing when the file is refused, or when a process does not answer,
+  was started without the setting or is not the process of this home; it checks
+  the entry, then the Gateway, and stops at the first that fails, also with
+  `--check`. Otherwise it sends both a `SIGHUP` and succeeds only when both
+  serve the bytes it read: `provider endpoints <digest> active in entry and
+  gateway`. Any other outcome fails and names each process's endpoints. A
+  process that serves other bytes, because it refused the file and kept its
+  last one or read another file, is named with the risk it leaves, such as `the
+  gateway still sends keys under endpoints <digest>: a rule the file no longer
+  holds may still be used`. `--wait` (30 s) bounds each request to a process
+  and the wait for both to confirm after the signal, not the whole command. One
+  that has not confirmed by then is named with the endpoints it last served,
+  and what it serves then is unknown: its reload may still finish later. Fix
+  the cause and run the command again until it succeeds; `--check` signals
+  nothing and says what each serves now. Under `tetral-server start`, run it
+  with the environment the processes started with. The entry and the Gateway
+  take `SIGHUP` as this reload, never as an end.
 - A model request already sent finishes. Every later one, also the next one of
   the same turn, is checked under the endpoints the Gateway serves then, and a
   new key or Session under those the entry serves. Removing a key's rule,
@@ -283,7 +285,8 @@ model names, never a key:
   `session.error` `credential_unavailable` and nothing is sent. Putting the
   rule and address back as they were makes it usable again.
 - Turning endpoints on, setting `TETRAL_PROVIDER_ENDPOINTS_FILE` where it was
-  unset, takes one restart (`systemctl restart tetral.target`). A file of
+  unset, or changing the path it names takes one restart (`systemctl restart
+  tetral.target`): a reload reads the path each process started with. A file of
   `{"endpoints": {}}` keeps them on with none configured, so that later
   changes take only a reload.
 - The Approval Reviewer of such a Session uses the platform key pool, as every
