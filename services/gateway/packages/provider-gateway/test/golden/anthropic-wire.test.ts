@@ -261,7 +261,8 @@ describe("provider golden fixture provenance", () => {
 					expect(entry.providerFamily === "anthropic" ? tools[0]!.input_schema : (tools[0]!.function as Record<string, unknown>).parameters).toEqual(searchSchema);
 				}
 				const outputSchemaJson = await readFile(ApprovalReviewerOutputSchemaUrl, "utf8");
-				const fields = Object.keys((JSON.parse(outputSchemaJson) as { readonly properties: Record<string, unknown> }).properties);
+				const outputSchema = JSON.parse(outputSchemaJson) as { readonly properties: Record<string, unknown> };
+				const fields = Object.keys(outputSchema.properties);
 				const strategy = reviewStrategy[lineupModelId]!;
 				const efforts = strategy === "unsupported" ? [lineupDefaultEffort[lineupModelId] ?? ""] : reviewerEfforts[entry.providerId];
 				expect(efforts, `review efforts of ${entry.providerId}`).toBeDefined();
@@ -291,8 +292,12 @@ describe("provider golden fixture provenance", () => {
 					if (strategy === "json_object") {
 						expect(review.response_format).toEqual({ type: "json_object" });
 						expect(JSON.stringify(review)).not.toContain("json_schema");
+					} else if (providersWithASchemaDialect.has(entry.providerId)) {
+						const promised = promisedJsonSchema(review, entry.providerFamily);
+						expect(Object.keys(promised?.properties ?? {}), `review at ${effort} schema`).toEqual(fields);
+						expect(promised?.required, `review at ${effort} schema`).toEqual(fields);
 					} else {
-						expect(Object.keys(promisedJsonSchema(review, entry.providerFamily)?.properties ?? {}), `review at ${effort} schema`).toEqual(fields);
+						expect(promisedJsonSchema(review, entry.providerFamily), `review at ${effort} schema`).toEqual(outputSchema);
 					}
 				}
 			} finally {
@@ -2982,8 +2987,8 @@ async function expectCapturedRequestFixture(
 	}
 }
 
-function promisedJsonSchema(body: Record<string, unknown>, family: string): { readonly properties?: Record<string, unknown> } | undefined {
-	type Format = { readonly type?: unknown; readonly schema?: { readonly properties?: Record<string, unknown> } };
+function promisedJsonSchema(body: Record<string, unknown>, family: string): { readonly properties?: Record<string, unknown>; readonly required?: unknown } | undefined {
+	type Format = { readonly type?: unknown; readonly schema?: { readonly properties?: Record<string, unknown>; readonly required?: unknown } };
 	const responseFormat = body.response_format as { readonly type?: unknown; readonly json_schema?: Format } | undefined;
 	const format: Format | undefined = family === "anthropic"
 		? (body.output_config as { readonly format?: Format } | undefined)?.format
