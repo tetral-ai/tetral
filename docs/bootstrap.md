@@ -269,14 +269,16 @@ model names, never a key:
   process that serves other bytes, because it refused the file and kept its
   last one or read another file, is named with the risk it leaves, such as `the
   gateway still sends keys under endpoints <digest>: a rule the file no longer
-  holds may still be used`. `--wait` (30 s) bounds each request to a process
-  and the wait for both to confirm after the signal, not the whole command. One
-  that has not confirmed by then is named with the endpoints it last served,
-  and what it serves then is unknown: its reload may still finish later. Fix
-  the cause and run the command again until it succeeds; `--check` signals
-  nothing and says what each serves now. Under `tetral-server start`, run it
-  with the environment the processes started with. The entry and the Gateway
-  take `SIGHUP` as this reload, never as an end.
+  holds may still be used`. `--wait` (30 s) is the timeout of each request to a
+  process and, after the signal, the window in which the command starts new
+  requests until both confirm; a request still under way when that window ends
+  can return and count, so the command can take longer. One that has not
+  confirmed is named with the endpoints it last served, and what it serves then
+  is unknown: its reload may still finish later. Fix the cause and run the
+  command again until it succeeds. `--check` only reads: it signals nothing and
+  says what each serves now. Under `tetral-server start`, run it with the
+  environment the processes started with. The entry and the Gateway take
+  `SIGHUP` as this reload, never as an end.
 - A model request already sent finishes. Every later one, also the next one of
   the same turn, is checked under the endpoints the Gateway serves then, and a
   new key or Session under those the entry serves. Removing a key's rule,
