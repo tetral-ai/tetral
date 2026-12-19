@@ -3,7 +3,7 @@ import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/norma
 import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
-import { classifyProviderStreamError } from "@tetral/gateway-lowering/src/errors.js";
+import { classifyProviderStreamError, ProviderRequestLoweringError } from "@tetral/gateway-lowering/src/errors.js";
 import type {
 	ProviderRequest,
 
@@ -113,6 +113,16 @@ const ApprovalReviewerOutputSchemaUrl = new URL(
 	import.meta.url,
 );
 
+const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
+	openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },
+	anthropic: { fixture: AnthropicFixtureUrl, credential: sessionAnthropicCredential },
+	deepseek: { fixture: DeepSeekFixtureUrl, credential: sessionDeepSeekCredential },
+	moonshotai: { fixture: KimiK3FixtureUrl, credential: sessionKimiCredential },
+	zai: { fixture: ZaiFixtureUrl, credential: sessionZaiCredential },
+	stepfun: { fixture: ZaiFixtureUrl, credential: sessionStepfunCredential },
+	minimax: { fixture: KimiK3FixtureUrl, credential: sessionMinimaxCredential },
+};
+
 describe("provider golden fixture provenance", () => {
 	test("requires date and model provenance on every JSON golden artifact", async () => {
 		const files = await collectGoldenJsonFixturePaths(
@@ -138,14 +148,19 @@ describe("provider golden fixture provenance", () => {
 		"stepfun/step-5": "max",
 		"minimax/minimax-m4": "max",
 	};
-	const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
-		openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },
-		anthropic: { fixture: AnthropicFixtureUrl, credential: sessionAnthropicCredential },
-		deepseek: { fixture: DeepSeekFixtureUrl, credential: sessionDeepSeekCredential },
-		moonshotai: { fixture: KimiK3FixtureUrl, credential: sessionKimiCredential },
-		zai: { fixture: ZaiFixtureUrl, credential: sessionZaiCredential },
-		stepfun: { fixture: ZaiFixtureUrl, credential: sessionStepfunCredential },
-		minimax: { fixture: KimiK3FixtureUrl, credential: sessionMinimaxCredential },
+	const reviewStrategy: Readonly<Record<string, "unsupported" | "native_json_schema" | "json_object">> = {
+		"openai/gpt-6.2-astra": "unsupported",
+		"openai/gpt-6.2-sol": "unsupported",
+		"openai/gpt-6-luna": "native_json_schema",
+		"anthropic/claude-opus-5-5": "native_json_schema",
+		"anthropic/claude-fable-5-2": "native_json_schema",
+		"anthropic/claude-sonnet-5-5": "native_json_schema",
+		"anthropic/claude-haiku-5-5": "native_json_schema",
+		"deepseek/deepseek-flash": "json_object",
+		"moonshotai/kimi-k3.1-pro": "unsupported",
+		"zai/glm-5.4": "unsupported",
+		"stepfun/step-5": "native_json_schema",
+		"minimax/minimax-m4": "unsupported",
 	};
 	const reviewerEfforts: Readonly<Record<string, readonly string[]>> = {
 		openai: ["none", "low", "medium", "high", "xhigh"],
@@ -170,8 +185,10 @@ describe("provider golden fixture provenance", () => {
 		$defs: { name: { type: "string" } },
 	};
 
-	test("the lineup has a default effort for every catalog model", () => {
-		expect(GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`)).toEqual(Object.keys(lineupDefaultEffort));
+	test("the lineup has a default effort and a review strategy for every catalog model", () => {
+		const lineup = GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`);
+		expect(lineup).toEqual(Object.keys(lineupDefaultEffort));
+		expect(lineup).toEqual(Object.keys(reviewStrategy));
 	});
 
 	for (const entry of GatewayModelCatalog) {
@@ -243,29 +260,39 @@ describe("provider golden fixture provenance", () => {
 				if (!providersWithASchemaDialect.has(entry.providerId)) {
 					expect(entry.providerFamily === "anthropic" ? tools[0]!.input_schema : (tools[0]!.function as Record<string, unknown>).parameters).toEqual(searchSchema);
 				}
-				for (const effort of reviewerEfforts[entry.providerId] ?? [""]) {
+				const outputSchemaJson = await readFile(ApprovalReviewerOutputSchemaUrl, "utf8");
+				const fields = Object.keys((JSON.parse(outputSchemaJson) as { readonly properties: Record<string, unknown> }).properties);
+				const strategy = reviewStrategy[lineupModelId]!;
+				const efforts = strategy === "unsupported" ? [lineupDefaultEffort[lineupModelId] ?? ""] : reviewerEfforts[entry.providerId];
+				expect(efforts, `review efforts of ${entry.providerId}`).toBeDefined();
+				for (const effort of efforts!) {
 					const sent = mock.requests.length;
-					let refusal = "";
-					try {
-						await collectEvents(
-							registry.stream({
-								request: validProviderRequest({
-									requestId: `req_lineup_review_${effort}`,
-									modelRequestId: `mreq_lineup_review_${effort}`,
-									requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
-									model: { providerId: entry.providerId, modelId: entry.modelId, variant: effort },
-									outputSchemaJson: JSON.stringify({ type: "object", properties: { outcome: { type: "string" } }, required: ["outcome"] }),
-								}),
-								credential: replay.credential(),
+					const refusal = await collectEvents(
+						registry.stream({
+							request: validProviderRequest({
+								requestId: `req_lineup_review_${effort}`,
+								modelRequestId: `mreq_lineup_review_${effort}`,
+								requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+								model: { providerId: entry.providerId, modelId: entry.modelId, variant: effort },
+								outputSchemaJson,
 							}),
-						);
-					} catch (error) {
-						refusal = String(error);
+							credential: replay.credential(),
+						}),
+					).then(() => undefined, (error: unknown) => error);
+					if (strategy === "unsupported") {
+						expect(mock.requests.length, `review at ${effort} sent`).toBe(sent);
+						expect((refusal as ProviderRequestLoweringError | undefined)?.providerError.code, `review at ${effort} refused`).toBe("provider_configuration_invalid");
+						continue;
 					}
-					if (mock.requests.length === sent) {
-						expect(refusal).toContain("does not support the required structured output");
+					expect(refusal, `review at ${effort} refused`).toBeUndefined();
+					expect(mock.requests.length, `review at ${effort} sent`).toBe(sent + 1);
+					const review = mock.requests.at(-1)!.body;
+					expect(capturedEffort(review, entry.providerFamily), `review at ${effort}`).toBe(effort);
+					if (strategy === "json_object") {
+						expect(review.response_format).toEqual({ type: "json_object" });
+						expect(JSON.stringify(review)).not.toContain("json_schema");
 					} else {
-						expect(capturedEffort(mock.requests.at(-1)!.body, entry.providerFamily), `reviewer effort ${effort}`).toBe(effort);
+						expect(Object.keys(promisedJsonSchema(review, entry.providerFamily)?.properties ?? {}), `review at ${effort} schema`).toEqual(fields);
 					}
 				}
 			} finally {
@@ -410,53 +437,33 @@ describe("provider golden fixture provenance", () => {
 });
 
 describe("multi-Tool captured provider wire composition", () => {
-	test("preserves grouped call and result identity after independent durable settlements", async () => {
-		const scenarios: readonly {
-			readonly family: ProviderWireFamily;
-			readonly request: ProviderRequest;
-			readonly credential: ResolvedProviderCredential;
-			readonly fixture: URL;
-		}[] = [
-			{
-				family: "anthropic",
-				request: anthropicGoldenRequest(),
-				credential: sessionAnthropicCredential(),
-				fixture: AnthropicFixtureUrl,
-			},
-			{
-				family: "openai",
-				request: openAIGoldenRequest(),
-				credential: sessionOpenAICredential(),
-				fixture: OpenAIFixtureUrl,
-			},
-			{
-				family: "openai-compatible",
-				request: zaiGoldenRequest(),
-				credential: sessionZaiCredential(),
-				fixture: ZaiFixtureUrl,
-			},
-		];
-
-		for (const scenario of scenarios) {
-			const mock = createMockAnthropicServer(
-				await readFile(scenario.fixture, "utf8"),
-			);
+	const providersThatRewriteToolCallIds = new Set(["anthropic", "minimax"]);
+	for (const entry of GatewayModelCatalog) {
+		const lineupModelId = `${entry.providerId}/${entry.modelId}`;
+		test(`preserves grouped call and result identity for ${lineupModelId} after independent durable settlements`, async () => {
+			const replay = providerReplay[entry.providerId]!;
+			const request = validProviderRequest({
+				requestId: "req_multi_tool",
+				modelRequestId: "mreq_multi_tool",
+				model: { providerId: entry.providerId, modelId: entry.modelId, variant: "" },
+			});
+			const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
 			const registry = new ProviderClientRegistry({ fetch: mock.fetch });
 			try {
-				const afterFirstSettlement = multiToolHistoryRequest(scenario.request, [
+				const afterFirstSettlement = multiToolHistoryRequest(request, [
 					"call/shared",
 				]);
 				expect(providerContextPendingToolCallIds(afterFirstSettlement)).toEqual(
 					["call:shared", "call_gamma"],
 				);
-				const afterSecondSettlement = multiToolHistoryRequest(scenario.request, [
+				const afterSecondSettlement = multiToolHistoryRequest(request, [
 					"call/shared",
 					"call:shared",
 				]);
 				expect(providerContextPendingToolCallIds(afterSecondSettlement)).toEqual([
 					"call_gamma",
 				]);
-				const settledRequest = multiToolHistoryRequest(scenario.request, [
+				const settledRequest = multiToolHistoryRequest(request, [
 					"call/shared",
 					"call:shared",
 					"call_gamma",
@@ -465,12 +472,12 @@ describe("multi-Tool captured provider wire composition", () => {
 				await collectEvents(
 					registry.stream({
 						request: settledRequest,
-						credential: scenario.credential,
+						credential: replay.credential(),
 					}),
 				);
 
 				expect(mock.requests).toHaveLength(1);
-				assertCapturedMultiToolWire(scenario.family, mock.requests[0]!.body, [
+				assertCapturedMultiToolWire(entry.providerFamily as ProviderWireFamily, mock.requests[0]!.body, providersThatRewriteToolCallIds.has(entry.providerId), [
 					"call/shared",
 					"call:shared",
 					"call_gamma",
@@ -478,8 +485,8 @@ describe("multi-Tool captured provider wire composition", () => {
 			} finally {
 				await mock.close();
 			}
-		}
-	});
+		});
+	}
 
 	test("emits no invented Anthropic Assistant text for completed MCP, errored builtin, and reasoning-only history", async () => {
 		const mock = createMockAnthropicServer(
@@ -2378,11 +2385,12 @@ function providerContextPendingToolCallIds(
 function assertCapturedMultiToolWire(
 	family: ProviderWireFamily,
 	body: Record<string, unknown>,
+	idsRewritten: boolean,
 	expectedResultIds: readonly string[],
 ): void {
 	const wire = capturedToolWire(family, body);
 	const originalCallIds: string[] = MultiToolCalls.map((call) => call.modelToolCallId);
-	const expectedCallIds: string[] = family === "anthropic"
+	const expectedCallIds: string[] = idsRewritten
 		? ["call_shared", "call_shared_2", "call_gamma"]
 		: originalCallIds;
 	const providerIdByOriginal = new Map<string, string>(
@@ -2972,6 +2980,17 @@ async function expectCapturedRequestFixture(
 	for (const field of expected.absentBodyFields ?? []) {
 		expect(captured.body).not.toHaveProperty(field);
 	}
+}
+
+function promisedJsonSchema(body: Record<string, unknown>, family: string): { readonly properties?: Record<string, unknown> } | undefined {
+	type Format = { readonly type?: unknown; readonly schema?: { readonly properties?: Record<string, unknown> } };
+	const responseFormat = body.response_format as { readonly type?: unknown; readonly json_schema?: Format } | undefined;
+	const format: Format | undefined = family === "anthropic"
+		? (body.output_config as { readonly format?: Format } | undefined)?.format
+		: family === "openai"
+			? (body.text as { readonly format?: Format } | undefined)?.format
+			: { ...responseFormat?.json_schema, type: responseFormat?.type };
+	return format?.type === "json_schema" ? format.schema : undefined;
 }
 
 function capturedEffort(body: Record<string, unknown>, family: string): unknown {

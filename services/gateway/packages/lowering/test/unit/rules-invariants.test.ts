@@ -111,24 +111,6 @@ describe("provider lowering rule invariants", () => {
     }
   });
 
-  test("structured output with a JSON schema is the strategy of luna and the Anthropic models", () => {
-    const strategy = Object.fromEntries(GatewayProviderRules.map((rules) => [`${rules.providerId}/${rules.modelId}`, rules.structuredOutputStrategy]));
-    expect(strategy).toEqual({
-      "openai/gpt-6.2-astra": "unsupported",
-      "openai/gpt-6.2-sol": "unsupported",
-      "openai/gpt-6-luna": "native_json_schema",
-      "anthropic/claude-opus-5-5": "native_json_schema",
-      "anthropic/claude-fable-5-2": "native_json_schema",
-      "anthropic/claude-sonnet-5-5": "native_json_schema",
-      "anthropic/claude-haiku-5-5": "native_json_schema",
-      "deepseek/deepseek-flash": "json_object",
-      "moonshotai/kimi-k3.1-pro": "unsupported",
-      "zai/glm-5.4": "unsupported",
-      "stepfun/step-5": "native_json_schema",
-      "minimax/minimax-m4": "unsupported",
-    });
-  });
-
   test("supported media follow the lineup media", () => {
     const media = Object.fromEntries(GatewayProviderRules.map((rules) => [`${rules.providerId}/${rules.modelId}`, rules.supportedMedia]));
     const imageAndPdf = { exactMimes: ["application/pdf"], mimePrefixes: ["image/"] };
