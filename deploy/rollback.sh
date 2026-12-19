@@ -143,8 +143,16 @@ if [ "$previous" = "$current" ]; then
   exit 1
 fi
 server "$previous/bin/tetral-server" verify-install
-if ! server "$previous/bin/tetral-server" --home "$home" status schema >/dev/null 2>&1; then
-  echo "rollback: $(basename "$previous") does not serve the schema the database now has; nothing was changed, and a rollback restores a backup instead" >&2
+if ! checked=$(server "$previous/bin/tetral-server" --home "$home" status schema 2>&1); then
+  said=$(sed -n 's/^schema: //p' <<<"$checked" | tail -n 1)
+  case "$said" in
+    *"not match this binary" | *"is ahead of this binary")
+      echo "rollback: $(basename "$previous") does not serve the schema the database now has ($said); nothing was changed, and a rollback restores a backup instead" >&2
+      ;;
+    *)
+      echo "rollback: whether $(basename "$previous") serves the schema could not be checked (${said:-$(tail -n 1 <<<"$checked")}); nothing was changed: an unknown answer never puts an older release back. Run it again once the check can run" >&2
+      ;;
+  esac
   exit 1
 fi
 

@@ -148,11 +148,15 @@ serves_schema() {
   server "$1/bin/tetral-server" --home "$home" status schema >/dev/null 2>&1
 }
 
+name_previous() {
+  ln -sfn "$1" "$prefix/.previous-next"
+  mv -T "$prefix/.previous-next" "$prefix/previous"
+}
+
 keep_previous() {
   local release=$1
   if [ -n "$release" ] && serves_schema "$release"; then
-    ln -sfn "$release" "$prefix/.previous-next"
-    mv -T "$prefix/.previous-next" "$prefix/previous"
+    name_previous "$release"
     return
   fi
   rm -f "$prefix/previous"
@@ -241,10 +245,13 @@ go_back() {
       *"not match this binary" | *"is ahead of this binary")
         keep_previous "$current"
         echo "promote: $(basename "$current") does not serve the schema $name migrated the database to ($said), so $name is left current and stopped. Fix what kept it from becoming ready and promote it again, or restore the backup taken before the upgrade; nothing is restored automatically" >&2
-        exit 1
+        ;;
+      *)
+        name_previous "$current"
+        echo "promote: whether $(basename "$current") serves the schema could not be checked (${said:-$(tail -n 1 <<<"$checked")}), so $name is left current and stopped: an unknown answer never puts an older release back. Once the check can run, run deploy/rollback.sh, or fix what kept $name from becoming ready and promote it again; nothing is restored automatically" >&2
         ;;
     esac
-    echo "promote: whether $(basename "$current") serves the schema could not be checked (${said:-$(tail -n 1 <<<"$checked")}); going back to it" >&2
+    exit 1
   fi
   switch "$current"
   if came_up "$current"; then

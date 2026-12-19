@@ -4,21 +4,65 @@
     "valid": true,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "two endpoint IDs",
+    "valid": true,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        },
+        "sentinel-alias-2": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-other.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -37,19 +81,119 @@
     "valid": true,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": null
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "an endpoint ID repeated with another base_url",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}, \"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-other.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "a model repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\", \"stepfun/step-5\": \"sentinel-upstream-2\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "a label key repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\", \"sentinel-key\": \"sentinel-value-2\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "a field repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"base_url\": \"https://sentinel-other.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "endpoints repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {}, \"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "endpoints in another case",
+    "valid": false,
+    "file": {
+      "Endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a field in another case",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "Provider_ID": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule's field in another case",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "Workspace_ID": "sentinel-workspace"
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -91,7 +235,7 @@
   {
     "case": "no JSON",
     "valid": false,
-    "raw": "endpoints"
+    "raw": "sentinel-text"
   },
   {
     "case": "the ID 'One'",
@@ -100,19 +244,19 @@
       "endpoints": {
         "One": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -126,19 +270,19 @@
       "endpoints": {
         "": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -152,19 +296,19 @@
       "endpoints": {
         "stepfun": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -178,19 +322,19 @@
       "endpoints": {
         "-one": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -202,24 +346,24 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ],
-          "region": "x"
+          "region": "sentinel-region"
         }
       }
     }
@@ -229,20 +373,20 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
-          "base_url": "https://one.example.test/v1",
+        "sentinel-alias": {
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -254,21 +398,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": null,
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -280,21 +424,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": 7,
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -306,20 +450,20 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -331,21 +475,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
           "base_url": null,
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -357,21 +501,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
           "base_url": 7,
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -383,18 +527,18 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -406,19 +550,19 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": null,
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -430,19 +574,19 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": 7,
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -454,11 +598,11 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           }
         }
       }
@@ -469,11 +613,11 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": null
         }
@@ -485,11 +629,11 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": 7
         }
@@ -501,21 +645,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -527,21 +671,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
           "base_url": "",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -553,19 +697,19 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {},
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -577,11 +721,11 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": []
         }
@@ -593,21 +737,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "minimax",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -615,25 +759,25 @@
     }
   },
   {
-    "case": "the base_url http://one.example.test/v1",
+    "case": "a provider outside the lineup",
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
-          "provider_id": "stepfun",
-          "base_url": "http://one.example.test/v1",
+        "sentinel-alias": {
+          "provider_id": "sentinel-provider",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -641,25 +785,25 @@
     }
   },
   {
-    "case": "the base_url https://one.example.test/v1/",
+    "case": "the base_url http://sentinel-host.example.test/v1",
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1/",
+          "base_url": "http://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -667,25 +811,25 @@
     }
   },
   {
-    "case": "the base_url https://user@one.example.test/v1",
+    "case": "the base_url https://sentinel-host.example.test/v1/",
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://user@one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1/",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -693,25 +837,25 @@
     }
   },
   {
-    "case": "the base_url https://one.example.test/v1?x=1",
+    "case": "the base_url https://sentinel-user@sentinel-host.example.test/v1",
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1?x=1",
+          "base_url": "https://sentinel-user@sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -719,25 +863,25 @@
     }
   },
   {
-    "case": "the base_url https://one.example.test/v1?",
+    "case": "the base_url https://sentinel-host.example.test/v1?sentinel=1",
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1?",
+          "base_url": "https://sentinel-host.example.test/v1?sentinel=1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -745,25 +889,51 @@
     }
   },
   {
-    "case": "the base_url https://one.example.test/v1#x",
+    "case": "the base_url https://sentinel-host.example.test/v1?",
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1#x",
+          "base_url": "https://sentinel-host.example.test/v1?",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url https://sentinel-host.example.test/v1#sentinel",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1#sentinel",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -775,21 +945,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
           "base_url": "https://",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -801,21 +971,21 @@
     "valid": true,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test",
+          "base_url": "https://sentinel-host.example.test",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -827,21 +997,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-4": "x"
+            "stepfun/sentinel-model": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -853,22 +1023,22 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "x",
-            "minimax/minimax-m4": "y"
+            "stepfun/step-5": "sentinel-upstream",
+            "minimax/minimax-m4": "sentinel-upstream-2"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -880,21 +1050,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
             "stepfun/step-5": ""
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -906,21 +1076,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
             "stepfun/step-5": 5
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -932,21 +1102,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            "stepfun/step-5": "sentinelxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -958,16 +1128,16 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
-            "wksp_1",
+            "sentinel-workspace",
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -979,22 +1149,22 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               },
-              "role": "x"
+              "role": "sentinel-role"
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1006,20 +1176,20 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1031,21 +1201,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
               "workspace_id": "",
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1057,21 +1227,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
               "workspace_id": 1,
               "metadata": {
-                "team": "a"
+                "sentinel-key": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1083,21 +1253,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": [
-                "team"
+                "sentinel-key"
               ]
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1109,21 +1279,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": 1
+                "sentinel-key": 1
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1135,21 +1305,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "": "a"
+                "": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1161,21 +1331,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "a"
+                "sentinelkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "sentinel-value"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1187,21 +1357,21 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "team": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+                "sentinel-key": "sentinelvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1213,37 +1383,37 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "k0": "v",
-                "k1": "v",
-                "k2": "v",
-                "k3": "v",
-                "k4": "v",
-                "k5": "v",
-                "k6": "v",
-                "k7": "v",
-                "k8": "v",
-                "k9": "v",
-                "k10": "v",
-                "k11": "v",
-                "k12": "v",
-                "k13": "v",
-                "k14": "v",
-                "k15": "v",
-                "k16": "v"
+                "sentinel-k0": "sentinel-v",
+                "sentinel-k1": "sentinel-v",
+                "sentinel-k2": "sentinel-v",
+                "sentinel-k3": "sentinel-v",
+                "sentinel-k4": "sentinel-v",
+                "sentinel-k5": "sentinel-v",
+                "sentinel-k6": "sentinel-v",
+                "sentinel-k7": "sentinel-v",
+                "sentinel-k8": "sentinel-v",
+                "sentinel-k9": "sentinel-v",
+                "sentinel-k10": "sentinel-v",
+                "sentinel-k11": "sentinel-v",
+                "sentinel-k12": "sentinel-v",
+                "sentinel-k13": "sentinel-v",
+                "sentinel-k14": "sentinel-v",
+                "sentinel-k15": "sentinel-v",
+                "sentinel-k16": "sentinel-v"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1255,36 +1425,36 @@
     "valid": true,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {
-                "k0": "v",
-                "k1": "v",
-                "k2": "v",
-                "k3": "v",
-                "k4": "v",
-                "k5": "v",
-                "k6": "v",
-                "k7": "v",
-                "k8": "v",
-                "k9": "v",
-                "k10": "v",
-                "k11": "v",
-                "k12": "v",
-                "k13": "v",
-                "k14": "v",
-                "k15": "v"
+                "sentinel-k0": "sentinel-v",
+                "sentinel-k1": "sentinel-v",
+                "sentinel-k2": "sentinel-v",
+                "sentinel-k3": "sentinel-v",
+                "sentinel-k4": "sentinel-v",
+                "sentinel-k5": "sentinel-v",
+                "sentinel-k6": "sentinel-v",
+                "sentinel-k7": "sentinel-v",
+                "sentinel-k8": "sentinel-v",
+                "sentinel-k9": "sentinel-v",
+                "sentinel-k10": "sentinel-v",
+                "sentinel-k11": "sentinel-v",
+                "sentinel-k12": "sentinel-v",
+                "sentinel-k13": "sentinel-v",
+                "sentinel-k14": "sentinel-v",
+                "sentinel-k15": "sentinel-v"
               }
             },
             {
-              "workspace_id": "wksp_2"
+              "workspace_id": "sentinel-workspace-2"
             }
           ]
         }
@@ -1296,18 +1466,18 @@
     "valid": false,
     "file": {
       "endpoints": {
-        "one": {
+        "sentinel-alias": {
           "provider_id": "stepfun",
-          "base_url": "https://one.example.test/v1",
+          "base_url": "https://sentinel-host.example.test/v1",
           "models": {
-            "stepfun/step-5": "step-one"
+            "stepfun/step-5": "sentinel-upstream"
           },
           "allow": [
             {
-              "workspace_id": "wksp_1"
+              "workspace_id": "sentinel-workspace"
             },
             {
-              "workspace_id": "wksp_1",
+              "workspace_id": "sentinel-workspace",
               "metadata": {}
             }
           ]

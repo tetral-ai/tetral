@@ -258,9 +258,13 @@ model names, never a key:
   back as they were makes it usable again.
 - The Approval Reviewer of such a Session uses the platform key pool, as every
   Reviewer does, so a review sends the transcript to the platform's provider.
-- A Gateway of a release before endpoints finds no key where it reads an
-  ordinary one, so after going back to such a release these Sessions end with
-  `credential_unavailable` and their keys are never sent.
+- Turn endpoints on only once the release that brings them is current and
+  serves, after its promotion succeeded. Every published release that serves
+  the schema of that release knows endpoints, and alpha.4 serves no part of it:
+  going back past it is the restore of the backup taken before that upgrade.
+  The Gateway of a build without endpoints would find no key where it reads an
+  ordinary one, so the key is never sent there; its entry would not keep a key's
+  binding through a rotation, which is why such a build is no rollback target.
 
 ## Upgrade and rollback
 
@@ -301,17 +305,20 @@ whether it serves the schema. If it does, the script puts it back, starts it and
 checks it the same way. If it says the schema does not match it, as alpha.4 says
 of a database the release after it migrated, the script leaves the new release
 current and its units stopped: fix what kept it from becoming ready and promote
-it again, or restore the backup taken before the upgrade. If the answer is not
-one of these, for example when the database cannot be reached, the script says
-so and puts the release before back as above. It exits with an error in each
+it again, or restore the backup taken before the upgrade. If the check gives no
+answer, for example when the database cannot be reached, the script says so and
+also leaves the new release current and stopped, since an unknown answer never
+puts an older release back: once the check can run, `deploy/rollback.sh` puts
+the release before back if it serves the schema. It exits with an error in each
 case, even when that release serves again, and never restores a backup itself.
 On a first installation there is no release to put back, and the units stay
 stopped.
 
-`/opt/tetral/previous` names the release to roll back to only while that
-release's own `tetral-server status schema` accepts the database: after a
-promotion the release that served before it, after a failed one the
-`previous` it had, and no release when the schema has moved past it. Run as
+`/opt/tetral/previous` names the release to roll back to: after a promotion the
+release that served before it while that release's own `tetral-server status
+schema` accepts the database, after a failed one whose check gave no answer
+that release, after any other failed one the `previous` it had, and no release
+when the schema has moved past it. Run as
 root, it runs each `tetral-server` command as the user `tetral`
 (`TETRAL_USER` names another), so that the home stays that user's.
 
@@ -324,8 +331,9 @@ deploy/rollback.sh
 ```
 
 swaps `current` and `previous` with the same stop and the same check of the
-processes, and changes nothing when `previous` does not serve the schema the
-database has. If the release it starts fails the check, the script leaves it
+processes, and changes nothing unless `previous` answers that it serves the
+schema the database has: a refusal and a check that cannot run both leave
+everything as it is. If the release it starts fails the check, the script leaves it
 as the current one, with its processes as they are for inspection. Neither
 script changes the schema back: a release serves the schema of the release
 after it ([`database/README.md`](../database/README.md)), so the old programs
@@ -337,7 +345,11 @@ changes a constraint of its key table
 Take a backup just before that upgrade (`systemctl start tetral-backup`, and
 wait for it to succeed); going back to alpha.4 afterwards is the
 [restore](#backup-and-restore) of that backup, which loses what was written
-since. The workflow `promote` runs either script
+since. A release's schema check covers its tables and constraints, not what a
+later release keeps inside encrypted values, so only published releases are
+rollback targets: a build of a commit between two of them can pass the check
+without knowing such data, as with keys bound to
+[provider endpoints](#provider-endpoints). The workflow `promote` runs either script
 on a server over SSH when started by hand ([CI](testing.md#ci)).
 
 ### When the units do not all run the current release

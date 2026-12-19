@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -57,8 +58,29 @@ func TestAKeyBoundToAnEndpointIsSentOnlyThereForTheWorkspaceLabelsAndModelsItsRu
 			t.Fatal(err)
 		}
 	}
-	operate()
 	c.env = append(c.env, "TETRAL_PROVIDER_ENDPOINTS_FILE="+file)
+	one, _ := json.Marshal(endpoints["one"])
+	two, _ := json.Marshal(endpoints["two"])
+	if err := os.WriteFile(file, fmt.Appendf(nil, `{"endpoints": {"one": %s, "one": %s}}`, one, two), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.expectsErrors("entry", "startup.failed")
+	c.expectsErrors("gateway", "workload.command_failed", "startup_failed")
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	output, err := c.command(ctx, nil, nil, "start")
+	cancel()
+	if err == nil {
+		t.Fatalf("Engine started on a file that names the endpoint one twice, at two addresses: %s", output)
+	}
+	if c.recordsOf("invalid provider endpoints file") == "" {
+		t.Errorf("the Gateway recorded no refusal of the endpoints file%s", c.recordedFailures())
+	}
+	for _, value := range []string{file, "one.endpoints.test", "two.endpoints.test"} {
+		if strings.Contains(output, value) || c.recordsOf(value) != "" {
+			t.Errorf("the refused start names %s:%s\n%s", value, c.recordsOf(value), output)
+		}
+	}
+	operate()
 	c.start()
 
 	const (

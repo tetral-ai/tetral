@@ -32,28 +32,75 @@ export interface EndpointRoute {
 }
 
 // The Gateway checks the file apart from Entry, so that a file Entry would
-// refuse never routes a key here either.
+// refuse never routes a key here either. A refusal names no value of the file.
 export function loadProviderEndpoints(path: string | undefined): ProviderEndpoints {
   if (path === undefined || path === "") {
     return new Map();
   }
   if (!isAbsolute(path)) {
-    throw new Error(`${ProviderEndpointsSetting}: the path is not absolute`);
+    throw refusal("the path is not absolute");
   }
-  const file: unknown = JSON.parse(readFileSync(path, "utf8"));
+  let text: string;
+  let file: unknown;
+  try {
+    text = readFileSync(path, "utf8");
+    file = JSON.parse(text);
+  } catch {
+    throw refusal("the file cannot be read as JSON");
+  }
+  if (repeatsAKey(text)) {
+    throw refusal("an object of the file repeats a key");
+  }
   if (!isRecord(file) || Object.keys(file).some((key) => key !== "endpoints") || !isRecord(file.endpoints)) {
-    throw new Error(`${ProviderEndpointsSetting}: the file is not an object of endpoints`);
+    throw refusal("the file is not an object of endpoints");
   }
   const providers = new Set(GatewayModelCatalog.map((entry) => entry.providerId));
   const endpoints = new Map<string, ProviderEndpoint>();
-  for (const [id, raw] of Object.entries(file.endpoints)) {
+  for (const [n, [id, raw]] of Object.entries(file.endpoints).entries()) {
     const endpoint = parseEndpoint(raw);
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(id) || providers.has(id) || endpoint === undefined) {
-      throw new Error(`${ProviderEndpointsSetting}: endpoint ${JSON.stringify(id)} is not valid`);
+      throw refusal(`endpoint ${n + 1} is not valid`);
     }
     endpoints.set(id, endpoint);
   }
   return endpoints;
+}
+
+function refusal(problem: string): Error {
+  return new Error(`${ProviderEndpointsSetting}: ${problem}`);
+}
+
+// JSON.parse keeps the last of two equal keys; the file is refused instead.
+function repeatsAKey(text: string): boolean {
+  const open: (Set<string> | undefined)[] = [];
+  let atKey = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      const keys = open.at(-1);
+      if (atKey && keys !== undefined) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        if (keys.has(key)) return true;
+        keys.add(key);
+        atKey = false;
+      }
+      i = end;
+    } else if (char === "{") {
+      open.push(new Set());
+      atKey = true;
+    } else if (char === "[") {
+      open.push(undefined);
+      atKey = false;
+    } else if (char === "}" || char === "]") {
+      open.pop();
+      atKey = false;
+    } else if (char === ",") {
+      atKey = open.at(-1) !== undefined;
+    }
+  }
+  return false;
 }
 
 export function endpointRoute(
