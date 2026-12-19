@@ -4,6 +4,11 @@
       "from_sha256": "bbc1495149b68e5d3eeccacae4bca68531d5a43ccca1ddf3fd0d27fc21a5ab31",
       "to_sha256": "f3450f537689114d1dfe7e24a78da475939e3cfff17e5d07bf65d9095bdb6fce",
       "reason": "the first version of the v1 contract replaces the pre-release file: one workspace header, no beta marker, no field that was always null, paged models, plain schema names"
+    },
+    {
+      "from_sha256": "f3450f537689114d1dfe7e24a78da475939e3cfff17e5d07bf65d9095bdb6fce",
+      "to_sha256": "09a8c8c7369e7bb852d7052142cc3aa974135a528af5e8aba490d1987e023175",
+      "reason": "adds stepfun/step-5, minimax/minimax-m4 and zai/glm-5.4 to the closed model enum of requests (EngineAgentModelID) and takes zai/glm-5.3 out of it; a model an answer names (EngineAgentModelConfig.id, read in Agents, Sessions and their threads, and ModelInfo.id of /v1/models) is EngineResponseModelID, a provider/model string of a fixed shape, and ModelInfo.line a string of a fixed shape, so that a version stored with a model the lineup no longer offers, or one a later release adds, reads on every page"
     }
   ]
 }

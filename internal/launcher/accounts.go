@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/encryption"
 	"github.com/tetral-ai/tetral/internal/id"
@@ -36,10 +37,8 @@ func CreateWorkspace(ctx context.Context, home Home, name string) (string, error
 }
 
 func AddProviderKey(ctx context.Context, home Home, provider, keyID string, secret io.Reader) (string, error) {
-	switch provider {
-	case "anthropic", "openai", "deepseek":
-	default:
-		return "", fmt.Errorf("the provider must be anthropic, openai or deepseek")
+	if !agent.IsPlatformHostedProvider(provider) {
+		return "", fmt.Errorf("the provider must be %s", strings.Join(agent.PlatformHostedProviders(), ", "))
 	}
 	if keyID == "" {
 		keyID = id.New("pfk_")

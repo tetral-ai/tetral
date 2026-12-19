@@ -144,6 +144,16 @@ describe("Gateway platform key pool", () => {
       { name: "zai rate", providerId: "zai", statusCode: 429, body: { error: { code: 1308, message: "retry in 7 seconds" } }, wantAction: "cooling" },
       { name: "zai auth", providerId: "zai", statusCode: 401, body: { error: { code: 1001 } }, wantAction: "quarantine" },
       { name: "zai quota", providerId: "zai", statusCode: 429, body: { error: { code: 1113 } }, wantAction: "quarantine" },
+      { name: "stepfun rate", providerId: "stepfun", statusCode: 429, body: { code: 429, msg: "Too many requests" }, wantAction: "cooling" },
+      { name: "stepfun auth", providerId: "stepfun", statusCode: 401, body: { code: 401, msg: "Invalid API Key!" }, wantAction: "quarantine" },
+      { name: "stepfun forbidden", providerId: "stepfun", statusCode: 403, body: { code: 403, msg: "Forbidden" }, wantAction: "quarantine" },
+      { name: "stepfun quota", providerId: "stepfun", statusCode: 402, body: { code: 402, msg: "Quota exhausted" }, wantAction: "quarantine" },
+      { name: "minimax rate", providerId: "minimax", statusCode: 429, body: { type: "error", error: { type: "rate_limit_error", message: "RPM / TPM / connection-count or other rate limit triggered." } }, wantAction: "cooling" },
+      { name: "minimax auth", providerId: "minimax", statusCode: 401, body: { type: "error", error: { type: "authentication_error", message: "API key missing or invalid." } }, wantAction: "quarantine" },
+      { name: "minimax permission", providerId: "minimax", statusCode: 403, body: { type: "error", error: { type: "permission_error", message: "No permission to access this model or path." } }, wantAction: "quarantine" },
+      { name: "minimax request invalid", providerId: "minimax", statusCode: 400, body: { type: "error", error: { type: "invalid_request_error", message: "messages.0.content.1: unsupported content type" } }, wantAction: "fail-fast" },
+      { name: "minimax overloaded", providerId: "minimax", statusCode: 529, body: { type: "error", error: { type: "overloaded_error", message: "Upstream model overloaded; retryable." } }, wantAction: "retryable" },
+      { name: "minimax billing", providerId: "minimax", statusCode: 402, body: { type: "error", error: { type: "billing_error", message: "quota exhausted" } }, wantAction: "quarantine" },
     ];
 
     for (const testCase of cases) {
@@ -349,7 +359,7 @@ describe("Gateway platform key pool", () => {
         retryable: true,
       },
     });
-    for (const providerId of ["deepseek", "zai"] as const) {
+    for (const providerId of ["deepseek", "zai", "stepfun"] as const) {
       expect(classifyProviderFailure(providerId, { statusCode: 404, body: {} }), providerId).toMatchObject({
         action: "retryable",
         providerError: {

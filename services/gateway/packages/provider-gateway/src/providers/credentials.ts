@@ -7,6 +7,8 @@ import { reviewerThreadRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { normalizeProviderError } from "@tetral/gateway-lowering/src/errors.js";
 import { lookupGatewayModel } from "./catalog.js";
 import { decryptAES256GCM } from "./crypto.js";
+import { endpointRoute } from "./endpoints.js";
+import type { EndpointBinding, EndpointRoute, ProviderEndpoints } from "./endpoints.js";
 import { parseCanonicalOpenAIOAuthExpiry } from "./openai-oauth-expiry.js";
 import {
   decryptPlatformProviderKeyRows,
@@ -53,6 +55,7 @@ export interface SessionProviderAuthRow {
   readonly encryptedAuth?: Uint8Array | undefined;
   readonly archived: boolean;
   readonly revoked: boolean;
+  readonly sessionMetadata?: Readonly<Record<string, string>> | undefined;
 }
 
 export type ProviderCredentialResolverResult =
@@ -73,6 +76,7 @@ export interface ResolvedSessionAPIKeyCredential {
   readonly credentialId: string;
   readonly accessMode: string;
   readonly apiKey: string;
+  readonly endpoint?: EndpointRoute | undefined;
 }
 
 export interface ResolvedSessionOAuthCredential {
@@ -93,7 +97,7 @@ export interface ResolvedPlatformCredential {
   readonly source: "platform";
   readonly authType: "provider_api_key";
   readonly providerId: PlatformHostedProviderId;
-  readonly supplyMode: Extract<GatewaySupplyMode, "anthropic-api-key" | "openai-api-key" | "deepseek-api-key">;
+  readonly supplyMode: Extract<GatewaySupplyMode, "anthropic-api-key" | "openai-api-key" | "deepseek-api-key" | "stepfun-api-key" | "minimax-api-key">;
   readonly platformKey: PlatformProviderKey;
 }
 
@@ -101,6 +105,7 @@ export interface ProviderCredentialResolverOptions {
   readonly store: GatewayCredentialStore;
   readonly platformPool: PlatformCredentialPool;
   readonly masterKeyHex: string;
+  readonly endpoints?: ProviderEndpoints | undefined;
 }
 
 export interface PlatformCredentialPool {
@@ -113,6 +118,8 @@ interface SessionCredentialAuth {
   readonly provider_id?: string | undefined;
   readonly access_mode?: string | undefined;
   readonly token?: string | undefined;
+  readonly endpoint_token?: string | undefined;
+  readonly endpoint_binding?: EndpointBinding | undefined;
   readonly access_token?: string | undefined;
   readonly refresh_token?: string | undefined;
   readonly expires_at?: string | undefined;
@@ -130,6 +137,7 @@ interface SessionProviderAuthSQLRow {
   readonly encrypted_auth?: unknown;
   readonly archived_at?: string | null | undefined;
   readonly revoked_at?: string | null | undefined;
+  readonly session_metadata?: string | null | undefined;
 }
 
 interface PlatformProviderKeySQLRow {
@@ -170,12 +178,16 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
             c.access_mode AS credential_access_mode,
             c.encrypted_auth,
             c.archived_at,
-            c.revoked_at
+            c.revoked_at,
+            s.metadata_json AS session_metadata
           FROM session_provider_auth spa
           LEFT JOIN credentials c
             ON c.workspace_id = spa.workspace_id
            AND c.vault_id = spa.vault_id
            AND c.id = spa.credential_id
+          LEFT JOIN sessions s
+            ON s.workspace_id = spa.workspace_id
+           AND s.id = spa.session_id
           WHERE spa.workspace_id = ${input.workspaceId}
             AND spa.session_id = ${input.sessionId}
             AND spa.provider_id = ${input.providerId}
@@ -202,7 +214,7 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
         FROM platform_provider_keys
         ORDER BY provider_id, status, priority, key_id
       `;
-      return rows.map(platformProviderKeyRowFromSQL);
+      return rows.flatMap((row) => platformHostedProviderId(row.provider_id) === undefined ? [] : [platformProviderKeyRowFromSQL(row)]);
     });
   }
 }
@@ -293,7 +305,7 @@ export class ProviderCredentialResolver {
     if (row === undefined) {
       return await this.resolvePlatform(entry, options);
     }
-    return await this.resolveSession(row, entry);
+    return await this.resolveSession(row, entry, request.workspaceId);
   }
 
   recordPlatformFailure(keyId: string, classification: ProviderFailureClassification): void {
@@ -329,7 +341,7 @@ export class ProviderCredentialResolver {
     };
   }
 
-  private async resolveSession(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry): Promise<ProviderCredentialResolverResult> {
+  private async resolveSession(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry, workspaceId: string): Promise<ProviderCredentialResolverResult> {
     if (
       row.providerId !== entry.providerId ||
       row.credentialAuthType === undefined ||
@@ -357,14 +369,25 @@ export class ProviderCredentialResolver {
       return credentialUnavailable();
     }
     if (row.credentialAuthType === "provider_api_key") {
-      return this.resolveSessionAPIKey(row, entry, auth);
+      return this.resolveSessionAPIKey(row, entry, auth, workspaceId);
     }
     return this.resolveSessionOAuth(row, entry, auth);
   }
 
-  private resolveSessionAPIKey(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry, auth: SessionCredentialAuth): ProviderCredentialResolverResult {
-    if (typeof auth.token !== "string" || auth.token.length === 0) {
+  private resolveSessionAPIKey(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry, auth: SessionCredentialAuth, workspaceId: string): ProviderCredentialResolverResult {
+    const binding = auth.endpoint_binding;
+    const apiKey = binding === undefined ? auth.token : auth.endpoint_token;
+    if (typeof apiKey !== "string" || apiKey.length === 0) {
       return credentialUnavailable();
+    }
+    const endpoint = binding === undefined ? undefined : endpointRoute(this.options.endpoints ?? new Map(), binding, {
+      providerId: entry.providerId,
+      modelId: entry.modelId,
+      workspaceId,
+      sessionMetadata: row.sessionMetadata ?? {},
+    });
+    if (binding !== undefined && endpoint === undefined) {
+      return credentialUnavailable("the endpoint the key is bound to does not admit this request");
     }
     const supplyMode = apiKeySupplyMode(entry.supplyProviderId);
     if (supplyMode === undefined) {
@@ -380,7 +403,8 @@ export class ProviderCredentialResolver {
         vaultId: row.vaultId,
         credentialId: row.credentialId,
         accessMode: row.accessMode,
-        apiKey: auth.token,
+        apiKey,
+        ...(endpoint === undefined ? {} : { endpoint }),
       },
     };
   }
@@ -433,7 +457,19 @@ function sessionProviderAuthRowFromSQL(row: SessionProviderAuthSQLRow): SessionP
     encryptedAuth: row.encrypted_auth === undefined || row.encrypted_auth === null ? undefined : databaseBytes(row.encrypted_auth),
     archived: row.archived_at !== undefined && row.archived_at !== null && row.archived_at !== "",
     revoked: row.revoked_at !== undefined && row.revoked_at !== null && row.revoked_at !== "",
+    sessionMetadata: sessionMetadata(row.session_metadata),
   };
+}
+
+function sessionMetadata(json: string | null | undefined): Readonly<Record<string, string>> | undefined {
+  if (json === undefined || json === null) {
+    return undefined;
+  }
+  const parsed: unknown = JSON.parse(json);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || Object.values(parsed).some((value) => typeof value !== "string")) {
+    throw new Error("session metadata is not an object of strings");
+  }
+  return parsed as Readonly<Record<string, string>>;
 }
 
 function platformProviderKeyRowFromSQL(row: PlatformProviderKeySQLRow): EncryptedPlatformProviderKeyRow {
@@ -489,7 +525,7 @@ function failClosed(code: string, message: string): Extract<ProviderCredentialRe
 }
 
 function gatewaySupplyProviderId(value: string): GatewaySupplyProviderId | undefined {
-  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "moonshotai" || value === "zai" ? value : undefined;
+  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "moonshotai" || value === "zai" || value === "stepfun" || value === "minimax" ? value : undefined;
 }
 
 function platformHostedProviderId(value: string): PlatformHostedProviderId | undefined {
@@ -497,7 +533,7 @@ function platformHostedProviderId(value: string): PlatformHostedProviderId | und
 }
 
 function isPlatformHostedProviderId(value: string): value is PlatformHostedProviderId {
-  return value === "anthropic" || value === "openai" || value === "deepseek";
+  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "stepfun" || value === "minimax";
 }
 
 function apiKeySupplyMode(providerId: GatewaySupplyProviderId): ResolvedSessionAPIKeyCredential["supplyMode"] | undefined {
@@ -512,6 +548,10 @@ function apiKeySupplyMode(providerId: GatewaySupplyProviderId): ResolvedSessionA
       return "moonshotai-code-api-key";
     case "zai":
       return "zai-coding-api-key";
+    case "stepfun":
+      return "stepfun-api-key";
+    case "minimax":
+      return "minimax-api-key";
   }
 }
 
@@ -523,6 +563,10 @@ function platformSupplyMode(providerId: PlatformHostedProviderId): ResolvedPlatf
       return "openai-api-key";
     case "deepseek":
       return "deepseek-api-key";
+    case "stepfun":
+      return "stepfun-api-key";
+    case "minimax":
+      return "minimax-api-key";
   }
 }
 

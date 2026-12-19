@@ -237,7 +237,8 @@ fn a_model_accepts_a_media_type_that_its_row_names_whole_or_by_its_prefix_and_no
             toolbox.image_input("test/prefix"),
             toolbox.image_input("test/none"),
             Toolbox::embedded().accepts_media("openai/gpt-6-luna", "image/webp"),
-            Toolbox::embedded().accepts_media("zai/glm-5.3", "image/webp"),
+            Toolbox::embedded().accepts_media("zai/glm-5.4", "image/webp"),
+            Toolbox::embedded().accepts_media("zai/glm-5.4", "application/pdf"),
         ),
         (
             [true, false, true, false, false],
@@ -248,7 +249,8 @@ fn a_model_accepts_a_media_type_that_its_row_names_whole_or_by_its_prefix_and_no
             ImageInput::Accepted,
             ImageInput::Refused,
             true,
-            false,
+            true,
+            true,
         )
     );
 }

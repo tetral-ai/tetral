@@ -21,7 +21,11 @@ git show "$(git merge-base origin/main HEAD):REVIEW.md"
    proves acceptance only. For example, while one workspace retries, stop a
    stream in another: the provider disconnects, the public turn ends, no late
    reply appears, and the next message works. Compare both workspace orders
-   and a healthy control.
+   and a healthy control. When a shape that others read changes (a column, a
+   wire or record field, the API file), find its unchanged callers by name,
+   including tests that seed their own copy of a table or stand in for a
+   peer, and judge the final file against the pull request's base, not the
+   branch's previous commit.
 3. Verify at the real boundary. Reuse matching runs. For an Engine chain, in a
    prepared checkout with a private local test database, use
    [chain.py](../../../scripts/chain.py) from the repository root:
@@ -38,8 +42,16 @@ git show "$(git merge-base origin/main HEAD):REVIEW.md"
 4. To test a verifier, compare a valid observation with one wrong outcome and
    name the check that told them apart. Keep a verifier's miss separate from a
    product failure. Use a lower-level check only for an outcome that the real
-   journey cannot exercise economically.
-5. Report as `REVIEW.md` says. Settle business expectations with the owner.
+   journey cannot exercise economically. A new focused test names the wrong
+   outcome it catches and why no shared check can; without both, ask for the
+   shared check instead. When a change removes tests, change what each
+   guarded and name the shared check that still fails; where none does, read
+   what the receiver gets (the outbound request, the stored row) before
+   calling the difference unobservable.
+5. Read a hosted run by the steps and jobs that ran: a failed step stops the
+   steps after it unless they run on failure, and a job that needs it is
+   skipped unless it runs always. A step that did not run did not pass.
+6. Report as `REVIEW.md` says. Settle business expectations with the owner.
    Keep reusable, sanitized reproductions where permitted.
 
 Close with one record:

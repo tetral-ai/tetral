@@ -26,6 +26,7 @@ func TestTheAPIAdmitsTheLineupAndRefusesEveryOtherModel(t *testing.T) {
 		"deepseek/deepseek-v4-pro",
 		"moonshotai/kimi-k3",
 		"zai/glm-5.2",
+		"zai/glm-5.3",
 	}
 	before := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM agents WHERE workspace_id=$1`, workspace.DefaultID)
 	for _, model := range append(goneModels, "example/unlisted-model") {
@@ -43,7 +44,7 @@ func TestTheAPIAdmitsTheLineupAndRefusesEveryOtherModel(t *testing.T) {
 	if after := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id=$1`, workspace.DefaultID); after != sessionsBefore {
 		t.Fatalf("Session count after the refused creation = %d; want %d", after, sessionsBefore)
 	}
-	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/agents/"+seeded, `{"version":1,"model":"zai/glm-5.3"}`), http.StatusOK)
+	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/agents/"+seeded, `{"version":1,"model":"zai/glm-5.4"}`), http.StatusOK)
 }
 
 func assertUnsupportedModel(t *testing.T, recorder *httptest.ResponseRecorder, label string) {

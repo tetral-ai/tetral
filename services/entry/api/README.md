@@ -105,7 +105,7 @@ All public endpoints require an admitted credential.
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
 | Vaults + Credentials | Live create/list/get/update/archive/delete |
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
-| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400` |
+| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400`. `include=endpoints` adds to each row `endpoints`, the values a provider API key may give `auth.endpoint_id` for the model: today the provider's own, its ID being the provider's and `default` true, the one a key that names none uses. An operator's endpoints are never listed |
 | API keys | Owned by the `auth` service |
 
 ### Session computers
@@ -318,7 +318,22 @@ provider. Admission checks it at create:
 | `providers` and each of its entries are JSON objects that repeat no key, the same with or without `Idempotency-Key`; a body naming one provider twice is never read as its last entry | `400 invalid_request_error` "providers must be an object without repeated keys"; nothing is created |
 | every key is the provider of the main model or of the model of an Agent that `multiagent.subagents.predefined_agents` lists, read at its pinned version; `providers` with entries needs `vault_ids` | `400 invalid_request_error` |
 | each entry's credential is in one of the Session's `vault_ids`, belongs to the authenticated workspace, is neither archived nor revoked, has the auth type `provider_api_key` or `provider_oauth`, and is for that provider | `403 permission_error` |
-| each model the Session may use, the main model and each listed Agent's model, is in the lineup, and its provider has an entry or is platform-hosted (`agent.PlatformHostedProviders()`: `anthropic`, `openai`, `deepseek`) | `400 invalid_request_error` naming the model and its provider; nothing is created |
+| each model the Session may use, the main model and each listed Agent's model, is in the lineup, and its provider has an entry or is platform-hosted (`agent.PlatformHostedProviders()`: `anthropic`, `openai`, `deepseek`, `stepfun`, `minimax`) | `400 invalid_request_error` naming the model and its provider; nothing is created |
+| a credential bound to an operator's endpoint: its rule and address are configured as when the key was stored, the rule's workspace is the Session's, the Session's metadata holds every pair of the rule, and the endpoint maps every model the Session may use of that provider | `403 permission_error` "the endpoint of the provider credential does not admit this Session"; nothing is created |
+
+A provider API key names its endpoint with `auth.endpoint_id`: omitted, or the
+provider's ID, is the provider's own and shows none. An operator's endpoint
+([handbook](../../../docs/bootstrap.md#provider-endpoints)) binds the key at
+create to the one rule that the credential's workspace and metadata meet, or
+answers `400 invalid_request_error` "auth.endpoint_id names no endpoint this
+credential may be bound to", the same for an unknown, refused or ambiguous
+endpoint, and no provider is called. The endpoint never changes (`400`
+"auth.endpoint_id is immutable"); a rotation keeps it. A metadata update of
+the credential, or of a Session that uses it, that drops or changes a pair of
+the rule is `403 permission_error`. `include=compatible_models` on a
+credential's read or list adds `auth.compatible_models` to each provider API
+key: the lineup's models it serves now, none once it is archived or revoked or
+its rule or address changed.
 
 A Session holds one `session_provider_auth` row for each entry. Admission reads
 no platform key and never calls a provider to test a credential; the Gateway
@@ -335,9 +350,25 @@ pinned Agent version and each listed Agent, reject any ID outside the lineup
 `openai/gpt-6.2-sol`, `openai/gpt-6-luna`, `anthropic/claude-opus-5-5`,
 `anthropic/claude-fable-5-2`, `anthropic/claude-sonnet-5-5`,
 `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`,
-`moonshotai/kimi-k3.1-pro`, `zai/glm-5.3`. A stored Agent version whose model
+`moonshotai/kimi-k3.1-pro`, `zai/glm-5.4`, `stepfun/step-5`,
+`minimax/minimax-m4`. A stored Agent version whose model
 left the lineup is refused the same way by an update that omits `model` and by a
-Session create; an update that names a lineup model succeeds. `model.speed`,
+Session create; an update that names a lineup model succeeds. Such a version
+still reads as it was stored. The API file names a model two ways: a request
+names one of the lineup (`EngineAgentModelID`, an enum, in the bodies of Agent
+create and update only), and an answer names any model by its shape
+(`EngineResponseModelID`, a `provider/model` string; `ModelInfo.line` likewise
+a string of a fixed shape). An answer therefore reads the same for a model of
+the lineup, one that left it (now `zai/glm-5.3`) and one a later release adds,
+which a rollback leaves in the database, and a strict client's page of Agents
+or Sessions is never refused for one row's model. What decides a model stays
+closed: the request enum, the lineup check above, the refusal below and the
+Gateway's own catalog, which refuses a model it does not list
+(`services/gateway/README.md`). A Session that may use a model outside the
+lineup, as its Agent's own or a listed Agent's, takes only `user.interrupt`:
+any other event is refused with `400 invalid_request_error` naming the model,
+before anything of the request is stored, and no model is asked
+(`sessionevent.WithModelOutOfTheLineup`). `model.speed`,
 `approval_mode`, a Session's `budget` and `deployment_id` do not exist: a
 request that carries one is `400 invalid_request_error`, and no answer holds
 one.

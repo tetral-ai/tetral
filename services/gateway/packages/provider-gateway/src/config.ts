@@ -1,5 +1,7 @@
 import { PreviewNatsEnvKeys, parsePreviewNatsConfig } from "./providers/preview-config.js";
 import type { PreviewNatsConfig } from "./providers/preview-config.js";
+import { loadProviderEndpoints, ProviderEndpointsSetting } from "./providers/endpoints.js";
+import type { ProviderEndpoints } from "./providers/endpoints.js";
 import { DefaultTurnAdmissionLimits } from "./admission.js";
 import type { TurnAdmissionLimits } from "./admission.js";
 import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, validRequestMediaBudget } from "./media.js";
@@ -10,6 +12,7 @@ export interface ProviderGatewayConfig {
   readonly requestMediaTriggerBytes: number;
   readonly requestMediaTargetBytes: number;
   readonly previewNats?: PreviewNatsConfig;
+  readonly endpoints?: ProviderEndpoints;
   readonly roleToken: string;
   readonly rolePublicKey: string;
   readonly runtimeBindingTokenHMACKey: string;
@@ -19,7 +22,7 @@ export interface ProviderGatewayConfig {
   readonly cancelJoinTimeoutMs: number;
 }
 
-export type ProviderGatewaySettings = Pick<ProviderGatewayConfig, "grpcBindAddress" | "turnAdmission" | "requestMediaTriggerBytes" | "requestMediaTargetBytes" | "previewNats">;
+export type ProviderGatewaySettings = Pick<ProviderGatewayConfig, "grpcBindAddress" | "turnAdmission" | "requestMediaTriggerBytes" | "requestMediaTargetBytes" | "previewNats" | "endpoints">;
 
 export type ProviderGatewaySettingsResult =
   | { readonly ok: true; readonly settings: ProviderGatewaySettings }
@@ -34,6 +37,7 @@ export const ProviderGatewayEnvKeys = [
   "TETRAL_PROVIDER_GATEWAY_MAX_QUEUE_WAIT_MS",
   "TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES",
   "TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES",
+  ProviderEndpointsSetting,
 ] as const;
 
 const MaxTimerDelayMs = 2_147_483_647;
@@ -59,7 +63,10 @@ export function parseProviderGatewaySettings(env: Readonly<Record<string, string
   ) {
     return { ok: false, problem: "invalid provider gateway request media budget" };
   }
-  return { ok: true, settings: { grpcBindAddress, turnAdmission, requestMediaTriggerBytes, requestMediaTargetBytes, ...(previewNats === undefined ? {} : { previewNats }) } };
+  let endpoints: ProviderEndpoints;
+  try { endpoints = loadProviderEndpoints(env[ProviderEndpointsSetting]); }
+  catch { return { ok: false, problem: "invalid provider endpoints file" }; }
+  return { ok: true, settings: { grpcBindAddress, turnAdmission, requestMediaTriggerBytes, requestMediaTargetBytes, endpoints, ...(previewNats === undefined ? {} : { previewNats }) } };
 }
 
 function parseTurnAdmission(env: Readonly<Record<string, string | undefined>>): TurnAdmissionLimits | undefined {

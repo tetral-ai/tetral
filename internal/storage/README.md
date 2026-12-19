@@ -1,7 +1,8 @@
 # internal/storage
 
-The Engine control plane's PostgreSQL durable schema: the version-one DDL
-(`postgresql_schema.go` and its sibling schema files), schema initialization
+The Engine control plane's PostgreSQL durable schema: the DDL of each version
+(version one's in `postgresql_schema.go` and its sibling schema files, version
+two's in `postgresql_schema_version_two.go`), schema initialization
 and verification, connection opening, and the Workspace-scoped transaction and
 advisory-lock helpers that other packages build their stores on. This file
 states what the DDL cannot: what the columns mean, who writes and reads each
@@ -24,6 +25,7 @@ committed fact.
 | `postgresql_cleanup_schema.go` | the `agent_controller_incarnation` row and the idle-release due index; the due-Session, drive page, due-blob Workspace, expired connection and due request discovery policies and functions |
 | `postgresql_delivery_schema.go` | the indexes of owed work on `session_runtime_inbox`, `session_threads` and `sessions`; the delivery discovery policies and the function `tetral_delivery_due_sessions` |
 | `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, flag-checked retention policies and functions |
+| `postgresql_schema_version_two.go` | version two: the provider `CHECK` of `platform_provider_keys` (see Platform provider keys below) |
 | `postgresql_migrator.go` | version checksums, baseline steps, `MigrateSchema` and `VerifySchema` |
 | `postgresql_migration_logging.go` | safe transaction diagnostics |
 | `postgresql_database.go` | `OpenPostgreSQLDatabase` and `OpenPostgreSQLDatabaseFromEnv` |
@@ -99,7 +101,8 @@ owns the database.
 
 ## Schema readiness (`postgresql_migrator.go`)
 
-The registry holds one version, the version-one baseline. `MigrateSchema`
+The registry holds two versions: the version-one baseline and version two,
+which widens the provider `CHECK` of `platform_provider_keys`. `MigrateSchema`
 initializes an empty namespace, committing the baseline with its history entry
 in one transaction; on a database whose history is a proper prefix of the
 registry it applies each later version in order, one transaction a version;
@@ -124,7 +127,10 @@ which a test holds to a fresh schema and rewrites with
 next version added are not judged, except that a table with a `workspace_id`
 must force row security. This is what lets a release be rolled back to the one
 before it after the newer one has migrated and written. Two versions on is
-refused. The Gateway judges the same way
+refused. Version two is the one exception, accepted during the alpha: it
+changes a constraint of version one, so v0.1.0-alpha.4 refuses its database,
+and going back to alpha.4 restores the backup taken before the upgrade
+([docs/bootstrap.md](../../docs/bootstrap.md#upgrade-and-rollback)). The Gateway judges the same way
 (`services/gateway/packages/schema/src/verify.ts`); one table of cases is run
 through both.
 
@@ -144,6 +150,15 @@ migrations it is given. No program calls it; tests use it with
 | checksum drift | an applied checksum of a version in the registry differs from its pinned identity | `SchemaErrorChecksumDrift` | `SchemaErrorChecksumDrift` |
 | RLS drift | tables, row security or policies differ from the contract | `SchemaErrorRLSDrift` | `SchemaErrorRLSDrift` |
 | constraint drift | a constraint of this version is missing, changed or not validated, or a current database holds one more | `SchemaErrorConstraintDrift` | `SchemaErrorConstraintDrift` |
+
+## Platform provider keys
+
+The Engine's own provider keys are global rows of `platform_provider_keys`.
+Version two replaced its `CHECK` of Anthropic, OpenAI and DeepSeek with one on
+the shape of a provider ID. Which providers the Engine hosts is the
+application's list (`internal/agent`), which `tetral-server provider-key add`
+and the operator script check; the Gateway leaves aside a row of a provider it
+does not host, so a later release can add a provider without a schema version.
 
 ## Workspace isolation
 
@@ -231,7 +246,7 @@ row; that is a rule of the code, listed here.
 | `session_attachment_objects` | `internal/imagestore`: `Upload` makes a content's live object, every release marks it, the delete after a release removes it | every read of an attachment's bytes, Agent Controller collection |
 | `session_provider_auth` | api inserts each binding once at the Session's creation; it goes with its Session's delete | Gateway provider credential resolution |
 | `agent_controller_incarnation` | each start of Agent Controller raises the number (`incharge.Register`) | every writing transaction of `delivery` and `upkeep`, and every transaction that decides by a controller's time limit (`internal/incharge`) |
-| `platform_provider_keys` | the operator ops CLI | Gateway platform key pool (read-only, cached) |
+| `platform_provider_keys` | the operator ops CLI (`services/gateway/scripts/platform-key.ts`) and `tetral-server provider-key add` | Gateway platform key pool (read-only, cached); `tetral-server verify-restore` |
 | `auth_federation_rules`, `auth_identities`, `auth_workspace_grants` | `tetral-auth-policy` over the administrative connection (import, removal, grant revocation) | Auth exchange rule and identity reads; grant lookup and authority lock functions |
 | `auth_access_tokens` | Auth exchange issuance; pruning through the prune function; `tetral-auth-policy` revocation | Auth admission (lookup function), derived-key issuance |
 | `instances`, `instance_credentials`, `instance_idempotency_records` | computer-hub through `internal/instance` | computer-hub; Auth admission (connection key lookup function) |

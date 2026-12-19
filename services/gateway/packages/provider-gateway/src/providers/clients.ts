@@ -182,21 +182,28 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       });
       return;
     }
+    const routed = endpointEntry(entry, input.credential);
     switch (entry.providerId) {
       case "anthropic":
-        yield* this.streamAnthropicFamily(input, entry, rules);
+        yield* this.streamAnthropicFamily(input, routed, rules);
         return;
       case "openai":
-        yield* this.streamOpenAI(input, entry, rules);
+        yield* this.streamOpenAI(input, routed, rules);
         return;
       case "deepseek":
-        yield* this.streamOpenAICompatible(input, entry, rules);
+        yield* this.streamOpenAICompatible(input, routed, rules);
         return;
       case "moonshotai":
-        yield* this.streamAnthropicFamily(input, entry, rules);
+        yield* this.streamAnthropicFamily(input, routed, rules);
         return;
       case "zai":
-        yield* this.streamOpenAICompatible(input, entry, rules);
+        yield* this.streamOpenAICompatible(input, routed, rules);
+        return;
+      case "stepfun":
+        yield* this.streamOpenAICompatible(input, routed, rules);
+        return;
+      case "minimax":
+        yield* this.streamAnthropicFamily(input, routed, rules);
         return;
     }
     yield providerErrorEvent({
@@ -496,6 +503,13 @@ type ResolvedProviderAPIKeyCredential = ResolvedProviderCredential & {
 };
 
 type ResolvedOpenAIOAuthCredential = ResolvedSessionOAuthCredential;
+
+function endpointEntry(entry: GatewayModelCatalogEntry, credential: ProviderRequestStreamInput["credential"]): GatewayModelCatalogEntry {
+  if (credential?.source !== "session" || credential.authType !== "provider_api_key" || credential.endpoint === undefined) {
+    return entry;
+  }
+  return { ...entry, baseURLs: [credential.endpoint.baseURL], apiModelId: credential.endpoint.apiModelId };
+}
 
 function isProviderAPIKeyCredential(
   credential: ResolvedProviderCredential | undefined,

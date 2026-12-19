@@ -1,0 +1,1488 @@
+[
+  {
+    "case": "a rule with labels and a rule without",
+    "valid": true,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "two endpoint IDs",
+    "valid": true,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        },
+        "sentinel-alias-2": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-other.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "no endpoints",
+    "valid": true,
+    "file": {
+      "endpoints": {}
+    }
+  },
+  {
+    "case": "labels null",
+    "valid": true,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": null
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "an endpoint ID repeated with another base_url",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}, \"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-other.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "a model repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\", \"stepfun/step-5\": \"sentinel-upstream-2\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "a label key repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\", \"sentinel-key\": \"sentinel-value-2\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "a field repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"base_url\": \"https://sentinel-other.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "endpoints repeated",
+    "valid": false,
+    "raw": "{\"endpoints\": {}, \"endpoints\": {\"sentinel-alias\": {\"provider_id\": \"stepfun\", \"base_url\": \"https://sentinel-host.example.test/v1\", \"models\": {\"stepfun/step-5\": \"sentinel-upstream\"}, \"allow\": [{\"workspace_id\": \"sentinel-workspace\", \"metadata\": {\"sentinel-key\": \"sentinel-value\"}}, {\"workspace_id\": \"sentinel-workspace-2\"}]}}}"
+  },
+  {
+    "case": "endpoints in another case",
+    "valid": false,
+    "file": {
+      "Endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a field in another case",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "Provider_ID": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule's field in another case",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "Workspace_ID": "sentinel-workspace"
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "endpoints missing",
+    "valid": false,
+    "file": {}
+  },
+  {
+    "case": "endpoints null",
+    "valid": false,
+    "file": {
+      "endpoints": null
+    }
+  },
+  {
+    "case": "endpoints a list",
+    "valid": false,
+    "file": {
+      "endpoints": []
+    }
+  },
+  {
+    "case": "an unknown field beside endpoints",
+    "valid": false,
+    "file": {
+      "endpoints": {},
+      "other": 1
+    }
+  },
+  {
+    "case": "two JSON values",
+    "valid": false,
+    "raw": "{\"endpoints\": {}} {}"
+  },
+  {
+    "case": "no JSON",
+    "valid": false,
+    "raw": "sentinel-text"
+  },
+  {
+    "case": "the ID 'One'",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "One": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the ID ''",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the ID 'stepfun'",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "stepfun": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the ID '-one'",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "-one": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "an unknown field of an endpoint",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ],
+          "region": "sentinel-region"
+        }
+      }
+    }
+  },
+  {
+    "case": "provider_id missing",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "provider_id null",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": null,
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "provider_id a number",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": 7,
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "base_url missing",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "base_url null",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": null,
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "base_url a number",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": 7,
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "models missing",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "models null",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": null,
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "models a number",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": 7,
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "allow missing",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "allow null",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": null
+        }
+      }
+    }
+  },
+  {
+    "case": "allow a number",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": 7
+        }
+      }
+    }
+  },
+  {
+    "case": "provider_id empty",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "base_url empty",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "models empty",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {},
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "allow empty",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": []
+        }
+      }
+    }
+  },
+  {
+    "case": "a provider whose models are not named",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "minimax",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a provider outside the lineup",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "sentinel-provider",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url http://sentinel-host.example.test/v1",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "http://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url https://sentinel-host.example.test/v1/",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1/",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url https://sentinel-user@sentinel-host.example.test/v1",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-user@sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url https://sentinel-host.example.test/v1?sentinel=1",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1?sentinel=1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url https://sentinel-host.example.test/v1?",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1?",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url https://sentinel-host.example.test/v1#sentinel",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1#sentinel",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url https://",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "the base_url without a path",
+    "valid": true,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a model outside the lineup",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/sentinel-model": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a model of another provider",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream",
+            "minimax/minimax-m4": "sentinel-upstream-2"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "an upstream name empty",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": ""
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "an upstream name a number",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": 5
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "an upstream name of 257 characters",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinelxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule not an object",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            "sentinel-workspace",
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule's unknown field",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              },
+              "role": "sentinel-role"
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule's workspace missing",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule's workspace empty",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "",
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule's workspace a number",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": 1,
+              "metadata": {
+                "sentinel-key": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule's labels a list",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": [
+                "sentinel-key"
+              ]
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a label value a number",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": 1
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a label key empty",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a label key of 65 characters",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinelkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "sentinel-value"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a label value of 513 characters",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-key": "sentinelvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "17 labels",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-k0": "sentinel-v",
+                "sentinel-k1": "sentinel-v",
+                "sentinel-k2": "sentinel-v",
+                "sentinel-k3": "sentinel-v",
+                "sentinel-k4": "sentinel-v",
+                "sentinel-k5": "sentinel-v",
+                "sentinel-k6": "sentinel-v",
+                "sentinel-k7": "sentinel-v",
+                "sentinel-k8": "sentinel-v",
+                "sentinel-k9": "sentinel-v",
+                "sentinel-k10": "sentinel-v",
+                "sentinel-k11": "sentinel-v",
+                "sentinel-k12": "sentinel-v",
+                "sentinel-k13": "sentinel-v",
+                "sentinel-k14": "sentinel-v",
+                "sentinel-k15": "sentinel-v",
+                "sentinel-k16": "sentinel-v"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "16 labels",
+    "valid": true,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {
+                "sentinel-k0": "sentinel-v",
+                "sentinel-k1": "sentinel-v",
+                "sentinel-k2": "sentinel-v",
+                "sentinel-k3": "sentinel-v",
+                "sentinel-k4": "sentinel-v",
+                "sentinel-k5": "sentinel-v",
+                "sentinel-k6": "sentinel-v",
+                "sentinel-k7": "sentinel-v",
+                "sentinel-k8": "sentinel-v",
+                "sentinel-k9": "sentinel-v",
+                "sentinel-k10": "sentinel-v",
+                "sentinel-k11": "sentinel-v",
+                "sentinel-k12": "sentinel-v",
+                "sentinel-k13": "sentinel-v",
+                "sentinel-k14": "sentinel-v",
+                "sentinel-k15": "sentinel-v"
+              }
+            },
+            {
+              "workspace_id": "sentinel-workspace-2"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "case": "a rule repeated",
+    "valid": false,
+    "file": {
+      "endpoints": {
+        "sentinel-alias": {
+          "provider_id": "stepfun",
+          "base_url": "https://sentinel-host.example.test/v1",
+          "models": {
+            "stepfun/step-5": "sentinel-upstream"
+          },
+          "allow": [
+            {
+              "workspace_id": "sentinel-workspace"
+            },
+            {
+              "workspace_id": "sentinel-workspace",
+              "metadata": {}
+            }
+          ]
+        }
+      }
+    }
+  }
+]

@@ -33,7 +33,7 @@ function openAIRules(modelId: string, structuredOutputStrategy: ProviderRules["s
       preserveEmptySignedReasoning: false,
       preserveEmptyProviderMetadata: true,
       requireProviderMetadataContent: true,
-      unmatchedReasoning: "text",
+      unmatchedReasoning: "drop",
       stripProviderMetadataKeys: ["id", "itemId", "item_id"],
     },
     scrubToolCallIds: false,

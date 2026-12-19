@@ -159,6 +159,7 @@ func classifyError(err error) errorClassification {
 	var sessionValidation *sessionErrors.ValidationError
 	var sessionConflict *sessionErrors.ConflictError
 	var sessionPermission *sessionErrors.PermissionError
+	var vaultPermission *vaultErrors.PermissionError
 
 	var sessionEventNotFound *sessionEventErrors.NotFoundError
 	var sessionEventValidation *sessionEventErrors.ValidationError
@@ -222,6 +223,8 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusNotFound, "not_found_error", authPkgNotFoundError.Message)
 	case errors.As(err, &sessionPermission):
 		return classified(http.StatusForbidden, "permission_error", sessionPermission.Message)
+	case errors.As(err, &vaultPermission):
+		return classified(http.StatusForbidden, "permission_error", vaultPermission.Message)
 	case errors.As(err, &validation):
 		return classified(http.StatusBadRequest, "invalid_request_error", validation.Message)
 	case errors.As(err, &sessionValidation):

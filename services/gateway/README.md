@@ -67,6 +67,7 @@ address yet: no Runtime code calls `McpConnectorService`.
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES` | provider-gateway | 26214400 | encoded bytes of one request's images and PDFs past which the oldest are replaced by a note |
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES` | provider-gateway | 15728640 | encoded bytes that replacement brings a request down to; under 13981016 or not under the trigger, the Gateway does not start |
 | `TETRAL_NATS_*` | provider-gateway | off | stream previews |
+| `TETRAL_PROVIDER_ENDPOINTS_FILE` | provider-gateway | off | the operator's provider endpoints ([handbook](../../docs/bootstrap.md#provider-endpoints)); a file it refuses stops the Gateway at start |
 | `TETRAL_MCP_CONNECTOR_GRPC_ADDR` | mcp-connector | required | its gRPC listener |
 | `TETRAL_MCP_MAX_CONNECTIONS` | mcp-connector | 256 | MCP connections held at once, open or opening |
 | `TETRAL_MCP_MAX_CALLS` | mcp-connector | 64 | tool calls out at once |
@@ -79,7 +80,7 @@ names the problem and never a value.
 
 The part `provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
 (`ProviderGatewayService.StreamProviderRequest`), lowers a Tetral-internal
-request into the native API of a **closed ten-model catalog**, streams the
+request into the native API of a **closed twelve-model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
 provider failures into a bounded taxonomy. It resolves the request's credential
 by `request_kind` alone — never by inspecting messages or tools — decrypts it in
@@ -91,7 +92,7 @@ one durable write is sanctioned — provider OAuth rotation write-back through t
 credential update path. It never chooses or replaces a model; it uses exactly the
 `ModelRef` the runtime supplied.
 
-The ten catalog models, their provider model IDs, hosting, limits and default
+The twelve catalog models, their provider model IDs, hosting, limits and default
 efforts are the entries of `packages/provider-gateway/src/providers/catalog.ts`,
 in the lineup's order. Any other model — including other models of the same
 providers and every model that left the lineup — fails closed with
@@ -118,8 +119,13 @@ documentation:
 | DeepSeek | release date 2026-10-17 | https://api-docs.deepseek.com/updates |
 | Moonshot AI | ID `k3.1-pro`, context 1,048,576, image input; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images | https://www.kimi.com/code/docs/en/kimi-code/models.html, https://platform.moonshot.ai/docs/models |
 | Moonshot AI | release date October 23, 2026 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
-| Z.ai | text-only input, 1M context, 128K output | https://docs.z.ai/guides/llm/glm-5.3 |
-| Z.ai | release date 2026-08-18 | https://docs.z.ai/release-notes/new-released |
+| Z.ai | ID `glm-5.4`, 1M context, 128K output, text/image/video/file input: images under 5 MB each and at most 6000×6000 px, files such as PDF up to 50; no image count or PDF page count stated, so the defaults of 100 images and 100 pages; reasoning effort low/high/max with default max | https://docs.z.ai/guides/llm/glm-5.4, https://docs.z.ai/api-reference/llm/chat-completion, https://docs.z.ai/guides/overview/migrate-to-glm-new |
+| Z.ai | release date 2026-11-23 | https://z.ai/blog/glm-5.4 |
+| StepFun | ID `step-5`, 1M context, 64K output, image input (up to 60 images per request), no PDF input; reasoning effort low/medium/high/xhigh/max; JSON Schema structured output | https://platform.stepfun.com/docs (Step 5 model and API docs) |
+| StepFun | official API endpoint `https://api.stepfun.com/v1` | https://platform.stepfun.com/docs (Step 5 model and API docs) |
+| MiniMax | ID `MiniMax-M4`, 1M context, 256K maximum output (128K default), text/image input up to 200 images per request, no PDF input; adaptive thinking only, effort low/medium/high/xhigh/max with default max | https://platform.minimax.io/docs/guides/text-models-matrix, https://platform.minimax.io/docs/api-reference/text-chat-anthropic |
+| MiniMax | release date 2026-12-03 | https://platform.minimax.io/docs/release-notes/models |
+| MiniMax | Anthropic Messages endpoint `https://api.minimax.cn/anthropic/v1`, the platform's API address for a pay-as-you-go API key (接口密钥) | https://platform.minimax.cn/docs/guides/quickstart-preparation, https://platform.minimax.cn/docs/api-reference/text-anthropic-api |
 
 ## States & lifecycle
 
@@ -296,8 +302,22 @@ frames retain their normal Runtime settlement semantics.
 ### Credential resolution by `request_kind`
 
 `packages/provider-gateway/src/providers/credentials.ts`. `platformHosted`
-providers are `anthropic`, `openai`, `deepseek`; `moonshotai` and `zai` are
-session-key only.
+providers are `anthropic`, `openai`, `deepseek`, `stepfun` and `minimax`;
+`moonshotai` and `zai` are session-key only. A `stepfun` or `minimax` Session
+that binds its own credential (`stepfun-api-key`, `minimax-api-key`) keeps using
+it, and the platform pool serves only Sessions of the provider with no bound
+credential, like the other hosted providers.
+
+A Session API key bound to an operator's endpoint is stored as
+`endpoint_token` beside its `endpoint_binding`, never as `token`, so a Gateway
+that knows no endpoints finds no key and fails closed. The Gateway reads the
+endpoint file apart from Entry and sends such a key only while the binding's
+rule and `base_url` are configured as they were when the key was stored, the
+request's workspace is the rule's, the Session's metadata holds every pair of
+the rule, and the endpoint maps the request's model. It then sends the request
+to that `base_url` under the mapped name; otherwise the request fails closed
+with `credential_unavailable` and no provider is called. Every other step, the
+model's rules, limits and lowering, is the catalog model's.
 
 | `request_kind` | Source | Fail-closed rule |
 | --- | --- | --- |
@@ -348,6 +368,8 @@ selected again, and the Runtime closes only that turn.
 | context overflow (413, `context_length_exceeded`, message-pattern) | `code = context_overflow`, `retryable = false` (arms runtime reactive compaction) |
 | subscription/entitlement (`usage_not_included`, `insufficient_quota`, `usage_limit_reached`, `invalid_prompt`) | `retryable = false`, human-actionable public message |
 | 429 on providers that overload it (openai/moonshotai/zai) | parse the body `code`/`type` to split transient rate-limit (`COOLING`) from terminal quota (`QUARANTINE`) |
+| StepFun 429 / 401, 402, 403 (`{code, msg, data}` body) | 429 cools the key; 401/402/403 quarantines it; other statuses follow the generic rules |
+| MiniMax 429 `rate_limit_error`, 401/403, 402 `billing_error`, 5xx | 429 cools the key; 401/403/402 quarantine it; 5xx retries; Anthropic-shaped `{type:"error", error:{…}}` body |
 
 `provider-error.error` carries only bounded fields (code, public message,
 retryable, fatal, status code, retry-after). Credentials, raw headers/bodies,
@@ -371,6 +393,10 @@ The first three are final for a Session's own key: one attempt, no platform
 key in its place, and the Runtime ends the turn and keeps the Session. They
 share `credential_required` because the Runtime ends the thread on a final
 `provider_*` code it does not list.
+The three sentences, and the bare `credential_unavailable` and
+`credential_required` a Session is told when no request was sent, are stable
+values of `model_request_failed_error.message` in the API file: changing one
+changes the public contract.
 
 ### Process lifecycle
 
@@ -532,7 +558,8 @@ it preserves the stated invariants and passes the named suites.
 
 - **Contract.** `ProviderRules` interface (`packages/lowering/src/rules/rules.ts`)
   with one implementation per provider (`anthropic.ts`, `openai.ts`,
-  `deepseek.ts`, `moonshotai.ts`, `zai.ts`; registry in `rules/index.ts`). The
+  `deepseek.ts`, `moonshotai.ts`, `zai.ts`, `stepfun.ts`, `minimax.ts`;
+  registry in `rules/index.ts`). The
   interface is a fixed set of dimensions — reasoning handling, tool-call-id
   scrubbing, cache-control, media support, effort, request/tool options,
   provider options, headers, sampling, output-token strategy (`clamp`/`omit`),
@@ -569,7 +596,7 @@ it preserves the stated invariants and passes the named suites.
   output schema of a review goes to the OpenAI family with every property of
   each object required and no other property allowed, the form that the
   Responses API's strict JSON schema format accepts, and to every other family
-  as the request carries it. The ten-model set is closed.
+  as the request carries it. The twelve-model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.
@@ -579,7 +606,7 @@ it preserves the stated invariants and passes the named suites.
 - **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`,
   `routeEffectiveGatewayModelLimits` and `describeGatewayModelLimits` (the
   answer of `DescribeModelLimits`) in
-  `packages/provider-gateway/src/providers/catalog.ts` — the ten
+  `packages/provider-gateway/src/providers/catalog.ts` — the twelve
   `(provider_id, model_id)` pairs, each with supply mode, `platformHosted` flag,
   base URL, per-model output/context limits, image count, optional pixel rule
   and PDF page limit. `finish` carries the
@@ -626,8 +653,10 @@ it preserves the stated invariants and passes the named suites.
 - **Contract.** `PlatformKeyPool` and the failure classifier in
   `packages/provider-gateway/src/providers/pool.ts`, reading
   `platform_provider_keys` (encrypted key, weight, priority, one `cache_scope`
-  per provider). The operator tool that populates the table is a separate
-  deliverable script.
+  per provider). A row whose provider this release does not host is left
+  aside, so a later release can add a provider and a rollback to this one
+  still serves. The operator tools that populate the table are
+  `scripts/platform-key.ts` and `tetral-server provider-key add`.
 - **Lifecycle.** Whole-pool read on a 30 s cache; per-replica cooldown/quarantine
   memory is the only pool state in the process.
 - **Refresh.** `CachedPlatformCredentialPool` (`providers/credentials.ts`) lets
@@ -639,12 +668,11 @@ it preserves the stated invariants and passes the named suites.
   cross-scope pool destroys cache hits. No user-visible failure occurs while a
   healthy key exists. User-credential sessions never enter the pool.
 - **Onboarding a platform-hosted provider.** Only relevant when the new model's
-  provider is `platformHosted`. The operator script populates
-  `platform_provider_keys`, so extending it to a new provider means seeding that
-  provider's keys with a chosen `cache_scope` — pick the scope the provider's
-  prompt cache is keyed on (workspace or organization) and use it for every key
-  of that provider, since a cross-scope pool refuses to start. The
-  `provider_id` `CHECK` on the table must already have been widened.
+  provider is `platformHosted`. The table's `CHECK` takes any provider ID of
+  the right shape, so no schema version is needed: seed that provider's keys
+  with a chosen `cache_scope` — pick the scope the provider's prompt cache is
+  keyed on (workspace or organization) and use it for every key of that
+  provider, since a cross-scope pool refuses to start.
 - **Conformance.** `packages/provider-gateway/test/unit/platform-pool.test.ts`,
   `platform-key-cli.test.ts` (operator-tooling ↔ runtime decrypt round-trip).
 
@@ -1546,12 +1574,17 @@ so a successful observed run is not proof that the failure has been repaired.
 
 Run this before first traffic, after the platform master key exists.
 
-1. Create platform API keys in the Anthropic, OpenAI, and DeepSeek provider
-   consoles.
+1. Create platform API keys in the Anthropic, OpenAI, DeepSeek, StepFun and
+   MiniMax provider consoles. MiniMax's is a pay-as-you-go API key, made under
+   接口密钥 > 创建新的 API Key at platform.minimax.cn. Never pool a person's M Plan
+   subscription key (订阅 Key): it belongs to its subscriber, who may bring it as
+   a Session's own credential.
 2. Record each provider's cache scope:
    - Anthropic: workspace id.
    - OpenAI: organization id.
    - DeepSeek: operator-chosen account label.
+   - StepFun: operator-chosen account label.
+   - MiniMax: operator-chosen account label.
 3. Insert one or more active keys for each platform-hosted provider:
 
 ```bash
@@ -1562,8 +1595,9 @@ printf '%s' "$ANTHROPIC_API_KEY" \
       --cache-scope "$ANTHROPIC_WORKSPACE_ID"
 ```
 
-Repeat with `--provider openai` and `--provider deepseek`. All active keys for
-one provider must share the same `cache_scope`.
+Repeat with `--provider openai`, `--provider deepseek`, `--provider stepfun`
+and `--provider minimax`. All active keys for one provider must share the same
+`cache_scope`.
 
 4. Verify rows are active:
 

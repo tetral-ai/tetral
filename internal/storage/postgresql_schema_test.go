@@ -533,6 +533,9 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 		{keyID: "pfk_anthropic_1", providerID: "anthropic", status: "active"},
 		{keyID: "pfk_openai_1", providerID: "openai", status: "disabled"},
 		{keyID: "pfk_deepseek_1", providerID: "deepseek", status: "active"},
+		{keyID: "pfk_stepfun_1", providerID: "stepfun", status: "active"},
+		{keyID: "pfk_minimax_1", providerID: "minimax", status: "active"},
+		{keyID: "pfk_later_1", providerID: "a-provider-of-a-later-release", status: "active"},
 	}
 	for _, row := range validRows {
 		if _, err := db.ExecContext(context.Background(),
@@ -557,9 +560,9 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 			      VALUES ('key_anthropic', 'anthropic', decode('01', 'hex'), 'cache_scope_a', '2026-07-01T00:00:00Z')`,
 		},
 		{
-			name: "unsupported provider",
+			name: "provider ID of another shape",
 			sql: `INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, cache_scope, updated_at)
-			      VALUES ('pfk_moonshotai', 'moonshotai', decode('01', 'hex'), 'cache_scope_a', '2026-07-01T00:00:00Z')`,
+			      VALUES ('pfk_moonshotai', 'Moonshot AI', decode('01', 'hex'), 'cache_scope_a', '2026-07-01T00:00:00Z')`,
 		},
 		{
 			name: "empty encrypted key",

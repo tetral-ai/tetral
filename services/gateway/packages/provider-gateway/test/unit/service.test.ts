@@ -1711,8 +1711,8 @@ describe("ProviderGatewayServiceShell", () => {
     ]);
   });
 
-  test("a model that takes no images is never handed one and still reads a plain text document", async () => {
-    const request = signedMediaRequest({ providerId: "zai", modelId: "glm-5.3" }, [
+  test("a model that takes no PDF is never handed one, receives its image, and still reads a plain text document", async () => {
+    const request = signedMediaRequest({ providerId: "stepfun", modelId: "step-5" }, [
       { text: { text: "before" } },
       { media: { attachmentRef: "att_image", mime: "image/png" } },
       { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
@@ -1720,11 +1720,12 @@ describe("ProviderGatewayServiceShell", () => {
     ]);
     const reads: string[] = [];
     const streamInputs: unknown[] = [];
+    const notes = new TextEncoder().encode("the notes");
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       mediaSource: {
         fetch: async (input) => {
           reads.push(input.attachmentRef);
-          return { mediaType: "text/plain", data: new TextEncoder().encode("the notes") };
+          return { mediaType: "text/plain", data: input.attachmentRef === "att_image" ? new Uint8Array([7]) : notes };
         },
       },
       providerStreamer: {
@@ -1737,12 +1738,12 @@ describe("ProviderGatewayServiceShell", () => {
 
     await collectEvents(service.streamProviderRequest(request, metadata()));
 
-    expect(reads).toEqual(["att_notes"]);
+    expect(reads).toEqual(["att_image", "att_notes"]);
     expect(streamInputs).toEqual([
       expect.objectContaining({
         resolvedMedia: [
-          { kind: "text", text: "ERROR: media image/png is not supported by zai/glm-5.3." },
-          { kind: "text", text: "ERROR: media application/pdf is not supported by zai/glm-5.3." },
+          { kind: "image", mediaType: "image/png", data: new Uint8Array([7]) },
+          { kind: "text", text: "ERROR: media application/pdf is not supported by stepfun/step-5." },
           { kind: "text", text: "the notes" },
         ],
       }),

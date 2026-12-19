@@ -803,7 +803,7 @@ function deepSeekRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequ
 
 function zaiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
-    model: { providerId: "zai", modelId: "glm-5.3", variant: "" },
+    model: { providerId: "zai", modelId: "glm-5.4", variant: "" },
     system: [],
     ...overrides,
   });

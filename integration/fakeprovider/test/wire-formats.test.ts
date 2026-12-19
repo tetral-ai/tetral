@@ -48,7 +48,23 @@ const routes: readonly {
     model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "" },
     credential: { ...session, providerId: "deepseek", supplyMode: "deepseek-api-key", credentialId: "cred_deepseek", apiKey: "test-deepseek-session-key" },
     key: "test-deepseek-session-key",
-    reasoning: "",
+    reasoning: "weighing",
+  },
+  {
+    route: "openai-chat",
+    url: "https://api.stepfun.com/v1/chat/completions",
+    model: { providerId: "stepfun", modelId: "step-5", variant: "" },
+    credential: { ...session, providerId: "stepfun", supplyMode: "stepfun-api-key", credentialId: "cred_stepfun", apiKey: "test-stepfun-session-key" },
+    key: "test-stepfun-session-key",
+    reasoning: "weighing",
+  },
+  {
+    route: "anthropic-messages",
+    url: "https://api.minimax.cn/anthropic/v1/messages",
+    model: { providerId: "minimax", modelId: "minimax-m4", variant: "" },
+    credential: { ...session, providerId: "minimax", supplyMode: "minimax-api-key", credentialId: "cred_minimax", apiKey: "test-minimax-session-key" },
+    key: "test-minimax-session-key",
+    reasoning: "weighing",
   },
 ];
 

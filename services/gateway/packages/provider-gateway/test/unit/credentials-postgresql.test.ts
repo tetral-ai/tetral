@@ -26,7 +26,8 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
       auth_type text, provider_id text, access_mode text, encrypted_auth bytea,
       archived_at text, revoked_at text
     )`);
-    for (const table of ["session_provider_auth", "credentials"]) {
+    await admin.unsafe(`CREATE TABLE sessions (workspace_id text NOT NULL, id text NOT NULL, metadata_json text NOT NULL)`);
+    for (const table of ["session_provider_auth", "credentials", "sessions"]) {
       await admin.unsafe(`ALTER TABLE ${table} OWNER TO ${role}`);
     }
     await admin`INSERT INTO session_provider_auth VALUES (
@@ -35,7 +36,8 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
     await admin`INSERT INTO credentials VALUES (
       'wksp_rls', 'vlt_rls', 'cred_rls', 'provider_api_key', 'anthropic', 'user_api_key', ${new Uint8Array([1, 2, 3])}, NULL, NULL
     )`;
-    for (const table of ["session_provider_auth", "credentials"]) {
+    await admin`INSERT INTO sessions VALUES ('wksp_rls', 'sesn_rls', '{"team":"a"}')`;
+    for (const table of ["session_provider_auth", "credentials", "sessions"]) {
       await admin.unsafe(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       await admin.unsafe(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
       await admin.unsafe(`CREATE POLICY workspace_scope ON ${table}
@@ -50,7 +52,7 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
     const store = new SQLGatewayCredentialStore(app as unknown as GatewayCredentialSQL);
 
     await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_rls", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toMatchObject(
-      { providerId: "anthropic", credentialId: "cred_rls", archived: false, revoked: false },
+      { providerId: "anthropic", credentialId: "cred_rls", archived: false, revoked: false, sessionMetadata: { team: "a" } },
     );
     await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_other", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toBeUndefined();
     const seen = async (sql: Bun.SQL) => ({ ...(await sql`SELECT count(*)::int AS rows, COALESCE(current_setting('tetral.workspace_id', true), '') AS setting, pg_backend_pid() AS backend FROM credentials`)[0] }) as { rows: number; setting: string; backend: number };
@@ -75,5 +77,29 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
     await admin.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await admin.unsafe(`DROP ROLE IF EXISTS ${role}`);
     await admin.close();
+  }
+});
+
+test.skipIf(databaseURL === undefined)("a platform key of a provider the Gateway does not host is left aside, so a release can add a provider and still roll back", async () => {
+  const schema = `gateway_keys_${randomBytes(6).toString("hex")}`;
+  const sql = new Bun.SQL({ url: databaseURL!, max: 1 });
+  try {
+    await sql.unsafe(`CREATE SCHEMA ${schema}`);
+    await sql.unsafe(`SET search_path TO ${schema}`);
+    await sql.unsafe(`CREATE TABLE platform_provider_keys (
+      key_id text PRIMARY KEY, provider_id text NOT NULL, encrypted_key bytea NOT NULL, weight int NOT NULL DEFAULT 1,
+      priority int NOT NULL DEFAULT 0, cache_scope text NOT NULL, status text NOT NULL DEFAULT 'active',
+      disabled_reason text, updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    const key = new Uint8Array([1, 2, 3]);
+    await sql`INSERT INTO platform_provider_keys (key_id, provider_id, encrypted_key, cache_scope)
+      VALUES ('pfk_anthropic', 'anthropic', ${key}, 'anthropic'), ('pfk_minimax', 'minimax', ${key}, 'minimax'), ('pfk_later', 'a-provider-of-a-later-release', ${key}, 'later')`;
+    const store = new SQLGatewayCredentialStore(sql as unknown as GatewayCredentialSQL);
+
+    const rows = await store.loadPlatformProviderKeyRows();
+    expect(rows.map((row) => [row.keyId, row.providerId])).toEqual([["pfk_anthropic", "anthropic"], ["pfk_minimax", "minimax"]]);
+  } finally {
+    await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await sql.close();
   }
 });

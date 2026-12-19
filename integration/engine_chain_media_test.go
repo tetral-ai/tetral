@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	modelWithoutImages          = "zai/glm-5.3"
+	modelWithoutPDFs            = "deepseek/deepseek-flash"
 	ownZaiKey                   = "test-zai-key-of-the-developer"
+	ownDeepSeekKey              = "test-deepseek-key-of-the-developer"
+	zaiModel                    = "zai/glm-5.4"
 	modelThatReadsAHundredPages = "openai/gpt-6.2-astra"
 	openaiPlatformKey           = "test-openai-platform-key"
 	removedDocument             = "[This document was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, ask the user to attach it again.]"
@@ -186,7 +188,7 @@ func TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterT
 	}
 }
 
-func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDocumentsWords(t *testing.T) {
+func TestAModelThatTakesNoPDFIsToldSoWhereTheDocumentStoodAndReadsThePlainTextDocumentsWords(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
@@ -203,16 +205,16 @@ func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDoc
 	}
 	vault := done("create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}))
 	credential := done("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
-		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
+		"auth": map[string]any{"type": "provider_api_key", "provider_id": "deepseek", "access_mode": "user_api_key", "token": ownDeepSeekKey},
 	}))
 	session := done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
-		"agent": c.createAgentOf(key, "agent", modelWithoutImages), "vault_ids": []any{vault},
-		"providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
+		"agent": c.createAgentOf(key, "agent", modelWithoutPDFs), "vault_ids": []any{vault},
+		"providers": map[string]any{"deepseek": map[string]any{"credential_id": credential}},
 	}))
-	picture, _ := pictureBlock(t, 16, 9)
+	paper, _ := paperBlock(1)
 	words := "The plain words of the document,\nin two lines."
-	provider.expect(providerExpectation{ID: "words", Route: "openai-chat", Credential: ownZaiKey, Contains: "after both", Answer: textReply("the reply")})
-	c.sendContent(key, session, textBlock("before both"), picture,
+	provider.expect(providerExpectation{ID: "words", Route: "openai-chat", Credential: ownDeepSeekKey, Contains: "after both", Answer: textReply("the reply")})
+	c.sendContent(key, session, textBlock("before both"), paper,
 		map[string]any{"type": "document", "source": map[string]any{"type": "text", "media_type": "text/plain", "data": words}}, textBlock("after both"))
 	var body struct {
 		Messages []struct {
@@ -245,11 +247,11 @@ func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDoc
 			t.Fatalf("the user message's content is %s", message.Content)
 		}
 	}
-	want := []string{"text: before both", "text: ERROR: media image/png is not supported by " + modelWithoutImages + ".", "text: " + words, "text: after both"}
+	want := []string{"text: before both", "text: ERROR: media application/pdf is not supported by " + modelWithoutPDFs + ".", "text: " + words, "text: after both"}
 	if !reflect.DeepEqual(asked, want) {
-		t.Fatalf("the model that takes no image was asked %q; want %q", asked, want)
+		t.Fatalf("the model that takes no PDF was asked %q; want %q", asked, want)
 	}
-	c.awaitAnswered(key, session, "before both|<image>|<document>|after both", "the reply")
+	c.awaitAnswered(key, session, "before both|<document>|<document>|after both", "the reply")
 }
 
 func userContentAsked(t *testing.T, arrival providerArrival) []string {

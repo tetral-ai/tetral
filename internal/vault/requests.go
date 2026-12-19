@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tetral-ai/tetral/internal/endpointurl"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 )
 
 const (
@@ -433,11 +434,19 @@ func decodeCredentialAuthPatch(obj map[string]json.RawMessage) (CredentialAuth, 
 		"token":          {},
 		"provider_id":    {},
 		"access_mode":    {},
+		"endpoint_id":    {},
 	}
 	if err := rejectUnknownFields(obj, allowed, "auth"); err != nil {
 		return CredentialAuth{}, err
 	}
 	auth := CredentialAuth{}
+	if value, ok := obj["endpoint_id"]; ok {
+		endpointID, err := decodeEndpointID(value)
+		if err != nil {
+			return CredentialAuth{}, err
+		}
+		auth.EndpointID = endpointID
+	}
 	if value, ok := obj["provider_id"]; ok {
 		providerID, err := decodeRequiredString("auth.provider_id", value)
 		if err != nil {
@@ -588,11 +597,18 @@ func decodeMCPOAuth(obj map[string]json.RawMessage, create bool) (CredentialAuth
 }
 
 func decodeProviderAPIKey(obj map[string]json.RawMessage, create bool) (CredentialAuth, error) {
-	allowed := map[string]struct{}{"type": {}, "provider_id": {}, "access_mode": {}, "token": {}}
+	allowed := map[string]struct{}{"type": {}, "provider_id": {}, "access_mode": {}, "token": {}, "endpoint_id": {}}
 	if err := rejectUnknownFields(obj, allowed, "auth"); err != nil {
 		return CredentialAuth{}, err
 	}
 	auth := CredentialAuth{Type: credentialAuthTypeProviderAPIKey}
+	if value, ok := obj["endpoint_id"]; ok {
+		endpointID, err := decodeEndpointID(value)
+		if err != nil {
+			return CredentialAuth{}, err
+		}
+		auth.EndpointID = endpointID
+	}
 	if value, ok := obj["provider_id"]; ok {
 		providerID, err := decodeRequiredString("auth.provider_id", value)
 		if err != nil {
@@ -624,6 +640,17 @@ func decodeProviderAPIKey(obj map[string]json.RawMessage, create bool) (Credenti
 		return CredentialAuth{}, &ValidationError{Message: "auth.token is required"}
 	}
 	return auth, nil
+}
+
+func decodeEndpointID(value json.RawMessage) (string, error) {
+	endpointID, err := decodeRequiredString("auth.endpoint_id", value)
+	if err != nil {
+		return "", err
+	}
+	if !providerendpoint.ValidID(endpointID) {
+		return "", &ValidationError{Message: "auth.endpoint_id is not 1 to 64 lowercase letters, digits and hyphens, starting with a letter"}
+	}
+	return endpointID, nil
 }
 
 func decodeProviderOAuth(obj map[string]json.RawMessage, create bool) (CredentialAuth, error) {

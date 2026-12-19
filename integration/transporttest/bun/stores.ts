@@ -97,5 +97,5 @@ const server = Bun.serve({hostname:"0.0.0.0",port:8888,async fetch(request){
     if(path === "/close"){await owner.close({deadline:new Date(Date.now()+2000)});closed=true;return Response.json({ok:true,pools});}
     if(path === "/stop"){release?.();await held;await owner.close();server.stop();setTimeout(()=>process.exit(0),10);return Response.json({ok:true});}
     return new Response("missing",{status:404});
-  }catch {return Response.json({ok:false},{status:500});}
+  }catch (error) {console.error(String(error));return Response.json({ok:false},{status:500});}
 }});

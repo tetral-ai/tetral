@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -18,6 +19,7 @@ type AgentReader interface {
 
 type VaultReferenceValidator interface {
 	ValidateVaultReferences(context.Context, workspace.ID, []string) error
+	EndpointBinding(context.Context, workspace.ID, string) (*providerendpoint.Binding, error)
 }
 
 type AgentReference struct {

@@ -73,7 +73,7 @@ A test scripts it through `/_control`:
 
 | Call | What it does |
 | --- | --- |
-| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `review`: see "A reviewer's request"), whether it is `held`, and its `answer` |
+| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, and its `answer` |
 | `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
@@ -127,9 +127,16 @@ texts of its `user` entries.
 An answer is one of:
 
 - `reply`: reasoning, text and tool calls (`{"type": "tool_call", "name": …,
-  "arguments": {…}}`), sent in the route's own stream; with `cut` the
-  stream is cut after a number of parts, by a `disconnect` or by a `stall`
-  that never goes on; with `pause_after_tool_calls: n` the stream stays open
+  "arguments": {…}}`), sent in the route's own stream; on the Chat route
+  reasoning is sent as `reasoning_content` in each stream chunk and in the
+  message of a non-streaming reply, every thought of the reply before its
+  first word or call, as a Chat provider sends them (the Gateway refuses a
+  Chat stream with a thought after words or a call), each frame as it comes,
+  so a held, stalled or cut reply sends what came before and holds up no
+  other reply; with `cut` the
+  stream is cut after a number of parts (words and tool arguments, on every
+  route; a thought is not counted), by a `disconnect` or by a `stall` that
+  never goes on; with `pause_after_tool_calls: n` the stream stays open
   once `n` whole tool calls were sent, with nothing after them, until the
   test releases or cuts it. The pause needs a route whose stream marks a
   call's end, the Messages or the Responses route; with `usage`
@@ -281,9 +288,9 @@ request. It tells the fake provider a model once:
 ```
 
 A request of an agent that matches no expectation is then answered by the
-model, on any of the three routes of the five providers: the Messages route of
-Anthropic and Kimi, the Responses route of OpenAI, and the Chat route of
-DeepSeek and ZAI. The model reads a request of the Responses or the Chat route
+model, on any of the three routes of the seven providers: the Messages route of
+Anthropic, Kimi and MiniMax, the Responses route of OpenAI, and the Chat route of
+DeepSeek, ZAI and StepFun. The model reads a request of the Responses or the Chat route
 as the Messages request with the same history: one message for each run of
 the same speaker, a call where the history holds one and its result in the
 next user message, so one history is decided alike on every route. It reads
@@ -421,16 +428,16 @@ Each arrival in `/_control/state` holds its `session`, its `thread` and the
 A release is rehearsed on the machine it will serve from with no model costs:
 the archive as it was built, its own `gateway.js` and the production
 transport, which checks TLS as it always does. Three things on that machine,
-none of them part of the release, send the five providers' requests here:
+none of them part of the release, send the seven providers' requests here:
 
 | On the rehearsal machine | What it does |
 | --- | --- |
-| `/etc/hosts` gives `api.anthropic.com`, `api.openai.com`, `api.deepseek.com`, `api.kimi.com` and `api.z.ai` the free endpoint's address | the catalog's own addresses reach the free endpoint |
+| `/etc/hosts` gives `api.anthropic.com`, `api.openai.com`, `api.deepseek.com`, `api.kimi.com`, `api.z.ai`, `api.stepfun.com` and `api.minimax.cn` the free endpoint's address | the catalog's own addresses reach the free endpoint |
 | a `bun` first on the `PATH` of `tetral.env` that runs the real Bun with `NODE_EXTRA_CA_CERTS` set to the rehearsal's test CA | the Gateway trusts the free endpoint's certificate; the launcher hands its processes `PATH` and no such setting, so the release stays as it was built |
 | an egress rule that lets the machine reach no address but the free endpoint's, on port 443 | no request can reach a paid provider |
 
 `bun rehearsal/front.ts <port> <provider-origin> <certificate> <key>` serves
-the fake provider over TLS, with a certificate the test CA signed for the five
+the fake provider over TLS, with a certificate the test CA signed for the seven
 names. It sends each request on to the fake provider's origin, with the
 address the Gateway asked for in `x-tetral-test-asked-url`, and returns the
 answer as it comes. The control routes go through it too.
@@ -442,9 +449,9 @@ endpoint that holds no request yet. It fails unless all four hold:
 
 - the deployed release holds the archive's `checksums.txt` and passes
   `verify-install`; the archive's SHA-256 is recorded;
-- one Session of each of the five providers, with a key of its own, ends its
+- one Session of each of the seven providers, with a key of its own, ends its
   turn with the answer scripted for it;
-- the free endpoint received exactly those five requests, each at its
+- the free endpoint received exactly those seven requests, each at its
   provider's catalog host, on its route, with its key, and recorded no
   violation;
 - the Gateway's `providergateway_provider_streams_total` grew by the number

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/buildinfo"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/release"
 	"github.com/tetral-ai/tetral/internal/roletoken"
 )
@@ -152,6 +153,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_MCP_DISCOVERY_TIMEOUT_MS",
 			"TETRAL_MCP_MAX_CONNECTIONS",
 			"TETRAL_MCP_MAX_CALLS",
+			providerendpoint.Setting,
 		}, env: map[string]string{
 			"TETRAL_GATEWAY_HTTP_ADDR":              p.addr(portGatewayHTTP),
 			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR":     p.addr(portProviderGatewayGRPC),
@@ -218,6 +220,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 		"TETRAL_ENTRY_MAX_STREAMS", "TETRAL_ENTRY_MAX_WORKSPACE_STREAMS", "TETRAL_ENTRY_HTTP_MAX_CONNECTIONS", "TETRAL_ENTRY_HTTP_IDLE_TIMEOUT_MS",
 		"TETRAL_DISK_PATHS", "TETRAL_DISK_WARN_USED_PERCENT", "TETRAL_DISK_WARN_FREE_BYTES", "TETRAL_DISK_STOP_FREE_BYTES",
 		"TETRAL_WORKSPACE_MAX_SESSIONS", "TETRAL_WORKSPACE_MAX_AGENTS", "TETRAL_WORKSPACE_MAX_VAULTS", "TETRAL_WORKSPACE_MAX_API_KEYS", "TETRAL_WORKSPACE_MAX_INSTANCES",
+		providerendpoint.Setting,
 	}, env: map[string]string{
 		"TETRAL_ENTRY_HTTP_ADDR":         p.addr(portEntry),
 		"TETRAL_ENTRY_METRICS_ADDR":      p.addr(portEntryMetrics),

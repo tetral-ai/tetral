@@ -6,6 +6,17 @@ import (
 	"slices"
 )
 
+func included(r *http.Request, extra string) (bool, error) {
+	values := r.URL.Query()["include"]
+	switch {
+	case len(values) == 0:
+		return false, nil
+	case len(values) == 1 && values[0] == extra:
+		return true, nil
+	}
+	return false, &ValidationError{Message: "include must be " + extra}
+}
+
 func RefuseUndeclaredQuery(r *http.Request, declared []string) error {
 	if r.URL.RawQuery == "" {
 		return nil

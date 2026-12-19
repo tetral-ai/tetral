@@ -135,7 +135,7 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 	credential := done("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
 		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
 	}))
-	agent := c.createAgentOf(key, "agent", modelWithoutImages)
+	agent := c.createAgentOf(key, "agent", zaiModel)
 	create := func() string {
 		t.Helper()
 		return done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
@@ -202,6 +202,7 @@ func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfter
 
 type ownKeySession struct {
 	provider, model, key string
+	rejected             providerAnswer
 	spent                []providerAnswer
 	throttled            providerAnswer
 	session              string
@@ -217,6 +218,9 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
+	c.addProviderKey("deepseek", "pfk_deepseek", deepseekPlatformKey)
+	c.addProviderKey("stepfun", "pfk_stepfun", stepfunPlatformKey)
+	c.addProviderKey("minimax", "pfk_minimax", minimaxPlatformKey)
 	key := c.createWorkspace("first")
 	c.start()
 	const vendorWords = "words of the vendor"
@@ -239,9 +243,16 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 				refusedWith(403, map[string]any{"type": "permission_denied_error", "message": "the balance is not enough"}),
 			},
 			throttled: refusedWith(429, map[string]any{"type": "rate_limit_reached_error", "message": vendorWords})},
-		{provider: "zai", model: modelWithoutImages,
+		{provider: "zai", model: zaiModel,
 			spent:     []providerAnswer{refusedWith(429, map[string]any{"code": "1113", "message": vendorWords})},
 			throttled: refusedWith(429, map[string]any{"code": "1302", "message": vendorWords})},
+		{provider: "stepfun", model: "stepfun/step-5",
+			rejected:  providerAnswer{Kind: "json", Status: 401, Body: map[string]any{"code": 401, "msg": "Invalid API Key!", "data": nil}},
+			spent:     []providerAnswer{{Kind: "json", Status: 402, Body: map[string]any{"code": 402, "msg": "Quota exhausted", "data": nil}}},
+			throttled: providerAnswer{Kind: "json", Status: 429, Body: map[string]any{"code": 429, "msg": vendorWords, "data": nil}}},
+		{provider: "minimax", model: "minimax/minimax-m4",
+			spent:     []providerAnswer{refusedWith(402, map[string]any{"type": "billing_error", "message": vendorWords})},
+			throttled: refusedWith(429, map[string]any{"type": "rate_limit_error", "message": vendorWords})},
 	}
 	vault, _ := objectOf(t, "create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}), http.StatusOK)["id"].(string)
 	for _, s := range sessions {
@@ -264,7 +275,11 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 	}
 	requests := 0
 	for _, s := range sessions {
-		refuse(s, "a message refused for its key", refusedWith(401, map[string]any{"type": "authentication_error", "message": vendorWords}), "The provider rejected the Session's credential.")
+		rejected := s.rejected
+		if rejected.Kind == "" {
+			rejected = refusedWith(401, map[string]any{"type": "authentication_error", "message": vendorWords})
+		}
+		refuse(s, "a message refused for its key", rejected, "The provider rejected the Session's credential.")
 		for n, answer := range s.spent {
 			refuse(s, fmt.Sprintf("a message refused for the quota %d", n+1), answer, "The provider account of the Session's credential has no quota or credit left.")
 		}

@@ -67,6 +67,7 @@ export async function buildProviderGatewayDependencies(input: {
     store: credentialStore,
     platformPool,
     masterKeyHex: input.config.vaultKeyHex,
+    endpoints: input.config.endpoints,
   });
   const providerTransport = createProviderTransport();
   const providerStreamer = createCommandProviderStreamer({

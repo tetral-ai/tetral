@@ -32,9 +32,13 @@ type providerReplyEvent struct {
 	Text      string         `json:"text,omitempty"`
 	Name      string         `json:"name,omitempty"`
 	Arguments map[string]any `json:"arguments,omitempty"`
+	Signature string         `json:"signature,omitempty"`
 }
 
 func (e providerReplyEvent) MarshalJSON() ([]byte, error) {
+	if e.Type == "reasoning" && e.Signature != "" {
+		return json.Marshal(map[string]any{"type": e.Type, "text": e.Text, "signature": e.Signature})
+	}
 	if e.Type != "tool_call" {
 		return json.Marshal(map[string]any{"type": e.Type, "text": e.Text})
 	}
@@ -75,7 +79,9 @@ type providerExpectation struct {
 	Route      string          `json:"route,omitempty"`
 	Credential string          `json:"credential,omitempty"`
 	Contains   string          `json:"contains,omitempty"`
+	Model      string          `json:"model,omitempty"`
 	Thread     string          `json:"thread,omitempty"`
+	Listener   string          `json:"listener,omitempty"`
 	Review     *providerReview `json:"review,omitempty"`
 	Held       bool            `json:"held,omitempty"`
 	Answer     providerAnswer  `json:"answer"`
@@ -106,12 +112,14 @@ type providerArrival struct {
 	Decision     string            `json:"decision"`
 	Sequence     int               `json:"sequence"`
 	At           int64             `json:"at"`
+	Listener     string            `json:"listener"`
 	URL          string            `json:"url"`
 	Method       string            `json:"method"`
 	Route        string            `json:"route"`
 	Credential   string            `json:"credential"`
 	Headers      map[string]string `json:"headers"`
 	Body         string            `json:"body"`
+	Reply        string            `json:"reply"`
 	Disconnected bool              `json:"disconnected"`
 	Finished     bool              `json:"finished"`
 }
@@ -350,6 +358,30 @@ func (c *engineChain) withFakeProvider() *fakeProvider {
 	}
 	c.bin = private
 	return p
+}
+
+// The test Gateway reads the addresses when it starts.
+func (p *fakeProvider) receivers(origins map[string]string) {
+	p.c.t.Helper()
+	names := make([]string, 0, len(origins))
+	for name := range origins {
+		names = append(names, name)
+	}
+	var listeners map[string]string
+	if status, body := p.control(http.MethodPost, "/receivers", map[string]any{"names": names}, &listeners); status != http.StatusOK {
+		p.c.t.Fatalf("open the receivers %v: %d %s", names, status, body)
+	}
+	addresses := map[string]string{}
+	for name, origin := range origins {
+		addresses[origin] = listeners[name]
+	}
+	data, err := json.Marshal(addresses)
+	if err != nil {
+		p.c.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.c.bin, "provider-addresses"), data, 0o600); err != nil {
+		p.c.t.Fatal(err)
+	}
 }
 
 func (c *engineChain) withModel() *fakeProvider {

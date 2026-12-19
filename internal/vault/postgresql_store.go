@@ -633,6 +633,9 @@ func (s *PostgreSQLCredentialStore) Update(ctx context.Context, ws workspace.ID,
 		if err != nil {
 			return err
 		}
+		if binding := currentSecret.EndpointBinding; binding != nil && !binding.Labelled(materialized.Metadata) {
+			return &PermissionError{Message: "the endpoint of the provider credential does not admit this change"}
+		}
 		nextSecret := *currentSecret
 		nextPublicAuth := current.Auth
 		if patch.Auth != nil {
@@ -964,10 +967,12 @@ func normalizeCredentialAuthForCreate(auth CredentialAuth) (CredentialAuth, Cred
 			return CredentialAuth{}, CredentialAuthPublic{}, &ValidationError{Message: "auth.token is required"}
 		}
 		normalized := CredentialAuth{
-			Type:       credentialAuthTypeProviderAPIKey,
-			ProviderID: auth.ProviderID,
-			AccessMode: auth.AccessMode,
-			Token:      auth.Token,
+			Type:            credentialAuthTypeProviderAPIKey,
+			ProviderID:      auth.ProviderID,
+			AccessMode:      auth.AccessMode,
+			Token:           auth.Token,
+			EndpointID:      auth.EndpointID,
+			EndpointBinding: auth.EndpointBinding,
 		}
 		return normalized, publicAuthFromSecret(normalized), nil
 	case credentialAuthTypeProviderOAuth:
@@ -1034,6 +1039,7 @@ func publicAuthFromSecret(auth CredentialAuth) CredentialAuthPublic {
 		AccessMode:   auth.AccessMode,
 		ExpiresAt:    auth.ExpiresAt,
 		AccountID:    auth.AccountID,
+		EndpointID:   auth.EndpointID,
 	}
 	if auth.Type == credentialAuthTypeProviderOAuth {
 		hasRefreshToken := auth.RefreshToken != ""
@@ -1226,6 +1232,13 @@ func applyCredentialAuthPatch(currentSecret CredentialAuth, currentPublic Creden
 		if _, ok := rawAuth["access_mode"]; ok && patch.AccessMode != currentPublic.AccessMode {
 			return CredentialAuth{}, CredentialAuthPublic{}, &ValidationError{Message: "auth.access_mode is immutable"}
 		}
+		named := patch.EndpointID
+		if named == currentPublic.ProviderID {
+			named = ""
+		}
+		if _, ok := rawAuth["endpoint_id"]; ok && named != currentPublic.EndpointID {
+			return CredentialAuth{}, CredentialAuthPublic{}, &ValidationError{Message: "auth.endpoint_id is immutable"}
+		}
 		if patch.Token != "" {
 			nextSecret.Token = patch.Token
 		}
@@ -1321,7 +1334,7 @@ func rejectCredentialAuthPatchFieldsForStoredType(storedType string, rawAuth map
 	case credentialAuthTypeMCPOAuth:
 		allowed = map[string]struct{}{"type": {}, "mcp_server_url": {}, "access_token": {}, "expires_at": {}, "refresh": {}}
 	case credentialAuthTypeProviderAPIKey:
-		allowed = map[string]struct{}{"type": {}, "provider_id": {}, "access_mode": {}, "token": {}}
+		allowed = map[string]struct{}{"type": {}, "provider_id": {}, "access_mode": {}, "token": {}, "endpoint_id": {}}
 	case credentialAuthTypeProviderOAuth:
 		allowed = map[string]struct{}{"type": {}, "provider_id": {}, "access_mode": {}, "access_token": {}, "refresh_token": {}, "expires_at": {}, "account_id": {}}
 	default:

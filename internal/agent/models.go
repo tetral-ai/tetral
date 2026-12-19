@@ -16,7 +16,9 @@ var lineup = [...]string{
 	"anthropic/claude-haiku-5-5",
 	"deepseek/deepseek-flash",
 	"moonshotai/kimi-k3.1-pro",
-	"zai/glm-5.3",
+	"zai/glm-5.4",
+	"stepfun/step-5",
+	"minimax/minimax-m4",
 }
 
 var contextWindowTokens = map[string]int64{
@@ -29,12 +31,57 @@ var contextWindowTokens = map[string]int64{
 	"anthropic/claude-haiku-5-5":  1_000_000,
 	"deepseek/deepseek-flash":     1_000_000,
 	"moonshotai/kimi-k3.1-pro":    1_048_576,
-	"zai/glm-5.3":                 1_000_000,
+	"zai/glm-5.4":                 1_000_000,
+	"stepfun/step-5":              1_000_000,
+	"minimax/minimax-m4":          1_000_000,
 }
 
 const MinimumContextWindowTokens int64 = 32_000
 
-var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek"}
+var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek", "stepfun", "minimax"}
+
+// A provider's own endpoint takes the provider's ID; a key stored without an
+// endpoint uses it.
+var providerEndpointLabels = map[string]string{
+	"openai":     "OpenAI (api.openai.com)",
+	"anthropic":  "Anthropic (api.anthropic.com)",
+	"deepseek":   "DeepSeek (api.deepseek.com)",
+	"moonshotai": "Kimi (api.kimi.com)",
+	"zai":        "Z.ai (api.z.ai)",
+	"stepfun":    "StepFun (api.stepfun.com)",
+	"minimax":    "MiniMax (api.minimax.cn)",
+}
+
+type PublicEndpoint struct {
+	ID      string
+	Label   string
+	Default bool
+}
+
+func PublicEndpoints(modelID string) []PublicEndpoint {
+	provider := ModelProvider(modelID)
+	return []PublicEndpoint{{ID: provider, Label: providerEndpointLabels[provider], Default: true}}
+}
+
+func Providers() []string {
+	var providers []string
+	for _, model := range lineup {
+		if provider := ModelProvider(model); !slices.Contains(providers, provider) {
+			providers = append(providers, provider)
+		}
+	}
+	return providers
+}
+
+func ProviderModels(providerID string) []string {
+	var models []string
+	for _, model := range lineup {
+		if ModelProvider(model) == providerID {
+			models = append(models, model)
+		}
+	}
+	return models
+}
 
 func SupportedModelIDs() []string { return slices.Clone(lineup[:]) }
 

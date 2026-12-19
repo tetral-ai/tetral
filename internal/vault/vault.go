@@ -3,6 +3,8 @@ package vault
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 )
 
 const (
@@ -65,6 +67,38 @@ type CredentialAuth struct {
 	AccountID    string                  `json:"account_id,omitempty"`
 	Refresh      *CredentialOAuthRefresh `json:"refresh,omitempty"`
 	Token        string                  `json:"token,omitempty"`
+	EndpointID   string                  `json:"endpoint_id,omitempty"`
+	// Set only for a key bound to an operator's endpoint, whose key is stored
+	// as endpoint_token so that no Gateway unaware of bindings sends it.
+	EndpointBinding *providerendpoint.Binding `json:"endpoint_binding,omitempty"`
+}
+
+type storedCredentialAuth CredentialAuth
+
+type boundCredentialAuth struct {
+	storedCredentialAuth
+	EndpointToken string `json:"endpoint_token,omitempty"`
+}
+
+func (a CredentialAuth) MarshalJSON() ([]byte, error) {
+	if a.EndpointBinding == nil {
+		return json.Marshal(storedCredentialAuth(a)) //nolint:gosec
+	}
+	stored := boundCredentialAuth{storedCredentialAuth(a), a.Token}
+	stored.Token = ""
+	return json.Marshal(stored)
+}
+
+func (a *CredentialAuth) UnmarshalJSON(data []byte) error {
+	var stored boundCredentialAuth
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return err
+	}
+	*a = CredentialAuth(stored.storedCredentialAuth)
+	if a.EndpointBinding != nil {
+		a.Token = stored.EndpointToken
+	}
+	return nil
 }
 
 type CredentialOAuthRefresh struct {
@@ -82,14 +116,16 @@ type CredentialTokenEndpointAuth struct {
 }
 
 type CredentialAuthPublic struct {
-	Type            string                        `json:"type"`
-	MCPServerURL    string                        `json:"mcp_server_url,omitempty"`
-	ProviderID      string                        `json:"provider_id,omitempty"`
-	AccessMode      string                        `json:"access_mode,omitempty"`
-	ExpiresAt       string                        `json:"expires_at,omitempty"`
-	AccountID       string                        `json:"account_id,omitempty"`
-	Refresh         *CredentialOAuthRefreshPublic `json:"refresh,omitempty"`
-	HasRefreshToken *bool                         `json:"has_refresh_token,omitempty"`
+	Type             string                        `json:"type"`
+	MCPServerURL     string                        `json:"mcp_server_url,omitempty"`
+	ProviderID       string                        `json:"provider_id,omitempty"`
+	AccessMode       string                        `json:"access_mode,omitempty"`
+	ExpiresAt        string                        `json:"expires_at,omitempty"`
+	AccountID        string                        `json:"account_id,omitempty"`
+	Refresh          *CredentialOAuthRefreshPublic `json:"refresh,omitempty"`
+	HasRefreshToken  *bool                         `json:"has_refresh_token,omitempty"`
+	EndpointID       string                        `json:"endpoint_id,omitempty"`
+	CompatibleModels *[]string                     `json:"compatible_models,omitempty"`
 }
 
 type CredentialOAuthRefreshPublic struct {
@@ -177,6 +213,12 @@ type NotFoundError struct {
 }
 
 func (e *NotFoundError) Error() string { return e.Message }
+
+type PermissionError struct {
+	Message string
+}
+
+func (e *PermissionError) Error() string { return e.Message }
 
 type ValidationError struct {
 	Message string

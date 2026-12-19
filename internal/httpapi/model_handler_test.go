@@ -30,7 +30,9 @@ var modelLineup = []string{
 	"anthropic/claude-haiku-5-5",
 	"deepseek/deepseek-flash",
 	"moonshotai/kimi-k3.1-pro",
-	"zai/glm-5.3",
+	"zai/glm-5.4",
+	"stepfun/step-5",
+	"minimax/minimax-m4",
 }
 
 func modelAnswer(t *testing.T, router http.Handler, path string, invalid bool) *httptest.ResponseRecorder {

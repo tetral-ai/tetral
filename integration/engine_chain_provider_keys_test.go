@@ -32,6 +32,16 @@ func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAft
 	if strings.Contains(string(sealed), secret) {
 		t.Fatal("the stored key holds the secret in clear")
 	}
+	secrets := map[string]string{}
+	for provider, keyID := range map[string]string{"stepfun": "pfk_s7", "minimax": "pfk_m3"} {
+		secrets[provider] = "sk-" + provider + "-made-up-" + strings.Repeat(keyID[4:], 12)
+		if output, err := c.command(ctx, strings.NewReader(secrets[provider]+"\n"), nil, "provider-key", "add", provider, "--key-id", keyID); err != nil || strings.TrimSpace(output) != "provider key "+keyID+" stored" {
+			t.Fatalf("provider-key add %s: %v, printed %q; want the key ID", provider, err, strings.ReplaceAll(output, secrets[provider], "<secret>"))
+		}
+		if got := c.count(`SELECT count(*) FROM platform_provider_keys WHERE key_id='` + keyID + `' AND provider_id='` + provider + `' AND status='active'`); got != 1 {
+			t.Fatalf("%d active %s keys %s are stored; want one", got, provider, keyID)
+		}
+	}
 
 	c.stop()
 	c.start()
@@ -39,6 +49,9 @@ func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAft
 		t.Fatalf("command lines holding the secret: %v", holders)
 	}
 	c.noLogOrOutputHolds("the provider key", secret)
+	for provider, secret := range secrets {
+		c.noLogOrOutputHolds("the "+provider+" provider key", secret)
+	}
 	if files := c.homeFilesHolding(secret); len(files) != 0 {
 		t.Fatalf("files under the home holding the secret: %v", files)
 	}
@@ -62,7 +75,7 @@ func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAft
 				t.Error(err)
 			}
 		}()
-		if _, err := c.admin.Exec(`DELETE FROM platform_provider_keys WHERE key_id='pfk_k9'`); err != nil {
+		if _, err := c.admin.Exec(`DELETE FROM platform_provider_keys WHERE key_id IN ('pfk_k9', 'pfk_s7', 'pfk_m3')`); err != nil {
 			t.Fatal(err)
 		}
 		c.start()

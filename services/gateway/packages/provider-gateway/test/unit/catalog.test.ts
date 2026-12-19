@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { GatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
-import { ModelMediaModelIds } from "@tetral/gateway-protocol/src/model-media.js";
+import { GatewayProviderRules, lookupGatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
+import { ModelMediaModelIds, modelMediaSupport } from "@tetral/gateway-protocol/src/model-media.js";
 import {
   describeGatewayModelLimits,
   GatewayModelCatalog,
@@ -18,7 +18,9 @@ const lineup = [
   "anthropic/claude-haiku-5-5",
   "deepseek/deepseek-flash",
   "moonshotai/kimi-k3.1-pro",
-  "zai/glm-5.3",
+  "zai/glm-5.4",
+  "stepfun/step-5",
+  "minimax/minimax-m4",
 ];
 
 function byModel<T>(value: (entry: (typeof GatewayModelCatalog)[number]) => T): Record<string, T> {
@@ -48,7 +50,9 @@ describe("Gateway model catalog", () => {
       "anthropic/claude-haiku-5-5": ["claude-haiku-5-5", "anthropic", "anthropic", ["anthropic-api-key"], ["https://api.anthropic.com"], true],
       "deepseek/deepseek-flash": ["deepseek-flash", "deepseek", "openai-compatible", ["deepseek-api-key"], ["https://api.deepseek.com"], true],
       "moonshotai/kimi-k3.1-pro": ["k3.1-pro", "moonshotai", "anthropic", ["moonshotai-code-api-key"], ["https://api.kimi.com/coding/v1"], false],
-      "zai/glm-5.3": ["glm-5.3", "zai", "openai-compatible", ["zai-coding-api-key"], ["https://api.z.ai/api/coding/paas/v4"], false],
+      "zai/glm-5.4": ["glm-5.4", "zai", "openai-compatible", ["zai-coding-api-key"], ["https://api.z.ai/api/coding/paas/v4"], false],
+      "stepfun/step-5": ["step-5", "stepfun", "openai-compatible", ["stepfun-api-key"], ["https://api.stepfun.com/v1"], true],
+      "minimax/minimax-m4": ["MiniMax-M4", "minimax", "anthropic", ["minimax-api-key"], ["https://api.minimax.cn/anthropic/v1"], true],
     });
   });
 
@@ -63,8 +67,22 @@ describe("Gateway model catalog", () => {
       "anthropic/claude-haiku-5-5": [1_000_000, 128_000, 600, { aboveImageCount: 20, maxEdgePx: 2_000 }, 600],
       "deepseek/deepseek-flash": [1_000_000, 384_000, 600, { aboveImageCount: 14, maxEdgePx: 4_096 }, 0],
       "moonshotai/kimi-k3.1-pro": [1_048_576, 131_072, 100, undefined, 0],
-      "zai/glm-5.3": [1_000_000, 128_000, 0, undefined, 0],
+      "zai/glm-5.4": [1_000_000, 128_000, 100, { aboveImageCount: 0, maxEdgePx: 6_000 }, 100],
+      "stepfun/step-5": [1_000_000, 65_536, 60, undefined, 0],
+      "minimax/minimax-m4": [1_000_000, 262_144, 200, undefined, 0],
     });
+  });
+
+  test("takes exactly the media the model's limits allow, a PDF and images and nothing else, in its lowering record as in the media table", () => {
+    for (const entry of GatewayModelCatalog) {
+      const id = `${entry.providerId}/${entry.modelId}`;
+      const support = modelMediaSupport(entry.providerId, entry.modelId);
+      expect(lookupGatewayProviderRules(entry.providerId, entry.modelId)?.supportedMedia, id).toEqual(support);
+      expect(support, id).toEqual({
+        exactMimes: entry.pdfPageLimit > 0 ? ["application/pdf"] : [],
+        mimePrefixes: entry.imageCountLimit > 0 ? ["image/"] : [],
+      });
+    }
   });
 
   test("gives an OpenAI model the same limits on both supply routes", () => {

@@ -1,5 +1,7 @@
 package session
 
+import "maps"
+
 const (
 	maxMetadataPairs      = 16
 	maxMetadataKeyRunes   = 64
@@ -22,9 +24,13 @@ func validateMetadata(metadata map[string]string) error {
 }
 
 func validateMetadataPatch(current map[string]string, patch map[string]*string) error {
-	next := map[string]string{}
-	for key, value := range current {
-		next[key] = value
+	return validateMetadata(patchedMetadata(current, patch))
+}
+
+func patchedMetadata(current map[string]string, patch map[string]*string) map[string]string {
+	next := maps.Clone(current)
+	if next == nil {
+		next = map[string]string{}
 	}
 	for key, value := range patch {
 		if value == nil {
@@ -33,5 +39,5 @@ func validateMetadataPatch(current map[string]string, patch map[string]*string) 
 		}
 		next[key] = *value
 	}
-	return validateMetadata(next)
+	return next
 }

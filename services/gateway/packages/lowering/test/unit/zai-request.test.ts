@@ -7,13 +7,13 @@ import {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { lowerProviderRequest, remapOpenAICompatibleMessageMetadataForSDK, type ResolvedRequestMedia } from "../../src/request.js";
-import { ZaiGLM53Rules } from "../../src/rules/zai.js";
+import { ZaiGLM54Rules } from "../../src/rules/zai.js";
 
 describe("zai GLM request lowering", () => {
-  test("zai-unsupported-media sends the text that stands for an image at the image's place", () => {
-    expect(ZaiGLM53Rules.supportedMedia).toEqual({
-      exactMimes: [],
-      mimePrefixes: [],
+  test("zai-media-lowering sends an image at its place and a PDF at the PDF's place", () => {
+    expect(ZaiGLM54Rules.supportedMedia).toEqual({
+      exactMimes: ["application/pdf"],
+      mimePrefixes: ["image/"],
     });
 
     const lowered = lowerZaiRequest(zaiRequest({
@@ -22,21 +22,30 @@ describe("zai GLM request lowering", () => {
         content: [
           { text: { text: "before" } },
           { media: { attachmentRef: "att_image", mime: "image/png" } },
+          { text: { text: "between" } },
+          { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
           { text: { text: "after" } },
         ],
       }],
-    }), { resolvedMedia: [{ kind: "text", text: "ERROR: media image/png is not supported by zai/glm-5.3." }] });
+    }), {
+      resolvedMedia: [
+        { kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) },
+        { kind: "pdf", data: new Uint8Array([3, 4]) },
+      ],
+    });
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
       content: [
         { type: "text", text: "before" },
-        { type: "text", text: "ERROR: media image/png is not supported by zai/glm-5.3." },
+        { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
+        { type: "text", text: "between" },
+        { type: "file", data: new Uint8Array([3, 4]), filename: "document.pdf", mediaType: "application/pdf" },
         { type: "text", text: "after" },
       ],
     });
   });
 
-  test("zai-unsupported-media sends a plain text document as its content", () => {
+  test("zai-media-lowering sends a plain text document as its content", () => {
     const lowered = lowerZaiRequest(zaiRequest({
       context: [{
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
@@ -81,7 +90,7 @@ describe("zai GLM request lowering", () => {
 
   test("zai-reasoning-remap remaps per-message reasoning metadata to openaiCompatible only at the SDK boundary", () => {
     const lowered = lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
+      model: { providerId: "zai", modelId: "glm-5.4", variant: "high" },
       context: [{
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
         content: [
@@ -90,7 +99,7 @@ describe("zai GLM request lowering", () => {
         ],
       }],
     }));
-    const sdkMessages = remapOpenAICompatibleMessageMetadataForSDK(lowered.messages, ZaiGLM53Rules);
+    const sdkMessages = remapOpenAICompatibleMessageMetadataForSDK(lowered.messages, ZaiGLM54Rules);
 
     expect(lowered.messages[0]).toEqual({
       role: "assistant",
@@ -121,20 +130,17 @@ describe("zai GLM request lowering", () => {
     });
   });
 
-  test("zai-effort-lowering routes only high and max reasoningEffort variants through zai providerOptions", () => {
-    const high = lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
-    }));
-    const max = lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.3", variant: "max" },
-    }));
+  test("zai-effort-lowering routes low, high and max reasoningEffort variants through zai providerOptions", () => {
+    for (const effort of ["low", "high", "max"] as const) {
+      const lowered = lowerZaiRequest(zaiRequest({
+        model: { providerId: "zai", modelId: "glm-5.4", variant: effort },
+      }));
+      expect(lowered.options.providerOptions.zai).toMatchObject({ reasoningEffort: effort });
+    }
     const defaultVariant = lowerZaiRequest(zaiRequest());
-
-    expect(high.options.providerOptions.zai).toMatchObject({ reasoningEffort: "high" });
-    expect(max.options.providerOptions.zai).toMatchObject({ reasoningEffort: "max" });
     expect(defaultVariant.options.providerOptions.zai).toMatchObject({ reasoningEffort: "max" });
     expect(() => lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.3", variant: "medium" },
+      model: { providerId: "zai", modelId: "glm-5.4", variant: "medium" },
     }))).toThrow("unsupported model variant");
   });
 
@@ -183,7 +189,7 @@ describe("zai GLM request lowering", () => {
   });
 
   test("zai-error-mapping leaves provider-specific error overrides empty beyond generic classification", () => {
-    expect(ZaiGLM53Rules.providerSpecificErrorRules).toEqual([]);
+    expect(ZaiGLM54Rules.providerSpecificErrorRules).toEqual([]);
   });
 
   test("zai-output-limit sends the catalog's documented model output limit when the request sets none", () => {
@@ -198,7 +204,7 @@ function lowerZaiRequest(
   options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedMedia?: readonly ResolvedRequestMedia[] } = 128_000,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
-  return lowerProviderRequest(request, ZaiGLM53Rules, {
+  return lowerProviderRequest(request, ZaiGLM54Rules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 128_000,
     resolvedMedia: normalized.resolvedMedia,
   });
@@ -220,7 +226,7 @@ function zaiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
     runtimeBindingToken: "rtbt_v1.test",
-    model: { providerId: "zai", modelId: "glm-5.3", variant: "" },
+    model: { providerId: "zai", modelId: "glm-5.4", variant: "" },
     system: [],
     context: [textMessage("hello")],
     tools: [],

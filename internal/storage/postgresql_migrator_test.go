@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/tetral-ai/tetral/internal/schemaidentity"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
@@ -33,8 +34,8 @@ func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM tetral_schema_migrations`).Scan(&count); err != nil {
 		t.Fatalf("read migration stamp count: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("migration stamp count = %d, want 1", count)
+	if want := len(schemaidentity.History()); count != want {
+		t.Fatalf("migration stamp count = %d, want %d", count, want)
 	}
 	assertTableExists(t, db, "sessions", true)
 	assertTableExists(t, db, "session_model_requests", true)
@@ -83,8 +84,8 @@ func TestMigrateSchemaCreatesStableReasoningMessageAssociation(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM tetral_schema_migrations`).Scan(&stampCount); err != nil {
 		t.Fatalf("count migration stamps: %v", err)
 	}
-	if stampCount != 1 {
-		t.Fatalf("migration stamp count = %d, want 1", stampCount)
+	if want := len(schemaidentity.History()); stampCount != want {
+		t.Fatalf("migration stamp count = %d, want %d", stampCount, want)
 	}
 
 	var nullable string
@@ -195,7 +196,8 @@ func TestSchemaHistoryValidationRejectsInvalidStateBeforeMutation(t *testing.T) 
 			name: "ahead",
 			setup: func(t *testing.T, db *sql.DB) {
 				migrateForHistoryTest(t, db)
-				if _, err := db.Exec(`INSERT INTO tetral_schema_migrations (version, checksum) VALUES (2, $1), (3, $1)`, strings.Repeat("a", 64)); err != nil {
+				next := len(schemaidentity.History()) + 1
+				if _, err := db.Exec(`INSERT INTO tetral_schema_migrations (version, checksum) VALUES ($2, $1), ($3, $1)`, strings.Repeat("a", 64), next, next+1); err != nil {
 					t.Fatalf("insert ahead row: %v", err)
 				}
 			},
@@ -453,8 +455,8 @@ func TestMigrateSchemaConcurrentReplicasSerialize(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM tetral_schema_migrations`).Scan(&count); err != nil {
 		t.Fatalf("count stamps: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("stamp count = %d, want 1", count)
+	if want := len(schemaidentity.History()); count != want {
+		t.Fatalf("stamp count = %d, want %d", count, want)
 	}
 }
 

@@ -6647,7 +6647,7 @@
     {
       "table": "platform_provider_keys",
       "name": "platform_provider_keys_provider_shape",
-      "definition": "CHECK ((provider_id = ANY (ARRAY['anthropic'::text, 'openai'::text, 'deepseek'::text])))"
+      "definition": "CHECK ((provider_id ~ '^[a-z][a-z0-9-]*$'::text))"
     },
     {
       "table": "platform_provider_keys",

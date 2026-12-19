@@ -334,7 +334,6 @@ describe("anthropic request lowering", () => {
     expect(lowered.messages[1]).toMatchObject({
       role: "assistant",
       content: [
-        { type: "text", text: "foreign thought" },
         { type: "reasoning", text: "native thought", providerMetadata: { anthropic: { redactedData: "red_1" } } },
       ],
     });

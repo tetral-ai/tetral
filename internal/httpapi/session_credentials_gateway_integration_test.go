@@ -36,7 +36,7 @@ func TestTheGatewaySendsEachRequestWithTheCredentialTheAPIBoundForItsProvider(t 
 		t.Fatal(err)
 	}
 	env := newSessionRealDependenciesIntegrationEnvWithEncryptor(t, encryptor)
-	main := env.createAgent(t, "anthropic/claude-opus-5-5", env.createAgent(t, "moonshotai/kimi-k3.1-pro"), env.createAgent(t, "zai/glm-5.3"))
+	main := env.createAgent(t, "anthropic/claude-opus-5-5", env.createAgent(t, "moonshotai/kimi-k3.1-pro"), env.createAgent(t, "zai/glm-5.4"))
 	credentials := map[string]string{}
 	for _, providerID := range []string{"anthropic", "moonshotai", "zai"} {
 		credentials[providerID] = createSessionRealDependenciesProviderCredential(t, env.vaults, workspace.DefaultID, env.vaultID, "provider_api_key", providerID, "user_api_key")

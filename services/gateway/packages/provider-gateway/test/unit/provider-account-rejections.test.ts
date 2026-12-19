@@ -15,7 +15,9 @@ const Models: Readonly<Record<GatewayCatalogProviderId, string>> = {
   openai: "gpt-6.2-astra",
   deepseek: "deepseek-flash",
   moonshotai: "kimi-k3.1-pro",
-  zai: "glm-5.3",
+  zai: "glm-5.4",
+  stepfun: "step-5",
+  minimax: "minimax-m4",
 };
 
 const VendorWords = "vendor-body-canary";
@@ -24,6 +26,13 @@ const creditTooLow = `Your credit balance is too low to access the Anthropic API
 
 type Told = "auth_rejected" | "quota_exhausted" | "plan_required" | "rate_limited";
 const ofTheAccount: ReadonlyArray<readonly [GatewayCatalogProviderId, number, unknown, Told]> = [
+  ["stepfun", 401, { code: 401, msg: `Invalid API Key! ${VendorWords}`, data: null }, "auth_rejected"],
+  ["stepfun", 402, { code: 402, msg: `Quota exhausted ${VendorWords}`, data: null }, "quota_exhausted"],
+  ["stepfun", 429, { code: 429, msg: `Too many requests ${VendorWords}`, data: null }, "rate_limited"],
+  ["minimax", 401, error({ type: "authentication_error" }), "auth_rejected"],
+  ["minimax", 403, error({ type: "permission_error" }), "auth_rejected"],
+  ["minimax", 402, error({ type: "billing_error" }), "quota_exhausted"],
+  ["minimax", 429, error({ type: "rate_limit_error" }), "rate_limited"],
   ["zai", 401, error({ code: "1001" }), "auth_rejected"],
   ["zai", 429, error({ code: "1113" }), "quota_exhausted"],
   ["zai", 429, error({ code: "1316" }), "quota_exhausted"],
@@ -53,7 +62,7 @@ const ofTheAccount: ReadonlyArray<readonly [GatewayCatalogProviderId, number, un
 ];
 
 const onPlatformKeys = ofTheAccount.flatMap(([provider, statusCode, body, told]) =>
-  provider === "anthropic" || provider === "deepseek" || (provider === "openai" && statusCode === 429) ? [[provider, statusCode, body, told] as const] : []);
+  provider === "anthropic" || provider === "deepseek" || provider === "stepfun" || (provider === "openai" && statusCode === 429) ? [[provider, statusCode, body, told] as const] : []);
 
 const toldToTheSession = {
   auth_rejected: { code: "credential_required", message: "The provider rejected the Session's credential.", retryable: false, fatal: true },

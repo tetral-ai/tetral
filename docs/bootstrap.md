@@ -176,10 +176,12 @@ API key, which every request carries as `X-Api-Key`.
 1. **A workspace.** `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral workspace create my-team`
    prints the workspace's first API key, once; it is stored nowhere readable.
 2. **A model's key.** The platform key pool serves the platform-hosted
-   providers (`anthropic`, `openai`, `deepseek`) for every workspace:
+   providers (`anthropic`, `openai`, `deepseek`, `stepfun`, `minimax`) for every
+   workspace. MiniMax's key is a pay-as-you-go API key of platform.minimax.cn,
+   never a person's M Plan subscription key:
    `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral provider-key add openai < openai-key.txt`.
-   A workspace that brings its own key, which any other provider needs, puts
-   it in a vault:
+   A workspace that brings its own key, which providers the platform does not
+   host need, puts it in a vault:
 
    ```bash
    curl -s "$ENGINE/v1/vaults" -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
@@ -212,6 +214,57 @@ API key, which every request carries as `X-Api-Key`.
    `GET /v1/sessions/$SESSION/events` then lists the command's call and
    result, an `agent.message` and `session.status_idle`. A Session that does
    not reach idle is read as [below](#a-session-that-does-not-move).
+
+## Provider endpoints
+
+The operator may send the keys of chosen workspaces to an address of its own
+in place of the provider's. It is off until `TETRAL_PROVIDER_ENDPOINTS_FILE`
+in `/etc/tetral/tetral.env` names the file by its absolute path; the entry and
+the Gateway both read it. Keep the file in `/etc/tetral/` (mode 0640, group
+`tetral`), where the backup's settings include it. It holds addresses and
+model names, never a key:
+
+```json
+{"endpoints": {"team-one": {
+  "provider_id": "stepfun",
+  "base_url": "https://models.example.internal/v1",
+  "models": {"stepfun/step-5": "the-name-the-address-knows"},
+  "allow": [{"workspace_id": "<workspace id>", "metadata": {"team": "one"}}]
+}}}
+```
+
+- The ID is 1 to 64 lowercase letters, digits and hyphens and never a
+  provider's ID. `base_url` has the form of the provider's own address in the
+  Gateway's catalog, https, with no credentials, query, fragment or trailing
+  slash. `models` maps each public model the address serves to the name sent
+  there. Each `allow` rule is a workspace and the metadata pairs a credential
+  must carry; a rule with no metadata admits the whole workspace. A file the
+  entry or the Gateway refuses stops it at start.
+- A workspace stores a key there with `auth.endpoint_id`. The credential's
+  workspace and metadata must meet exactly one rule: the key is bound to that
+  rule and to `base_url`, a rotation keeps both, and the credential's metadata
+  can no longer drop or change a pair of the rule. A key never moves; another
+  endpoint takes a new credential.
+- A Session may use the key only in that workspace, with metadata that holds
+  every pair of the rule, and only for models the endpoint maps; its metadata
+  can no longer drop or change such a pair. The Gateway checks the same at each
+  model request and sends the key only to `base_url`, never to the provider's
+  own address and never a platform key in its place.
+- A change takes effect when the entry and the Gateway restart
+  (`systemctl restart tetral.target`). Removing a key's rule, changing the
+  rule's workspace or metadata, or changing the endpoint's `base_url` stops the
+  key: each turn of its Sessions ends with `session.error`
+  `credential_unavailable` and nothing is sent. Putting the rule and address
+  back as they were makes it usable again.
+- The Approval Reviewer of such a Session uses the platform key pool, as every
+  Reviewer does, so a review sends the transcript to the platform's provider.
+- Turn endpoints on only once the release that brings them is current and
+  serves, after its promotion succeeded. Every published release that serves
+  the schema of that release knows endpoints, and alpha.4 serves no part of it:
+  going back past it is the restore of the backup taken before that upgrade.
+  The Gateway of a build without endpoints would find no key where it reads an
+  ordinary one, so the key is never sent there; its entry would not keep a key's
+  binding through a rotation, which is why such a build is no rollback target.
 
 ## Upgrade and rollback
 
@@ -247,14 +300,25 @@ idle stop takes seconds. Under load the stop can take as long as the units'
 `TimeoutStopSec` allow, 13.5 minutes in all with the values above.
 
 When the migration or the check fails, the script stops the new processes the
-same way, puts the release before back, starts it and checks it the same way.
-It exits with an error even when that release serves again. On a first
-installation there is no release to put back, and the units stay stopped.
+same way and asks the release before, with its `tetral-server status schema`,
+whether it serves the schema. If it does, the script puts it back, starts it and
+checks it the same way. If it says the schema does not match it, as alpha.4 says
+of a database the release after it migrated, the script leaves the new release
+current and its units stopped: fix what kept it from becoming ready and promote
+it again, or restore the backup taken before the upgrade. If the check gives no
+answer, for example when the database cannot be reached, the script says so and
+also leaves the new release current and stopped, since an unknown answer never
+puts an older release back: once the check can run, `deploy/rollback.sh` puts
+the release before back if it serves the schema. It exits with an error in each
+case, even when that release serves again, and never restores a backup itself.
+On a first installation there is no release to put back, and the units stay
+stopped.
 
-`/opt/tetral/previous` names the release to roll back to only while that
-release's own `tetral-server status schema` accepts the database: after a
-promotion the release that served before it, after a failed one the
-`previous` it had, and no release when the schema has moved past it. Run as
+`/opt/tetral/previous` names the release to roll back to: after a promotion the
+release that served before it while that release's own `tetral-server status
+schema` accepts the database, after a failed one whose check gave no answer
+that release, after any other failed one the `previous` it had, and no release
+when the schema has moved past it. Run as
 root, it runs each `tetral-server` command as the user `tetral`
 (`TETRAL_USER` names another), so that the home stays that user's.
 
@@ -267,13 +331,25 @@ deploy/rollback.sh
 ```
 
 swaps `current` and `previous` with the same stop and the same check of the
-processes, and changes nothing when `previous` does not serve the schema the
-database has. If the release it starts fails the check, the script leaves it
+processes, and changes nothing unless `previous` answers that it serves the
+schema the database has: a refusal and a check that cannot run both leave
+everything as it is. If the release it starts fails the check, the script leaves it
 as the current one, with its processes as they are for inspection. Neither
 script changes the schema back: a release serves the schema of the release
 after it ([`database/README.md`](../database/README.md)), so the old programs
 run on the new schema. That holds for one release back; a rollback over two
-releases restores a backup instead. The workflow `promote` runs either script
+releases restores a backup instead. During the alpha one upgrade breaks it:
+v0.1.0-alpha.4 does not serve the schema of the release after it, which
+changes a constraint of its key table
+([internal/storage](../internal/storage/README.md#platform-provider-keys)).
+Take a backup just before that upgrade (`systemctl start tetral-backup`, and
+wait for it to succeed); going back to alpha.4 afterwards is the
+[restore](#backup-and-restore) of that backup, which loses what was written
+since. A release's schema check covers its tables and constraints, not what a
+later release keeps inside encrypted values, so only published releases are
+rollback targets: a build of a commit between two of them can pass the check
+without knowing such data, as with keys bound to
+[provider endpoints](#provider-endpoints). The workflow `promote` runs either script
 on a server over SSH when started by hand ([CI](testing.md#ci)).
 
 ### When the units do not all run the current release

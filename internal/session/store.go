@@ -39,6 +39,7 @@ type Transaction interface {
 	RequireSessionUsableForUpdate(ctx context.Context, sessionID string) error
 	UpdateSession(ctx context.Context, sessionID string, update UpdateSession) (*Session, error)
 	GetProviderCredentialForAdmission(ctx context.Context, credentialID string, boundVaultIDs []string) (*ProviderCredentialForAdmission, error)
+	ListSessionBoundCredentials(ctx context.Context, sessionID string) ([]string, error)
 	InsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error
 	ArchiveSession(ctx context.Context, sessionID string, archivedAt time.Time) (*Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
@@ -148,6 +149,7 @@ type ProviderCredentialForAdmission struct {
 	AuthType   string
 	ProviderID string
 	AccessMode string
+	EndpointID string
 	Archived   bool
 	Revoked    bool
 }

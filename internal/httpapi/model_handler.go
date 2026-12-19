@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/tetral-ai/tetral/internal/agent"
 )
 
 type modelCatalogEntry struct {
@@ -19,7 +21,7 @@ type modelCatalogEntry struct {
 	MaxInputTokens int
 }
 
-const modelCatalogSize = 10
+const modelCatalogSize = 12
 
 func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 	return [modelCatalogSize]modelCatalogEntry{
@@ -32,21 +34,30 @@ func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 		{ID: "anthropic/claude-haiku-5-5", DisplayName: "Claude Haiku 5.5", Line: "haiku", CreatedAt: "2026-10-07T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
 		{ID: "deepseek/deepseek-flash", DisplayName: "DeepSeek V4.1 Flash", CreatedAt: "2026-10-17T00:00:00Z", MaxTokens: 384000, MaxInputTokens: 1000000},
 		{ID: "moonshotai/kimi-k3.1-pro", DisplayName: "Kimi K3.1 Pro", CreatedAt: "2026-10-23T00:00:00Z", MaxTokens: 131072, MaxInputTokens: 1048576},
-		{ID: "zai/glm-5.3", DisplayName: "GLM-5.3", CreatedAt: "2026-08-18T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "zai/glm-5.4", DisplayName: "GLM-5.4", CreatedAt: "2026-11-23T00:00:00Z", MaxTokens: 128000, MaxInputTokens: 1000000},
+		{ID: "stepfun/step-5", DisplayName: "Step 5", CreatedAt: "2026-12-18T00:00:00Z", MaxTokens: 65536, MaxInputTokens: 1000000},
+		{ID: "minimax/minimax-m4", DisplayName: "MiniMax M4", CreatedAt: "2026-12-03T00:00:00Z", MaxTokens: 262144, MaxInputTokens: 1000000},
 	}
 }
 
 type modelInfoResponse struct {
-	ID             string  `json:"id"`
-	Type           string  `json:"type"`
-	DisplayName    string  `json:"display_name"`
-	CreatedAt      string  `json:"created_at"`
-	MaxTokens      int     `json:"max_tokens"`
-	MaxInputTokens *int    `json:"max_input_tokens"`
-	Lifecycle      string  `json:"lifecycle"`
-	DeprecatedAt   *string `json:"deprecated_at"`
-	RetiresAt      *string `json:"retires_at"`
-	Line           *string `json:"line"`
+	ID             string                  `json:"id"`
+	Type           string                  `json:"type"`
+	DisplayName    string                  `json:"display_name"`
+	CreatedAt      string                  `json:"created_at"`
+	MaxTokens      int                     `json:"max_tokens"`
+	MaxInputTokens *int                    `json:"max_input_tokens"`
+	Lifecycle      string                  `json:"lifecycle"`
+	DeprecatedAt   *string                 `json:"deprecated_at"`
+	RetiresAt      *string                 `json:"retires_at"`
+	Line           *string                 `json:"line"`
+	Endpoints      []modelEndpointResponse `json:"endpoints,omitempty"`
+}
+
+type modelEndpointResponse struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Default bool   `json:"default"`
 }
 
 type modelListPage struct {
@@ -72,6 +83,11 @@ func listModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	endpoints, err := included(r, "endpoints")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	start, err := modelPageStart(catalog[:], query.Get("page"))
 	if err != nil {
 		writeError(w, r, err)
@@ -84,7 +100,13 @@ func listModels(w http.ResponseWriter, r *http.Request) {
 	end := min(start+limit, len(catalog))
 	page := modelListPage{Data: make([]modelInfoResponse, 0, end-start)}
 	for _, entry := range catalog[start:end] {
-		page.Data = append(page.Data, modelResponse(entry))
+		row := modelResponse(entry)
+		if endpoints {
+			for _, endpoint := range agent.PublicEndpoints(entry.ID) {
+				row.Endpoints = append(row.Endpoints, modelEndpointResponse{ID: endpoint.ID, Label: endpoint.Label, Default: endpoint.Default})
+			}
+		}
+		page.Data = append(page.Data, row)
 	}
 	if end < len(catalog) {
 		next := base64.RawURLEncoding.EncodeToString([]byte(modelPagePrefix + catalog[end-1].ID))

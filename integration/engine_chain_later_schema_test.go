@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/schemaidentity"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/catalogtest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -63,8 +64,8 @@ func TestTheBuiltProgramsServeTheirDatabaseAgainAfterTheNextVersionUpgradedItAnd
 		return snapshot
 	}
 	upgraded, stamps := catalog(), stamped()
-	if c.count(`SELECT count(*) FROM tetral_schema_migrations`) != 2 {
-		t.Fatalf("the upgrade left the stamps %q; want two versions", stamps)
+	if c.count(`SELECT count(*) FROM tetral_schema_migrations`) != len(schemaidentity.History())+1 {
+		t.Fatalf("the upgrade left the stamps %q; want this version's %d and the next one", stamps, len(schemaidentity.History()))
 	}
 
 	files, err := filepath.Glob(filepath.Join(c.home, "runtimes", "*.json"))
@@ -103,8 +104,8 @@ func TestTheBuiltProgramsServeTheirDatabaseAgainAfterTheNextVersionUpgradedItAnd
 	if failed := c.recordsOf(`"event":"upkeep.pass.failed"`) + c.recordsOf(`"event":"schema.migration.failed"`); failed != "" {
 		t.Fatalf("on the next version's database the programs recorded%s", failed)
 	}
-	if migrations := strings.Count(c.recordsOf(`"event":"schema.migration.started"`), "\n"); migrations != 1 {
-		t.Fatalf("the programs of this version began %d migrations; want the one of the first init and none on the next version's database", migrations)
+	if migrations := strings.Count(c.recordsOf(`"event":"schema.migration.started"`), "\n"); migrations != len(schemaidentity.History()) {
+		t.Fatalf("the programs of this version began %d migrations; want one for each of the %d versions of the first init and none on the next version's database", migrations, len(schemaidentity.History()))
 	}
 	c.stop()
 

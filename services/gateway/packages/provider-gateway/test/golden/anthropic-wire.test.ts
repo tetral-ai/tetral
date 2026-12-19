@@ -3,7 +3,7 @@ import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/norma
 import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
-import { classifyProviderStreamError } from "@tetral/gateway-lowering/src/errors.js";
+import { classifyProviderStreamError, ProviderRequestLoweringError } from "@tetral/gateway-lowering/src/errors.js";
 import type {
 	ProviderRequest,
 
@@ -113,6 +113,16 @@ const ApprovalReviewerOutputSchemaUrl = new URL(
 	import.meta.url,
 );
 
+const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
+	openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },
+	anthropic: { fixture: AnthropicFixtureUrl, credential: sessionAnthropicCredential },
+	deepseek: { fixture: DeepSeekFixtureUrl, credential: sessionDeepSeekCredential },
+	moonshotai: { fixture: KimiK3FixtureUrl, credential: sessionKimiCredential },
+	zai: { fixture: ZaiFixtureUrl, credential: sessionZaiCredential },
+	stepfun: { fixture: ZaiFixtureUrl, credential: sessionStepfunCredential },
+	minimax: { fixture: KimiK3FixtureUrl, credential: sessionMinimaxCredential },
+};
+
 describe("provider golden fixture provenance", () => {
 	test("requires date and model provenance on every JSON golden artifact", async () => {
 		const files = await collectGoldenJsonFixturePaths(
@@ -134,23 +144,56 @@ describe("provider golden fixture provenance", () => {
 		"anthropic/claude-haiku-5-5": "medium",
 		"deepseek/deepseek-flash": "high",
 		"moonshotai/kimi-k3.1-pro": undefined,
-		"zai/glm-5.3": "max",
+		"zai/glm-5.4": "max",
+		"stepfun/step-5": "max",
+		"minimax/minimax-m4": "max",
 	};
-	const providerReplay: Readonly<Record<string, { readonly fixture: URL; readonly credential: () => ResolvedProviderCredential }>> = {
-		openai: { fixture: OpenAIFixtureUrl, credential: sessionOpenAICredential },
-		anthropic: { fixture: AnthropicFixtureUrl, credential: sessionAnthropicCredential },
-		deepseek: { fixture: DeepSeekFixtureUrl, credential: sessionDeepSeekCredential },
-		moonshotai: { fixture: KimiK3FixtureUrl, credential: sessionKimiCredential },
-		zai: { fixture: ZaiFixtureUrl, credential: sessionZaiCredential },
+	const reviewStrategy: Readonly<Record<string, "unsupported" | "native_json_schema" | "json_object">> = {
+		"openai/gpt-6.2-astra": "unsupported",
+		"openai/gpt-6.2-sol": "unsupported",
+		"openai/gpt-6-luna": "native_json_schema",
+		"anthropic/claude-opus-5-5": "native_json_schema",
+		"anthropic/claude-fable-5-2": "native_json_schema",
+		"anthropic/claude-sonnet-5-5": "native_json_schema",
+		"anthropic/claude-haiku-5-5": "native_json_schema",
+		"deepseek/deepseek-flash": "json_object",
+		"moonshotai/kimi-k3.1-pro": "unsupported",
+		"zai/glm-5.4": "unsupported",
+		"stepfun/step-5": "native_json_schema",
+		"minimax/minimax-m4": "unsupported",
+	};
+	const reviewerEfforts: Readonly<Record<string, readonly string[]>> = {
+		openai: ["none", "low", "medium", "high", "xhigh"],
+		anthropic: ["low", "medium", "high", "xhigh", "max"],
+		deepseek: ["low", "medium", "high", "max"],
+		stepfun: ["low", "medium", "high", "xhigh", "max"],
+	};
+	const messagesModes: Readonly<Record<string, { readonly thinking: unknown; readonly eagerInputStreaming: true | undefined }>> = {
+		anthropic: { thinking: { type: "adaptive", display: "summarized" }, eagerInputStreaming: true },
+		moonshotai: { thinking: undefined, eagerInputStreaming: undefined },
+		minimax: { thinking: { type: "adaptive" }, eagerInputStreaming: undefined },
+	};
+	const providersWithASchemaDialect = new Set(["openai", "moonshotai"]);
+	const searchSchema = {
+		type: "object",
+		properties: {
+			query: { type: "string" },
+			named: { $ref: "#/$defs/name", description: "a referenced name" },
+			pair: { type: "array", items: [{ type: "string" }, { type: "number" }] },
+		},
+		required: ["query"],
+		$defs: { name: { type: "string" } },
 	};
 
-	test("the lineup has a default effort for every catalog model", () => {
-		expect(GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`)).toEqual(Object.keys(lineupDefaultEffort));
+	test("the lineup has a default effort and a review strategy for every catalog model", () => {
+		const lineup = GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`);
+		expect(lineup).toEqual(Object.keys(lineupDefaultEffort));
+		expect(lineup).toEqual(Object.keys(reviewStrategy));
 	});
 
 	for (const entry of GatewayModelCatalog) {
 		const lineupModelId = `${entry.providerId}/${entry.modelId}`;
-		test(`a request built for ${lineupModelId} leaves under its provider model ID with its output limit, default effort and a JSON function tool`, async () => {
+		test(`a request built for ${lineupModelId} carries on the wire what its provider, family and reviewer efforts call for`, async () => {
 			const replay = providerReplay[entry.providerId]!;
 			const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
 			const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -161,12 +204,22 @@ describe("provider golden fixture provenance", () => {
 							requestId: "req_lineup_model",
 							modelRequestId: "mreq_lineup_model",
 							model: { providerId: entry.providerId, modelId: entry.modelId, variant: "" },
+							system: [
+								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "stable one", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, text: "stable two", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_SESSION },
+								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE, text: "stable three", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+							],
+							context: [
+								{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "first" } }] },
+								{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT, content: [{ text: { text: "an answer" } }] },
+								{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "second" } }] },
+							],
 							tools: [
 								{
 									name: "Search",
 									description: "Search.",
 									function: {
-										inputSchemaJson: JSON.stringify({ type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
+										inputSchemaJson: JSON.stringify(searchSchema),
 										outputSchemaJson: undefined,
 									},
 								},
@@ -180,6 +233,9 @@ describe("provider golden fixture provenance", () => {
 				const { body, headers } = mock.requests[0]!;
 				expect(body.model).toBe(entry.apiModelId);
 				expect(capturedEffort(body, entry.providerFamily)).toBe(lineupDefaultEffort[lineupModelId]);
+				for (const sampling of ["temperature", "top_p", "top_k"]) {
+					expect(body).not.toHaveProperty(sampling);
+				}
 				const tools = body.tools as readonly Record<string, unknown>[];
 				expect(tools).toHaveLength(1);
 				if (entry.providerId === "openai") {
@@ -191,9 +247,58 @@ describe("provider golden fixture provenance", () => {
 					expect(tools[0]).not.toHaveProperty("type");
 					expect(headers["anthropic-beta"] ?? "").not.toContain("interleaved-thinking-2025-05-14");
 					expect(headers["anthropic-beta"] ?? "").not.toContain("fine-grained-tool-streaming-2025-05-14");
+					const marked = (blocks: unknown) => (blocks as readonly Record<string, unknown>[]).map((block) => block.cache_control !== undefined);
+					expect(marked(body.system)).toEqual([true, true, false]);
+					expect((body.messages as readonly { readonly content: unknown }[]).map((message) => marked(message.content).at(-1))).toEqual([false, true, true]);
+					expect(JSON.stringify(body).match(/"cache_control"/g)).toHaveLength(4);
+					expect(body.thinking).toEqual(messagesModes[entry.providerId]!.thinking);
+					expect(tools[0]!.eager_input_streaming).toBe(messagesModes[entry.providerId]!.eagerInputStreaming);
 				} else {
 					expect(body.max_tokens).toBe(entry.modelOutputTokenLimit);
 					expect(tools[0]).toMatchObject({ type: "function", function: { name: "Search" } });
+				}
+				if (!providersWithASchemaDialect.has(entry.providerId)) {
+					expect(entry.providerFamily === "anthropic" ? tools[0]!.input_schema : (tools[0]!.function as Record<string, unknown>).parameters).toEqual(searchSchema);
+				}
+				const outputSchemaJson = await readFile(ApprovalReviewerOutputSchemaUrl, "utf8");
+				const outputSchema = JSON.parse(outputSchemaJson) as { readonly properties: Record<string, unknown> };
+				const fields = Object.keys(outputSchema.properties);
+				const strategy = reviewStrategy[lineupModelId]!;
+				const efforts = strategy === "unsupported" ? [lineupDefaultEffort[lineupModelId] ?? ""] : reviewerEfforts[entry.providerId];
+				expect(efforts, `review efforts of ${entry.providerId}`).toBeDefined();
+				for (const effort of efforts!) {
+					const sent = mock.requests.length;
+					const refusal = await collectEvents(
+						registry.stream({
+							request: validProviderRequest({
+								requestId: `req_lineup_review_${effort}`,
+								modelRequestId: `mreq_lineup_review_${effort}`,
+								requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+								model: { providerId: entry.providerId, modelId: entry.modelId, variant: effort },
+								outputSchemaJson,
+							}),
+							credential: replay.credential(),
+						}),
+					).then(() => undefined, (error: unknown) => error);
+					if (strategy === "unsupported") {
+						expect(mock.requests.length, `review at ${effort} sent`).toBe(sent);
+						expect((refusal as ProviderRequestLoweringError | undefined)?.providerError.code, `review at ${effort} refused`).toBe("provider_configuration_invalid");
+						continue;
+					}
+					expect(refusal, `review at ${effort} refused`).toBeUndefined();
+					expect(mock.requests.length, `review at ${effort} sent`).toBe(sent + 1);
+					const review = mock.requests.at(-1)!.body;
+					expect(capturedEffort(review, entry.providerFamily), `review at ${effort}`).toBe(effort);
+					if (strategy === "json_object") {
+						expect(review.response_format).toEqual({ type: "json_object" });
+						expect(JSON.stringify(review)).not.toContain("json_schema");
+					} else if (providersWithASchemaDialect.has(entry.providerId)) {
+						const promised = promisedJsonSchema(review, entry.providerFamily);
+						expect(Object.keys(promised?.properties ?? {}), `review at ${effort} schema`).toEqual(fields);
+						expect(promised?.required, `review at ${effort} schema`).toEqual(fields);
+					} else {
+						expect(promisedJsonSchema(review, entry.providerFamily), `review at ${effort} schema`).toEqual(outputSchema);
+					}
 				}
 			} finally {
 				await mock.close();
@@ -337,53 +442,33 @@ describe("provider golden fixture provenance", () => {
 });
 
 describe("multi-Tool captured provider wire composition", () => {
-	test("preserves grouped call and result identity after independent durable settlements", async () => {
-		const scenarios: readonly {
-			readonly family: ProviderWireFamily;
-			readonly request: ProviderRequest;
-			readonly credential: ResolvedProviderCredential;
-			readonly fixture: URL;
-		}[] = [
-			{
-				family: "anthropic",
-				request: anthropicGoldenRequest(),
-				credential: sessionAnthropicCredential(),
-				fixture: AnthropicFixtureUrl,
-			},
-			{
-				family: "openai",
-				request: openAIGoldenRequest(),
-				credential: sessionOpenAICredential(),
-				fixture: OpenAIFixtureUrl,
-			},
-			{
-				family: "openai-compatible",
-				request: zaiGoldenRequest(),
-				credential: sessionZaiCredential(),
-				fixture: ZaiFixtureUrl,
-			},
-		];
-
-		for (const scenario of scenarios) {
-			const mock = createMockAnthropicServer(
-				await readFile(scenario.fixture, "utf8"),
-			);
+	const providersThatRewriteToolCallIds = new Set(["anthropic", "minimax"]);
+	for (const entry of GatewayModelCatalog) {
+		const lineupModelId = `${entry.providerId}/${entry.modelId}`;
+		test(`preserves grouped call and result identity for ${lineupModelId} after independent durable settlements`, async () => {
+			const replay = providerReplay[entry.providerId]!;
+			const request = validProviderRequest({
+				requestId: "req_multi_tool",
+				modelRequestId: "mreq_multi_tool",
+				model: { providerId: entry.providerId, modelId: entry.modelId, variant: "" },
+			});
+			const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
 			const registry = new ProviderClientRegistry({ fetch: mock.fetch });
 			try {
-				const afterFirstSettlement = multiToolHistoryRequest(scenario.request, [
+				const afterFirstSettlement = multiToolHistoryRequest(request, [
 					"call/shared",
 				]);
 				expect(providerContextPendingToolCallIds(afterFirstSettlement)).toEqual(
 					["call:shared", "call_gamma"],
 				);
-				const afterSecondSettlement = multiToolHistoryRequest(scenario.request, [
+				const afterSecondSettlement = multiToolHistoryRequest(request, [
 					"call/shared",
 					"call:shared",
 				]);
 				expect(providerContextPendingToolCallIds(afterSecondSettlement)).toEqual([
 					"call_gamma",
 				]);
-				const settledRequest = multiToolHistoryRequest(scenario.request, [
+				const settledRequest = multiToolHistoryRequest(request, [
 					"call/shared",
 					"call:shared",
 					"call_gamma",
@@ -392,12 +477,12 @@ describe("multi-Tool captured provider wire composition", () => {
 				await collectEvents(
 					registry.stream({
 						request: settledRequest,
-						credential: scenario.credential,
+						credential: replay.credential(),
 					}),
 				);
 
 				expect(mock.requests).toHaveLength(1);
-				assertCapturedMultiToolWire(scenario.family, mock.requests[0]!.body, [
+				assertCapturedMultiToolWire(entry.providerFamily as ProviderWireFamily, mock.requests[0]!.body, providersThatRewriteToolCallIds.has(entry.providerId), [
 					"call/shared",
 					"call:shared",
 					"call_gamma",
@@ -405,8 +490,8 @@ describe("multi-Tool captured provider wire composition", () => {
 			} finally {
 				await mock.close();
 			}
-		}
-	});
+		});
+	}
 
 	test("emits no invented Anthropic Assistant text for completed MCP, errored builtin, and reasoning-only history", async () => {
 		const mock = createMockAnthropicServer(
@@ -1527,12 +1612,12 @@ describe("Session provider golden wire path", () => {
 
 			expect(mock.requests).toHaveLength(1);
 			const captured = mock.requests[0]!;
-			await expectCapturedRequestFixture(captured, "zai/basic-turn.http.json", { providerId: "zai", modelId: "glm-5.3", effort: "high" });
+			await expectCapturedRequestFixture(captured, "zai/basic-turn.http.json", { providerId: "zai", modelId: "glm-5.4", effort: "high" });
 			expect(captured.method).toBe("POST");
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.3",
+				model: "glm-5.4",
 				stream: true,
 				stream_options: { include_usage: true },
 				max_tokens: 1024,
@@ -1988,7 +2073,7 @@ describe("Session provider golden wire path", () => {
 			expect(captured.pathname).toBe("/api/coding/paas/v4/chat/completions");
 			expect(captured.headers.authorization).toBe("Bearer sk-session-zai");
 			expect(captured.body).toMatchObject({
-				model: "glm-5.3",
+				model: "glm-5.4",
 				stream: true,
 			});
 			expect(result.events).toHaveLength(0);
@@ -2083,7 +2168,7 @@ describe("recorded exchanges replayed under each lineup model of their base reco
 			directory: "zai",
 			fixture: ZaiFixtureUrl,
 			credential: sessionZaiCredential,
-			models: [{ providerId: "zai", modelId: "glm-5.3", effort: "high", request: () => zaiGoldenRequest() }],
+			models: [{ providerId: "zai", modelId: "glm-5.4", effort: "high", request: () => zaiGoldenRequest() }],
 		},
 	];
 
@@ -2305,11 +2390,12 @@ function providerContextPendingToolCallIds(
 function assertCapturedMultiToolWire(
 	family: ProviderWireFamily,
 	body: Record<string, unknown>,
+	idsRewritten: boolean,
 	expectedResultIds: readonly string[],
 ): void {
 	const wire = capturedToolWire(family, body);
 	const originalCallIds: string[] = MultiToolCalls.map((call) => call.modelToolCallId);
-	const expectedCallIds: string[] = family === "anthropic"
+	const expectedCallIds: string[] = idsRewritten
 		? ["call_shared", "call_shared_2", "call_gamma"]
 		: originalCallIds;
 	const providerIdByOriginal = new Map<string, string>(
@@ -2901,6 +2987,17 @@ async function expectCapturedRequestFixture(
 	}
 }
 
+function promisedJsonSchema(body: Record<string, unknown>, family: string): { readonly properties?: Record<string, unknown>; readonly required?: unknown } | undefined {
+	type Format = { readonly type?: unknown; readonly schema?: { readonly properties?: Record<string, unknown>; readonly required?: unknown } };
+	const responseFormat = body.response_format as { readonly type?: unknown; readonly json_schema?: Format } | undefined;
+	const format: Format | undefined = family === "anthropic"
+		? (body.output_config as { readonly format?: Format } | undefined)?.format
+		: family === "openai"
+			? (body.text as { readonly format?: Format } | undefined)?.format
+			: { ...responseFormat?.json_schema, type: responseFormat?.type };
+	return format?.type === "json_schema" ? format.schema : undefined;
+}
+
 function capturedEffort(body: Record<string, unknown>, family: string): unknown {
 	if (family === "anthropic") {
 		return (body.output_config as { effort?: unknown } | undefined)?.effort;
@@ -3383,7 +3480,7 @@ function zaiGoldenRequest(
 	return validProviderRequest({
 		requestId: "req_live_zai_1",
 		modelRequestId: "mreq_live_zai_1",
-		model: { providerId: "zai", modelId: "glm-5.3", variant: "high" },
+		model: { providerId: "zai", modelId: "glm-5.4", variant: "high" },
 		sessionId: "sesn_live_zai_fixture",
 		system: [
 			{
@@ -3667,5 +3764,31 @@ function sessionZaiCredential(): ResolvedProviderCredential {
 		credentialId: "cred_zai",
 		accessMode: "api_key",
 		apiKey: "sk-session-zai",
+	};
+}
+
+function sessionStepfunCredential(): ResolvedProviderCredential {
+	return {
+		source: "session",
+		authType: "provider_api_key",
+		providerId: "stepfun",
+		supplyMode: "stepfun-api-key",
+		vaultId: "vlt_1",
+		credentialId: "cred_stepfun",
+		accessMode: "api_key",
+		apiKey: "sk-session-stepfun",
+	};
+}
+
+function sessionMinimaxCredential(): ResolvedProviderCredential {
+	return {
+		source: "session",
+		authType: "provider_api_key",
+		providerId: "minimax",
+		supplyMode: "minimax-api-key",
+		vaultId: "vlt_1",
+		credentialId: "cred_minimax",
+		accessMode: "api_key",
+		apiKey: "sk-session-minimax",
 	};
 }

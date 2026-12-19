@@ -28,6 +28,7 @@ type VaultService interface {
 	ValidateMCPOAuthCredential(ctx context.Context, ws workspace.ID, vaultID, credentialID string) (*vault.CredentialValidation, error)
 	ArchiveCredential(ctx context.Context, ws workspace.ID, vaultID, credentialID string) (*vault.CredentialMetadata, error)
 	DeleteCredential(ctx context.Context, ws workspace.ID, vaultID, credentialID string) (*vault.DeleteResult, error)
+	WithCompatibleModels(ctx context.Context, ws workspace.ID, credentials ...*vault.CredentialMetadata) error
 }
 
 type VaultHandler struct {
@@ -211,6 +212,11 @@ func (h *VaultHandler) getCredential(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	compatible, err := included(r, "compatible_models")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	result, err := h.service.GetCredential(r.Context(), ws, vaultID, credentialID)
 	if err != nil {
 		writeError(w, r, err)
@@ -219,6 +225,12 @@ func (h *VaultHandler) getCredential(w http.ResponseWriter, r *http.Request) {
 
 	if !authorizeReadResource(w, r, ws, "credential", result.ID) {
 		return
+	}
+	if compatible {
+		if err := h.service.WithCompatibleModels(r.Context(), ws, result); err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	WriteJSON(w, r, http.StatusOK, result)
 }
@@ -237,6 +249,11 @@ func (h *VaultHandler) listCredentials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	compatible, err := included(r, "compatible_models")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	result, err := h.service.ListCredentials(r.Context(), ws, vaultID, options)
 	if err != nil {
 		writeError(w, r, err)
@@ -245,6 +262,12 @@ func (h *VaultHandler) listCredentials(w http.ResponseWriter, r *http.Request) {
 
 	if !authorizeReadResource(w, r, ws, "vault", vaultID) {
 		return
+	}
+	if compatible {
+		if err := h.service.WithCompatibleModels(r.Context(), ws, result.Data...); err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	WriteJSON(w, r, http.StatusOK, result)
 }

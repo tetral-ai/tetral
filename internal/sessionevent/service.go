@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +47,15 @@ type Service struct {
 	clock           func() time.Time
 	eventIDStrategy func() string
 	limits          Limits
+	modelOut        ModelOutOfTheLineup
+}
+
+type ModelOutOfTheLineup func(context.Context, workspace.ID, string) (string, error)
+
+func WithModelOutOfTheLineup(lookup ModelOutOfTheLineup) Option {
+	return func(s *Service) {
+		s.modelOut = lookup
+	}
 }
 
 type Option func(*Service)
@@ -89,6 +99,9 @@ func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refuseModelOutOfTheLineup(ctx, workspaceID, sessionID, prepared); err != nil {
+		return nil, err
+	}
 	for _, event := range prepared {
 		if err := refuseUndeliverable(workspaceID, sessionID, event); err != nil {
 			return nil, err
@@ -108,6 +121,17 @@ func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.
 		return &AppendResult{}, nil
 	}
 	return &AppendResult{Data: outcome.events, Replayed: outcome.replayed, Admitted: outcome.admitted}, nil
+}
+
+func (s *Service) refuseModelOutOfTheLineup(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent) error {
+	if s.modelOut == nil || !slices.ContainsFunc(events, func(event preparedEvent) bool { return event.eventType != EventTypeUserInterrupt }) {
+		return nil
+	}
+	modelID, err := s.modelOut(ctx, workspaceID, sessionID)
+	if err != nil || modelID == "" {
+		return err
+	}
+	return &ValidationError{Message: fmt.Sprintf("the model %s of this Session is no longer offered; the Session stays readable and takes only an interrupt", modelID)}
 }
 
 type preparedEvent struct {

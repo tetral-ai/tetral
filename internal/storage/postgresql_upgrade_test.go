@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/tetral-ai/tetral/internal/schemaidentity"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
@@ -31,8 +33,8 @@ func TestADatabaseOfThisVersionIsUpgradedInOrderServedByThisVersionAgainAndRefus
 		t.Fatalf("the upgrade: %v", err)
 	}
 	upgradedStamps := migrationStamps(t, db)
-	if versions := stampedVersions(t, db); versions != "1,2" || !strings.HasPrefix(upgradedStamps, firstStamp+", 2 ") {
-		t.Fatalf("after the upgrade the versions are %q and the stamps %q; want 1,2 with the first stamp %q as it was", versions, upgradedStamps, firstStamp)
+	if versions, want := stampedVersions(t, db), versionsThrough(thisVersion()+1); versions != want || !strings.HasPrefix(upgradedStamps, firstStamp+fmt.Sprintf(", %d ", thisVersion()+1)) {
+		t.Fatalf("after the upgrade the versions are %q and the stamps %q; want %s with the first stamps %q as they were", versions, upgradedStamps, want, firstStamp)
 	}
 	if after := earlierTenantData(t, db); after != earlier {
 		t.Fatalf("the upgrade changed the rows it found to\n%s\nwant\n%s", after, earlier)
@@ -81,8 +83,8 @@ func TestADatabaseOfThisVersionIsUpgradedInOrderServedByThisVersionAgainAndRefus
 		t.Fatalf("the upgrade to a third version: %v", err)
 	}
 	twoOn, twoOnStamps := catalogSnapshot(t, db), migrationStamps(t, db)
-	if versions := stampedVersions(t, db); versions != "1,2,3" {
-		t.Fatalf("the versions are %q; want 1,2,3", versions)
+	if versions, want := stampedVersions(t, db), versionsThrough(thisVersion()+2); versions != want {
+		t.Fatalf("the versions are %q; want %s", versions, want)
 	}
 	assertSchemaErrorKind(t, storage.VerifySchema(ctx, db), storage.SchemaErrorAhead)
 	assertSchemaErrorKind(t, storage.MigrateSchema(ctx, db), storage.SchemaErrorAhead)
@@ -157,8 +159,8 @@ func TestAnUpgradeThatFailsIsCanceledOrLosesItsConnectionLeavesTheDatabaseAsItWa
 			if err := storage.MigrateSchemaWith(ctx, db, next); err != nil {
 				t.Fatalf("the next run of the upgrade: %v", err)
 			}
-			if versions := stampedVersions(t, db); versions != "1,2" || catalogTenantData(t, db) == data {
-				t.Fatalf("after the next run the versions are %q; want 1,2 and the new column in the rows", versions)
+			if versions, want := stampedVersions(t, db), versionsThrough(thisVersion()+1); versions != want || catalogTenantData(t, db) == data {
+				t.Fatalf("after the next run the versions are %q; want %s and the new column in the rows", versions, want)
 			}
 		})
 	}
@@ -197,8 +199,8 @@ func TestUpgradesStartedTogetherApplyTheVersionOnce(t *testing.T) {
 			t.Fatalf("an upgrade started beside the others: %v", err)
 		}
 	}
-	if versions := stampedVersions(t, db); versions != "1,2" {
-		t.Fatalf("the versions are %q; want 1,2", versions)
+	if versions, want := stampedVersions(t, db), versionsThrough(thisVersion()+1); versions != want {
+		t.Fatalf("the versions are %q; want %s", versions, want)
 	}
 }
 
@@ -231,9 +233,9 @@ func TestThisVersionAndItsGatewayServeTheDatabaseOfTheNextVersionOnlyWhileWhatTh
 		{"a table of this version does not force its policies", true, `ALTER TABLE sessions NO FORCE ROW LEVEL SECURITY`, storage.SchemaErrorRLSDrift},
 		{"a table of the next version holds workspaces and forces no policy", true, `ALTER TABLE session_notes NO FORCE ROW LEVEL SECURITY`, storage.SchemaErrorRLSDrift},
 		{"the stamp of this version is another", true, `UPDATE tetral_schema_migrations SET checksum = repeat('b', 64) WHERE version = 1`, storage.SchemaErrorChecksumDrift},
-		{"a version is missing between the stamps", true, `UPDATE tetral_schema_migrations SET version = 3 WHERE version = 2`, storage.SchemaErrorGap},
-		{"two versions are stamped after this one", true, `INSERT INTO tetral_schema_migrations (version, checksum) VALUES (3, repeat('c', 64))`, storage.SchemaErrorAhead},
-		{"the tables of the next version are there without its stamp", true, `DELETE FROM tetral_schema_migrations WHERE version = 2`, storage.SchemaErrorRLSDrift},
+		{"a version is missing between the stamps", true, fmt.Sprintf(`UPDATE tetral_schema_migrations SET version = %d WHERE version = %d`, thisVersion()+2, thisVersion()+1), storage.SchemaErrorGap},
+		{"two versions are stamped after this one", true, fmt.Sprintf(`INSERT INTO tetral_schema_migrations (version, checksum) VALUES (%d, repeat('c', 64))`, thisVersion()+2), storage.SchemaErrorAhead},
+		{"the tables of the next version are there without its stamp", true, fmt.Sprintf(`DELETE FROM tetral_schema_migrations WHERE version = %d`, thisVersion()+1), storage.SchemaErrorRLSDrift},
 		{"this version's database has one more constraint", false, `ALTER TABLE sessions ADD CONSTRAINT sessions_extra CHECK (id <> '')`, storage.SchemaErrorConstraintDrift},
 		{"this version's database has a constraint that is not validated", false, `ALTER TABLE sessions DROP CONSTRAINT sessions_config_generation_shape; ALTER TABLE sessions ADD CONSTRAINT sessions_config_generation_shape CHECK (config_generation > 0) NOT VALID`, storage.SchemaErrorConstraintDrift},
 	} {
@@ -404,7 +406,17 @@ func TestAnUpgradeOverTwoVersionsAppliesBothInTheirOrder(t *testing.T) {
 		t.Fatalf("the upgrade over two versions: %v", err)
 	}
 	columns := rowsOf(t, db, `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'release_marks' ORDER BY ordinal_position`)
-	if versions := stampedVersions(t, db); versions != "1,2,3" || columns != "name; noted_at" {
-		t.Fatalf("after the upgrade over two versions the versions are %q and the second version's table holds %q; want 1,2,3 and the third version's column on it", versions, columns)
+	if versions, want := stampedVersions(t, db), versionsThrough(thisVersion()+2); versions != want || columns != "name; noted_at" {
+		t.Fatalf("after the upgrade over two versions the versions are %q and the first one's table holds %q; want %s and the second one's column on it", versions, columns, want)
 	}
+}
+
+func thisVersion() int { return len(schemaidentity.History()) }
+
+func versionsThrough(last int) string {
+	versions := make([]string, 0, last)
+	for version := 1; version <= last; version++ {
+		versions = append(versions, strconv.Itoa(version))
+	}
+	return strings.Join(versions, ",")
 }

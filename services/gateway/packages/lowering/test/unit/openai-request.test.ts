@@ -50,10 +50,7 @@ describe("openai request lowering", () => {
       }],
     }));
 
-    expect(noMetadata.messages).toEqual([{
-      role: "assistant",
-      content: [{ type: "text", text: "internal chain" }],
-    }]);
+    expect(noMetadata.messages).toEqual([]);
   });
 
   test("openai-media-lowering sends an image and a PDF at their places in the user message", () => {
