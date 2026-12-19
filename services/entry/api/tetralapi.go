@@ -86,11 +86,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 		return nil, err
 	}
 	endpoints := cfg.Endpoints
-	if endpoints == nil {
-		if endpoints, err = providerendpoint.Open(cfg.Env.Getenv(providerendpoint.Setting)); err != nil {
-			return nil, err
-		}
-	}
 	if cfg.Metrics == nil {
 		cfg.Metrics = workload.NewRegistry(observability.ServiceName)
 	}

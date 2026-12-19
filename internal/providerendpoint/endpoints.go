@@ -53,14 +53,9 @@ var idShape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
 func ValidID(id string) bool { return idShape.MatchString(id) }
 
-// Load refuses the file with a configuration error that names fields and the
-// endpoint's place in the file, never a value of the file or its path.
-func Load(path string) (Endpoints, error) {
-	endpoints, _, err := Read(path)
-	return endpoints, err
-}
-
-// Read is Load with the SHA-256 of the bytes it read, empty for no file.
+// Read returns the endpoints and the SHA-256 of the bytes it read, empty for no
+// file. It refuses the file with a configuration error that names fields and
+// the endpoint's place in the file, never a value of the file or its path.
 func Read(path string) (Endpoints, string, error) {
 	if path == "" {
 		return Endpoints{}, "", nil

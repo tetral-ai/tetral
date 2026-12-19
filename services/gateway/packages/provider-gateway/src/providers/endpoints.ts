@@ -77,10 +77,6 @@ export class LiveProviderEndpoints {
   }
 }
 
-export function loadProviderEndpoints(path: string | undefined): ProviderEndpoints {
-  return readProviderEndpoints(path).endpoints;
-}
-
 // The Gateway checks the file apart from Entry, so that a file Entry would
 // refuse never routes a key here either. A refusal names no value of the file.
 function readProviderEndpoints(path: string | undefined): { readonly endpoints: ProviderEndpoints; readonly sha256: string } {

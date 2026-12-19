@@ -47,7 +47,7 @@ func TestEntryRefusesTheSameEndpointFilesAsTheGatewayAndNamesNoValueOfThem(t *te
 		if err := os.WriteFile(path, content, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := Load(path)
+		_, _, err := Read(path)
 		if (err == nil) != c.Valid {
 			t.Errorf("%s: loaded with error %v; want valid %v", c.Case, err, c.Valid)
 		}
