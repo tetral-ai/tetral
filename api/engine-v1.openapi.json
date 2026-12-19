@@ -15471,7 +15471,7 @@
             ]
           },
           "message": {
-            "description": "Human-readable error description.",
+            "description": "Human-readable error description. When the Session's own provider credential is the cause, the message is one of these stable values, which may be compared by equality; any other message is free text that may change. `The provider rejected the Session's credential.`: the provider answered 401 or 403 to the credential; a 403 can also refuse a model, region or permission, so it does not prove the key invalid. `The provider account of the Session's credential has no quota or credit left.` `The plan of the Session's provider account does not include this model or feature.` `credential_unavailable`: no request was sent because the credential can no longer be used: archived, revoked, or no longer admitted by the endpoint it is bound to. `credential_required`: no request was sent because the provider needs a credential of the Session and none can be used. Engine sends none of these requests again with another credential.",
             "type": "string"
           },
           "retry_status": {

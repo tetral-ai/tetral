@@ -393,6 +393,10 @@ The first three are final for a Session's own key: one attempt, no platform
 key in its place, and the Runtime ends the turn and keeps the Session. They
 share `credential_required` because the Runtime ends the thread on a final
 `provider_*` code it does not list.
+The three sentences, and the bare `credential_unavailable` and
+`credential_required` a Session is told when no request was sent, are stable
+values of `model_request_failed_error.message` in the API file: changing one
+changes the public contract.
 
 ### Process lifecycle
 
