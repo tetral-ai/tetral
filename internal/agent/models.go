@@ -21,14 +21,6 @@ var lineup = [...]string{
 	"minimax/minimax-m4",
 }
 
-// retired lists the models the lineup no longer offers but that an Agent
-// version stored by an earlier release may name. Such a version still reads
-// as it was stored; a Session cannot be created with it, and a Session that
-// may use it takes only an interrupt.
-var retired = [...]string{
-	"zai/glm-5.3",
-}
-
 var contextWindowTokens = map[string]int64{
 	"openai/gpt-6.2-astra":        1_050_000,
 	"openai/gpt-6.2-sol":          1_050_000,
@@ -46,15 +38,11 @@ var contextWindowTokens = map[string]int64{
 
 const MinimumContextWindowTokens int64 = 32_000
 
-var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek", "stepfun"}
+var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek", "stepfun", "minimax"}
 
 func SupportedModelIDs() []string { return slices.Clone(lineup[:]) }
 
 func PlatformHostedProviders() []string { return slices.Clone(platformHostedProviders[:]) }
-
-// RecordedModelIDs lists every model an Agent version may name when it is
-// read: the lineup, then the retired models.
-func RecordedModelIDs() []string { return slices.Concat(lineup[:], retired[:]) }
 
 func IsSupportedModel(modelID string) bool { return slices.Contains(lineup[:], modelID) }
 

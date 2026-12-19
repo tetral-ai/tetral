@@ -1,10 +1,8 @@
 import { fstatSync, writeSync } from "node:fs";
 import { encryptAES256GCM } from "../packages/provider-gateway/src/providers/crypto.js";
 
-type PlatformProviderId = "anthropic" | "openai" | "deepseek" | "stepfun";
+type PlatformProviderId = "anthropic" | "openai" | "deepseek" | "stepfun" | "minimax";
 
-// Version one's table names only these three; a key of any other provider is
-// stored in platform_provider_keys_v2, which the release before never reads.
 const VersionOneProviders: ReadonlySet<PlatformProviderId> = new Set(["anthropic", "openai", "deepseek"]);
 type PlatformKeyStatusCommand = "disable" | "enable";
 
@@ -282,10 +280,10 @@ function optionalFlag(flags: ReadonlyMap<string, string>, name: string): string 
 }
 
 function parseProviderId(value: string): PlatformProviderId {
-  if (value === "anthropic" || value === "openai" || value === "deepseek" || value === "stepfun") {
+  if (value === "anthropic" || value === "openai" || value === "deepseek" || value === "stepfun" || value === "minimax") {
     return value;
   }
-  throw new PlatformKeyCLIError("provider must be one of anthropic, openai, deepseek, or stepfun");
+  throw new PlatformKeyCLIError("provider must be one of anthropic, openai, deepseek, stepfun, or minimax");
 }
 
 function parseKeyId(value: string): string {
@@ -337,7 +335,7 @@ function assertOneRow(rows: readonly { readonly key_id: string }[], keyId: strin
 function usageText(): string {
   return [
     "Usage:",
-    "  bun scripts/platform-key.ts insert --provider anthropic|openai|deepseek|stepfun --key-id pfk_<id> --cache-scope <scope> [--weight 1] [--priority 0]",
+    "  bun scripts/platform-key.ts insert --provider anthropic|openai|deepseek|stepfun|minimax --key-id pfk_<id> --cache-scope <scope> [--weight 1] [--priority 0]",
     "  bun scripts/platform-key.ts disable --key-id pfk_<id> [--reason operator_disabled]",
     "  bun scripts/platform-key.ts enable --key-id pfk_<id>",
     "",

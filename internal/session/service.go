@@ -397,8 +397,6 @@ func (s *Service) sessionModels(ctx context.Context, ws workspace.ID, resolved *
 	return models, nil
 }
 
-// modelIDsOf lists each model a Session of the Agent may use: the Agent's own
-// and that of each Agent it lists, at the version it pins.
 func (s *Service) modelIDsOf(ctx context.Context, ws workspace.ID, resolved *agent.Agent) ([]string, error) {
 	modelIDs := []string{resolved.Model}
 	if resolved.Multiagent != nil && resolved.Multiagent.Subagents != nil {
@@ -416,11 +414,6 @@ func (s *Service) modelIDsOf(ctx context.Context, ws workspace.ID, resolved *age
 	return modelIDs, nil
 }
 
-// ModelOutOfTheLineup names a model the Session may use that has left the
-// lineup, or "" when the lineup offers each of them or no such Session can be
-// read, which the caller answers as it would otherwise. A Session keeps the
-// Agent versions it was created with, so the answer changes only with the
-// lineup of the running version.
 func (s *Service) ModelOutOfTheLineup(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	stored, err := s.store.Get(ctx, ws, sessionID)
 	var missing *NotFoundError

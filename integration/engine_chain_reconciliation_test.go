@@ -73,6 +73,7 @@ type said struct {
 	kind, role, id, name, text string
 	parts                      []sentPart
 	failed, optional, joined   bool
+	signature                  *string
 }
 
 type askedRequest struct {
@@ -570,6 +571,8 @@ type wireBlock struct {
 	Role             string          `json:"role"`
 	Text             string          `json:"text"`
 	Thinking         string          `json:"thinking"`
+	Signature        *string         `json:"signature"`
+	EncryptedContent *string         `json:"encrypted_content"`
 	ID               string          `json:"id"`
 	Name             string          `json:"name"`
 	Input            json.RawMessage `json:"input"`
@@ -691,7 +694,7 @@ func (w wireReader) providerReceived(route, body string) ([]said, error) {
 					received = append(received, said{kind: "text", role: role, text: block.Text})
 				}
 			case "thinking":
-				received = append(received, said{kind: "reasoning", role: role, text: block.Thinking})
+				received = append(received, said{kind: "reasoning", role: role, text: block.Thinking, signature: block.Signature})
 			case "redacted_thinking":
 				received = append(received, said{kind: "reasoning", role: role})
 			case "tool_use":
@@ -726,10 +729,10 @@ func (w wireReader) providerReceived(route, body string) ([]said, error) {
 				err = errors.Join(err, partsErr)
 				received = append(received, said{kind: "result", role: item.Role, id: item.CallID, parts: parts})
 			case item.Type == "reasoning" && len(item.Summary) == 0:
-				received = append(received, said{kind: "reasoning", role: item.Role})
+				received = append(received, said{kind: "reasoning", role: item.Role, signature: item.EncryptedContent})
 			case item.Type == "reasoning":
 				for _, summary := range item.Summary {
-					received = append(received, said{kind: "reasoning", role: item.Role, text: summary.Text})
+					received = append(received, said{kind: "reasoning", role: item.Role, text: summary.Text, signature: item.EncryptedContent})
 				}
 			case item.Role == "system" || item.Role == "developer":
 			case item.Role == "user" || item.Role == "assistant":
@@ -775,9 +778,6 @@ func (want sentPart) takes(got sentPart) bool {
 }
 
 func (want said) takes(got said) bool {
-	if want.kind == "reasoning" && want.optional && want.text != "" && got.kind == "text" && got.role == "assistant" {
-		return got.text == want.text
-	}
 	if got.role != want.role {
 		return false
 	}

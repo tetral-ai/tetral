@@ -50,13 +50,8 @@ type Service struct {
 	modelOut        ModelOutOfTheLineup
 }
 
-// ModelOutOfTheLineup names a model a Session may use that the running version
-// no longer offers, or "" when it offers each of them.
 type ModelOutOfTheLineup func(context.Context, workspace.ID, string) (string, error)
 
-// WithModelOutOfTheLineup refuses every event but an interrupt for a Session
-// that may use a model the lineup no longer offers, before anything of the
-// request is stored: no model would be asked to answer it.
 func WithModelOutOfTheLineup(lookup ModelOutOfTheLineup) Option {
 	return func(s *Service) {
 		s.modelOut = lookup

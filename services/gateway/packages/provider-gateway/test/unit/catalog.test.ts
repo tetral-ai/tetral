@@ -52,7 +52,7 @@ describe("Gateway model catalog", () => {
       "moonshotai/kimi-k3.1-pro": ["k3.1-pro", "moonshotai", "anthropic", ["moonshotai-code-api-key"], ["https://api.kimi.com/coding/v1"], false],
       "zai/glm-5.4": ["glm-5.4", "zai", "openai-compatible", ["zai-coding-api-key"], ["https://api.z.ai/api/coding/paas/v4"], false],
       "stepfun/step-5": ["step-5", "stepfun", "openai-compatible", ["stepfun-api-key"], ["https://api.stepfun.com/v1"], true],
-      "minimax/minimax-m4": ["MiniMax-M4", "minimax", "anthropic", ["minimax-coding-api-key"], ["https://api.minimax.cn/anthropic/v1"], false],
+      "minimax/minimax-m4": ["MiniMax-M4", "minimax", "anthropic", ["minimax-api-key"], ["https://api.minimax.cn/anthropic/v1"], true],
     });
   });
 

@@ -6,7 +6,7 @@ export type GatewaySupplyMode =
   | "moonshotai-code-api-key"
   | "zai-coding-api-key"
   | "stepfun-api-key"
-  | "minimax-coding-api-key";
+  | "minimax-api-key";
 
 export type GatewaySupplyProviderId = "anthropic" | "openai" | "deepseek" | "moonshotai" | "zai" | "stepfun" | "minimax";
 
@@ -208,9 +208,9 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     apiModelId: "MiniMax-M4",
     supplyProviderId: "minimax",
     providerFamily: "anthropic",
-    supplyModes: ["minimax-coding-api-key"],
+    supplyModes: ["minimax-api-key"],
     baseURLs: ["https://api.minimax.cn/anthropic/v1"],
-    platformHosted: false,
+    platformHosted: true,
     modelContextWindowTokens: 1_000_000,
     modelOutputTokenLimit: 262_144,
     imageCountLimit: 200,

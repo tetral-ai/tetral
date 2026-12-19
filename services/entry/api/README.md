@@ -318,7 +318,7 @@ provider. Admission checks it at create:
 | `providers` and each of its entries are JSON objects that repeat no key, the same with or without `Idempotency-Key`; a body naming one provider twice is never read as its last entry | `400 invalid_request_error` "providers must be an object without repeated keys"; nothing is created |
 | every key is the provider of the main model or of the model of an Agent that `multiagent.subagents.predefined_agents` lists, read at its pinned version; `providers` with entries needs `vault_ids` | `400 invalid_request_error` |
 | each entry's credential is in one of the Session's `vault_ids`, belongs to the authenticated workspace, is neither archived nor revoked, has the auth type `provider_api_key` or `provider_oauth`, and is for that provider | `403 permission_error` |
-| each model the Session may use, the main model and each listed Agent's model, is in the lineup, and its provider has an entry or is platform-hosted (`agent.PlatformHostedProviders()`: `anthropic`, `openai`, `deepseek`, `stepfun`) | `400 invalid_request_error` naming the model and its provider; nothing is created |
+| each model the Session may use, the main model and each listed Agent's model, is in the lineup, and its provider has an entry or is platform-hosted (`agent.PlatformHostedProviders()`: `anthropic`, `openai`, `deepseek`, `stepfun`, `minimax`) | `400 invalid_request_error` naming the model and its provider; nothing is created |
 
 A Session holds one `session_provider_auth` row for each entry. Admission reads
 no platform key and never calls a provider to test a credential; the Gateway
@@ -339,10 +339,17 @@ pinned Agent version and each listed Agent, reject any ID outside the lineup
 `minimax/minimax-m4`. A stored Agent version whose model
 left the lineup is refused the same way by an update that omits `model` and by a
 Session create; an update that names a lineup model succeeds. Such a version
-still reads as it was stored: an Agent's recorded model is
-`EngineAgentRecordedModelID` in the API file, the lineup followed by the
-models that left it (`agent.RecordedModelIDs()`, now `zai/glm-5.3`), while
-requests take only the lineup. A Session that may use a model that left the
+still reads as it was stored. The API file names a model two ways: a request
+names one of the lineup (`EngineAgentModelID`, an enum, in the bodies of Agent
+create and update only), and an answer names any model by its shape
+(`EngineResponseModelID`, a `provider/model` string; `ModelInfo.line` likewise
+a string of a fixed shape). An answer therefore reads the same for a model of
+the lineup, one that left it (now `zai/glm-5.3`) and one a later release adds,
+which a rollback leaves in the database, and a strict client's page of Agents
+or Sessions is never refused for one row's model. What decides a model stays
+closed: the request enum, the lineup check above, the refusal below and the
+Gateway's own catalog, which refuses a model it does not list
+(`services/gateway/README.md`). A Session that may use a model outside the
 lineup, as its Agent's own or a listed Agent's, takes only `user.interrupt`:
 any other event is refused with `400 invalid_request_error` naming the model,
 before anything of the request is stored, and no model is asked

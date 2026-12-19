@@ -43,14 +43,14 @@ test("a redirect to an address outside the provider's allowlist is refused befor
   expect([state.arrivals.map((arrival) => arrival.url), state.unmet, state.violations]).toEqual([[asked], ["never"], []]);
 });
 
-test("the state asked for without bodies holds each request that arrived without its body and its headers, and all else as the whole state holds it", async () => {
+test("the state asked for without bodies holds each request that arrived without its body, its headers and its reply, and all else as the whole state holds it", async () => {
   await fake.expect({ id: "answered", answer: hello });
   await fake.expect({ id: "never", answer: hello });
   expect(await reply()).toBe("Hello from the fake.");
   const whole = await fake.state();
-  expect(whole.arrivals.map((arrival) => [arrival.body !== "", Object.keys(arrival.headers).length > 0])).toEqual([[true, true]]);
+  expect(whole.arrivals.map((arrival) => [arrival.body !== "", Object.keys(arrival.headers).length > 0, arrival.reply.includes("fake.")])).toEqual([[true, true, true]]);
   const light: unknown = await (await fetch(`${fake.url}/_control/state?without=bodies`)).json();
-  expect(light).toEqual({ ...whole, arrivals: whole.arrivals.map(({ body: _, headers: __, ...arrival }) => arrival) });
+  expect(light).toEqual({ ...whole, arrivals: whole.arrivals.map(({ body: _, headers: __, reply: ___, ...arrival }) => arrival) });
 });
 
 test("the state asked for as a count only holds how many requests arrived and how many violations were recorded", async () => {

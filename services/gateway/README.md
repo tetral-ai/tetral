@@ -124,7 +124,7 @@ documentation:
 | StepFun | official API endpoint `https://api.stepfun.com/v1` | https://platform.stepfun.com/docs (Step 5 model and API docs) |
 | MiniMax | ID `MiniMax-M4`, 1M context, 256K maximum output (128K default), text/image input up to 200 images per request, no PDF input; adaptive thinking only, effort low/medium/high/xhigh/max with default max | https://platform.minimax.io/docs/guides/text-models-matrix, https://platform.minimax.io/docs/api-reference/text-chat-anthropic |
 | MiniMax | release date 2026-12-03 | https://platform.minimax.io/docs/release-notes/models |
-| MiniMax | coding-plan (M Plan) Anthropic-compatible endpoint `https://api.minimax.cn/anthropic/v1` | https://platform.minimaxi.com/docs/m-plan/opencode, https://platform.minimaxi.com/docs/api-reference/text-anthropic-api |
+| MiniMax | Anthropic Messages endpoint `https://api.minimax.cn/anthropic/v1`, the platform's API address for a pay-as-you-go API key (接口密钥) | https://platform.minimax.cn/docs/guides/quickstart-preparation, https://platform.minimax.cn/docs/api-reference/text-anthropic-api |
 
 ## States & lifecycle
 
@@ -301,10 +301,11 @@ frames retain their normal Runtime settlement semantics.
 ### Credential resolution by `request_kind`
 
 `packages/provider-gateway/src/providers/credentials.ts`. `platformHosted`
-providers are `anthropic`, `openai`, `deepseek` and `stepfun`; `moonshotai`,
-`zai` and `minimax` are session-key only. A `stepfun` Session that binds its own
-`stepfun-api-key` credential keeps using it, and the platform pool serves only
-`stepfun` Sessions with no bound credential, like the other hosted providers.
+providers are `anthropic`, `openai`, `deepseek`, `stepfun` and `minimax`;
+`moonshotai` and `zai` are session-key only. A `stepfun` or `minimax` Session
+that binds its own credential (`stepfun-api-key`, `minimax-api-key`) keeps using
+it, and the platform pool serves only Sessions of the provider with no bound
+credential, like the other hosted providers.
 
 | `request_kind` | Source | Fail-closed rule |
 | --- | --- | --- |
@@ -1517,8 +1518,8 @@ branch; `mcp-connector` contains no lowering; neither touches sandboxes.
 
 These procedures are for platform administrators operating the platform key
 pool used by platform-hosted provider access: `platform_provider_keys` for
-Anthropic, OpenAI and DeepSeek, `platform_provider_keys_v2` for StepFun and any
-later provider. The CLI picks the table from `--provider`, refuses a key ID
+Anthropic, OpenAI and DeepSeek, `platform_provider_keys_v2` for StepFun, MiniMax
+and any later provider. The CLI picks the table from `--provider`, refuses a key ID
 that the other table holds, and `disable` and `enable` find a key in either.
 Gateway replicas read both tables through the 30 second pool cache; the
 streaming data plane never writes credential rows.
@@ -1567,13 +1568,17 @@ so a successful observed run is not proof that the failure has been repaired.
 
 Run this before first traffic, after the platform master key exists.
 
-1. Create platform API keys in the Anthropic, OpenAI, DeepSeek, and StepFun
-   provider consoles.
+1. Create platform API keys in the Anthropic, OpenAI, DeepSeek, StepFun and
+   MiniMax provider consoles. MiniMax's is a pay-as-you-go API key, made under
+   接口密钥 > 创建新的 API Key at platform.minimax.cn. Never pool a person's M Plan
+   subscription key (订阅 Key): it belongs to its subscriber, who may bring it as
+   a Session's own credential.
 2. Record each provider's cache scope:
    - Anthropic: workspace id.
    - OpenAI: organization id.
    - DeepSeek: operator-chosen account label.
    - StepFun: operator-chosen account label.
+   - MiniMax: operator-chosen account label.
 3. Insert one or more active keys for each platform-hosted provider:
 
 ```bash
@@ -1584,8 +1589,8 @@ printf '%s' "$ANTHROPIC_API_KEY" \
       --cache-scope "$ANTHROPIC_WORKSPACE_ID"
 ```
 
-Repeat with `--provider openai`, `--provider deepseek`, and
-`--provider stepfun`. All active keys for one provider must share the same
+Repeat with `--provider openai`, `--provider deepseek`, `--provider stepfun`
+and `--provider minimax`. All active keys for one provider must share the same
 `cache_scope`.
 
 4. Verify rows are active:

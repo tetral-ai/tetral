@@ -1,13 +1,9 @@
 package storage
 
-// Version two adds the platform keys of the providers that version one does
-// not name. Version one's platform_provider_keys keeps its closed list of
-// anthropic, openai and deepseek: the release before verifies that CHECK at
-// startup and refuses a database where it differs, and its Gateway stops on a
-// row of a provider it does not know, so the list cannot widen without breaking
-// a rollback. This table names no provider beyond the shape of an identifier,
-// so a provider added later needs no new version, and its readers leave a row
-// of a provider they do not know aside.
+// Version one's platform_provider_keys keeps its CHECK of anthropic, openai and
+// deepseek: the release a rollback returns to refuses a database whose CHECK
+// differs, and its Gateway stops on a provider it does not know. Every other
+// provider's platform keys live here, under no closed list.
 const (
 	createPostgreSQLPlatformProviderKeysV2Table = `CREATE TABLE platform_provider_keys_v2 (
 		key_id TEXT PRIMARY KEY,

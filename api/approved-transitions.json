@@ -7,8 +7,8 @@
     },
     {
       "from_sha256": "f3450f537689114d1dfe7e24a78da475939e3cfff17e5d07bf65d9095bdb6fce",
-      "to_sha256": "985a645ce3fc0302e5375c156c56ceefb096efcdea5dd94c2dc1d93ac5621b15",
-      "reason": "adds stepfun/step-5, minimax/minimax-m4 and zai/glm-5.4 to the closed model catalog enum of requests and ModelInfo.id, and takes zai/glm-5.3 out of both; an Agent's recorded model (EngineAgentModelConfig.id, read in Agents, Sessions and their threads) is EngineAgentRecordedModelID, which keeps zai/glm-5.3 so that a version stored with it still reads"
+      "to_sha256": "a5d8bc80a8e31b72361ed684ba3704878d2522f6a94fa45dd36ca16765dc6f55",
+      "reason": "adds stepfun/step-5, minimax/minimax-m4 and zai/glm-5.4 to the closed model enum of requests (EngineAgentModelID) and takes zai/glm-5.3 out of it; a model an answer names (EngineAgentModelConfig.id, read in Agents, Sessions and their threads, and ModelInfo.id of /v1/models) is EngineResponseModelID, a provider/model string of a fixed shape, and ModelInfo.line a string of a fixed shape, so that a version stored with a model the lineup no longer offers, or one a later release adds, reads on every page"
     }
   ]
 }

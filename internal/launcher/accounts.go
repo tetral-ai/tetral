@@ -96,11 +96,6 @@ const (
 		ON CONFLICT (key_id) DO UPDATE SET provider_id = EXCLUDED.provider_id, encrypted_key = EXCLUDED.encrypted_key, status = 'active', disabled_reason = NULL, updated_at = EXCLUDED.updated_at`
 )
 
-// providerKeyInsert stores a provider's platform key in the table that holds
-// its keys, unless the other table holds the key ID. Schema version one's
-// table holds the three providers it names, and the release before reads it
-// alone; every other provider's keys are in the table version two added, so a
-// rollback never meets a provider it refuses.
 func providerKeyInsert(provider string) string {
 	switch provider {
 	case "anthropic", "openai", "deepseek":

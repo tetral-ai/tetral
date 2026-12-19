@@ -30,7 +30,7 @@ function anthropicRules(modelId: string, defaultEffort: (typeof AnthropicEffortT
       preserveEmptySignedReasoning: true,
       preserveEmptyProviderMetadata: false,
       requireProviderMetadataContent: false,
-      unmatchedReasoning: "text",
+      unmatchedReasoning: "drop",
     },
     scrubToolCallIds: true,
     cacheControl: {

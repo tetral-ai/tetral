@@ -25,7 +25,7 @@ export const MoonshotKimiK31ProRules: ProviderRules = {
     preserveEmptySignedReasoning: true,
     preserveEmptyProviderMetadata: false,
     requireProviderMetadataContent: false,
-    unmatchedReasoning: "text",
+    unmatchedReasoning: "empty-signature",
   },
   scrubToolCallIds: false,
   cacheControl: {

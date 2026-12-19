@@ -138,7 +138,7 @@ test("the model reads one history alike from the route of each of the seven prov
       ["moonshotai", "kimi-k3.1-pro", "k3.1-pro", "moonshotai-code-api-key", "https://api.kimi.com/coding/v1/messages"],
       ["zai", "glm-5.4", "glm-5.4", "zai-coding-api-key", "https://api.z.ai/api/coding/paas/v4/chat/completions"],
       ["stepfun", "step-5", "step-5", "stepfun-api-key", "https://api.stepfun.com/v1/chat/completions"],
-      ["minimax", "minimax-m4", "MiniMax-M4", "minimax-coding-api-key", "https://api.minimax.cn/anthropic/v1/messages"],
+      ["minimax", "minimax-m4", "MiniMax-M4", "minimax-api-key", "https://api.minimax.cn/anthropic/v1/messages"],
     ] as const;
     const asks = async (providerId: (typeof providers)[number][0], modelId: string, supplyMode: (typeof providers)[number][3], key: string): Promise<void> => {
       const credential = { source: "session", authType: "provider_api_key", providerId, supplyMode, vaultId: "vlt_1", credentialId: `cred_${providerId}`, accessMode: "user_api_key", apiKey: key } as const;

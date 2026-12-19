@@ -62,7 +62,7 @@ const routes: readonly {
     route: "anthropic-messages",
     url: "https://api.minimax.cn/anthropic/v1/messages",
     model: { providerId: "minimax", modelId: "minimax-m4", variant: "" },
-    credential: { ...session, providerId: "minimax", supplyMode: "minimax-coding-api-key", credentialId: "cred_minimax", apiKey: "test-minimax-session-key" },
+    credential: { ...session, providerId: "minimax", supplyMode: "minimax-api-key", credentialId: "cred_minimax", apiKey: "test-minimax-session-key" },
     key: "test-minimax-session-key",
     reasoning: "weighing",
   },

@@ -218,10 +218,9 @@ func TestEachProvidersRefusalOfTheSessionsOwnKeyItsSpentQuotaAndItsThrottleAreTo
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
-	// The Engine holds a key of each provider it hosts, so a refusal of the
-	// Session's own key that fell back to the Engine's would be asked with it.
 	c.addProviderKey("deepseek", "pfk_deepseek", deepseekPlatformKey)
 	c.addProviderKey("stepfun", "pfk_stepfun", stepfunPlatformKey)
+	c.addProviderKey("minimax", "pfk_minimax", minimaxPlatformKey)
 	key := c.createWorkspace("first")
 	c.start()
 	const vendorWords = "words of the vendor"

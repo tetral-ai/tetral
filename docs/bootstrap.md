@@ -176,7 +176,9 @@ API key, which every request carries as `X-Api-Key`.
 1. **A workspace.** `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral workspace create my-team`
    prints the workspace's first API key, once; it is stored nowhere readable.
 2. **A model's key.** The platform key pool serves the platform-hosted
-   providers (`anthropic`, `openai`, `deepseek`, `stepfun`) for every workspace:
+   providers (`anthropic`, `openai`, `deepseek`, `stepfun`, `minimax`) for every
+   workspace. MiniMax's key is a pay-as-you-go API key of platform.minimax.cn,
+   never a person's M Plan subscription key:
    `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral provider-key add openai < openai-key.txt`.
    A workspace that brings its own key, which providers the platform does not
    host need, puts it in a vault:

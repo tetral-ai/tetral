@@ -30,7 +30,7 @@ export interface ProviderMetadataReasoningRules {
   readonly preserveEmptySignedReasoning: boolean;
   readonly preserveEmptyProviderMetadata: boolean;
   readonly requireProviderMetadataContent: boolean;
-  readonly unmatchedReasoning: "text" | "drop";
+  readonly unmatchedReasoning: "drop" | "empty-signature";
   readonly stripProviderMetadataKeys?: readonly string[];
 }
 

@@ -3692,7 +3692,7 @@ function sessionMinimaxCredential(): ResolvedProviderCredential {
 		source: "session",
 		authType: "provider_api_key",
 		providerId: "minimax",
-		supplyMode: "minimax-coding-api-key",
+		supplyMode: "minimax-api-key",
 		vaultId: "vlt_1",
 		credentialId: "cred_minimax",
 		accessMode: "api_key",

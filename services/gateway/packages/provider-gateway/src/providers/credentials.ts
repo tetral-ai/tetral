@@ -93,7 +93,7 @@ export interface ResolvedPlatformCredential {
   readonly source: "platform";
   readonly authType: "provider_api_key";
   readonly providerId: PlatformHostedProviderId;
-  readonly supplyMode: Extract<GatewaySupplyMode, "anthropic-api-key" | "openai-api-key" | "deepseek-api-key" | "stepfun-api-key">;
+  readonly supplyMode: Extract<GatewaySupplyMode, "anthropic-api-key" | "openai-api-key" | "deepseek-api-key" | "stepfun-api-key" | "minimax-api-key">;
   readonly platformKey: PlatformProviderKey;
 }
 
@@ -142,10 +142,7 @@ interface PlatformProviderKeySQLRow {
   readonly status: string;
   readonly disabled_reason?: string | null | undefined;
   readonly updated_at: string;
-  // A row of platform_provider_keys_v2, the table of providers that schema
-  // version one does not name. A later version may store a provider this one
-  // does not know there; its row is left aside, so a rollback keeps serving.
-  readonly later: boolean;
+  readonly version_two: boolean;
 }
 
 export class SQLGatewayCredentialStore implements GatewayCredentialStore {
@@ -193,14 +190,14 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
   async loadPlatformProviderKeyRows(): Promise<readonly EncryptedPlatformProviderKeyRow[]> {
     return await this.sqlSource.withSQL(async (sql) => {
       const rows = await sql<readonly PlatformProviderKeySQLRow[]>`
-        SELECT key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at, false AS later
+        SELECT key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at, false AS version_two
           FROM platform_provider_keys
         UNION ALL
-        SELECT key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at, true AS later
+        SELECT key_id, provider_id, encrypted_key, weight, priority, cache_scope, status, disabled_reason, updated_at, true AS version_two
           FROM platform_provider_keys_v2
         ORDER BY provider_id, status, priority, key_id
       `;
-      return rows.flatMap((row) => row.later && platformHostedProviderId(row.provider_id) === undefined ? [] : [platformProviderKeyRowFromSQL(row)]);
+      return rows.flatMap((row) => row.version_two && platformHostedProviderId(row.provider_id) === undefined ? [] : [platformProviderKeyRowFromSQL(row)]);
     });
   }
 }
@@ -495,7 +492,7 @@ function platformHostedProviderId(value: string): PlatformHostedProviderId | und
 }
 
 function isPlatformHostedProviderId(value: string): value is PlatformHostedProviderId {
-  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "stepfun";
+  return value === "anthropic" || value === "openai" || value === "deepseek" || value === "stepfun" || value === "minimax";
 }
 
 function apiKeySupplyMode(providerId: GatewaySupplyProviderId): ResolvedSessionAPIKeyCredential["supplyMode"] | undefined {
@@ -513,7 +510,7 @@ function apiKeySupplyMode(providerId: GatewaySupplyProviderId): ResolvedSessionA
     case "stepfun":
       return "stepfun-api-key";
     case "minimax":
-      return "minimax-coding-api-key";
+      return "minimax-api-key";
   }
 }
 
@@ -527,6 +524,8 @@ function platformSupplyMode(providerId: PlatformHostedProviderId): ResolvedPlatf
       return "deepseek-api-key";
     case "stepfun":
       return "stepfun-api-key";
+    case "minimax":
+      return "minimax-api-key";
   }
 }
 

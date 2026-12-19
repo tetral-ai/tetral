@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createEmulator } from "emulate";
 
 import { AskedURLHeader } from "./asked-url.ts";
@@ -11,7 +12,7 @@ export type Route = "anthropic-messages" | "openai-responses" | "openai-chat" | 
 
 export type ReplyEvent =
   | { readonly type: "text"; readonly text: string }
-  | { readonly type: "reasoning"; readonly text: string }
+  | { readonly type: "reasoning"; readonly text: string; readonly signature?: "empty" | "absent" }
   | { readonly type: "tool_call"; readonly name: string; readonly arguments: Readonly<Record<string, unknown>> };
 
 export type Answer =
@@ -56,6 +57,7 @@ export interface Arrival {
   readonly credential: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  reply: string;
   disconnected: boolean;
   finished: boolean;
 }
@@ -112,7 +114,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
       : {
         id: "scripted",
         ...(answer.cut === undefined ? {} : { match: { stream: true }, fault: answer.cut.kind === "stall" ? { kind: "stall", afterChunks: answer.cut.after_chunks, stallMs: StallMs } : { kind: "disconnect", afterChunks: answer.cut.after_chunks } }),
-        reply: answer.events,
+        reply: answer.events.map((event) => event.type === "reasoning" ? { type: event.type, text: event.text } : event),
       };
     const turn = replyTurn.then(async () => {
       const set = await fetch(replies.url + "/_ai/rules", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ strict: true, rules: [rule] }) });
@@ -121,7 +123,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
       const headers = new Headers(request.headers);
       for (const name of [AskedURLHeader, "host", "connection", "content-length", "transfer-encoding", "accept-encoding"]) headers.delete(name);
       const answered = await fetch(replies.url + asked.pathname + asked.search, { method: request.method, headers, body, signal });
-      return await withChatReasoning(answered, answer, body, asked.pathname);
+      return withSignatures(await withChatReasoning(answered, answer, body, asked.pathname), answer, body, asked.pathname);
     });
     replyTurn = turn.catch(() => undefined);
     return turn;
@@ -179,6 +181,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
       credential,
       headers: Object.fromEntries(request.headers),
       body,
+      reply: "",
       disconnected: false,
       finished: false,
     };
@@ -239,8 +242,13 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const frames: Uint8Array[] = [];
     let carry = new Uint8Array(0);
     let paused = false;
+    const decoder = new TextDecoder();
     return new Response(new ReadableStream<Uint8Array>({
       async pull(controller) {
+        const send = (chunk: Uint8Array): void => {
+          arrival.reply += decoder.decode(chunk, { stream: true });
+          controller.enqueue(chunk);
+        };
         try {
           for (;;) {
             if (pauseAfter !== undefined && !paused && sent.count() >= pauseAfter) {
@@ -251,18 +259,18 @@ export async function startFakeProvider(options: { readonly port: number; readon
             const frame = frames.shift();
             if (frame !== undefined) {
               sent.read(frame);
-              controller.enqueue(usage === undefined ? frame : withUsage(frame, usage, route));
+              send(usage === undefined ? frame : withUsage(frame, usage, route));
               return;
             }
             const part = await reader.read();
             if (part.done) {
-              if (carry.length > 0) controller.enqueue(carry);
+              if (carry.length > 0) send(carry);
               finish();
               controller.close();
               return;
             }
             if (pauseAfter === undefined && usage === undefined) {
-              controller.enqueue(part.value);
+              send(part.value);
               return;
             }
             const joined = new Uint8Array(carry.length + part.value.length);
@@ -297,7 +305,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
       if (asked.get("only") === "count") return Response.json({ arrived: arrivals.length, violations: violations.length });
       const all = state();
       if (asked.get("without") !== "bodies") return Response.json(all);
-      return Response.json({ ...all, arrivals: all.arrivals.map(({ body: _, headers: __, ...arrival }) => arrival) });
+      return Response.json({ ...all, arrivals: all.arrivals.map(({ body: _, headers: __, reply: ___, ...arrival }) => arrival) });
     }
     if (request.method === "POST" && path.length === 1 && path[0] === "model") {
       const given = await request.json() as Model;
@@ -425,17 +433,10 @@ async function withChatReasoning(
   return new Response(chatStreamWithReasoning(answered.body, answer.events), { status: answered.status, statusText: answered.statusText, headers });
 }
 
-// chatStreamWithReasoning writes the reply's reasoning, which the emulator's
-// Chat route leaves out, between the emulator's frames as each arrives. The
-// emulator counts a cut in content chunks (words and tool arguments), never in
-// reasoning, on every route: a cut after N chunks ends this stream after the
-// Nth and the reasoning before it, as on the Messages route. Nothing is read
-// ahead, so a stalled reply delivers what it has and holds up no other reply.
-// A Chat provider sends a response's reasoning_content before its content and
-// its calls, and the Gateway's Chat reader takes one thought per response: a
-// thought after words or a call opens again the one it closed, and the stream is
-// refused as incomplete. So every thought of a reply goes before its first word
-// or call, in the order the reply gave them.
+// The emulator's Chat route leaves reasoning out and counts a cut in content
+// chunks only. Reasoning is written as frames arrive, never read ahead, so a
+// stalled reply holds up no other; all of it goes before the first word or call,
+// as a Chat provider sends it and the Gateway's Chat reader requires.
 function chatStreamWithReasoning(body: ReadableStream<Uint8Array>, events: readonly ReplyEvent[]): ReadableStream<Uint8Array> {
   const plan: Array<{ readonly reasoning: string } | { readonly frames: number }> = [
     ...events.flatMap((event) => event.type === "reasoning" ? [{ reasoning: event.text }] : []),
@@ -515,6 +516,93 @@ function chatStreamWithReasoning(body: ReadableStream<Uint8Array>, events: reado
       return reader.cancel(reason);
     },
   });
+}
+
+// The emulator signs each Messages thought in a signature_delta and gives a
+// Responses reasoning item no encrypted_content, which OpenAI adds when a
+// request includes reasoning.encrypted_content.
+function withSignatures(answered: Response, answer: Extract<Answer, { kind: "reply" | "error" }>, requestBody: string, pathname: string): Response {
+  const route = routeOf(pathname);
+  if (answer.kind !== "reply" || answered.body === null || (route !== "anthropic-messages" && route !== "openai-responses")) return answered;
+  const thoughts = answer.events.filter((event): event is Extract<ReplyEvent, { type: "reasoning" }> => event.type === "reasoning");
+  let asked: { readonly stream?: unknown; readonly include?: unknown };
+  try {
+    asked = JSON.parse(requestBody) as typeof asked;
+  } catch {
+    return answered;
+  }
+  const encrypted = Array.isArray(asked.include) && asked.include.includes("reasoning.encrypted_content");
+  if (asked.stream !== true || thoughts.length === 0 || (route === "anthropic-messages" ? thoughts.every((thought) => thought.signature === undefined) : !encrypted)) return answered;
+  const owners = new Map<unknown, Extract<ReplyEvent, { type: "reasoning" }> | undefined>();
+  const ownerOf = (key: unknown) => {
+    if (!owners.has(key)) owners.set(key, thoughts[owners.size]);
+    return owners.get(key);
+  };
+  const signed = (frame: Record<string, unknown>): Record<string, unknown> | undefined => {
+    if (route === "anthropic-messages") {
+      const block = frame.content_block as Record<string, unknown> | undefined;
+      const delta = frame.delta as Record<string, unknown> | undefined;
+      if (frame.type === "content_block_start" && block?.type === "thinking" && ownerOf(frame.index)?.signature === "absent") delete block.signature;
+      if (frame.type === "content_block_delta" && delta?.type === "signature_delta") {
+        const signature = owners.get(frame.index)?.signature;
+        if (signature === "absent") return undefined;
+        if (signature === "empty") delta.signature = "";
+      }
+      return frame;
+    }
+    const items = [frame.item, ...((frame.response as { output?: unknown[] } | undefined)?.output ?? [])] as Array<Record<string, unknown> | undefined>;
+    for (const item of items) {
+      if (item?.type !== "reasoning") continue;
+      const owner = ownerOf(item.id);
+      if (owner?.signature === "absent") continue;
+      item.encrypted_content = owner?.signature === "empty" ? "" : `enc_${createHash("sha256").update(owner?.text ?? "").digest("base64url")}`;
+    }
+    return frame;
+  };
+  const headers = new Headers(answered.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  headers.delete("transfer-encoding");
+  const reader = answered.body.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let carry = "";
+  const rewritten = (frame: string): string => {
+    const lines = frame.split("\n");
+    const at = lines.findIndex((line) => line.startsWith("data:"));
+    const payload = at < 0 ? "" : lines[at]!.slice(5).trim();
+    if (payload === "" || payload === "[DONE]") return frame;
+    const kept = signed(JSON.parse(payload) as Record<string, unknown>);
+    if (kept === undefined) return "";
+    lines[at] = `data: ${JSON.stringify(kept)}`;
+    return lines.join("\n");
+  };
+  return new Response(new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) {
+          carry += decoder.decode();
+          if (carry !== "") controller.enqueue(encoder.encode(carry));
+          controller.close();
+          return;
+        }
+        carry += decoder.decode(part.value, { stream: true });
+        let out = "";
+        for (let end = carry.indexOf("\n\n"); end >= 0; end = carry.indexOf("\n\n")) {
+          out += rewritten(carry.slice(0, end + 2));
+          carry = carry.slice(end + 2);
+        }
+        if (out !== "") {
+          controller.enqueue(encoder.encode(out));
+          return;
+        }
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  }), { status: answered.status, statusText: answered.statusText, headers });
 }
 
 function chatTextChunks(value: string): string[] {

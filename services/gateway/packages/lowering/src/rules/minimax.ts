@@ -30,7 +30,7 @@ export const MinimaxM4Rules: ProviderRules = {
     preserveEmptySignedReasoning: true,
     preserveEmptyProviderMetadata: false,
     requireProviderMetadataContent: false,
-    unmatchedReasoning: "text",
+    unmatchedReasoning: "empty-signature",
   },
   scrubToolCallIds: true,
   cacheControl: {

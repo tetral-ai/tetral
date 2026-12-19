@@ -57,40 +57,28 @@ describe("minimax MiniMax-M4 request lowering", () => {
     });
   });
 
-  test("minimax-reasoning-metadata replays a signed thinking block unchanged and keeps an unsigned thought as text", () => {
-    const signed = lowerMinimaxRequest(minimaxRequest({
+  test("minimax-reasoning-metadata replays a thought as a thinking block, signed or not, and never as the answer's text", () => {
+    const lowered = (metadataJson: string): unknown => lowerMinimaxRequest(minimaxRequest({
       context: [{
         role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
         content: [
-          { reasoning: { text: "hidden thought", metadataJson: JSON.stringify({ anthropic: { signature: "sig_1" } }) } },
+          { reasoning: { text: "a thought", metadataJson } },
           { text: { text: "visible answer" } },
         ],
       }],
-    }));
-    const unsigned = lowerMinimaxRequest(minimaxRequest({
-      context: [{
-        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
-        content: [
-          { reasoning: { text: "unsigned thought", metadataJson: "{}" } },
-          { text: { text: "visible answer" } },
-        ],
-      }],
-    }));
+    })).messages[0];
+    const answer = { type: "text", text: "visible answer", ...ephemeralCacheControl };
 
-    expect(signed.messages[0]).toEqual({
+    expect(lowered(JSON.stringify({ anthropic: { signature: "sig_1" } }))).toEqual({
       role: "assistant",
-      content: [
-        { type: "reasoning", text: "hidden thought", providerMetadata: { anthropic: { signature: "sig_1" } } },
-        { type: "text", text: "visible answer", ...ephemeralCacheControl },
-      ],
+      content: [{ type: "reasoning", text: "a thought", providerMetadata: { anthropic: { signature: "sig_1" } } }, answer],
     });
-    expect(unsigned.messages[0]).toMatchObject({
-      role: "assistant",
-      content: [
-        { type: "text", text: "unsigned thought" },
-        { type: "text", text: "visible answer" },
-      ],
-    });
+    for (const unsigned of [JSON.stringify({ anthropic: { signature: "" } }), "{}"]) {
+      expect(lowered(unsigned)).toEqual({
+        role: "assistant",
+        content: [{ type: "reasoning", text: "a thought", providerMetadata: { anthropic: { signature: "" } } }, answer],
+      });
+    }
   });
 
   test("minimax-tool-id-scrubbing turns a tool call id into the Anthropic spelling and keeps call and result paired", () => {

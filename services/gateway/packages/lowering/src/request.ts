@@ -440,7 +440,10 @@ function lowerReasoningContent(item: ProviderContextItem, rules: ProviderRules):
     }
     return { type: "reasoning", text, providerMetadata: metadata };
   }
-  return rules.reasoning.unmatchedReasoning === "text" && text.length > 0 ? { type: "text", text } : undefined;
+  if (text.length === 0 || rules.reasoning.unmatchedReasoning === "drop") {
+    return undefined;
+  }
+  return { type: "reasoning", text, providerMetadata: { [rules.reasoning.metadataKey]: { signature: "" } } };
 }
 
 function lowerToolCall(

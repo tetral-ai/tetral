@@ -1,27 +1,39 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
+
+	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/launcher"
+	"github.com/tetral-ai/tetral/internal/roletoken"
+	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
 const (
 	deepseekPlatformKey = "test-deepseek-platform-key"
 	stepfunPlatformKey  = "test-stepfun-platform-key"
+	minimaxPlatformKey  = "test-minimax-platform-key"
 )
 
-// modelWire is what a provider is sent for a model of the public catalog, as
-// the provider documents it: the address the request goes to, the model it
-// names, and the Engine's own key of the provider, "" when the Engine hosts
-// none and the developer must name one. It is written here, apart from the
-// catalog the Engine reads, so that a model the Engine asks under another
-// name or at another address is caught.
+// catalogWire is written apart from the catalog the Engine reads, so a model
+// asked under another name or at another address is caught.
 type modelWire struct {
 	named, url, platformKey string
 }
@@ -38,14 +50,9 @@ var catalogWire = map[string]modelWire{
 	"moonshotai/kimi-k3.1-pro":    {"k3.1-pro", "https://api.kimi.com/coding/v1/messages", ""},
 	"zai/glm-5.4":                 {"glm-5.4", "https://api.z.ai/api/coding/paas/v4/chat/completions", ""},
 	"stepfun/step-5":              {"step-5", "https://api.stepfun.com/v1/chat/completions", stepfunPlatformKey},
-	"minimax/minimax-m4":          {"MiniMax-M4", "https://api.minimax.cn/anthropic/v1/messages", ""},
+	"minimax/minimax-m4":          {"MiniMax-M4", "https://api.minimax.cn/anthropic/v1/messages", minimaxPlatformKey},
 }
 
-// TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheDeveloperMayUse
-// sends a message on each model GET /v1/models lists, so a model added to the
-// catalog is asked here without a change to the test but a row of catalogWire.
-// Each request must name the model as its provider does: the fake provider
-// answers only that name, so a request for a sibling model is no answer.
 func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheDeveloperMayUse(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
@@ -53,6 +60,7 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 	provider := c.withModel()
 	c.addProviderKey("deepseek", "pfk_deepseek", deepseekPlatformKey)
 	c.addProviderKey("stepfun", "pfk_stepfun", stepfunPlatformKey)
+	c.addProviderKey("minimax", "pfk_minimax", minimaxPlatformKey)
 	key := c.createWorkspace("first")
 	c.start()
 
@@ -85,61 +93,92 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 	}
 
 	vault, _ := objectOf(t, "create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}), http.StatusOK)["id"].(string)
-	credentials := map[string]string{}
+	credentials, agents := map[string]string{}, map[string]string{}
 	asked := 0
-	for _, model := range listed {
-		wire := catalogWire[model]
+	ownSession := func(model string) string {
+		t.Helper()
 		providerID, _, _ := strings.Cut(model, "/")
-		ownKey := "test-" + providerID + "-key-of-the-developer"
 		if credentials[providerID] == "" {
 			credentials[providerID], _ = objectOf(t, "store the key of "+providerID, c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
-				"auth": map[string]any{"type": "provider_api_key", "provider_id": providerID, "access_mode": "user_api_key", "token": ownKey},
+				"auth": map[string]any{"type": "provider_api_key", "provider_id": providerID, "access_mode": "user_api_key", "token": "test-" + providerID + "-key-of-the-developer"},
 			}), http.StatusOK)["id"].(string)
 		}
-		agent := c.createAgentOf(key, model+" agent", model)
+		if agents[model] == "" {
+			agents[model] = c.createAgentOf(key, model+" agent", model)
+		}
+		session, _ := objectOf(t, "create the Session of "+model+" on the developer's key", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
+			"agent": agents[model], "vault_ids": []any{vault},
+			"providers": map[string]any{providerID: map[string]any{"credential_id": credentials[providerID]}},
+		}), http.StatusOK)["id"].(string)
+		return session
+	}
+	ask := func(model, session, credential, message string, call bool, signature string) (string, providerArrival) {
+		t.Helper()
+		wire := catalogWire[model]
 		route := "openai-chat"
 		if strings.HasSuffix(wire.url, "/responses") {
 			route = "openai-responses"
 		} else if strings.HasSuffix(wire.url, "/messages") {
 			route = "anthropic-messages"
 		}
-		ask := func(session, credential, message string) {
-			t.Helper()
-			from := "Hello from " + model + "."
-			provider.expect(providerExpectation{ID: message, Route: route, Credential: credential, Model: wire.named, Contains: message,
-				Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "reasoning", Text: "weighing " + model}, {Type: "text", Text: from}}}})
-			c.sendMessage(key, session, message)
-			arrival := provider.reached(message, "arrived", 30*time.Second)
-			if got, want := []string{arrival.URL, arrival.Method, arrival.Route, arrival.Credential}, []string{wire.url, http.MethodPost, route, credential}; !reflect.DeepEqual(got, want) {
-				t.Fatalf("%s was asked as %v; want %v", message, got, want)
+		from, said := "Hello from "+model+".", "Checking "+model+"."
+		expect := func(id, contains string, events ...providerReplyEvent) {
+			provider.expect(providerExpectation{ID: id, Route: route, Credential: credential, Model: wire.named, Contains: contains, Answer: providerAnswer{Kind: "reply", Events: events}})
+		}
+		thought := providerReplyEvent{Type: "reasoning", Text: "weighing " + model, Signature: signature}
+		if call {
+			expect(message, message, thought, providerReplyEvent{Type: "text", Text: said}, callOf("exec_command", map[string]any{"cmd": "date"}))
+			expect(message+" told", "computer_id is required", providerReplyEvent{Type: "text", Text: from})
+		} else {
+			expect(message, message, thought, providerReplyEvent{Type: "text", Text: from})
+		}
+		c.sendMessage(key, session, message)
+		arrival := provider.reached(message, "arrived", 30*time.Second)
+		if got, want := []string{arrival.URL, arrival.Method, arrival.Route, arrival.Credential}, []string{wire.url, http.MethodPost, route, credential}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s was asked as %v; want %v", message, got, want)
+		}
+		if model == "stepfun/step-5" {
+			var body map[string]any
+			if err := json.Unmarshal([]byte(arrival.Body), &body); err != nil || body["reasoning_effort"] != "max" {
+				t.Errorf("the request of %s holds the reasoning effort %v (%v); want max", message, body["reasoning_effort"], err)
 			}
-			if model == "stepfun/step-5" {
-				var body map[string]any
-				if err := json.Unmarshal([]byte(arrival.Body), &body); err != nil || body["reasoning_effort"] != "max" {
-					t.Errorf("the request of %s holds the reasoning effort %v (%v); want max", message, body["reasoning_effort"], err)
-				}
+		}
+		first := provider.reached(message, "finished", 30*time.Second).Reply
+		lines := []string{"session.thread_created", "user.message " + message, "session.status_running", "span.model_request_start", "agent.thinking"}
+		var told providerArrival
+		if call {
+			told = provider.reached(message+" told", "finished", 30*time.Second)
+			turn := []string{"agent.message " + said, "agent.tool_use exec_command deny", "agent.tool_result error computer_id is required: name one of this session's computers."}
+			if route == "openai-chat" {
+				// The Chat SDK ends a reply's words only when the reply ends.
+				turn = append(turn[1:], turn[0])
 			}
-			provider.reached(message, "finished", 30*time.Second)
-			c.awaitTranscript(key, session, 30*time.Second,
-				"session.thread_created",
-				"user.message "+message,
-				"session.status_running",
-				"span.model_request_start",
-				"agent.thinking",
-				"agent.message "+from,
-				"span.model_request_end is_error=false",
-				"session.status_idle end_turn",
-			)
+			lines = append(append(lines, turn...), "span.model_request_end is_error=false", "span.model_request_start")
 			asked++
 		}
+		c.awaitTranscript(key, session, 30*time.Second, append(lines, "agent.message "+from, "span.model_request_end is_error=false", "session.status_idle end_turn")...)
+		asked++
+		return first, told
+	}
 
-		own, _ := objectOf(t, "create the Session of "+model+" on the developer's key", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
-			"agent": agent, "vault_ids": []any{vault},
-			"providers": map[string]any{providerID: map[string]any{"credential_id": credentials[providerID]}},
-		}), http.StatusOK)["id"].(string)
-		ask(own, ownKey, "hello "+model+" on the developer's key")
+	for _, model := range listed {
+		wire := catalogWire[model]
+		providerID, _, _ := strings.Cut(model, "/")
+		ownKey := "test-" + providerID + "-key-of-the-developer"
+		message := "hello " + model + " on the developer's key"
+		first, told := ask(model, ownSession(model), ownKey, message, true, "")
+		thought := "thought weighing " + model
+		if told.Route != "openai-chat" {
+			if got := signatureOnTheWire(first); got != "signed" {
+				t.Errorf("the provider sent the thought of %s %s; want it signed", model, got)
+			}
+			thought += " signed"
+		}
+		if got, want := toldBack(t, told, message), []string{"user says " + message, thought, "assistant says Checking " + model + ".", "call exec_command", "result"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("the request after the call of %s holds\n%q\nwant\n%q", model, got, want)
+		}
 
-		bare := map[string]any{"agent": agent, "vault_ids": []any{vault}}
+		bare := map[string]any{"agent": agents[model], "vault_ids": []any{vault}}
 		if wire.platformKey == "" {
 			refused := c.callMeantToBeRefused(http.MethodPost, "/v1/sessions", apiKey(key), bare)
 			if want := "model " + model + " needs a credential of provider " + providerID; refused.status != http.StatusBadRequest || !strings.Contains(string(refused.body), want) {
@@ -148,73 +187,236 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 			continue
 		}
 		platform, _ := objectOf(t, "create the Session of "+model+" on the Engine's key", c.call(http.MethodPost, "/v1/sessions", apiKey(key), bare), http.StatusOK)["id"].(string)
-		ask(platform, wire.platformKey, "hello "+model+" on the Engine's key")
+		ask(model, platform, wire.platformKey, "hello "+model+" on the Engine's key", false, "")
+	}
+
+	for _, edge := range []struct{ model, signature, told string }{
+		{"anthropic/claude-opus-5-5", "absent", ""},
+		{"anthropic/claude-opus-5-5", "empty", " signed with nothing"},
+		{"moonshotai/kimi-k3.1-pro", "absent", " signed with nothing"},
+		{"minimax/minimax-m4", "absent", " signed with nothing"},
+		{"openai/gpt-6.2-astra", "absent", ""},
+	} {
+		providerID, _, _ := strings.Cut(edge.model, "/")
+		message := "hello " + edge.model + " with a thought signed " + edge.signature
+		first, told := ask(edge.model, ownSession(edge.model), "test-"+providerID+"-key-of-the-developer", message, true, edge.signature)
+		if got := signatureOnTheWire(first); got != edge.signature {
+			t.Errorf("the provider sent the thought of %s %s; want it %s", edge.model, got, edge.signature)
+		}
+		want := []string{"user says " + message, "assistant says Checking " + edge.model + ".", "call exec_command", "result"}
+		if edge.told != "" {
+			want = slices.Insert(want, 1, "thought weighing "+edge.model+edge.told)
+		}
+		if got := toldBack(t, told, message); !reflect.DeepEqual(got, want) {
+			t.Errorf("the request after the call of %s, its thought signed %s, holds\n%q\nwant\n%q", edge.model, edge.signature, got, want)
+		}
 	}
 	if arrivals := provider.arrivals(); len(arrivals) != asked {
-		t.Fatalf("the providers were asked %d times; want once for each of the %d messages", len(arrivals), asked)
+		t.Fatalf("the providers were asked %d times; want once for each of the %d requests", len(arrivals), asked)
 	}
 }
 
-// TestTheRecordsOfAModelTheLineupNoLongerOffersStayReadableAndItsSessionTakesOnlyAnInterrupt
-// stands for an install upgraded in place: an Agent and its Session that the
-// release before stored with zai/glm-5.3, which this release no longer offers.
-// A developer's strict client reads them as they were stored; a message to the
-// Session is refused before anything is stored and no provider is asked.
-func TestTheRecordsOfAModelTheLineupNoLongerOffersStayReadableAndItsSessionTakesOnlyAnInterrupt(t *testing.T) {
+func signatureOnTheWire(reply string) string {
+	switch {
+	case regexp.MustCompile(`"(signature|encrypted_content)":"[^"]`).MatchString(reply):
+		return "signed"
+	case regexp.MustCompile(`"(signature|encrypted_content)":""`).MatchString(reply):
+		return "empty"
+	}
+	return "absent"
+}
+
+func toldBack(t *testing.T, arrival providerArrival, message string) []string {
+	t.Helper()
+	received, err := wireReader{}.providerReceived(arrival.Route, arrival.Body)
+	if err != nil {
+		t.Fatalf("read the request of %s: %v", arrival.Expectation, err)
+	}
+	var told []string
+	calls := map[string]bool{}
+	for _, part := range received {
+		switch {
+		case part.kind == "text" && part.role == "user" && part.text == message:
+			told = []string{"user says " + message}
+		case part.kind == "reasoning" && part.signature == nil:
+			told = append(told, "thought "+part.text)
+		case part.kind == "reasoning" && *part.signature == "":
+			told = append(told, "thought "+part.text+" signed with nothing")
+		case part.kind == "reasoning":
+			told = append(told, "thought "+part.text+" signed")
+		case part.kind == "text":
+			told = append(told, part.role+" says "+part.text)
+		case part.kind == "call":
+			calls[part.id] = true
+			told = append(told, "call "+part.name)
+		case part.kind == "result" && calls[part.id]:
+			told = append(told, "result")
+		case part.kind == "result":
+			told = append(told, "result of no call "+part.id)
+		}
+	}
+	return told
+}
+
+func TestARecordOfAModelOutsideTheLineupReadsOnEveryPageBesideOthersWhileNoRequestNamesSuchAModelAndItsSessionIsNeverAsked(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
 	key := c.createWorkspace("first")
 	c.start()
-	const retired = "zai/glm-5.3"
 	vault, _ := objectOf(t, "create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}), http.StatusOK)["id"].(string)
 	credential, _ := objectOf(t, "store the key of zai", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
 		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": "test-zai-key-of-the-developer"},
 	}), http.StatusOK)["id"].(string)
-	agent := c.createAgentOf(key, "an agent of the release before", "zai/glm-5.4")
-	create := map[string]any{"agent": agent, "vault_ids": []any{vault}, "providers": map[string]any{"zai": map[string]any{"credential_id": credential}}}
-	session, _ := objectOf(t, "create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), create), http.StatusOK)["id"].(string)
-	stored, err := c.admin.Exec(`UPDATE agent_versions SET config_json = replace(config_json, '"zai/glm-5.4"', '"zai/glm-5.3"') WHERE agent_id = $1`, agent)
-	if rows, _ := stored.RowsAffected(); err != nil || rows != 1 {
-		t.Fatalf("store the Agent as the release before did: %d rows, %v", rows, err)
+	create := func(agent string) map[string]any {
+		return map[string]any{"agent": agent, "vault_ids": []any{vault}, "providers": map[string]any{"zai": map[string]any{"credential_id": credential}}}
+	}
+	type record struct{ model, agent, session string }
+	records := []*record{{model: "zai/glm-5.4"}, {model: "zai/glm-5.3"}, {model: "acme/model-of-a-later-release"}}
+	for _, r := range records {
+		r.agent = c.createAgentOf(key, "an agent of "+r.model, "zai/glm-5.4")
+		r.session, _ = objectOf(t, "create the Session of "+r.model, c.call(http.MethodPost, "/v1/sessions", apiKey(key), create(r.agent)), http.StatusOK)["id"].(string)
+		if r.model == "zai/glm-5.4" {
+			continue
+		}
+		stored, err := c.admin.Exec(`UPDATE agent_versions SET config_json = replace(config_json, '"zai/glm-5.4"', '"'||$2||'"') WHERE agent_id = $1`, r.agent, r.model)
+		if rows, _ := stored.RowsAffected(); err != nil || rows != 1 {
+			t.Fatalf("store the Agent with %s: %d rows, %v", r.model, rows, err)
+		}
 	}
 
-	modelOf := func(object map[string]any) any { return object["model"].(map[string]any)["id"] }
-	if got := modelOf(objectOf(t, "read the Agent", c.call(http.MethodGet, "/v1/agents/"+agent, apiKey(key), nil), http.StatusOK)); got != retired {
-		t.Fatalf("the Agent reads with the model %v; want %s", got, retired)
+	modelOf := func(object any) any { return object.(map[string]any)["model"].(map[string]any)["id"] }
+	listed := func(path, field string) map[string]any {
+		models := map[string]any{}
+		for _, item := range objectOf(t, "list "+path, c.call(http.MethodGet, path, apiKey(key), nil), http.StatusOK)["data"].([]any) {
+			object := item.(map[string]any)
+			if field != "" {
+				models[object["id"].(string)] = modelOf(object[field])
+			} else {
+				models[object["id"].(string)] = modelOf(object)
+			}
+		}
+		return models
 	}
-	versions := objectOf(t, "list the Agent's versions", c.call(http.MethodGet, "/v1/agents/"+agent+"/versions", apiKey(key), nil), http.StatusOK)["data"].([]any)
-	if got := modelOf(versions[0].(map[string]any)); len(versions) != 1 || got != retired {
-		t.Fatalf("the Agent's versions read %v; want one with %s", versions, retired)
+	agents, sessions := listed("/v1/agents", ""), listed("/v1/sessions", "agent")
+	for _, r := range records {
+		if got := modelOf(objectOf(t, "read the Agent of "+r.model, c.call(http.MethodGet, "/v1/agents/"+r.agent, apiKey(key), nil), http.StatusOK)); got != r.model {
+			t.Errorf("the Agent of %s reads with the model %v", r.model, got)
+		}
+		versions := objectOf(t, "list the versions of "+r.model, c.call(http.MethodGet, "/v1/agents/"+r.agent+"/versions", apiKey(key), nil), http.StatusOK)["data"].([]any)
+		if len(versions) != 1 || modelOf(versions[0]) != r.model {
+			t.Errorf("the versions of the Agent of %s read %v", r.model, versions)
+		}
+		if got := modelOf(objectOf(t, "read the Session of "+r.model, c.call(http.MethodGet, "/v1/sessions/"+r.session, apiKey(key), nil), http.StatusOK)["agent"]); got != r.model {
+			t.Errorf("the Session of %s reads its Agent with the model %v", r.model, got)
+		}
+		if agents[r.agent] != r.model || sessions[r.session] != r.model {
+			t.Errorf("the page of Agents lists the Agent of %s with %v and the page of Sessions its Session with %v; want both on one page with it", r.model, agents[r.agent], sessions[r.session])
+		}
 	}
-	if got := modelOf(objectOf(t, "list the Agents", c.call(http.MethodGet, "/v1/agents", apiKey(key), nil), http.StatusOK)["data"].([]any)[0].(map[string]any)); got != retired {
-		t.Fatalf("the Agent lists with the model %v; want %s", got, retired)
-	}
-	if got := modelOf(objectOf(t, "read the Session", c.call(http.MethodGet, "/v1/sessions/"+session, apiKey(key), nil), http.StatusOK)["agent"].(map[string]any)); got != retired {
-		t.Fatalf("the Session's Agent reads with the model %v; want %s", got, retired)
-	}
-	objectOf(t, "list the Sessions", c.call(http.MethodGet, "/v1/sessions", apiKey(key), nil), http.StatusOK)
 
-	before := c.inputs(session)
-	refused := c.callMeantToBeRefused(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{
-		map[string]any{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": "a message to a model no longer offered"}}},
-	}})
-	if refused.status != http.StatusBadRequest || !strings.Contains(string(refused.body), "the model "+retired+" of this Session is no longer offered") {
-		t.Fatalf("a message to the Session: %d %s; want 400 naming %s", refused.status, refused.body, retired)
+	lineupAgent, lineupSession := records[0].agent, records[0].session
+	for _, r := range records[1:] {
+		if refused := c.callMeantToBeRefused(http.MethodPost, "/v1/agents", apiKey(key), map[string]any{"name": "a new agent of " + r.model, "model": r.model}); refused.status != http.StatusBadRequest {
+			t.Errorf("an Agent made with %s: %d %s; want 400", r.model, refused.status, refused.body)
+		}
+		if refused := c.callMeantToBeRefused(http.MethodPost, "/v1/agents/"+lineupAgent, apiKey(key), map[string]any{"version": 1, "model": r.model}); refused.status != http.StatusBadRequest {
+			t.Errorf("an Agent changed to %s: %d %s; want 400", r.model, refused.status, refused.body)
+		}
+		if refused := c.callMeantToBeRefused(http.MethodPost, "/v1/sessions", apiKey(key), create(r.agent)); refused.status != http.StatusBadRequest {
+			t.Errorf("a new Session of the Agent of %s: %d %s; want 400", r.model, refused.status, refused.body)
+		}
+		before := c.inputs(r.session)
+		refused := c.callMeantToBeRefused(http.MethodPost, "/v1/sessions/"+r.session+"/events", apiKey(key), map[string]any{"events": []any{
+			map[string]any{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": "a message to " + r.model}}},
+		}})
+		if refused.status != http.StatusBadRequest || !strings.Contains(string(refused.body), "the model "+r.model+" of this Session is no longer offered") {
+			t.Errorf("a message to the Session of %s: %d %s; want 400 naming the model", r.model, refused.status, refused.body)
+		}
+		if after := c.inputs(r.session); after != before {
+			t.Errorf("the refused message changed the inputs of the Session of %s from %s to %s", r.model, before, after)
+		}
+		c.awaitTranscript(key, r.session, 5*time.Second, "session.thread_created")
+		if interrupted := c.call(http.MethodPost, "/v1/sessions/"+r.session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{"type": "user.interrupt"}}}); interrupted.status != http.StatusOK {
+			t.Errorf("an interrupt to the Session of %s: %d %s; want it taken", r.model, interrupted.status, interrupted.body)
+		}
 	}
-	if after := c.inputs(session); after != before {
-		t.Fatalf("the refused message changed the Session's inputs from %s to %s", before, after)
+
+	const asked = "a message to the model of the lineup"
+	provider.expect(providerExpectation{ID: "lineup", Route: "openai-chat", Credential: "test-zai-key-of-the-developer", Model: "glm-5.4", Contains: asked, Answer: textReply("Answered by glm-5.4.")})
+	c.sendMessage(key, lineupSession, asked)
+	provider.reached("lineup", "finished", 30*time.Second)
+	c.awaitTranscript(key, lineupSession, 30*time.Second,
+		"session.thread_created", "user.message "+asked, "session.status_running", "span.model_request_start",
+		"agent.message Answered by glm-5.4.", "span.model_request_end is_error=false", "session.status_idle end_turn")
+	if arrivals := provider.arrivals(); len(arrivals) != 1 {
+		t.Fatalf("the provider was asked %d times; want once, by the Session of the lineup", len(arrivals))
 	}
-	c.awaitTranscript(key, session, 5*time.Second, "session.thread_created")
-	interrupted := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{"type": "user.interrupt"}}})
-	if interrupted.status != http.StatusOK {
-		t.Fatalf("an interrupt to the Session: %d %s; want it taken", interrupted.status, interrupted.body)
+}
+
+func TestTheGatewayAsksAProviderOnlyForAModelOfItsCatalogWhateverModelARuntimesRequestNames(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	session := v.c.createSession(v.key, v.agent)
+	v.provider.expect(providerExpectation{ID: "first", Credential: anthropicPlatformKey, Model: "claude-opus-5-5", Contains: "the first question", Answer: textReply("the first answer")})
+	v.c.sendMessage(v.key, session, "the first question")
+	v.provider.reached("first", "finished", 30*time.Second)
+	v.c.awaitTranscript(v.key, session, 30*time.Second,
+		"session.thread_created", "user.message the first question", "session.status_running", "span.model_request_start",
+		"agent.message the first answer", "span.model_request_end is_error=false", "session.status_idle end_turn")
+	sent := decoded(t, v.gateway.callsOf("StreamProviderRequest")[0].request, &providergatewayv1.ProviderRequest{})
+	secrets, err := launcher.Home{Dir: v.c.home}.ReadSecrets()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if again := c.callMeantToBeRefused(http.MethodPost, "/v1/sessions", apiKey(key), create); again.status != http.StatusBadRequest {
-		t.Fatalf("another Session of the Agent: %d %s; want 400", again.status, again.body)
+	role, err := roletoken.Sign(secrets.RolePrivateKey, roletoken.RoleRuntime)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if arrivals := provider.arrivals(); len(arrivals) != 0 {
-		t.Fatalf("the provider was asked %d times; want never", len(arrivals))
+	conn, err := grpc.NewClient(v.c.address(12), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	replay := func(n int, providerID, modelID string) []*providergatewayv1.ProviderStreamEvent {
+		t.Helper()
+		request := proto.Clone(sent).(*providergatewayv1.ProviderRequest)
+		request.RequestId, request.ModelRequestId = fmt.Sprintf("%s_replay%d", sent.GetRequestId(), n), fmt.Sprintf("%s_replay%d", sent.GetModelRequestId(), n)
+		request.Model = &providergatewayv1.ModelRef{ProviderId: providerID, ModelId: modelID, Variant: sent.GetModel().GetVariant()}
+		request.RuntimeBindingToken = expiringAt(t, sent.GetRuntimeBindingToken(), time.Now().Add(time.Minute), secrets.BindingTokenKey)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		stream, err := providergatewayv1.NewProviderGatewayServiceClient(conn).StreamProviderRequest(
+			metadata.AppendToOutgoingContext(ctx, "authorization", "bearer "+role, internalgrpcauth.RuntimeIDMetadataKey, "runtime-1"), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events []*providergatewayv1.ProviderStreamEvent
+		for {
+			event, err := stream.Recv()
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("the replay of %s/%s ended with %v", providerID, modelID, err)
+				}
+				return events
+			}
+			events = append(events, event)
+		}
+	}
+	for n, model := range [][2]string{{"zai", "glm-5.3"}, {"acme", "model-of-a-later-release"}, {"anthropic", "claude-opus-5-1"}} {
+		events := replay(n, model[0], model[1])
+		refused := events[len(events)-1].GetProviderError().GetError()
+		if len(events) != 1 || refused.GetCode() != "provider_unavailable" || refused.GetMessage() != "Provider model is not approved by the Gateway catalog." || refused.GetRetryable() {
+			t.Errorf("a request for %s/%s was answered %v; want only the Gateway's refusal of a model outside its catalog", model[0], model[1], events)
+		}
+	}
+	v.provider.expect(providerExpectation{ID: "again", Credential: anthropicPlatformKey, Model: "claude-opus-5-5", Contains: "the first question", Answer: textReply("the first answer again")})
+	events := replay(9, sent.GetModel().GetProviderId(), sent.GetModel().GetModelId())
+	if last := events[len(events)-1]; last.GetFinish() == nil {
+		t.Errorf("the request for the model the Runtime named was answered %v; want it asked and finished", events)
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 2 {
+		t.Fatalf("the provider was asked %d times; want twice, for the Runtime's request and its replay with the same model", len(arrivals))
 	}
 }

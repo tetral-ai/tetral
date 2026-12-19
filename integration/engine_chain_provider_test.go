@@ -32,9 +32,13 @@ type providerReplyEvent struct {
 	Text      string         `json:"text,omitempty"`
 	Name      string         `json:"name,omitempty"`
 	Arguments map[string]any `json:"arguments,omitempty"`
+	Signature string         `json:"signature,omitempty"`
 }
 
 func (e providerReplyEvent) MarshalJSON() ([]byte, error) {
+	if e.Type == "reasoning" && e.Signature != "" {
+		return json.Marshal(map[string]any{"type": e.Type, "text": e.Text, "signature": e.Signature})
+	}
 	if e.Type != "tool_call" {
 		return json.Marshal(map[string]any{"type": e.Type, "text": e.Text})
 	}
@@ -113,6 +117,7 @@ type providerArrival struct {
 	Credential   string            `json:"credential"`
 	Headers      map[string]string `json:"headers"`
 	Body         string            `json:"body"`
+	Reply        string            `json:"reply"`
 	Disconnected bool              `json:"disconnected"`
 	Finished     bool              `json:"finished"`
 }
