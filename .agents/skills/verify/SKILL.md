@@ -36,12 +36,23 @@ It includes all new and changed whole-system tests together in one process
 under CI's limit of two Engine stacks. Tests that pass alone can wait for each
 other there.
 
-Gated files are compared with the pull request's base, not with the branch's
-previous commit. An approval in `api/approved-transitions.json` names the
-exact base and final API files ([api/README.md](../../../api/README.md)), so
-every later change of the API file needs the gate run again on the final
-commit, and the approval moved to the final file once its findings and reason
-are checked again.
+Gated files are compared with the pull request's base commit, not with the
+branch's previous commit or an older merge base. An approval in
+`api/approved-transitions.json` names the exact base and final API files
+([api/README.md](../../../api/README.md)), so every later change of the API
+file needs the gate run again on the final commit. An approval may name the
+final file only when the gate reports the same findings its reason covers; a
+new or different finding needs a reason of its own, reviewed like any other
+API change.
+
+## Where a new check goes
+
+A new feature or fix first extends a shared check that already crosses the
+receiver: a whole-system journey, a contract check or a property over the
+catalog or the rules. Add no unit test by default. A focused test needs the
+concrete wrong outcome it catches, and the reason no shared check can catch it
+reliably at a reasonable cost; write both in the pull request's `Tests`
+heading.
 
 ## When a change removes or moves a test
 
@@ -82,9 +93,10 @@ wrong outcome.
 ## The record
 
 A skip, a case that did not run and a result from another revision are not
-passes. Name them. A hosted job that fails stops its later steps, and the jobs
-that need it are skipped: those checks did not run on that revision. Put the
-commands, counts and times under the pull request's `Tests` heading. When
-someone else continues the work, hand over one record:
+passes. Name them. On a hosted run, read which steps and jobs ran: a failed
+step stops the later steps of its job unless they run on failure, and a job
+that needs it is skipped unless it runs always. What did not run did not pass
+on that revision. Put the commands, counts and times under the pull request's
+`Tests` heading. When someone else continues the work, hand over one record:
 
 `goal | artifact (revision, digest, evidence link) | trigger and actual peer (distinguish absent trigger vs observed failure) | receiver counts and next action | control | unknown and next owner`

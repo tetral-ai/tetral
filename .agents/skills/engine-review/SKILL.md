@@ -42,12 +42,15 @@ git show "$(git merge-base origin/main HEAD):REVIEW.md"
 4. To test a verifier, compare a valid observation with one wrong outcome and
    name the check that told them apart. Keep a verifier's miss separate from a
    product failure. Use a lower-level check only for an outcome that the real
-   journey cannot exercise economically. When a change removes tests, change
-   what each guarded and name the shared check that still fails; where none
-   does, read what the receiver gets (the outbound request, the stored row)
-   before calling the difference unobservable.
-5. Read a hosted run by its steps: a failed step stops the steps after it,
-   and the jobs that need it are skipped, not passed.
+   journey cannot exercise economically. A new focused test names the wrong
+   outcome it catches and why no shared check can; without both, ask for the
+   shared check instead. When a change removes tests, change what each
+   guarded and name the shared check that still fails; where none does, read
+   what the receiver gets (the outbound request, the stored row) before
+   calling the difference unobservable.
+5. Read a hosted run by the steps and jobs that ran: a failed step stops the
+   steps after it unless they run on failure, and a job that needs it is
+   skipped unless it runs always. A step that did not run did not pass.
 6. Report as `REVIEW.md` says. Settle business expectations with the owner.
    Keep reusable, sanitized reproductions where permitted.
 

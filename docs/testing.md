@@ -552,9 +552,11 @@ The cheapest checks of what changed:
 
 **1. Engine**, when anything but the CLI changed: `make build`, `make lint`
 and `make test`, and the tests that need a database of each changed package.
-When `api/` changed, `make api-breaking BASE=$(git merge-base origin/main HEAD)`
-compares the final API file with the file of the pull request's base, as CI
-does.
+When `api/` changed, `make api-breaking BASE=<base>` compares the final API
+file with the file of the base CI uses: the pull request's base commit
+(`gh pr view <number> --json baseRefOid`), which is the tip of `main` when the
+pull request was last updated and can be newer than the merge base. Before a
+pull request exists, use the fetched tip of `origin/main`.
 
 **2. The five processes**, when a change reaches one of them. Run every new
 and changed whole-system test together, and in every case the shortest one,
