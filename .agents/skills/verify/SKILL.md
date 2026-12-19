@@ -68,7 +68,8 @@ what the receiver gets, such as the outbound provider request, and sort each
 change that survives:
 
 - the bytes are unchanged
-- only an input no supported caller sends differs
+- only an input no supported caller can send differs, shown by tracing the
+  callers, including history inherited from another Session or model
 - a supported route sends something else
 
 The last kind needs an expectation at the receiver in a shared check, keyed
@@ -88,7 +89,10 @@ must refuse. For each field it relies on:
   difference, and a valid input without one passes
 
 A check that turns any of the first three into "nothing to report" accepts a
-wrong outcome.
+wrong outcome. Fix each case's expected outcome before observing it: a check
+that picks its expectation from what happened (a request went out, so check
+its effort; none did, so expect the refusal) passes when a supported case is
+refused or an unsupported one is sent.
 
 ## The record
 
