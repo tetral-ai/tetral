@@ -85,6 +85,7 @@ var approvedDiagnosticFields = map[string]bool{
 	"duration.seconds":                    true,
 	"duration_ms":                         true,
 	"edge.request.id":                     true,
+	"endpoints.sha256":                    true,
 	"environment.generation":              true,
 	"environment.id":                      true,
 	"error.capture_detail":                true,

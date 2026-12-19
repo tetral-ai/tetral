@@ -15,6 +15,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/buildinfo"
 	"github.com/tetral-ai/tetral/internal/launcher"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 )
 
 const usage = `usage: tetral-server [--home DIR] COMMAND
@@ -35,6 +36,11 @@ const usage = `usage: tetral-server [--home DIR] COMMAND
                          named, are ready, NAME schema naming the schema
                          alone; wait that long for them to be, and no longer
                          than the process PID lives
+  reload-endpoints [--wait SECONDS] [--check]
+                         have the entry and the gateway take the file of
+                         TETRAL_PROVIDER_ENDPOINTS_FILE again, and succeed only
+                         when both serve it (30 s by default); --check signals
+                         nothing and says whether they do
   exec NAME              become one process of the home with its settings, for
                          a supervisor that owns each process itself; refused
                          while that process of the home already runs
@@ -133,6 +139,19 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			return err
 		}
 		return launcher.Status(ctx, h, filepath.Dir(executable), flags.Arg(0), *pid, time.Duration(*wait)*time.Second, stdout)
+	case "reload-endpoints":
+		flags := flag.NewFlagSet("reload-endpoints", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		wait := flags.Int("wait", 30, "")
+		check := flags.Bool("check", false, "")
+		if err := flags.Parse(rest); err != nil || flags.NArg() > 0 || *wait < 1 || *wait > 3600 {
+			return errUsage
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return launcher.ReloadEndpoints(ctx, h, filepath.Dir(executable), os.Getenv(providerendpoint.Setting), time.Duration(*wait)*time.Second, *check, stdout)
 	case "exec":
 		if len(rest) != 1 {
 			return errUsage

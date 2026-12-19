@@ -1219,6 +1219,35 @@
         }
       }
     },
+    "provider_endpoints.reload_refused": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "endpoints.sha256": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "operation": "string"
+      },
+      "errors": {
+        "config_error": {
+          "class": "config_error",
+          "message_safe": "provider endpoints reload refused",
+          "cause": true
+        }
+      }
+    },
+    "provider_endpoints.reloaded": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "endpoints.sha256": "string",
+        "operation": "string"
+      }
+    },
     "request_events.listener_disconnected": {
       "level": "WARN",
       "log_type": "app",

@@ -83,6 +83,7 @@
   "duration.seconds",
   "duration_ms",
   "edge.request.id",
+  "endpoints.sha256",
   "environment.generation",
   "environment.id",
   "error.capture_detail",

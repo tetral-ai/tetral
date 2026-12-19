@@ -154,7 +154,7 @@ func TestWhileADiskIsBelowItsFloorTheEntryRefusesWhatGrowsServesTheRestAndSaysSo
 	server := httptest.NewServer(NewHandler(Parts{Auth: recordingPart("auth"), API: recordingPart("api"), EventStream: recordingPart("stream"), ComputerHub: recordingPart("hub"), Disk: guard}))
 	t.Cleanup(server.Close)
 	address := server.Listener.Addr().String()
-	metrics := httptest.NewServer(metricsRouter(workload.NewReadiness(), guard))
+	metrics := httptest.NewServer(metricsRouter(workload.NewReadiness(), guard, nil))
 	t.Cleanup(metrics.Close)
 	rows := []struct {
 		method, target string

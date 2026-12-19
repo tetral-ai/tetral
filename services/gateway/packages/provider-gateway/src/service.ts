@@ -469,7 +469,8 @@ export class ProviderGatewayServiceShell {
   ): AsyncGenerator<ProviderStreamEvent> {
     const refusal = (error: ProviderErrorInput, cause?: unknown) => {
       if (error.message !== undefined) recordGatewayRefusal(cause === undefined ? error.message : new Error(error.message.replace(/\.$/, ""), { cause }));
-      return providerErrorEvent(error);
+      const stable = error.code === "credential_required" || error.code === "credential_unavailable";
+      return providerErrorEvent(stable ? { ...error, message: error.code } : error);
     };
     const model = request.model;
     const catalogEntry = model === undefined ? undefined : lookupGatewayModel(model.providerId, model.modelId);

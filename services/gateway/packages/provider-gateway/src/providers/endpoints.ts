@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
@@ -31,19 +32,70 @@ export interface EndpointRoute {
   readonly apiModelId: string;
 }
 
+export interface EndpointsStatus {
+  readonly pid: number;
+  readonly on: boolean;
+  readonly sha256: string;
+  readonly reloads: number;
+  readonly refused: string;
+}
+
+// LiveProviderEndpoints holds the endpoints the Gateway serves; reload reads the
+// file again and keeps them when the file is refused.
+export class LiveProviderEndpoints {
+  private endpoints: ProviderEndpoints;
+  private state: EndpointsStatus;
+
+  constructor(private readonly path: string | undefined) {
+    const read = readProviderEndpoints(path);
+    this.endpoints = read.endpoints;
+    this.state = { pid: process.pid, on: path !== undefined && path !== "", sha256: read.sha256, reloads: 0, refused: "" };
+  }
+
+  get current(): ProviderEndpoints {
+    return this.endpoints;
+  }
+
+  status(): EndpointsStatus {
+    return this.state;
+  }
+
+  reload(): EndpointsStatus {
+    let { sha256, refused } = this.state;
+    if (this.state.on) {
+      try {
+        const read = readProviderEndpoints(this.path);
+        this.endpoints = read.endpoints;
+        ({ sha256 } = read);
+        refused = "";
+      } catch (error) {
+        refused = error instanceof Error ? error.message : String(error);
+      }
+    }
+    this.state = { ...this.state, sha256, refused, reloads: this.state.reloads + 1 };
+    return this.state;
+  }
+}
+
+export function loadProviderEndpoints(path: string | undefined): ProviderEndpoints {
+  return readProviderEndpoints(path).endpoints;
+}
+
 // The Gateway checks the file apart from Entry, so that a file Entry would
 // refuse never routes a key here either. A refusal names no value of the file.
-export function loadProviderEndpoints(path: string | undefined): ProviderEndpoints {
+function readProviderEndpoints(path: string | undefined): { readonly endpoints: ProviderEndpoints; readonly sha256: string } {
   if (path === undefined || path === "") {
-    return new Map();
+    return { endpoints: new Map(), sha256: "" };
   }
   if (!isAbsolute(path)) {
     throw refusal("the path is not absolute");
   }
+  let bytes: Buffer;
   let text: string;
   let file: unknown;
   try {
-    text = readFileSync(path, "utf8");
+    bytes = readFileSync(path);
+    text = bytes.toString("utf8");
     file = JSON.parse(text);
   } catch {
     throw refusal("the file cannot be read as JSON");
@@ -63,7 +115,7 @@ export function loadProviderEndpoints(path: string | undefined): ProviderEndpoin
     }
     endpoints.set(id, endpoint);
   }
-  return endpoints;
+  return { endpoints, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
 function refusal(problem: string): Error {
@@ -145,7 +197,7 @@ function parseEndpoint(raw: unknown): ProviderEndpoint | undefined {
   }
   for (const [model, upstream] of Object.entries(modelMap)) {
     const [provider, ...rest] = model.split("/");
-    if (provider !== providerId || lookupGatewayModel(providerId, rest.join("/")) === undefined || upstream.length === 0 || upstream.length > 256) {
+    if (provider !== providerId || lookupGatewayModel(providerId, rest.join("/")) === undefined || upstream.length === 0 || characters(upstream) > 256) {
       return undefined;
     }
   }
@@ -158,7 +210,7 @@ function parseEndpoint(raw: unknown): ProviderEndpoint | undefined {
     if (
       metadata === undefined ||
       Object.keys(metadata).length > 16 ||
-      Object.entries(metadata).some(([key, value]) => key.length === 0 || key.length > 64 || value.length > 512) ||
+      Object.entries(metadata).some(([key, value]) => key.length === 0 || characters(key) > 64 || characters(value) > 512) ||
       rules.some((earlier) => earlier.workspaceId === rule.workspace_id && sameRecord(earlier.metadata, metadata))
     ) {
       return undefined;
@@ -199,4 +251,8 @@ function stringRecord(value: unknown): Readonly<Record<string, string>> | undefi
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function characters(text: string): number {
+  return [...text].length;
 }
