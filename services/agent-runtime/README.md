@@ -864,7 +864,9 @@ of the input it commits, measured as the Runtime holds them: three seconds
 plus seven seconds per MiB. The Agent Controller stores one row for each block
 of a message, so a message of many small blocks takes seconds to store. A
 message that fills one delivery (4 MiB) gets the 30-second cap; a short
-message and an input that is no message keep about three seconds. A timed-out
+message, and an input that is no message and whose request is small, keep
+about three seconds. The opening of a review carries its texts in the request,
+so they count through it. A timed-out
 attempt rolls back on the Agent Controller, so a retry cannot finish a write
 that its deadline was too short for.
 Each fixed method, `WriteEvent` and `CommitInputs` accept their

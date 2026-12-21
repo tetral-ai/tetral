@@ -404,6 +404,8 @@ func TestTheLargestMessageTheEntryTakesFitsOneDeliveryAndOneByteMoreIsRefusedWit
 		if command := q.delivered("large", largeRows[0], run("l")); len(command.request.GetMessagesJson()) <= 2_097_152 || proto.Size(command.request) > limit {
 			t.Fatalf("the large message's command holds %d bytes of messages in %d; want over 2,097,152 within one delivery", len(command.request.GetMessagesJson()), proto.Size(command.request))
 		}
+		q.waitsForTheCommitOf("five-2", fiveRows[1], 9*time.Second, 9700*time.Millisecond)
+		q.waitsForTheCommitOf("large", largeRows[0], 26*time.Second, 27100*time.Millisecond)
 
 		q.refused(sizedMessage{text: "message A"}, q.widestCommandSized('B', limit+1), sizedMessage{text: "message C"})
 		q.pin("in-memory")
@@ -427,7 +429,7 @@ func TestTheLargestMessageTheEntryTakesFitsOneDeliveryAndOneByteMoreIsRefusedWit
 		q.summarizedBefore("C")
 		q.delivered("C", rows[2], "message C")
 		q.waitsForTheCommitOf("A", rows[0], 2*time.Second, 3100*time.Millisecond)
-		q.waitsForTheCommitOf("B", rows[1], 20*time.Second, 30*time.Second)
+		q.waitsForTheCommitOf("B", rows[1], 29*time.Second, 30*time.Second)
 		q.waitsForTheCommitOf("C", rows[2], 2*time.Second, 3100*time.Millisecond)
 		q.pin("held-largest-message")
 	})
