@@ -615,8 +615,7 @@ where
         thread,
         commands,
         &desk.signal,
-        desk.calls
-            .commit_input(&desk.signal, &desk.scope, &input.id),
+        desk.calls.commit_input(&desk.signal, &desk.scope, input),
     )
     .await;
     match committed {

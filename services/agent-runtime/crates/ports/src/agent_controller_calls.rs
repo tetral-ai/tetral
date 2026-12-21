@@ -35,6 +35,15 @@ pub trait AgentControllerCalls: Clone + Send + Sync + 'static {
         &self,
         request: M::Request,
         remaining: Option<Instant>,
+    ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
+        self.call_storing::<M>(request, EncodedBytes(0), remaining)
+    }
+
+    fn call_storing<M: AgentControllerMethod>(
+        &self,
+        request: M::Request,
+        stored: EncodedBytes,
+        remaining: Option<Instant>,
     ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static;
 }
 
@@ -102,12 +111,20 @@ impl<T: TokenPort> AgentControllerCalls for GrpcAgentControllerCalls<T> {
         )
     }
 
-    fn call<M: AgentControllerMethod>(
+    fn call_storing<M: AgentControllerMethod>(
         &self,
         request: M::Request,
+        stored: EncodedBytes,
         remaining: Option<Instant>,
     ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
-        let deadline = self.deadline::<M>(&request, remaining);
+        let sized = EncodedBytes(encoded_bytes(&request).0.saturating_add(stored.0));
+        let deadline = agent_controller_method_deadline(
+            &self.policies,
+            M::NAME,
+            now(),
+            remaining,
+            Some(sized),
+        );
         let Some(path) = self.policies.path_of(M::NAME) else {
             panic!("an Agent Controller call names a method that the policy table does not list");
         };

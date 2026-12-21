@@ -855,14 +855,23 @@ The exhaustive method policy in `agent-controller-method-policy.json` owns actua
 deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes and
 the binding check three seconds, registration/release five seconds, and
 reports one second.
-`WriteEvent` alone scales with its encoded request: three seconds plus two
-seconds per MiB, at most 30 seconds, or the configured base if that is larger.
-Small events keep about three seconds; the largest legal `agent.message` (about
-32 MiB encoded) gets the 30-second cap. A timed-out attempt rolls back on the
-Agent Controller, so a retry cannot finish a write that its deadline was too short for.
-Each fixed method and `WriteEvent` accept their
-`TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS` override; for `WriteEvent` it replaces the
-three-second base.
+Two writes scale with what they store, each at most 30 seconds, or the
+configured base if that is larger. `WriteEvent` scales with its encoded
+request: three seconds plus two seconds per MiB. Small events keep about three
+seconds; the largest legal `agent.message` (about 32 MiB encoded) gets the
+30-second cap. `CommitInputs` scales with its encoded request and the messages
+of the input it commits, measured as the Runtime holds them: three seconds
+plus seven seconds per MiB. The Agent Controller stores one row for each block
+of a message, so a message of many small blocks takes seconds to store. A
+message that fills one delivery (4 MiB) gets the 30-second cap; a short
+message, and an input that is no message and whose request is small, keep
+about three seconds. The opening of a review carries its texts in the request,
+so they count through it. A timed-out
+attempt rolls back on the Agent Controller, so a retry cannot finish a write
+that its deadline was too short for.
+Each fixed method, `WriteEvent` and `CommitInputs` accept their
+`TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS` override; for the two that scale
+it replaces the three-second base.
 Attachment reads consume the provider request's remaining absolute deadline.
 Parent cancellation and shutdown deadlines can shorten every budget. Named
 receipt recovery repeats only the unchanged operation; generic unknown-outcome
