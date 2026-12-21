@@ -42,7 +42,8 @@ fn tools_of_the_test_config() -> std::sync::Arc<[ToolSpec]> {
         parse_session_config(&session_config(1, "", json!([]))).expect("the test's config parses");
     let offer = tetral_runtime_core::tools::catalog::ScriptOffer {
         defaults: tetral_runtime_core::thread::scripts::CodeMode::standard().defaults,
-        tool_list: "None.".into(),
+        sources: Vec::new(),
+        declarations: tetral_runtime_core::ids::ByteCount(u64::MAX),
     };
     Toolbox::embedded().specs(&config, &offer)
 }
@@ -625,8 +626,8 @@ fn a_request_above_the_gateways_bound_reaches_no_gateway_and_ends_its_turn_after
                 accepted(),
                 vec![
                     run_start("rin_1"),
-                    the_prompt(),
                     json!("token"),
+                    the_prompt(),
                     commit("rin_1"),
                     request_start("mreq_1_1_0", 1),
                     json!("token"),
@@ -1102,6 +1103,7 @@ fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_mo
         let expected = (
             vec![
                 run_start("rin_1"),
+                json!("token"),
                 json!({"drives": ["drive_scratch"]}),
                 request_start("mreq_1_0_0", 0),
                 end(
@@ -1120,7 +1122,6 @@ fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_mo
                     "announced": announced(1, json!([scratch()]), &["comp_laptop"]),
                     "replaces": null,
                 }}),
-                json!("token"),
                 commit("rin_1"),
                 request_start("mreq_1_1_1", 1),
                 json!("token"),
@@ -1175,8 +1176,8 @@ fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that
                 accepted(),
                 vec![
                     run_start("rin_1"),
-                    the_prompt(),
                     json!("token"),
+                    the_prompt(),
                     commit("rin_1"),
                     request_start("mreq_1_1_0", 1),
                     json!("token"),
@@ -1261,7 +1262,7 @@ fn a_turn_that_ends_with_an_error_before_its_input_was_committed_is_read_again_f
                 ),
             ]
         };
-        let mut failed = vec![run_start("rin_1")];
+        let mut failed = vec![run_start("rin_1"), json!("token")];
         failed.extend(unread("mreq_1_0_0", 1, 1_000));
         failed.extend(unread("mreq_1_0_1", 2, 2_000));
         failed.extend(unread("mreq_1_0_2", 3, 4_000));
@@ -1289,16 +1290,19 @@ fn a_turn_that_ends_with_an_error_before_its_input_was_committed_is_read_again_f
             (
                 failed_turn,
                 second,
-                &next_turn[..2],
-                &next_turn[3..],
+                &next_turn[..3],
+                &next_turn[4..],
                 asked_model
             ),
             (
                 failed,
                 accepted(),
-                &[run_start("rin_2"), json!({"drives": ["drive_scratch"]})][..],
                 &[
+                    run_start("rin_2"),
                     json!("token"),
+                    json!({"drives": ["drive_scratch"]}),
+                ][..],
+                &[
                     commit("rin_2"),
                     request_start("mreq_11_2_0", 2),
                     json!("token"),
@@ -1563,8 +1567,8 @@ fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_inpu
                 accepted(),
                 vec![
                     run_start("rin_a"),
-                    the_prompt(),
                     json!("token"),
+                    the_prompt(),
                     commit("rin_a")
                 ],
                 vec![],

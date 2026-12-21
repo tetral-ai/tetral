@@ -24,7 +24,7 @@ use crate::ports::script_port::{
     CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, Hints, HostCall, HostEvent,
     ListFailure, ListRead, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
     RemoteRun, Returned, Run, RunFailure, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult,
-    ScriptState, ServerList, SessionEnded, SessionLimits, StoredScripts, Waited,
+    ScriptState, ServerList, SessionEnded, SessionLimits, StoredScripts, TOOL_SEARCH_NAME, Waited,
 };
 use crate::ports::sub_agent_port::Written;
 use crate::ports::turn_port::{ChildRoute, Permission};
@@ -51,8 +51,8 @@ use crate::tools::calls::{Decision, Standing};
 use crate::tools::catalog::{GateClass, ScriptDefaults, Tool, ToolFamily};
 use crate::tools::gate::{Gate, ToolPressure};
 use crate::tools::mcp_tools::{
-    Source, TARGET, entries_of, listed_of, local_tools, not_on, offered, sources, space_of,
-    target_conflict, thrown, unlisted,
+    Source, TARGET, entries_of, local_tools, not_on, offered, sources, space_of, target_conflict,
+    thrown, unlisted,
 };
 use crate::tools::permission::{
     GateInput, Judgement, McpJudgement, judge, judge_an_mcp_call, target,
@@ -1305,9 +1305,9 @@ where
         .iter()
         .zip(lists)
         .map(|(source, list)| SourceListing {
-            source: Arc::clone(&source.toolset.server),
+            namespace: Arc::clone(&source.namespace),
             listing: match list {
-                Ok(list) => Listing::Tools(listed_of(source, &list)),
+                Ok(list) => Listing::Tools(entries_of(source, &list)),
                 Err(_) => Listing::Unlisted,
             },
         })
@@ -1632,7 +1632,9 @@ where
         .as_deref()
         .map_or(Ok(Value::Null), serde_json::from_str::<Value>)
         .unwrap_or(Value::Null);
-    if call.namespace.as_deref() == Some(SEARCH_NAMESPACE) && &*call.name == SEARCH_NAME {
+    if (call.namespace.is_none() && &*call.name == TOOL_SEARCH_NAME)
+        || (call.namespace.as_deref() == Some(SEARCH_NAMESPACE) && &*call.name == SEARCH_NAME)
+    {
         let limit = thread.scripts.settings.defaults.search_limit;
         let found = match catalog_for(desk, thread, commands, &parsed).await {
             Ok(catalog) => searched(&catalog, &parsed, limit),

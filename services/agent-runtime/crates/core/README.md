@@ -567,21 +567,42 @@ their 64 digits (`namespaces`). Every server the agent declares takes
 part, one with no toolset as a toolset with every tool disabled
 (`session_config.rs`, `tool_policy_of`), so a namespace depends on the
 declared servers and not on which of them leave a tool enabled. A toolset that leaves no tool enabled is offered
-nowhere, neither in the list of `execute` nor by `search` (`offered`), and a
-call of its namespace is still a call of its server, refused as a disabled
-tool.
+nowhere, neither in the declarations of `execute` nor by `tools.tool_search`
+(`offered`), and a call of its namespace is still a call of its server,
+refused as a disabled tool.
 
-The description of `execute` ends with the tools by source
-(`tools/script_catalog.rs`, `tool_list`): the MCP servers in the order of the
-agent's toolsets, then `custom`. A source is its name and one line a tool,
-its path and the first sentence of its description, the paths in the order of
-their UTF-8 bytes. The sources share 200 tool lines: a source whose tools do
-not fit in what is left is the one line `<source>: <n> tools; use search()`.
-The list is built again with every prompt, the one after a compaction
-included (`thread/scripts.rs`, `listed_sources`): each remote server and, in
-one read, the local servers are read at once, each read within 3 seconds, and
-a server whose read fails or passes its bound is the line `<source>: tools
-not listed now; use search()`. A read that fails holds no request back.
+The description of `execute` ends with the declarations of the tools by
+source (`tools/script_catalog.rs`, `declared`): `custom` first, then the MCP
+servers in the order of the UTF-8 bytes of their namespaces. A source is the
+line `## <namespace>` and, for each of its tools in the order of the UTF-8
+bytes of their paths, the line `### <path>`, the tool's description and its
+signature in a `ts` fence. A fence is one backtick longer than the longest
+run of backticks inside it, and a description with a line that opens a fence
+stands in a `text` fence of its own, so that no description ends a fence that
+is not its own.
+
+The whole description is at most 64,000 bytes (`tools/catalog.rs`,
+`LARGEST_EXECUTE_DESCRIPTION`), below the 65,536 bytes the Gateway accepts in
+one text. The declarations are also at most as many bytes as the ceiling of
+the thread's window has tokens (`summary::window_of`), so that a small window
+keeps room for its history. A tool is declared whole or not at all: one whose
+declaration does not fit in what is left is left out, and the tools after it
+are still tried. The Runtime's numbers are written into the template before
+any tool is, so a `{search_limit}` in a tool's description stays as written.
+
+What is not declared is named before the shared types under `Not declared
+below:`, one line a source, each ending with `use await tools.tool_search({
+query: "...", namespace: "<namespace>" })`: `- <namespace>: <n> more tools
+omitted` when some of the source's tools are declared, `- <namespace>: <n>
+tools omitted` when none is, and `- <namespace>: tools not listed now` for a
+server whose read failed. The room of these lines is taken out before any
+tool is tried, the longest line each source can get (`reserve`).
+
+The declarations are built again with every prompt, the one after a
+compaction included (`thread/scripts.rs`, `listed_sources`): each remote
+server and, in one read, the local servers are read at once, each read within
+3 seconds, and a server whose read fails or passes its bound is not listed
+now. A read that fails holds no request back.
 
 The tools of a local server are what the Session's computers reported
 (`ScriptPort::list_local`), merged by `local_tools`. Of a tool that several
@@ -592,9 +613,13 @@ schema and annotations. Its input schema gets the required `computer_id` as
 its last property, the IDs of those computers. A tool whose own input schema
 has a `computer_id` is left out of the list and of every search.
 
-`search` reads the sources in its scope, the one source its `namespace`
-names or every source, and writes no event. When a read fails, the search
-throws `tools.<namespace> cannot be listed now: <reason>`, the reason being
+A script searches with `tools.tool_search(...)`, a call the host sends
+without a namespace; the global `search` that earlier descriptions named is
+answered as the same search (`thread/scripts.rs`). `tool_search` is not a
+reserved namespace: a server of that name keeps it, and
+`tools.tool_search.read(...)` is a call of its tool `read`. The search reads
+the sources in its scope, the one source its `namespace` names or every
+source, and writes no event. When a read fails, the search throws `tools.<namespace> cannot be listed now: <reason>`, the reason being
 `the MCP server could not be reached`, `MCP authorization is unavailable`,
 `timed out`, `the MCP server returned an invalid tool list` or `the tool list
 could not be read`.

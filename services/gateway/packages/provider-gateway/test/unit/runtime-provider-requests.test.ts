@@ -21,6 +21,7 @@ type ToolPair = {
 type Row = {
 	readonly tools: readonly ToolPair[];
 	readonly assistantText: readonly string[];
+	readonly offers: readonly string[];
 	readonly wire?: {
 		readonly once?: string;
 	};
@@ -38,6 +39,7 @@ const rows: Record<string, Row> = {
 			},
 		],
 		assistantText: ["continuing", "continued"],
+		offers: [],
 		wire: {},
 	},
 	"multi-tool-settled-out-of-order": {
@@ -46,10 +48,12 @@ const rows: Record<string, Row> = {
 			{ id: "call_multi_b", name: "Glob", input: {}, output: "B complete" },
 		],
 		assistantText: [],
+		offers: [],
 	},
 	"subagent-first-request-with-parent-prefix": {
 		tools: [],
 		assistantText: [],
+		offers: ["exec_command", "write_stdin", "edit", "view_image", "execute", "wait"],
 		wire: { once: "safe parent prefix text" },
 	},
 };
@@ -82,7 +86,10 @@ describe("Runtime ProviderRequest vectors", () => {
 		const row = rows[name] as Row;
 		const request = runtimeRequest(name, rules.providerId, rules.modelId);
 		expect(validateProviderRequest(request)).toMatchObject({ ok: true });
-		const { messages } = lowerProviderRequest(request, rules, { modelOutputTokenLimit: 32_000 });
+		const { messages, tools } = lowerProviderRequest(request, rules, { modelOutputTokenLimit: 32_000 });
+		const offered = request.tools.map((tool) => [tool.name, tool.description] as const);
+		expect(offered.map(([offer]) => offer)).toEqual([...row.offers]);
+		expect(Object.entries(tools).map(([offer, tool]) => [offer, tool.description] as const)).toEqual(offered);
 
 		const calls = partsOf(messages, "assistant", "tool-call");
 		const results = partsOf(messages, "tool", "tool-result");

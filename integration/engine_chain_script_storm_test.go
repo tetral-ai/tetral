@@ -2652,11 +2652,18 @@ func (s *scriptStorm) verifies() {
 	}
 	lists := map[string]bool{}
 	for _, arrival := range state.Arrivals {
-		if arrival.Role == "reviewer" || !strings.Contains(arrival.Body, scriptToolListLead[:strings.Index(scriptToolListLead, "(")]) {
+		if arrival.Role == "reviewer" {
 			continue
 		}
 		of := arrival.Session + " " + arrival.Thread
-		listed := arrival.scriptToolList(t)
+		offer, offered, err := executeOfferOf(arrival.Body)
+		if err != nil {
+			t.Errorf("request %d to the model, of %s: %v", arrival.Sequence, of, err)
+		}
+		if !offered || err != nil {
+			continue
+		}
+		listed := offer.undeclared + "\n" + offer.declared
 		if !slices.ContainsFunc(s.sessions, func(session *scriptStormSession) bool { return session.marker == arrival.Session && session.remote }) {
 			if strings.Contains(listed, "tools."+remoteMcpGitHub+".") {
 				t.Errorf("request %d to the model, of %s, names tools of %s in the tool list of execute; its Session has no remote MCP server:\n%s", arrival.Sequence, of, remoteMcpGitHub, listed)

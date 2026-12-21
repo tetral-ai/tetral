@@ -1,6 +1,4 @@
-use std::sync::Arc;
-
-use crate::ids::{ComputerId, DriveId};
+use crate::ids::{ByteCount, ComputerId, DriveId, TokenCount};
 use crate::machine_table::{MachineKind, MachineRow};
 use crate::prompt::{
     Announced, CacheHint, DriveSettings, FrozenPrompt, SegmentKind, SystemSegment,
@@ -8,7 +6,7 @@ use crate::prompt::{
 use crate::session_config::{Access, DriveAccess, SessionConfig};
 use crate::tools::catalog::{ScriptDefaults, ScriptOffer};
 use crate::tools::catalog::{Tool, Toolbox};
-use crate::tools::script_catalog::{CUSTOM, Listed, Listing, SourceListing, path_of, tool_list};
+use crate::tools::script_catalog::{CUSTOM, Listing, SourceListing, custom_entries};
 
 pub(super) const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. An ephemeral sandbox belongs to this session and can be replaced; its local files and running commands are then gone. A persistent machine or container outlives this session. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
 
@@ -162,32 +160,20 @@ pub(super) fn script_offer(
     defaults: ScriptDefaults,
     config: &SessionConfig,
     servers: Vec<SourceListing>,
+    ceiling: TokenCount,
 ) -> ScriptOffer {
-    ScriptOffer {
-        defaults,
-        tool_list: tool_list(&with_custom(config, servers)).into(),
-    }
-}
-
-fn with_custom(config: &SessionConfig, servers: Vec<SourceListing>) -> Vec<SourceListing> {
     let mut sources = servers;
     if !config.tool_policy.custom.is_empty() {
         sources.push(SourceListing {
-            source: CUSTOM.into(),
-            listing: Listing::Tools(
-                config
-                    .tool_policy
-                    .custom
-                    .iter()
-                    .map(|tool| Listed {
-                        path: path_of(Some(CUSTOM), &tool.name),
-                        description: Arc::clone(&tool.description),
-                    })
-                    .collect(),
-            ),
+            namespace: CUSTOM.into(),
+            listing: Listing::Tools(custom_entries(config)),
         });
     }
-    sources
+    ScriptOffer {
+        defaults,
+        sources,
+        declarations: ByteCount(ceiling.0.max(0).unsigned_abs()),
+    }
 }
 
 pub(super) fn tools_removed(removed: &[Tool]) -> String {

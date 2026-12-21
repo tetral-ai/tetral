@@ -759,26 +759,29 @@ func TestAScriptSearchesTheToolsItCanCallByPathAndByWordsRankedBestFirstAndItsSe
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
-	custom := func(name, description string) map[string]any {
+	custom := func(name, description string, properties map[string]any) map[string]any {
 		return map[string]any{"type": "custom", "name": name, "description": description, "input_schema": map[string]any{
-			"type": "object", "properties": map[string]any{"order": map[string]any{"type": "string", "description": "The order's number."}}, "required": []any{"order"}}}
+			"type": "object", "properties": properties, "required": []any{"order"}}}
 	}
+	fenced := "Pays an order back. Its amount is no {search_limit} and no {tool_list}.\n```\nrefund A-7"
 	agent := c.createAgentAs(v.key, map[string]any{"name": "with custom tools", "model": anthropicModel, "tools": []any{
 		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}},
-		custom("lookup", "Looks an order up in the shop."),
-		custom("refund", "Pays an order back."),
+		custom("refund", fenced, map[string]any{
+			"order":  map[string]any{"type": "string", "description": "The order's number,\nlike ```A-7```\ron the\u2028printed\u2029receipt."},
+			"amount": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}}),
+		custom("lookup", "Looks an order up in the shop.", map[string]any{"order": map[string]any{"type": "string", "description": "The order's number."}}),
 	}})
 	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 
-	searches := map[string]any{"code": `const spaces = await search({});
-const exact = await search({query: "tools.custom.lookup"});
-const limited = await search({namespace: "custom", limit: 1});
-const worded = await search({query: "order back"});
-const first = await search({query: "order back", namespace: "custom", limit: 1});
+	searches := map[string]any{"code": `const spaces = await tools.tool_search({});
+const exact = await tools.tool_search({query: "tools.custom.lookup"});
+const limited = await tools.tool_search({namespace: "custom", limit: 1});
+const worded = await tools.tool_search({query: "order back"});
+const first = await tools.tool_search({query: "order back", namespace: "custom", limit: 1});
 text(JSON.stringify(spaces));
 text(JSON.stringify(exact));
 text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.remaining);
-text(JSON.stringify(worded));
+text(JSON.stringify(worded.items.map((item) => item.path)) + " " + worded.remaining);
 const paid = await eval(first.items[0].path)({order: "A-7"});
 text(first.items[0].path + " " + first.remaining + " " + JSON.stringify(paid));`}
 	v.provider.expect(providerExpectation{ID: "searches", Contains: "look around", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", searches)}}})
@@ -794,16 +797,20 @@ text(first.items[0].path + " " + first.remaining + " " + JSON.stringify(paid));`
 		t.Fatalf("the client's answer of the tool the search found = %d %s; want 200", answer.status, answer.body)
 	}
 
+	lookup := "tools.custom.lookup(input: {\n  // The order's number.\n  order: string;\n}): Promise<" + customToolResult + ">"
+	refund := "tools.custom.refund(input: {\n  amount?: number /* minimum: 1, maximum: 500 */;\n" +
+		"  // The order's number,\n  // like ```A-7```\n  // on the\n  // printed\n  // receipt.\n  order: string;\n}): Promise<" + customToolResult + ">"
+	offer := v.provider.reached("searches", "finished", 30*time.Second).executeOffer(t)
+	if want := declaredSource("custom",
+		declaredTool("tools.custom.lookup", "Looks an order up in the shop.", lookup),
+		"### tools.custom.refund\n````text\n"+fenced+"\n````\n````ts\n"+refund+"\n````"); offer.declared != want || offer.undeclared != "" {
+		t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand none undeclared", offer.declared, offer.undeclared, want)
+	}
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
 	spaces := `{"items":[{"description":"Custom tools registered by the client.","path":"tools.custom","tools":2,"type":"namespace"}],"remaining":0}`
-	exact := `{"items":[{"description":"Looks an order up in the shop.","path":"tools.custom.lookup",` +
-		`"signature":"tools.custom.lookup(input: { order: string }): Promise<{ content: unknown[]; is_error?: boolean }>","type":"tool"}],"remaining":0}`
+	exact := `{"items":[{"description":"Looks an order up in the shop.","path":"tools.custom.lookup","signature":` + jsonText(t, lookup) + `,"type":"tool"}],"remaining":0}`
 	limited := `["tools.custom.lookup"] 1`
-	signature := func(name string) string {
-		return `"signature":"tools.custom.` + name + `(input: { order: string }): Promise<{ content: unknown[]; is_error?: boolean }>"`
-	}
-	worded := `{"items":[{"description":"Pays an order back.","path":"tools.custom.refund",` + signature("refund") + `,"type":"tool"},` +
-		`{"description":"Looks an order up in the shop.","path":"tools.custom.lookup",` + signature("lookup") + `,"type":"tool"}],"remaining":0}`
+	worded := `["tools.custom.refund","tools.custom.lookup"] 0`
 	first := `tools.custom.refund 1 {"content":[{"text":"Paid back.","type":"text"}],"is_error":false}`
 	v.awaitTheScriptTurn(t, session, "answers", []string{
 		"session.thread_created",
