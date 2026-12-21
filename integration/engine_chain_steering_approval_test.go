@@ -128,7 +128,7 @@ func TestAMessageThatFindsARunAboutToRestForItsClientIsReadRightAfterTheCallsRes
 
 func TestAnInterruptCancelsAMessageThatWaitsBehindAnApprovedCallAndKeepsTheMailOfASubAgentThatWaitsForItsClient(t *testing.T) {
 	t.Parallel()
-	for _, by := range []string{"the Runtime that held the thread", "a Runtime that loads it"} {
+	for _, by := range []string{"the Runtime that held the thread", "a Runtime that loads it", "with the call not allowed yet"} {
 		t.Run(by, func(t *testing.T) {
 			besideOtherTests(t)
 			v := newRelayedConversation(t, upkeepRunsEverySecond)
@@ -160,14 +160,18 @@ func TestAnInterruptCancelsAMessageThatWaitsBehindAnApprovedCallAndKeepsTheMailO
 			c.waitsUnread(v.key, session, "a correction")
 			uses := c.toolUses(v.key, session)
 			mains := uses[slices.IndexFunc(uses, func(use string) bool { return c.commandAsked(v.key, session, use) == "make main" })]
-			if by == "a Runtime that loads it" {
+			switch by {
+			case "a Runtime that loads it":
 				v.killRuntime()
 				c.allow(v.key, session, mains)
 				v.startRuntime()
-			} else {
+				laptop.nextTool(afterTheLongestPause)
+			case "the Runtime that held the thread":
 				c.allow(v.key, session, mains)
+				laptop.nextTool(30 * time.Second)
+			default:
+				laptop.wasSentNoOtherTool()
 			}
-			laptop.nextTool(afterTheLongestPause)
 			c.waitsUnread(v.key, session, "a correction")
 
 			v.provider.expect(providerExpectation{ID: "worker goes on", Thread: "worker", Contains: "and mind the tests", Answer: textReply("Minded.")})

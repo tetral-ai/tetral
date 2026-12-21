@@ -128,7 +128,9 @@ func TestAMessageEndsAWaitInsideAScriptOnceWhicheverOfTheTwoTheRunHearsOfFirst(t
 		besideOtherTests(t)
 		w := leadThatWaits(t, lead)
 		v, c := w.v, w.c
-		twice := map[string]any{"yield_time_ms": 60000, "code": `text(JSON.stringify(await tools.wait_agent({task_name: "worker"})));
+		twice := map[string]any{"yield_time_ms": 60000, "code": `const found = (await tools.tool_search({query: "wait_agent"})).items.find(one => one.path === "tools.wait_agent");
+text(found.signature.slice(found.signature.indexOf("timed_out")));
+text(JSON.stringify(await tools.wait_agent({task_name: "worker"})));
 const second = await tools.wait_agent({task_name: "worker"}); text("steered again: " + (second.interrupted_by_new_input === true)); text(second.final_message);`}
 		observes := map[string]any{"cell_id": "1", "yield_time_ms": 60000}
 		w.opens(calls(callOf("execute", twice)))
@@ -158,7 +160,8 @@ const second = await tools.wait_agent({task_name: "worker"}); text("steered agai
 		v.provider.reached("reads the script", "arrived", 30*time.Second)
 		history := w.workerEnds("reads the script")
 		if got, want := history[3:], []string{
-			callLine("execute", twice), resultLine("execute", running), "user: correction 1", callLine("wait", observes),
+			callLine("execute", twice), resultLine("execute", running, "timed_out: boolean; interrupted_by_new_input?: true; final_message?: string }>"),
+			"user: correction 1", callLine("wait", observes),
 			resultLine("wait", completed, w.steeredResult(), "steered again: false", finalAnswer("worker", "Done by worker.")),
 			"assistant: Changed.", "user: " + finalAnswer("worker", "Done by worker."),
 		}; !reflect.DeepEqual(got, want) {
