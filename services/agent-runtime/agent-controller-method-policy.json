@@ -21,7 +21,9 @@
     "method": "CommitInputs",
     "path": "/tetral.agent_controller.v1.AgentControllerService/CommitInputs",
     "timeoutMs": 3000,
-    "kind": "fixed"
+    "kind": "size_scaled",
+    "perMiBMs": 7000,
+    "maxTimeoutMs": 30000
   },
   {
     "method": "CommitTaskNotificationResult",

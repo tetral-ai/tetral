@@ -7,9 +7,9 @@ use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind, ToolOut
 use tetral_runtime_core::failures::{RuntimeFailure, TurnWriteError, WriterErrorCode};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, ContextSequence, DeliveryCallId, EventId, InputKey, Milliseconds,
-    ModelRequestId, ModelToolCallId, RetryAttempt, RunId, RuntimeInputId, RuntimeProcessId,
-    SessionId, SessionThreadId, TargetRuntimeId, WorkspaceId, WriteId,
+    BindingGeneration, BindingId, ContextSequence, DeliveryCallId, EventId, InputKey, InputOrder,
+    Milliseconds, ModelRequestId, ModelToolCallId, RetryAttempt, RunId, RuntimeInputId,
+    RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, WorkspaceId, WriteId,
 };
 use tetral_runtime_core::ports::context_port::{
     ClosedCall, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
@@ -22,6 +22,7 @@ use tetral_runtime_core::ports::turn_port::{
 };
 use tetral_runtime_core::ports::{ContextPort, TurnPort};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
+use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
 use tetral_runtime_kernel::{Instant, Scope, now, sleep};
 use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_ports::scope_wire::wire_scope;
@@ -512,7 +513,16 @@ async fn commit_answered(
     let asking = thread.spawn(async move {
         match commit {
             Commit::Input => adapter
-                .commit_input(&signal, &scope(), &RuntimeInputId("rin_01".to_owned()))
+                .commit_input(
+                    &signal,
+                    &scope(),
+                    &AcceptedInput {
+                        id: RuntimeInputId("rin_01".to_owned()),
+                        order: InputOrder(1),
+                        content: InputContent::Rejection,
+                        run: None,
+                    },
+                )
                 .await
                 .map(Committed::Input),
             Commit::Interrupt => adapter

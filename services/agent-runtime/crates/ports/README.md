@@ -11,8 +11,10 @@ record carries.
 
 `AgentControllerCalls` is the one seam to `AgentControllerService`: `deadline`
 and `call` of one method, whose error is a `RuntimeFailure` with the gRPC
-status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline. A
-call is a future that owns everything it needs. `GrpcAgentControllerCalls`
+status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline.
+`call_storing` is a call that also gives the bytes the Agent Controller stores
+for it and the request only names; `commit_input` gives the bytes of the
+messages it commits. A call is a future that owns everything it needs. `GrpcAgentControllerCalls`
 implements it over the generated client and a `PeerChannel`, and the testkit's
 fake implements it in memory.
 
@@ -244,5 +246,5 @@ Session's text.
 one of four kinds: `fixed`, `size_scaled`, `remaining_provider_budget` and
 `no_deadline`. `agent_controller_method_deadline` gives the deadline of one call from its
 row, the time of the call, the caller's remaining deadline and the size of the
-encoded request. An override of `timeoutMs` applies to a `fixed` or a
+encoded request, to which `call_storing` adds the bytes it was given. An override of `timeoutMs` applies to a `fixed` or a
 `size_scaled` row; a row of the other two kinds refuses it.

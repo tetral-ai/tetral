@@ -29,6 +29,7 @@ use tetral_runtime_ports::agent_controller_methods::{
     AgentControllerMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
     WriteEvent,
 };
+use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
 use tetral_runtime_ports::gateway_client::{
     EncodedProviderRequest, GrpcGatewayClient, ProviderEvents, ProviderStreams,
 };
@@ -86,9 +87,10 @@ impl AgentControllerCalls for LoadAnswers {
         remaining
     }
 
-    fn call<M: AgentControllerMethod>(
+    fn call_storing<M: AgentControllerMethod>(
         &self,
         _request: M::Request,
+        _stored: EncodedBytes,
         _remaining: Option<Instant>,
     ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
         let bytes = self.loads.borrow().encode_to_vec();

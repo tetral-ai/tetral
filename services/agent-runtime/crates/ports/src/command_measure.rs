@@ -73,7 +73,7 @@ fn varint_bytes(value: u64) -> usize {
     bits.div_ceil(7)
 }
 
-fn messages_json_bytes(messages: &[UserMessage]) -> usize {
+pub(crate) fn messages_json_bytes(messages: &[UserMessage]) -> usize {
     COMMAND_FRAME_BYTES
         + messages.iter().map(message_bytes).sum::<usize>()
         + messages.len().saturating_sub(1)

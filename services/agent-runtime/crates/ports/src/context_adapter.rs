@@ -23,6 +23,7 @@ use tetral_runtime_core::prompt::{Announced, CacheHint, DriveSettings, FrozenPro
 use tetral_runtime_core::retry_policies::input_commit_retry_policy;
 use tetral_runtime_core::review::messages::LoadedMessages;
 use tetral_runtime_core::scope::ThreadScope;
+use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
 use tetral_runtime_core::thread::snapshot::ThreadSnapshot;
 use tetral_runtime_kernel::{StopSignal, race, retry};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -38,6 +39,8 @@ use crate::agent_controller_methods::{
     AppendRuntimeNotification, CommitInputs, CommitTaskNotificationResult, LoadContext,
     ReadDriveSettings, ReadInputContent, StoreThreadPrompt,
 };
+use crate::agent_controller_policy::EncodedBytes;
+use crate::command_measure::messages_json_bytes;
 use crate::load_assembly::LoadAssembly;
 use crate::scope_wire::wire_scope;
 use crate::thread_load::{announced_json, context_entry, developer_messages, thread_snapshot};
@@ -147,10 +150,13 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
         &self,
         signal: &StopSignal,
         request: agent_controller::CommitInputsRequest,
+        stored: EncodedBytes,
     ) -> Result<agent_controller::CommitInputsResponse, RuntimeFailure> {
         let policy = input_commit_retry_policy();
         retry(signal, &policy, |_| {
-            let call = self.calls.call::<CommitInputs>(request.clone(), None);
+            let call = self
+                .calls
+                .call_storing::<CommitInputs>(request.clone(), stored, None);
             async move {
                 race(signal, call)
                     .await
@@ -320,14 +326,24 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
         &self,
         signal: &StopSignal,
         scope: &ThreadScope,
-        input: &RuntimeInputId,
+        input: &AcceptedInput,
     ) -> Result<InputCommit, RuntimeFailure> {
         let request = agent_controller::CommitInputsRequest {
             scope: Some(wire_scope(scope)),
-            runtime_input_id: input.0.clone(),
+            runtime_input_id: input.id.0.clone(),
             ..agent_controller::CommitInputsRequest::default()
         };
-        match self.committed(signal, request).await?.outcome {
+        let stored = match &input.content {
+            InputContent::Messages(messages) => messages_json_bytes(messages),
+            InputContent::Rejection
+            | InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
+            | InputContent::TaskNotification
+            | InputContent::AgentMail(_)
+            | InputContent::Stored { .. } => 0,
+        };
+        let stored = EncodedBytes(u64::try_from(stored).unwrap_or(u64::MAX));
+        match self.committed(signal, request, stored).await?.outcome {
             Some(commit_inputs_response::Outcome::Committed(
                 agent_controller::CommitInputsCommitted {
                     application: Some(commit_inputs_committed::Application::Context(applied)),
@@ -419,7 +435,11 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
             }),
             ..agent_controller::CommitInputsRequest::default()
         };
-        let committed = match self.committed(signal, request).await?.outcome {
+        let committed = match self
+            .committed(signal, request, EncodedBytes(0))
+            .await?
+            .outcome
+        {
             Some(commit_inputs_response::Outcome::Committed(committed)) => committed,
             Some(commit_inputs_response::Outcome::Stale(_)) => return Ok(InterruptCommit::Stale),
             Some(commit_inputs_response::Outcome::BarrierStale(_)) => {
