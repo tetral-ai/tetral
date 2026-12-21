@@ -95,6 +95,12 @@ pub struct CellWait {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Observation {
+    Execution(ScriptExecutionId),
+    Wait(WaitId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Completion {
     Succeeded(Arc<str>),
     Failed(Arc<str>),
@@ -384,6 +390,13 @@ pub trait ScriptPort: Clone + Send + Sync + 'static {
         session: &ScriptSessionId,
         cell: &HostCellId,
     ) -> impl Future<Output = Result<Waited, SessionEnded>> + Send;
+
+    fn yield_observation(
+        &self,
+        scope: &ThreadScope,
+        session: &ScriptSessionId,
+        observation: Observation,
+    ) -> impl Future<Output = ()> + Send;
 
     fn complete(
         &self,

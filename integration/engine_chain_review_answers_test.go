@@ -339,10 +339,11 @@ func TestTheFourthCommandThatNeedsReviewInARunOfThreeDenialsIsDeniedWithNoReview
 
 	r.asks("after the free command", "free built", callOf("exec_command", fifth))
 	r.asks("at the end of the run", "sudo make fifth", providerReplyEvent{Type: "text", Text: "Stopped."})
+	r.laptop.ends(running, 0, "free built\n", "")
+	r.v.c.awaitIdle(r.v.key, r.session, 1)
 	again := r.willBeJudged(sixth, allowing())
 	r.asks("in the next run", "go on", callOf("exec_command", sixth))
 	r.v.c.sendMessage(r.v.key, r.session, "go on")
-	r.laptop.ends(running, 0, "free built\n", "")
 	r.isAskedAbout(again, with(numbered(twoFailed...), numbered(with(twoFailed[1:], calling(third), resulting(tooRisky), calling(fourth), resulting(atTheLimit),
 		calling(free), resulting(ran("free built")), calling(fifth), resulting(atTheLimit), "assistant: Stopped.", "user: go on")...)...)...)
 	r.laptop.wasSentNoOtherTool()

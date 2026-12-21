@@ -3,8 +3,8 @@ use crate::ports::ScriptPort;
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallSettlement as ScriptCallSettlement, CellWait,
     Completed, Completion, ExecuteStart, Executed, HostEvent, ListFailure, ListRead, LocalReport,
-    LossCause, LostScript, OwnCallResult, RemoteResult, RemoteRun, ScriptResult, ServerList,
-    SessionEnded, SessionLimits, StoredScripts, Waited,
+    LossCause, LostScript, Observation, OwnCallResult, RemoteResult, RemoteRun, ScriptResult,
+    ServerList, SessionEnded, SessionLimits, StoredScripts, Waited,
 };
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -460,6 +460,15 @@ impl ScriptPort for CannedAgentController {
         _session: &ScriptSessionId,
         _cell: &HostCellId,
     ) -> Result<Waited, SessionEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn yield_observation(
+        &self,
+        _scope: &ThreadScope,
+        _session: &ScriptSessionId,
+        _observation: Observation,
+    ) {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 

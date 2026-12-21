@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
 const (
@@ -103,6 +107,21 @@ func finalAnswer(of, payload string) string {
 	return "Message Type: FINAL_ANSWER\nTask name: main\nSender: " + of + "\nPayload:\n" + payload
 }
 
+func answersOf(children ...string) func(request []byte) bool {
+	return func(request []byte) bool {
+		var mail agentruntimev1.AcceptAgentMailRequest
+		if proto.Unmarshal(request, &mail) != nil || !strings.Contains(mail.GetContent(), "Message Type: FINAL_ANSWER") {
+			return false
+		}
+		return len(children) == 0 || slices.ContainsFunc(children, func(child string) bool { return strings.Contains(mail.GetContent(), `\nSender: `+child+`\n`) })
+	}
+}
+
+func (v *conversation) holdTheAnswersOfSubAgents() *heldCall {
+	v.c.t.Helper()
+	return v.reachTheRuntimeThroughARelay().holdEvery("AcceptAgentMail", answersOf())
+}
+
 func (c *engineChain) awaitRest(key, session string) {
 	c.t.Helper()
 	c.eventually("the Session rests at the end of its turn", 30*time.Second, func() (bool, string) {
@@ -138,6 +157,7 @@ func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersio
 		"multiagent": subAgents("disabled", map[string]any{"type": "agent", "id": agent, "version": 1}, map[string]any{"type": "self"})}); second.status != http.StatusOK {
 		t.Fatalf("the second version of the agent, which lists its first: %d %s", second.status, second.body)
 	}
+	answers := v.holdTheAnswersOfSubAgents()
 	session := c.createSession(v.key, agent)
 	kinds := []string{"earlier", "copy"}
 	v.provider.expect(providerExpectation{ID: "splits", Thread: "main", Contains: "split the work", Answer: calls(
@@ -150,6 +170,7 @@ func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersio
 	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Both are done.", Answer: textReply("Noted.")})
 	c.sendMessage(v.key, session, "split the work")
 	v.provider.reached("ends", "arrived", 60*time.Second)
+	answers.release()
 	c.awaitMailsTakenByTheMainThread(session, 2)
 	v.provider.release("ends")
 	v.provider.reached("notes", "finished", 60*time.Second)
@@ -184,8 +205,9 @@ func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersio
 
 func TestATaskNameOfUpTo128CharactersOpensAChildWhateverItsBytesAndOneOf129CharactersIsRefusedToTheModel(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
+	answers := v.holdTheAnswersOfSubAgents()
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
 	sign := func(count int) string { return strings.Repeat("界", count) }
 	opens := func(name, mark string) providerReplyEvent {
@@ -202,6 +224,7 @@ func TestATaskNameOfUpTo128CharactersOpensAChildWhateverItsBytesAndOneOf129Chara
 	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Both are done.", Answer: textReply("Noted.")})
 	c.sendMessage(v.key, session, "split the work")
 	v.provider.reached("ends", "arrived", 60*time.Second)
+	answers.release()
 	c.awaitMailsTakenByTheMainThread(session, 2)
 	v.provider.release("ends")
 	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
@@ -236,8 +259,9 @@ func TestATaskNameOfUpTo128CharactersOpensAChildWhateverItsBytesAndOneOf129Chara
 
 func TestAPromptAndAMessageWithSpaceAndNewlinesAtTheirEndsReachTheChildAsTheyWereGiven(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
+	answers := v.holdTheAnswersOfSubAgents()
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
 	prompt := "  " + named("worker", "do the part of worker") + "\n\tand take care\n\n"
 	message := "\n" + named("worker", "one more thing") + "\n  on two lines\n"
@@ -252,10 +276,11 @@ func TestAPromptAndAMessageWithSpaceAndNewlinesAtTheirEndsReachTheChildAsTheyWer
 	c.sendMessage(v.key, session, "start it")
 	first := v.provider.reached("works", "finished", 60*time.Second).asked(t)
 	v.provider.reached("writes", "arrived", 60*time.Second)
-	c.awaitMailsTakenByTheMainThread(session, 1)
+	c.awaitStoredChildren(session, "worker idle")
 	v.provider.release("writes")
 	second := v.provider.reached("works again", "finished", 60*time.Second).asked(t)
 	v.provider.reached("ends", "arrived", 60*time.Second)
+	answers.release()
 	c.awaitMailsTakenByTheMainThread(session, 2)
 	v.provider.release("ends")
 	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
@@ -276,6 +301,7 @@ func TestAChildOfEachKindIsAskedAsItsOwnAgentWithTheTurnsItsCallNamedAndNoToolAb
 	besideOtherTests(t)
 	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS=9")
 	c := v.c
+	answers := v.holdTheAnswersOfSubAgents()
 	worker := c.createAgentAs(v.key, map[string]any{"name": "worker", "model": workerModel, "system": "You dig.", "description": "Digs holes."})
 	lead := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "system": "You lead.", "multiagent": subAgents("enabled", worker, map[string]any{"type": "self"})})
 	session := c.createSession(v.key, lead)
@@ -301,9 +327,13 @@ func TestAChildOfEachKindIsAskedAsItsOwnAgentWithTheTurnsItsCallNamedAndNoToolAb
 	}
 	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of fresh", Answer: calls(waits...)})
 	v.provider.expect(providerExpectation{ID: "lists", Thread: "main", Contains: "Done by fresh.", Answer: calls(callOf("list_agents", nil))})
-	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "list_agents", Answer: textReply("All five are done.")})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "list_agents", Held: true, Answer: textReply("All five are done.")})
 	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "All five are done.", Answer: textReply("Noted.")})
 	c.sendMessage(v.key, session, "split the work")
+	v.provider.reached("ends", "arrived", 60*time.Second)
+	answers.release()
+	c.awaitMailsTakenByTheMainThread(session, 5)
+	v.provider.release("ends")
 	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
 	c.awaitRest(v.key, session)
 
@@ -426,8 +456,9 @@ func (c *engineChain) storedChildren(session string) string {
 
 func TestChildrenOpenUpToTheLimitAndACallThatCannotTakeEffectIsAnsweredInItsOwnWordsAndWritesNoRow(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
+	answers := v.holdTheAnswersOfSubAgents()
 	lead := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")})
 	session := c.createSession(v.key, lead)
 	main := func(id, contains string, held bool, answer providerAnswer) {
@@ -484,6 +515,8 @@ func TestChildrenOpenUpToTheLimitAndACallThatCannotTakeEffectIsAnsweredInItsOwnW
 		stored := c.storedChildren(session)
 		return stored == "a failed, b idle, c closed_for_runtime, d idle, e idle", stored
 	})
+	answers.release()
+	c.awaitMailsTakenByTheMainThread(session, 4)
 	v.provider.release("ends")
 	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
 	c.awaitRest(v.key, session)

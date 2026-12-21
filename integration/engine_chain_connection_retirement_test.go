@@ -47,14 +47,19 @@ func (r *retiringConversation) main(id, contains string, held bool, answer provi
 	r.provider.expect(providerExpectation{ID: id, Thread: "main", Contains: contains, Held: held, Answer: answer})
 }
 
-func (r *retiringConversation) endsOnceItHoldsTheMails(session string, mails int, reply string) {
+func (r *retiringConversation) endsOnceItHoldsTheMail(session, reply string) []string {
 	r.c.t.Helper()
-	r.provider.reached("ends", "arrived", 30*time.Second)
-	r.c.awaitMailsTakenByTheMainThread(session, mails)
-	r.main("notes", reply, false, textReply("Noted."))
+	asked := []string{"ends"}
+	read := finalAnswersIn(r.provider.reached("ends", "arrived", 30*time.Second).asked(r.c.t).history)
+	r.c.awaitMailsTakenByTheMainThread(session, 1)
+	if len(read) == 0 {
+		r.main("notes", reply, false, textReply("Noted."))
+		asked = append(asked, "notes")
+	}
 	r.provider.release("ends")
-	r.provider.reached("notes", "finished", 30*time.Second)
+	r.provider.reached(asked[len(asked)-1], "finished", 30*time.Second)
 	r.c.awaitRest(r.key, session)
+	return asked
 }
 
 func (c *engineChain) awaitThreadIdle(session, thread string) {
@@ -140,7 +145,7 @@ func TestAParentsRequestSentWhileTheGatewayRetiresTheConnectionOfItsSubAgentsRep
 		t.Fatalf("the four requests went to the Gateway over the connections %v; want the last over the second", connections)
 	}
 	r.provider.release("works")
-	r.endsOnceItHoldsTheMails(session, 1, "Heard.")
+	ended := r.endsOnceItHoldsTheMail(session, "Heard.")
 
 	r.main("next", "what is next", false, textReply("Nothing."))
 	c.sendMessage(r.key, session, "what is next")
@@ -149,7 +154,7 @@ func TestAParentsRequestSentWhileTheGatewayRetiresTheConnectionOfItsSubAgentsRep
 	if got, want := finalAnswersIn(history), []string{"user: " + finalAnswer("worker", "Worked.")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the parent's next turn holds the final answers %q; want its sub-agent's once: %q", got, want)
 	}
-	r.theModelWasAsked("opens", "opened", "works", "waits", "ends", "notes", "next")
+	r.theModelWasAsked(append(ended, "opens", "opened", "works", "waits", "next")...)
 }
 
 func TestASubAgentInterruptedWhileTheGatewayRetiresItsConnectionStaysStopped(t *testing.T) {
@@ -280,7 +285,7 @@ func (s *childBesideACommand) theParentHearsItsChildOnceAndBothSessionsGoOn() {
 	t.Helper()
 	s.main("ends", "final_message", true, textReply("Heard."))
 	s.provider.release("works")
-	s.endsOnceItHoldsTheMails(s.session, 1, "Heard.")
+	ended := s.endsOnceItHoldsTheMail(s.session, "Heard.")
 	s.main("next", "what is next", false, textReply("Nothing."))
 	s.c.sendMessage(s.key, s.session, "what is next")
 	history := s.provider.reached("next", "finished", 30*time.Second).asked(t).history
@@ -292,10 +297,10 @@ func (s *childBesideACommand) theParentHearsItsChildOnceAndBothSessionsGoOn() {
 	s.laptop.ends(s.command, 0, "ran", "")
 	s.provider.reached("ran", "finished", 30*time.Second)
 	s.c.awaitRest(s.key, s.beside)
-	if ended := s.endedTheSession(); ended != 0 {
-		t.Errorf("the Runtime ended a Session %d times; want none", ended)
+	if times := s.endedTheSession(); times != 0 {
+		t.Errorf("the Runtime ended a Session %d times; want none", times)
 	}
-	s.theModelWasAsked("runs", "ran", "opens", "waits", "works", "ends", "notes", "next")
+	s.theModelWasAsked(append(ended, "runs", "ran", "opens", "waits", "works", "next")...)
 }
 
 func TestASubAgentsLastWritesWhileAgentControllerRetiresTheConnectionOfAnotherSessionsCommandReachItsParentOnce(t *testing.T) {

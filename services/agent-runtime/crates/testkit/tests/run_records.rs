@@ -211,6 +211,68 @@ fn a_run_records_its_model_tool_and_review_time_apart_in_one_trace_linked_to_the
 }
 
 #[test]
+fn a_run_is_linked_to_the_call_that_delivered_its_own_message_and_not_to_the_one_whose_message_joined_the_run_before()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let callers = ["first", "joins", "next"].map(|name| start_root_span(name, None, &[]));
+        let delivery = turns.message_under("rin_1", &callers[0]);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        let delivery = turns.message_under("rin_2", &callers[1]);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        stream.send(said("evt_first", "noted"));
+        stream.send(finished());
+        let mut stream = turns.until_asked().await.open();
+        stream.send(said("evt_joined", "noted as well"));
+        stream.send(finished());
+        turns.quiet().await;
+        let delivery = turns.message_under("rin_3", &callers[2]);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        stream.send(said("evt_next", "noted again"));
+        stream.send(finished());
+        turns.quiet().await;
+        turns.harness.root.close().await;
+
+        recorded.telemetry.flush_spans(FLUSH_BUDGET);
+        let links: Vec<Vec<String>> = recorded
+            .spans
+            .spans()
+            .iter()
+            .filter(|span| span.name == "run")
+            .map(|span| {
+                span.links
+                    .links
+                    .iter()
+                    .map(|link| link.span_context.span_id().to_string())
+                    .collect()
+            })
+            .collect();
+        let spans = callers.map(|caller| {
+            caller
+                .traceparent()
+                .expect("the caller's span is sampled")
+                .span_id()
+                .to_owned()
+        });
+
+        assert_eq!(links, vec![vec![spans[0].clone()], vec![spans[2].clone()]]);
+    });
+}
+
+#[test]
 fn each_load_of_a_thread_is_a_cold_start_whose_kind_is_who_asked_then_whether_a_prompt_was_stored()
 {
     let recorded = recorded_telemetry();

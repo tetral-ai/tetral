@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
@@ -288,32 +290,46 @@ func (c *engineChain) countedBySummaries(session string) [][]string {
 	return counted
 }
 
-func TestAnInputCountedByASynchronousSummaryIsCommittedAfterItsSwapInTheSameRunLikeItsTwinKeptInMemoryAndALaterInputWaitsForTheNextRun(t *testing.T) {
+type handedBack string
+
+const (
+	neverHandedBack          handedBack = "with its inputs"
+	beforeTheSummaryIsIn     handedBack = "handed back before the swap"
+	onceTheNextRequestIsOpen handedBack = "handed back beside the next request"
+)
+
+func TestInputsThatWaitBesideASynchronousSummaryAreNotCountedByItAndAreCommittedAfterItsSwapInTheSameRunLikeTheirTwinsKeptInMemory(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
-	deliveryOf := func(session, input string) string {
+	toRuntime := v.reachTheRuntimeThroughARelay()
+	deliveriesOf := func(session string, inputs []string) (deliveries []string) {
 		t.Helper()
-		var delivery string
-		if err := c.admin.QueryRow(`SELECT status || ' ' || coalesce(binding_id, '') || ' ' || coalesce(binding_generation, 0) || ' ' || coalesce(delivery_call_id, '')
-			FROM session_runtime_inbox WHERE session_id = $1 AND runtime_input_id = $2`, session, input).Scan(&delivery); err != nil {
-			t.Fatal(err)
+		for _, input := range inputs {
+			var delivery string
+			if err := c.admin.QueryRow(`SELECT status || ' ' || coalesce(binding_id, '') || ' ' || coalesce(binding_generation, 0) || ' ' || coalesce(delivery_call_id, '')
+				FROM session_runtime_inbox WHERE session_id = $1 AND runtime_input_id = $2`, session, input).Scan(&delivery); err != nil {
+				t.Fatal(err)
+			}
+			deliveries = append(deliveries, delivery)
 		}
-		return delivery
+		return deliveries
 	}
-	inputCommitsOf := func(session string) func(request []byte) bool {
-		return func(request []byte) bool {
-			var commit agentcontrollerv1.CommitInputsRequest
-			return proto.Unmarshal(request, &commit) == nil && commit.GetScope().GetSessionId() == session && commit.GetInterruptRef() == nil
-		}
-	}
-	for _, cut := range []cutPoint{notCut, onceTheSummaryIsStored, onceTheSummaryIsSwapped} {
-		name := strings.ReplaceAll(string(cut), " ", "-")
+	for _, each := range []struct {
+		cut   cutPoint
+		given handedBack
+	}{
+		{notCut, neverHandedBack},
+		{onceTheSummaryIsStored, beforeTheSummaryIsIn},
+		{onceTheSummaryIsStored, onceTheNextRequestIsOpen},
+		{onceTheSummaryIsSwapped, onceTheNextRequestIsOpen},
+	} {
+		name := strings.ReplaceAll(string(each.cut)+" "+string(each.given), " ", "-")
+		readAlone := each.given == onceTheNextRequestIsOpen
 		session := c.opensASmallWindow(v, name, 20_000)
 		start := v.controller.holdEach("WriteEvent", beforeItsAnswer, writes(session, "session.status_running"))
 		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nOpen " + name + ".")})
-		v.provider.expect(providerExpectation{ID: name + " goes on", Route: "anthropic-messages", Contains: "second of " + name, Answer: textReply("went on " + name)})
-		v.provider.expect(providerExpectation{ID: name + " later", Route: "anthropic-messages", Contains: "later of " + name, Answer: textReply("went on later " + name)})
+		v.provider.expect(providerExpectation{ID: name + " goes on", Route: "anthropic-messages", Contains: "second of " + name, Held: readAlone, Answer: textReply("went on " + name)})
 		c.sendMessage(v.key, session, "second of "+name)
 		start.await(30 * time.Second)
 		c.sendMessage(v.key, session, "correction of "+name)
@@ -322,55 +338,81 @@ func TestAnInputCountedByASynchronousSummaryIsCommittedAfterItsSwapInTheSameRunL
 		v.provider.reached(name+" summary", "arrived", 30*time.Second)
 		c.sendMessage(v.key, session, "later of "+name)
 		c.awaitDelivered(session, 4, "runtime-1")
+		ids, _ := c.messagesOf(session)
 		var hold *heldCall
-		switch cut {
+		switch each.cut {
 		case onceTheSummaryIsStored:
-			hold = v.controller.hold("CommitCompaction", beforeTheCall, func(request []byte) bool {
-				var commit agentcontrollerv1.CommitCompactionRequest
-				return proto.Unmarshal(request, &commit) == nil && commit.GetScope().GetSessionId() == session
-			})
+			hold = v.controller.hold("CommitCompaction", beforeTheCall, of(session))
 		case onceTheSummaryIsSwapped:
-			hold = v.controller.hold("CommitInputs", beforeTheCall, inputCommitsOf(session))
+			hold = v.controller.hold("CommitInputs", beforeTheCall, func(request []byte) bool { return of(session)(request) && commitsNoInterrupt(request) })
 		}
 		v.provider.release(name + " summary")
 		if hold != nil {
 			hold.await(30 * time.Second)
-			ids, _ := c.messagesOf(session)
-			before := deliveryOf(session, ids[2])
-			first := v.controller.hold("CommitInputs", beforeTheCall, inputCommitsOf(session))
+			before := deliveriesOf(session, ids[2:])
+			var gate *heldCall
+			if readAlone {
+				gate = toRuntime.holdEvery("AcceptInput", func(request []byte) bool {
+					var input agentruntimev1.AcceptInputRequest
+					return proto.Unmarshal(request, &input) == nil && input.GetSessionId() == session
+				})
+			} else {
+				gate = v.controller.hold("CommitCompaction", beforeTheCall, of(session))
+			}
 			v.killRuntime()
 			v.startRuntime()
-			first.await(30 * time.Second)
-			c.eventually("the correction is delivered to the Runtime that loads the thread", 30*time.Second, func() (bool, string) {
-				now := deliveryOf(session, ids[2])
-				return now != before && strings.HasPrefix(now, "accepted "), now
+			if readAlone {
+				v.provider.reached(name+" goes on", "arrived", 60*time.Second)
+				gate.release()
+			}
+			c.eventually("both waiting messages are given back to the Runtime that loads the thread", 30*time.Second, func() (bool, string) {
+				now := deliveriesOf(session, ids[2:])
+				return now[0] != before[0] && now[1] != before[1] && strings.HasPrefix(now[0], "accepted ") && strings.HasPrefix(now[1], "accepted "), fmt.Sprint(now)
 			})
-			first.release()
+			gate.release()
 		}
-		v.provider.reached(name+" later", "finished", 60*time.Second)
-		c.awaitIdleStops(v.key, session, "end_turn", "end_turn", "end_turn")
+		wantRequests := 2
+		if readAlone {
+			v.provider.expect(providerExpectation{ID: name + " reads the rest", Route: "anthropic-messages", Contains: "correction of " + name, Answer: textReply("read the rest of " + name)})
+			v.provider.release(name + " goes on")
+			wantRequests = 3
+		}
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn")
 		c.errorsAre(v.key, session)
 		c.awaitSummaries(session, "sync swapped")
 
 		ids, runs := c.messagesOf(session)
-		if len(ids) != 4 || runs[1] == "" || runs[2] != runs[1] || runs[3] == "" || runs[3] == runs[1] {
-			t.Fatalf("the Session %s committed its messages in the runs %q; want the counted correction in the run of the second message and the later message in the next run", cut, runs)
+		if len(ids) != 4 || runs[1] == "" || runs[2] != runs[1] || runs[3] != runs[1] {
+			t.Fatalf("the Session %s committed its messages in the runs %q; want the three of the second turn in one run", name, runs)
 		}
-		if counted := c.countedBySummaries(session); len(counted) != 1 || !slices.Equal(counted[0], ids[1:3]) {
-			t.Fatalf("the summary of the Session %s counted %q; want the second message and its correction %q", cut, counted, ids[1:3])
+		if counted := c.countedBySummaries(session); len(counted) != 1 || !slices.Equal(counted[0], ids[1:2]) {
+			t.Fatalf("the summary of the Session %s counted %q; want the message its run was started with alone, %q", name, counted, ids[1:2])
 		}
 		agents := v.kindsAskedOf(session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST)
-		if len(agents) != 3 {
-			t.Fatalf("the Session %s asked %d agent requests; want three", cut, len(agents))
+		if len(agents) != wantRequests {
+			t.Fatalf("the Session %s asked %d agent requests; want %d", name, len(agents), wantRequests)
 		}
-		first := strings.Join(textsOf(agents[1]), "\n")
-		if !strings.Contains(first, "second of "+name) || !strings.Contains(first, "correction of "+name) || strings.Contains(first, "later of "+name) {
-			t.Fatalf("the first request after the swap of the Session %s holds %q; want the second message and its correction without the later message", cut, first)
+		var reads []string
+		for _, agent := range agents[1:] {
+			text, read := strings.Join(textsOf(agent), "\n"), []string{}
+			for _, message := range []string{"second", "correction", "later"} {
+				if count := strings.Count(text, message+" of "+name); count > 0 {
+					read = append(read, fmt.Sprint(message, " ", count))
+				}
+			}
+			reads = append(reads, strings.Join(read, ", "))
+		}
+		want := []string{"second 1, correction 1, later 1"}
+		if readAlone {
+			want = []string{"second 1", "second 1, correction 1, later 1"}
+		}
+		if !slices.Equal(reads, want) {
+			t.Fatalf("the requests after the swap of the Session %s hold %q; want %q", name, reads, want)
 		}
 	}
 }
 
-func TestASecondChangedSynchronousSummaryEndsItsTurnWithTheInputsItsRequestCountedAndALaterInputWaitsForTheNextRun(t *testing.T) {
+func TestASecondChangedSynchronousSummaryEndsItsTurnWithTheInputItsRunStartedWithAndTheOnesThatWaitedBesideItStartTheNextRun(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
@@ -390,10 +432,15 @@ func TestASecondChangedSynchronousSummaryEndsItsTurnWithTheInputsItsRequestCount
 	})
 	v.provider.expect(providerExpectation{ID: "first summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nRewritten once.")})
 	v.provider.expect(providerExpectation{ID: "second summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nRewritten twice.")})
+	start := v.controller.holdEach("WriteEvent", beforeItsAnswer, writes(session, "session.status_running"))
 	c.sendMessage(v.key, session, "second of changed")
+	start.await(30 * time.Second)
+	c.sendMessage(v.key, session, "correction of changed")
+	c.awaitDelivered(session, 3, "runtime-1")
+	start.release()
 	v.provider.reached("second summary", "arrived", 30*time.Second)
 	c.sendMessage(v.key, session, "later of changed")
-	c.awaitDelivered(session, 3, "runtime-1")
+	c.awaitDelivered(session, 4, "runtime-1")
 	v.provider.expect(providerExpectation{ID: "later summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen changed.")})
 	v.provider.expect(providerExpectation{ID: "later", Route: "anthropic-messages", Contains: "later of changed", Answer: textReply("went on later")})
 	v.provider.release("second summary")
@@ -403,11 +450,11 @@ func TestASecondChangedSynchronousSummaryEndsItsTurnWithTheInputsItsRequestCount
 	c.awaitSummaries(session, "sync voided", "sync voided", "sync swapped")
 
 	ids, runs := c.messagesOf(session)
-	if len(ids) != 3 || runs[1] == "" || runs[2] == "" || runs[2] == runs[1] {
-		t.Fatalf("the Session committed its messages in the runs %q; want the later message in the run after the one the summaries ended", runs)
+	if len(ids) != 4 || runs[1] == "" || runs[2] == "" || runs[2] == runs[1] || runs[3] != runs[2] {
+		t.Fatalf("the Session committed its messages in the runs %q; want the correction and the later message in the run after the one the summaries ended", runs)
 	}
-	if counted := c.countedBySummaries(session); len(counted) != 3 || !slices.Equal(counted[1], ids[1:2]) {
-		t.Fatalf("the summaries counted %q; want the second summary to count the second message %q alone", counted, ids[1:2])
+	if got, want := c.countedBySummaries(session), [][]string{ids[1:2], ids[1:2], ids[2:]}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the summaries counted %q; want each the messages its own run was started with, %q", got, want)
 	}
 	var ended []string
 	for _, call := range v.controller.callsOf("VoidSummary") {
@@ -514,7 +561,7 @@ func (v *conversation) summariesSentAt(session string) []time.Time {
 	return sent
 }
 
-func (v *conversation) rejectedAndToldToWait(name string, cut cutPoint) (string, time.Time) {
+func (v *conversation) rejectedAndToldToWait(name string, cut cutPoint, beside ...string) (string, time.Time) {
 	c := v.c
 	c.t.Helper()
 	session := c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, 32_000))
@@ -529,9 +576,23 @@ func (v *conversation) rejectedAndToldToWait(name string, cut cutPoint) (string,
 			return proto.Unmarshal(request, &written) == nil && written.GetScope().GetSessionId() == session && written.GetErrorKind() == "provider_error"
 		})
 	}
-	v.provider.expect(providerExpectation{ID: name + " too long", Route: "anthropic-messages", Contains: "second words", Answer: tooLong()})
-	v.provider.expect(providerExpectation{ID: name + " limited", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: limited("2")})
+	v.provider.expect(providerExpectation{ID: name + " too long", Route: "anthropic-messages", Contains: "second words", Held: len(beside) > 0, Answer: tooLong()})
+	refused := limited("2")
+	if len(beside) > 0 {
+		refused = providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"}
+	}
+	v.provider.expect(providerExpectation{ID: name + " limited", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: refused})
 	c.sendMessage(v.key, session, "second words")
+	for index, message := range beside {
+		v.provider.reached(name+" too long", "arrived", 30*time.Second)
+		c.sendMessage(v.key, session, message)
+		c.awaitDelivered(session, index+3, "runtime-1")
+	}
+	if len(beside) > 0 {
+		v.provider.expect(providerExpectation{ID: name + " summary of the next run", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nWait.")})
+		v.provider.expect(providerExpectation{ID: "reads " + beside[0], Route: "anthropic-messages", Contains: beside[0], Answer: textReply("went on")})
+		v.provider.release(name + " too long")
+	}
 	v.provider.reached(name+" limited", "finished", 30*time.Second)
 	if end != nil {
 		end.await(30 * time.Second)
@@ -591,13 +652,18 @@ func TestASummaryRequestToldToWaitIsCountedOnlyAgainstTheCompactionBudgetAlsoByT
 		v := newRelayedConversation(t, budget.setting)
 		c := v.c
 		if !budget.retried {
-			session, _ := v.rejectedAndToldToWait("no-compaction-budget", onceTheEndIsStored)
-			c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted")
+			session, _ := v.rejectedAndToldToWait("no-compaction-budget", onceTheEndIsStored, "beside words")
+			history := v.provider.reached("reads beside words", "finished", 60*time.Second).asked(t).history
+			c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted", "end_turn")
+			ids, runs := c.messagesOf(session)
+			if got, want := c.countedBySummaries(session), [][]string{{}, ids[2:]}; !reflect.DeepEqual(got, want) || runs[2] == runs[1] || occurrences(history, "user: beside words") != 1 {
+				t.Fatalf("the summaries counted %q, the messages were read in the runs %q and the last request holds %q; want the message that waited in a run of its own and counted by that run's summary only, %q", got, runs, history, want)
+			}
 			if errors := c.sessionErrors(v.key, session); len(errors) != 1 {
 				t.Fatalf("with no compaction budget the Session shows the errors %q; want one", errors)
 			}
-			if got := v.summariesAskedOf(session); got != 1 {
-				t.Fatalf("with no compaction budget the Session asked for %d summaries; want 1", got)
+			if got := v.summariesAskedOf(session); got != 2 {
+				t.Fatalf("with no compaction budget the Session asked for %d summaries; want one for each of the two runs", got)
 			}
 			continue
 		}
@@ -725,7 +791,7 @@ func (c *engineChain) backgroundFailuresOf(session string) int {
 	return failures
 }
 
-func TestAnInputAcceptedAfterACompactionFailedForGoodWasCheckedStartsTheNextRunWithASummaryAlsoOnTheRuntimeThatLoadsTheThread(t *testing.T) {
+func TestInputsAcceptedBeforeAndAfterACompactionThatFailsForGoodWasCheckedStartTheNextRunWithASummaryAlsoOnTheRuntimeThatLoadsTheThread(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
@@ -744,11 +810,16 @@ func TestAnInputAcceptedAfterACompactionFailedForGoodWasCheckedStartsTheNextRunW
 		v.provider.expect(providerExpectation{ID: name + " reminded", Route: "anthropic-messages", Contains: reminderText, Held: true, Answer: textReply("Still nothing.")})
 		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + ".")})
 		v.provider.expect(providerExpectation{ID: name + " later", Route: "anthropic-messages", Contains: "later of " + name, Answer: textReply("went on " + name)})
+		start := v.controller.holdEach("WriteEvent", beforeItsAnswer, writes(session, "session.status_running"))
 		c.sendMessage(v.key, session, "second of "+name)
+		start.await(30 * time.Second)
+		c.sendMessage(v.key, session, "correction of "+name)
+		c.awaitDelivered(session, 3, "runtime-1")
+		start.release()
 		v.provider.reached(name+" reminded", "arrived", 30*time.Second)
 		c.sendMessage(v.key, session, "later of "+name)
-		if runs := c.runsOfMessages(session); len(runs) != 3 || !strings.HasSuffix(runs[2], " in no run") {
-			t.Fatalf("the Session %s holds its inputs as %q; want the later one in no run", cut, runs)
+		if runs := c.runsOfMessages(session); len(runs) != 4 || !strings.HasSuffix(runs[2], " in no run") || !strings.HasSuffix(runs[3], " in no run") {
+			t.Fatalf("the Session %s holds its inputs as %q; want the correction and the later one in no run", cut, runs)
 		}
 		v.provider.release(name + " reminded")
 		if end != nil {
@@ -763,8 +834,8 @@ func TestAnInputAcceptedAfterACompactionFailedForGoodWasCheckedStartsTheNextRunW
 			t.Fatalf("the Session %s asked %q; want the failed summary and its reminder, then the later input's summary before its agent request", cut, got)
 		}
 		runs := c.runsOfMessages(session)
-		if len(runs) != 3 || runs[1] == runs[2] || c.inputsInTheHistory(session) != 3 {
-			t.Fatalf("the Session %s holds its inputs as %q and %d inputs in its history; want three inputs, each once, the later one in a run of its own", cut, runs, c.inputsInTheHistory(session))
+		if len(runs) != 4 || runs[1] == runs[2] || runs[2] != runs[3] || c.inputsInTheHistory(session) != 4 {
+			t.Fatalf("the Session %s holds its inputs as %q and %d inputs in its history; want four inputs, each once, the two that waited in a run of their own", cut, runs, c.inputsInTheHistory(session))
 		}
 		c.awaitSummaries(session, "sync swapped")
 	}

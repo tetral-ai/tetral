@@ -9,7 +9,7 @@ use tetral_runtime_kernel::{QueueReceiver, Spawner, StopSignal, sleep};
 
 use crate::compaction::BackgroundSummaries;
 use crate::compaction::state::{Background, Shortenable};
-use crate::context::ContextEntry;
+use crate::context::{ContextEntry, EntryKind, UserSource};
 use crate::failures::{RuntimeFailure, TurnWriteError, WriteFailureClass};
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
@@ -36,8 +36,9 @@ use crate::review::messages::DeveloperMessages;
 use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
+use crate::session::user_steer::UserSteers;
 use crate::thread::completion::{RunEnding, completion_mail};
-use crate::thread::inputs::InputContent;
+use crate::thread::inputs::{AcceptedInput, InputContent};
 use crate::thread::notices::{Owed, Telling, owed};
 use crate::thread::prompt_build::{build_prompt, current_state, drives_added, drives_changed};
 use crate::thread::reply::{ReplyEnd, extend_reply, reasoning_part, stream_reply};
@@ -54,8 +55,9 @@ use crate::thread::task::{
 use crate::thread::tool_calls::{Woke, Work, attend, commit, give_result, tend};
 use crate::tools::gate::ToolPressure;
 
-const INTERNAL_ERROR: &str = "internal error";
+pub(super) const INTERNAL_ERROR: &str = "internal error";
 const FIRST_RETRY_DELAY_MS: u64 = 1_000;
+const STEP: &str = "_s";
 const RETRY_DELAY_DOUBLINGS: u32 = 6;
 const LONGEST_RETRY_DELAY_MS: u64 = 120_000;
 
@@ -66,6 +68,7 @@ pub(super) struct Desk<B, M, R> {
     pub(super) reviewer: R,
     pub(super) pressure: ToolPressure,
     pub(super) child_statuses: ChildStatuses,
+    pub(super) user_steers: UserSteers,
     pub(super) developer_messages: DeveloperMessages,
     pub(super) owner: Spawner,
     pub(super) signal: StopSignal,
@@ -99,6 +102,11 @@ enum Reply {
     Completed,
     RetryIn(Duration),
     Failed,
+    Interrupted,
+}
+
+enum Commits {
+    Done,
     Interrupted,
 }
 
@@ -302,7 +310,11 @@ where
                     Woke::Yielded => return Err(Halt::Yields),
                 }
             }
-            commit_inputs(desk, thread, commands, run).await?;
+            let claimed = claimed_by_the_run(thread, run);
+            match commit_inputs(desk, thread, commands, &claimed).await? {
+                Commits::Done => {}
+                Commits::Interrupted => return Ok(Turn::Interrupted),
+            }
             let stop = TurnStop::RequiresAction {
                 event_ids: awaiting,
             };
@@ -362,15 +374,75 @@ fn has_work_for_the_model(thread: &Resident, run: &RunId) -> bool {
         ended.outcome == RequestOutcomeKind::Failed && ended.run.as_ref() == Some(run)
     });
     let brings_an_input = !thread.stored.inputs.claimed_by(run).is_empty();
+    let is_steered =
+        thread.stored.facts.role != ThreadRole::Reviewer && thread.stored.inputs.has_a_steer();
     let seen = latest.map_or(ContextSequence(0), |ended| ended.through);
     owes_a_retry
         || brings_an_input
-        || thread
-            .stored
-            .history
-            .view()
-            .iter()
-            .any(|entry| entry.sequence > seen && entry.is_news_to_the_model())
+        || is_steered
+        || thread.stored.history.view().iter().any(|entry| {
+            entry.sequence > seen
+                && (entry.is_news_to_the_model()
+                    || (entry.kind == EntryKind::Assistant
+                        && is_an_input_of_the_run(thread, entry)))
+        })
+}
+
+fn is_an_input_of_the_run(thread: &Resident, entry: &ContextEntry) -> bool {
+    let of_the_run = &thread.stored.summary.run_inputs;
+    entry
+        .committed_inputs()
+        .iter()
+        .any(|input| of_the_run.contains(input))
+}
+
+fn owes_a_first_delivery(thread: &Resident) -> bool {
+    let requests = &thread.stored.requests;
+    let completed = requests
+        .latest_completed
+        .as_ref()
+        .map_or(ContextSequence(0), |completed| completed.through);
+    let overflowed = requests
+        .latest_ended
+        .as_ref()
+        .filter(|ended| {
+            ended.outcome == RequestOutcomeKind::Failed
+                && ended.error == Some(RequestErrorKind::ContextOverflow)
+        })
+        .map_or(ContextSequence(0), |ended| ended.through);
+    thread.stored.history.view().iter().any(|entry| {
+        entry.kind == EntryKind::User
+            && matches!(
+                entry.source,
+                Some(UserSource::User | UserSource::AgentMessage)
+            )
+            && entry.sequence > completed.max(overflowed)
+            && is_an_input_of_the_run(thread, entry)
+    })
+}
+
+fn claimed_by_the_run(thread: &Resident, run: &RunId) -> Vec<AcceptedInput> {
+    let mut claimed: Vec<AcceptedInput> = thread
+        .stored
+        .inputs
+        .accepted()
+        .iter()
+        .filter(|held| held.run.as_ref() == Some(run))
+        .cloned()
+        .collect();
+    claimed.sort_by_key(|held| held.order);
+    claimed
+}
+
+fn planned_commit(thread: &Resident, run: &RunId) -> Vec<AcceptedInput> {
+    let mut planned = claimed_by_the_run(thread, run);
+    if owes_a_first_delivery(thread) {
+        planned.extend(summary::counted_at_its_swap(thread, run));
+    } else {
+        planned.extend(thread.stored.inputs.steers().cloned());
+    }
+    planned.sort_by_key(|held| held.order);
+    planned
 }
 
 pub(super) fn applied<T>(result: WriteResult<T>, refusal: Refusal) -> Result<T, Halt> {
@@ -426,7 +498,11 @@ where
     if let Some(open) = &thread.stored.facts.run {
         return Ok(open.id.clone());
     }
-    let inputs = thread.stored.inputs.delivered();
+    let inputs = if thread.resumes_after_its_client() {
+        thread.stored.inputs.delivered_about_a_call()
+    } else {
+        thread.stored.inputs.delivered()
+    };
     let write = match inputs.first() {
         Some(first) => WriteId(format!("run:{}", first.0)),
         None if thread.continuation_is_due() => {
@@ -464,28 +540,21 @@ async fn commit_inputs<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
-    run: &RunId,
-) -> Result<(), Halt>
+    inputs: &[AcceptedInput],
+) -> Result<Commits, Halt>
 where
     B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
-    loop {
-        let claimed = thread
-            .stored
-            .inputs
-            .accepted()
-            .iter()
-            .find(|held| held.run.as_ref() == Some(run))
-            .cloned()
-            .or_else(|| summary::counted_at_its_swap(thread, run));
-        let Some(input) = claimed else {
-            return Ok(());
-        };
+    for input in inputs {
+        if thread.interrupt.is_some() {
+            return Ok(Commits::Interrupted);
+        }
         thread.stored.summary.run_inputs.insert(input.id.clone());
-        commit(desk, thread, commands, &input).await?;
+        commit(desk, thread, commands, input).await?;
     }
+    Ok(Commits::Done)
 }
 
 async fn prepare<B, M, R>(
@@ -500,11 +569,16 @@ where
     R: ReviewerPort,
 {
     if thread.stored.facts.role == ThreadRole::Reviewer {
-        commit_inputs(desk, thread, commands, run).await?;
-        return Ok(Readiness::Ready {
-            background: Background::Rests,
-            window: None,
-        });
+        let claimed = claimed_by_the_run(thread, run);
+        return Ok(
+            match commit_inputs(desk, thread, commands, &claimed).await? {
+                Commits::Done => Readiness::Ready {
+                    background: Background::Rests,
+                    window: None,
+                },
+                Commits::Interrupted => Readiness::Again(Reply::Interrupted),
+            },
+        );
     }
     let window = match summary::window_of(desk, thread, commands).await {
         Ok(window) => window,
@@ -529,9 +603,18 @@ where
             return Ok(Readiness::Unready(failure));
         }
         summary::drained(thread)?;
-        let estimate = summary::estimate(thread, run);
+        let inputs = planned_commit(thread, run);
+        let estimate = summary::estimate(thread, &inputs);
         let readiness = summary::readiness(desk, thread, run, &window, estimate);
-        match summary::planned(thread, readiness) {
+        let planned = match summary::planned(thread, readiness) {
+            Planned::Swap(..) | Planned::Wait | Planned::Summarize | Planned::Send(_)
+                if owes_a_first_delivery(thread) =>
+            {
+                Planned::Send(Background::Rests)
+            }
+            planned => planned,
+        };
+        match planned {
             Planned::SendAgain(owed) => {
                 summary::sent_again(desk, thread, commands, run, owed).await?;
             }
@@ -562,12 +645,15 @@ where
                 }
             }
             Planned::Send(background) => {
-                commit_inputs(desk, thread, commands, run).await?;
-                if owed(thread).is_none() {
-                    return Ok(Readiness::Ready {
-                        background,
-                        window: Some(window),
-                    });
+                match commit_inputs(desk, thread, commands, &inputs).await? {
+                    Commits::Interrupted => return Ok(Readiness::Again(Reply::Interrupted)),
+                    Commits::Done if owed(thread).is_some() => {}
+                    Commits::Done => {
+                        return Ok(Readiness::Ready {
+                            background,
+                            window: Some(window),
+                        });
+                    }
                 }
             }
         }
@@ -774,11 +860,27 @@ where
 
 pub(super) fn request_id(thread: &Resident, run: &RunId) -> ModelRequestId {
     let run = run.0.strip_prefix("evt_").unwrap_or(&run.0);
-    ModelRequestId(format!(
-        "mreq_{run}_{}_{}",
-        thread.stored.history.through().0,
-        thread.stored.facts.provider_attempts.0
-    ))
+    let base = format!("mreq_{run}_{}_", thread.stored.history.through().0);
+    let attempt = thread.stored.facts.provider_attempts;
+    let latest = thread.stored.requests.latest_ended.as_ref();
+    let step = latest.map_or(0, |ended| step_after(ended, &base, attempt));
+    ModelRequestId(match step {
+        0 => format!("{base}{}", attempt.0),
+        step => format!("{base}{}{STEP}{step}", attempt.0),
+    })
+}
+
+fn step_after(latest: &EndedRequest, base: &str, attempt: RetryAttempt) -> u64 {
+    let Some(numbers) = latest.id.0.strip_prefix(base) else {
+        return 0;
+    };
+    let (of_the_attempt, of_the_step) = numbers.split_once(STEP).unwrap_or((numbers, "0"));
+    let Ok(step) = of_the_step.parse::<u64>() else {
+        return 0;
+    };
+    let is_taken =
+        latest.outcome == RequestOutcomeKind::Completed || of_the_attempt == attempt.0.to_string();
+    if is_taken { step + 1 } else { step }
 }
 
 async fn request<B, M, R>(

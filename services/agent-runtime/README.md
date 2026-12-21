@@ -75,14 +75,19 @@ A thread task runs one turn at a time (`crates/core/README.md`, Thread
 level): it starts the run, stores the prompt once, tells the model what
 changed since the prompt was stored, commits the inputs that started the run,
 asks the model through the Gateway and stores the reply as it arrives, ends the request
-and goes idle. Each of those steps is a durable write that
+and goes idle. A message, a mail or a rejection that arrives meanwhile is
+committed before the run's next model request and read by it; a reply is never
+cut for one, and a run whose reply named no tool asks once more when one waits
+([Inputs that join an open run](crates/core/README.md#inputs-that-join-an-open-run)).
+Each of those steps is a durable write that
 Agent Controller answers before the task changes what it holds, and each
 write's identity is derived from stored facts, so the same turn run again
 names the same writes. A thread that cannot tell whether a write landed leaves
 memory and is loaded again; nothing it held is the truth but the inputs it
-had answered as accepted, which the loaded thread runs with no further
-delivery. A load that fails for a cause that may pass is asked again by the
-Runtime itself, so the turn goes on with no further input.
+had answered as accepted, which the loaded thread reads, in its open run or
+in the next, with no further delivery. A load that fails for a cause that may
+pass is asked again by the Runtime itself, so the turn goes on with no further
+input.
 
 ```text
 delivered input
@@ -90,8 +95,17 @@ delivered input
   -> model request start -> binding token -> Gateway stream
        -> thinking / text blocks, written as they arrive
   -> request end: completed | retry (wait, ask again) | failed
+       -> results of calls, inputs that joined the run -> input commits
+          -> the next model request of the same run
   -> idle (end_turn | retries_exhausted), or one termination of the thread
 ```
+
+A run that rests `requires_action` leaves a message that arrived before the
+rest unread until the client has answered every call: the message stays
+accepted, starts no run of its own, and is read after the calls' results. The
+Session is not released from its Runtime while it waits, since an accepted
+input is still owed. A message sent during the rest never reaches the Runtime:
+Entry answers it `409` while a call waits for its answer.
 
 The context a model is sent is built from what durable ACKs confirmed, outside
 the turn state machine. A model Request ID identifies the provider attempt, an
@@ -161,17 +175,17 @@ document).
   and out. A rejection as too long shortens it to 85%, 70%, 50% and
   35% of its limit. A reply without the template is asked again once with a
   reminder. A retried summary counts against the compaction budget. The
-  summary request counts the inputs the Runtime held when the turn checked
-  the ceiling, those of its run and those delivered but not yet claimed;
-  once the summary is swapped in, its run commits the unclaimed ones after
-  the checkpoint, in their order, so its next request holds them. A
-  Runtime that loads the thread after the swap commits those the
-  Controller has delivered to it again until a request of the run
-  completes; the others, and an input that arrives after the check, wait
-  for the next run, and an interrupt before the commit acts on these
-  inputs as on any uncommitted one. A turn that a summary request ends,
-  also by a second `entry_changed` swap, ends with exactly the inputs that
-  request counted. The run that swapped a
+  summary request counts the inputs its run took at its start and no input
+  that waits to join the run. Once the summary is swapped in, the run commits
+  its own inputs and the waiting ones after the checkpoint, in their order, so
+  its next request holds them; one that is delivered again only after a
+  Runtime was lost joins the request after that. An interrupt before the
+  commit acts on these inputs as on any uncommitted one. A turn that a summary
+  request ends, also by a second `entry_changed` swap, ends with exactly the
+  inputs that request counted, and a message, a mail or a rejection that
+  waited beside it is neither stored nor marked by that failure: it starts the
+  next run. A message or a mail that joined the run is not summarized before a
+  completed request has read it. The run that swapped a
   synchronous summary in, until a request of it completes, does not check
   the ceiling again and ends a request rejected as too long: the
   conversation cannot be shortened. Any other run, also the one after a
@@ -532,7 +546,9 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   part and every `wait` in flight before it rests, except when a call of its
   scripts waits for its client, no call of its scripts runs or waits for its
   review, and the turn runs no call but those first parts and `wait`s: it
-  then rests `requires_action` with them still in flight. A turn that rests
+  then rests `requires_action` with them still in flight. A user's message
+  that waits to join the run makes each first part and each `wait` in flight
+  yield at once, unless a call of the thread waits for its client. A turn that rests
   `requires_action` keeps its scripts running: their calls go on and their
   news is taken while the thread rests.
 - **Wait.** A `wait` names a cell whose script the last result left running.
@@ -547,7 +563,7 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
 | --- | --- |
 | `Script completed` | the script ended |
 | `Script failed` | the script threw, an error result; also the result of a call that could not run its script: `The script could not be started and did not run. You may retry with a fresh execute call.` when the thread's session cannot be opened, `The script is larger than a script can be.` when the `execute` request passes 64 MiB |
-| `Script running with cell ID <n>` | its yield time passed while it runs; `<n>` is the `cell_id` for `wait` |
+| `Script running with cell ID <n>` | its yield time passed, or a user's message arrived, while it runs; `<n>` is the `cell_id` for `wait` |
 | `Script terminated` | a `wait` with `terminate: true` ended it |
 
 Agent Controller adds to a result that ends a script and begins `Script
@@ -625,7 +641,12 @@ Runtime sends `grpc.health.v1.Health/Check` with the Engine Session every
 with its answer unread, so that the host's peer clock does not run out while
 a script waits
 ([the script host](../script-host/README.md#one-process-per-engine-session)).
-A `wait` that fails is followed by a `CancelWait`. A host that cannot be
+A `wait` that fails is followed by a `CancelWait`. A user's message is
+followed by one `YieldObservation` for each `execute` and each `wait` in
+flight, named by its execution or its wait, within 10 seconds and with its
+answer unread: the exchange it names returns as at the end of its yield time,
+and an observation that has ended by then is left as it ended. A `wait` with
+`terminate: true` is never asked to yield. A host that cannot be
 reached fails the opening, so the `execute` is answered as a script that
 could not be started; a Runtime built with no host (`ScriptHost::absent`)
 answers every `execute` the same way.

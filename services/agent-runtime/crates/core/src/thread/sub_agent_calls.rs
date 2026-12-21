@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tetral_runtime_kernel::{Either, Spawner, Stopped, either, now, race, sleep_until};
+use tetral_runtime_kernel::{Spawner, Stopped, either, now, race, sleep_until};
 
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
@@ -13,6 +13,7 @@ use crate::ports::sub_agent_port::{
 };
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
+use crate::session::user_steer::UserSteers;
 use crate::thread::completion::tells_a_failed_run;
 use crate::thread::tool_calls::{NOT_EXECUTED, record_fault, record_unless_retried_out};
 use crate::tools::catalog::Tool;
@@ -61,6 +62,7 @@ pub(super) struct ChildDesk<B> {
     pub(super) owner: Spawner,
     pub(super) scope: ThreadScope,
     pub(super) statuses: ChildStatuses,
+    pub(super) user_steers: UserSteers,
 }
 
 fn answered(tool: Tool, result: serde_json::Value) -> ChildCallEnd {
@@ -279,10 +281,14 @@ async fn wait<B: SubAgentPort>(
     let (calls, owner, scope) = (&desk.calls, &desk.owner, &desk.scope);
     let signal = owner.signal();
     let deadline = timeout.map(|timeout| now() + Duration::from_millis(timeout.0));
+    let Ok(steer) = desk.user_steers.watch(&signal).await else {
+        return Ok(ChildCallEnd::Unproven(None));
+    };
     loop {
-        let Ok(watch) = desk.statuses.watch(&signal).await else {
+        let Ok(status) = desk.statuses.watch(&signal).await else {
             return Ok(ChildCallEnd::Unproven(None));
         };
+        let steered_before_the_read = steer.is_steered();
         let children = calls.children(owner, scope).await?;
         let Some(child) = children.iter().find(|child| child.task_name == *task_name) else {
             return Ok(refused(no_such_child(task_name)));
@@ -305,18 +311,26 @@ async fn wait<B: SubAgentPort>(
             }
             return Ok(answered(Tool::WaitAgent, result));
         }
-        let Some(deadline) = deadline else {
-            match race(&signal, watch.passed()).await {
-                Ok(()) => continue,
-                Err(Stopped) => return Ok(ChildCallEnd::Unproven(None)),
-            }
-        };
-        if now() >= deadline {
+        if steered_before_the_read {
+            let result = waited(child, WaitEnd::Steered, None);
+            return Ok(answered(Tool::WaitAgent, result));
+        }
+        if steer.is_steered() {
+            continue;
+        }
+        if deadline.is_some_and(|deadline| now() >= deadline) {
             let result = waited(child, WaitEnd::TimedOut, None);
             return Ok(answered(Tool::WaitAgent, result));
         }
-        match either(watch.passed(), sleep_until(deadline)).await {
-            Either::First(()) | Either::Second(()) => {}
+        let changed = either(status.passed(), steer.steered());
+        let woken = async {
+            match deadline {
+                Some(deadline) => drop(either(changed, sleep_until(deadline)).await),
+                None => drop(changed.await),
+            }
+        };
+        if let Err(Stopped) = race(&signal, woken).await {
+            return Ok(ChildCallEnd::Unproven(None));
         }
     }
 }

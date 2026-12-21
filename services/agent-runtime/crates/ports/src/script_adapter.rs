@@ -12,9 +12,9 @@ use tetral_runtime_core::ports::ScriptPort;
 use tetral_runtime_core::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellWait, Completed,
     Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, Hints, HostEvent, ListFailure,
-    ListRead, ListedTool, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
-    RemoteRun, ReportedAt, ResultItem, Returned, Run, ScriptResult, ScriptState, ServerList,
-    SessionEnded, SessionLimits, SettledCall, StoredResult, StoredScripts, Waited,
+    ListRead, ListedTool, LocalReport, LossCause, LostScript, Observation, OwnCallResult,
+    RemoteResult, RemoteRun, ReportedAt, ResultItem, Returned, Run, ScriptResult, ScriptState,
+    ServerList, SessionEnded, SessionLimits, SettledCall, StoredResult, StoredScripts, Waited,
 };
 use tetral_runtime_core::ports::turn_port::{ChildRoute, Permission, WriteAnswer, WriteResult};
 use tetral_runtime_core::scope::ThreadScope;
@@ -238,6 +238,17 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
         cell: &HostCellId,
     ) -> Result<Waited, SessionEnded> {
         self.scripts.terminate(&scope.session, session, cell).await
+    }
+
+    async fn yield_observation(
+        &self,
+        scope: &ThreadScope,
+        session: &ScriptSessionId,
+        observation: Observation,
+    ) {
+        self.scripts
+            .yield_observation(&scope.session, session, observation)
+            .await;
     }
 
     async fn complete(

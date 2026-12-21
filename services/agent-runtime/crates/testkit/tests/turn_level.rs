@@ -1134,7 +1134,7 @@ fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_mo
 }
 
 #[test]
-fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that_run_and_starts_the_next()
+fn an_input_that_reaches_a_run_while_its_first_input_is_committed_is_left_out_of_the_first_request_and_read_by_the_second()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -1152,7 +1152,7 @@ fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that
         assert_eq!(
             first_asked,
             model_request("mreq_1_1_0", "evt_2", vec![user("rin_1")]),
-            "the run asks the model with the input that started it and no other"
+            "the first request of the run holds the input that started it and no other"
         );
         let mut stream = model.open();
         stream.send(text("evt_text", "hi"));
@@ -1184,16 +1184,14 @@ fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that
                     asked("mreq_1_1_0", 0),
                     answered,
                     end("mreq_1_1_0", json!({"finish": "stop", "usage": [11, 7]})),
-                    idle("evt_1", "end_turn"),
-                    run_start("rin_2"),
                     commit("rin_2"),
-                    request_start("mreq_5_3_0", 3),
+                    request_start("mreq_1_3_0", 3),
                     json!("token"),
-                    asked("mreq_5_3_0", 0),
+                    asked("mreq_1_3_0", 0),
                 ],
                 model_request(
-                    "mreq_5_3_0",
-                    "evt_6",
+                    "mreq_1_3_0",
+                    "evt_4",
                     vec![user("rin_1"), assistant("hi"), user("rin_2")]
                 ),
             )
@@ -1961,6 +1959,8 @@ async fn read_again_holding_an_input_it_acknowledged(harness: Harness) -> (Turn,
 
 fn stored_with_the_second_input_not_yet_answered() -> agent_controller::LoadContextResponse {
     let mut stored = load_in_a_run("evt_1", "running", 0);
+    stored.entries[0].input_key = Some("rin_1:0".to_owned());
+    stored.open_run_committed_input_ids = vec!["rin_1".to_owned()];
     stored.inputs = vec![agent_controller::LoadedInput {
         status: "delivering".to_owned(),
         accept_order: 2,
@@ -1974,7 +1974,7 @@ fn stored_with_the_second_input_not_yet_answered() -> agent_controller::LoadCont
 }
 
 #[test]
-fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wait_and_then_runs_the_input_it_had_acknowledged_with_no_delivery()
+fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wait_and_then_reads_the_input_it_had_acknowledged_with_no_delivery()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -2012,7 +2012,7 @@ fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wai
             sent.iter()
                 .filter(|call| call.get("run").is_some() || call.get("commit").is_some())
                 .collect::<Vec<_>>(),
-            vec![&run_start("rin_2"), &commit("rin_2")]
+            vec![&commit("rin_2")]
         );
         turn.harness.root.close().await;
     });

@@ -16,8 +16,9 @@ import (
 
 func TestAScriptCallsEachToolAboutASubAgentAndReadsEachResultAsItsData(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
+	answers := v.holdTheAnswersOfSubAgents()
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
 	prompt, message := named("worker", "do the part of worker"), named("worker", "one more thing")
 	opens := scriptAttempts + `await attempt("opened", () => tools.spawn_agent({task_name: "worker", prompt: "` + prompt + `", fork_turns: "none"}));
@@ -38,11 +39,11 @@ text(said.join("\n"));`
 	v.provider.expect(providerExpectation{ID: "writes", Thread: "main", Contains: "opened returned", Held: true, Answer: calls(scriptOf(writes))})
 	v.provider.expect(providerExpectation{ID: "works again", Thread: "worker", Contains: "one more thing", Held: true, Answer: textReply("Worked again.")})
 	v.provider.expect(providerExpectation{ID: "closes", Thread: "main", Contains: "wrote returned", Held: true, Answer: calls(scriptOf(closes))})
-	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "closed returned", Answer: textReply("Done.")})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "closed returned", Held: true, Answer: textReply("Done.")})
 	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Done.", Answer: textReply("Noted.")})
 	c.sendMessage(v.key, session, "start it")
 	v.provider.reached("writes", "arrived", 60*time.Second)
-	c.awaitMailsTakenByTheMainThread(session, 1)
+	c.awaitStoredChildren(session, "worker idle")
 	v.provider.release("writes")
 	v.provider.reached("closes", "arrived", 60*time.Second)
 	v.provider.reached("works again", "arrived", 60*time.Second)
@@ -57,6 +58,10 @@ text(said.join("\n"));`
 		return waits == 2, fmt.Sprintf("%d waits are declared", waits)
 	})
 	v.provider.release("works again")
+	v.provider.reached("ends", "arrived", 60*time.Second)
+	answers.release()
+	c.awaitMailsTakenByTheMainThread(session, 2)
+	v.provider.release("ends")
 	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
 	c.awaitRest(v.key, session)
 
@@ -205,6 +210,7 @@ func TestAScriptThatWaitsForTheChildItJustOpenedReadsTheChildsFirstAnswerAndNotA
 		var write agentcontrollerv1.WriteEventRequest
 		return proto.Unmarshal(request, &write) == nil && write.GetScope().GetSessionThreadId() != main && len(write.GetRunInputIds()) > 0
 	})
+	answers := toTheRuntime.holdEvery("AcceptAgentMail", answersOf())
 	prompt := named("worker", "do the part of worker")
 	opens := scriptAttempts + `await attempt("opened", () => tools.spawn_agent({task_name: "worker", prompt: "` + prompt + `", fork_turns: "none"}));
 await attempt("waited", () => tools.wait_agent({task_name: "worker", timeout_ms: 60000}));
@@ -234,7 +240,8 @@ text(said.join("\n"));`
 		return false, strings.Join(seen, "; ")
 	})
 	starting.release()
-	ended := v.provider.reached("ends", "finished", 60*time.Second).asked(t)
+	ended := v.provider.reached("ends", "arrived", 60*time.Second).asked(t)
+	answers.release()
 	v.provider.reached("notes", "finished", 60*time.Second)
 	c.awaitRest(v.key, session)
 
@@ -263,11 +270,15 @@ await attempt("waited refused", () => tools.wait_agent({task_name: "refused", ti
 text(said.join("\n"));`
 	v.provider.expect(providerExpectation{ID: "opens more", Thread: "main", Contains: "open more", Answer: calls(scriptOf(more))})
 	v.provider.expect(providerExpectation{ID: "works big", Thread: "big", Answer: textReply("Worked big.")})
-	v.provider.expect(providerExpectation{ID: "ends more", Thread: "main", Contains: "waited refused", Answer: textReply("Done more.")})
+	v.provider.expect(providerExpectation{ID: "ends more", Thread: "main", Contains: "waited refused", Held: true, Answer: textReply("Done more.")})
 	v.provider.expect(providerExpectation{ID: "notes more", Thread: "main", Contains: "Done more.", Answer: textReply("Noted more.")})
+	answers = toTheRuntime.holdEvery("AcceptAgentMail", answersOf("big"))
 	c.sendMessage(v.key, session, "open more")
 	bigAsked := v.provider.reached("works big", "finished", 60*time.Second).asked(t)
-	endedMore := v.provider.reached("ends more", "finished", 150*time.Second).asked(t)
+	endedMore := v.provider.reached("ends more", "arrived", 150*time.Second).asked(t)
+	answers.release()
+	c.awaitMailsTakenByTheMainThread(session, 3)
+	v.provider.release("ends more")
 	v.provider.reached("notes more", "finished", 60*time.Second)
 	c.awaitRest(v.key, session)
 
@@ -350,8 +361,10 @@ text(["` + long.name + ` ended", ended.status, ended.final_message.length, JSON.
 			v.provider.expect(providerExpectation{ID: "sums up " + long.name, Thread: "main", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen the long one of " + long.name + ".")})
 		}
 		v.provider.expect(providerExpectation{ID: "notes " + long.name, Contains: "Sender: " + long.name, Answer: textReply("Noted " + long.name + ".")})
+		answers = toTheRuntime.holdEvery("AcceptAgentMail", answersOf())
 		c.sendMessage(v.key, lead, "open the long one of "+long.name)
-		ended := v.provider.reached("ends "+long.name, "finished", 120*time.Second)
+		ended := v.provider.reached("ends "+long.name, "arrived", 120*time.Second)
+		answers.release()
 		noted := v.provider.reached("notes "+long.name, "finished", 120*time.Second)
 		c.awaitRest(v.key, lead)
 

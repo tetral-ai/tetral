@@ -184,7 +184,7 @@ func (v *conversation) readsOf(session string) []string {
 	return reads
 }
 
-func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadAgainRunsNextWithNoFurtherDelivery(t *testing.T) {
+func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadAgainIsReadByTheRunThatReadItAgainWithNoFurtherDelivery(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
@@ -209,7 +209,6 @@ func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadA
 		return asked.GetSessionId() == session && strings.Contains(asked.GetMessagesJson(), "the waiting message")
 	}
 	accepted := toTheRuntime.hold("AcceptInput", beforeItsAnswer, delivery)
-	v.provider.answers("waiting", "the waiting message", "the waiting reply")
 	c.sendMessage(v.key, session, "the waiting message")
 	accepted.await(30 * time.Second)
 	deliveries := func() []string {
@@ -252,13 +251,9 @@ func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadA
 	read.release()
 
 	report := "user: Drive sync of earlier writes on computer " + onTheLaptop + ": saved 2 written and 1 deleted files to the drives"
-	history := []string{"user: the first message", "assistant: the first reply", report, "user: the running message"}
+	history := []string{"user: the first message", "assistant: the first reply", report, "user: the running message", "user: the waiting message"}
 	if running := v.provider.reached("running", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(running.history, history) {
 		t.Fatalf("the turn whose thread was read again asked the model %q; want %q", running.history, history)
-	}
-	history = append(history, "assistant: the running reply", "user: the waiting message")
-	if next := v.provider.reached("waiting", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(next.history, history) {
-		t.Fatalf("the turn of the waiting message asked the model %q; want %q", next.history, history)
 	}
 	c.eventually("every input committed", 30*time.Second, func() (bool, string) {
 		got := statuses(c.inbox(session))
@@ -270,12 +265,12 @@ func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadA
 
 	v.provider.answers("last", "the last message", "the last reply")
 	c.sendMessage(v.key, session, "the last message")
-	history = append(history, "assistant: the waiting reply", "user: the last message")
+	history = append(history, "assistant: the running reply", "user: the last message")
 	if last := v.provider.reached("last", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(last.history, history) {
 		t.Fatalf("the last turn asked the model %q; want %q", last.history, history)
 	}
-	if arrivals := len(v.provider.arrivals()); arrivals != 4 {
-		t.Fatalf("the model was asked %d times; want once for each message", arrivals)
+	if arrivals := len(v.provider.arrivals()); arrivals != 3 {
+		t.Fatalf("the model was asked %d times; want once for each turn", arrivals)
 	}
 }
 

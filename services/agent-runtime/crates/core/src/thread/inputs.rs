@@ -9,6 +9,8 @@ use crate::ids::{
 use crate::machine_table::MachineMessage;
 use crate::tools::calls::Decision;
 
+const MESSAGES: &str = "messages";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessagePart {
     Text(Arc<str>),
@@ -49,6 +51,30 @@ impl InputContent {
             | InputContent::CustomResult { .. }
             | InputContent::Stored { .. } => true,
             InputContent::TaskNotification | InputContent::AgentMail(_) => false,
+        }
+    }
+
+    fn joins_the_conversation(&self) -> bool {
+        match self {
+            InputContent::Messages(_)
+            | InputContent::Rejection
+            | InputContent::AgentMail(_)
+            | InputContent::Stored { .. } => true,
+            InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
+            | InputContent::TaskNotification => false,
+        }
+    }
+
+    fn is_a_users_message(&self) -> bool {
+        match self {
+            InputContent::Messages(_) => true,
+            InputContent::Stored { kind } => kind.as_ref() == MESSAGES,
+            InputContent::Rejection
+            | InputContent::AgentMail(_)
+            | InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
+            | InputContent::TaskNotification => false,
         }
     }
 }
@@ -229,17 +255,37 @@ impl ThreadInputs {
             .collect()
     }
 
+    pub fn steers(&self) -> impl Iterator<Item = &AcceptedInput> {
+        self.accepted.iter().filter(|held| {
+            held.run.is_none()
+                && !self.undelivered.contains(&held.id)
+                && held.content.joins_the_conversation()
+        })
+    }
+
+    pub fn has_a_steer(&self) -> bool {
+        self.steers().next().is_some()
+    }
+
+    pub fn has_a_users_steer(&self) -> bool {
+        self.steers().any(|held| held.content.is_a_users_message())
+    }
+
+    pub fn delivered_about_a_call(&self) -> Vec<RuntimeInputId> {
+        self.accepted
+            .iter()
+            .filter(|held| {
+                !self.undelivered.contains(&held.id) && !held.content.joins_the_conversation()
+            })
+            .map(|held| held.id.clone())
+            .collect()
+    }
+
     pub fn first_about_a_call(&self, a_request_is_open: bool) -> Option<&AcceptedInput> {
         self.accepted.iter().find(|held| {
             !self.undelivered.contains(&held.id)
-                && match held.content {
-                    InputContent::Confirmation { .. } | InputContent::CustomResult { .. } => true,
-                    InputContent::TaskNotification => !a_request_is_open,
-                    InputContent::Messages(_)
-                    | InputContent::Rejection
-                    | InputContent::AgentMail(_)
-                    | InputContent::Stored { .. } => false,
-                }
+                && !held.content.joins_the_conversation()
+                && !(a_request_is_open && held.content == InputContent::TaskNotification)
         })
     }
 

@@ -65,6 +65,7 @@ pub enum SubAgentCall {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitEnd {
     Settled,
+    Steered,
     TimedOut,
 }
 
@@ -252,6 +253,9 @@ pub fn waited(child: &Child, end: WaitEnd, final_message: Option<&str>) -> Value
     let mut result = identified(child);
     result.insert("status".to_owned(), json!(&*child.status));
     result.insert("timed_out".to_owned(), json!(end == WaitEnd::TimedOut));
+    if end == WaitEnd::Steered {
+        result.insert("interrupted_by_new_input".to_owned(), json!(true));
+    }
     if let Some(message) = final_message {
         result.insert(FINAL_MESSAGE.to_owned(), json!(message));
     }

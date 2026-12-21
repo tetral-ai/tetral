@@ -56,7 +56,7 @@ use crate::thread::task::{
     Cut, Pause, Resident, ThreadExit, through, until_cut, until_cut_or_yielded,
 };
 use crate::thread::turn::{
-    Commands, Desk, Halt, Refusal, applied, drive_settings, retry_delay, turn_error,
+    Commands, Desk, Halt, INTERNAL_ERROR, Refusal, applied, drive_settings, retry_delay, turn_error,
 };
 
 const COMPONENT: &str = "agent-runtime";
@@ -281,34 +281,6 @@ fn asking(inherited: &[Arc<ContextEntry>], own: &[Arc<ContextEntry>]) -> Asking 
     }
 }
 
-fn counts_as_the_runs(content: &InputContent) -> bool {
-    match content {
-        InputContent::Messages(_)
-        | InputContent::Rejection
-        | InputContent::AgentMail(_)
-        | InputContent::Stored { .. } => true,
-        InputContent::Confirmation { .. }
-        | InputContent::CustomResult { .. }
-        | InputContent::TaskNotification => false,
-    }
-}
-
-pub(super) fn counted(thread: &Resident, run: &RunId) -> Vec<RuntimeInputId> {
-    let delivered = thread.stored.inputs.delivered();
-    thread
-        .stored
-        .inputs
-        .accepted()
-        .iter()
-        .filter(|held| delivered.contains(&held.id))
-        .filter(|held| match &held.run {
-            Some(taken) => taken == run,
-            None => counts_as_the_runs(&held.content),
-        })
-        .map(|held| held.id.clone())
-        .collect()
-}
-
 fn input_tokens(content: &InputContent) -> TokenCount {
     match content {
         InputContent::Messages(messages) => {
@@ -329,8 +301,8 @@ fn input_tokens(content: &InputContent) -> TokenCount {
             parts_tokens(&parts)
         }
         InputContent::AgentMail(text) => text_tokens(text),
-        InputContent::Rejection
-        | InputContent::Confirmation { .. }
+        InputContent::Rejection => text_tokens(INTERNAL_ERROR),
+        InputContent::Confirmation { .. }
         | InputContent::CustomResult { .. }
         | InputContent::TaskNotification
         | InputContent::Stored { .. } => TokenCount(0),
@@ -364,14 +336,9 @@ fn history_estimate(thread: &Resident) -> TokenCount {
     )
 }
 
-pub(super) fn estimate(thread: &Resident, run: &RunId) -> TokenCount {
-    let counted = counted(thread, run);
-    let inputs = thread
-        .stored
-        .inputs
-        .accepted()
+pub(super) fn estimate(thread: &Resident, inputs: &[AcceptedInput]) -> TokenCount {
+    let inputs = inputs
         .iter()
-        .filter(|held| counted.contains(&held.id))
         .map(|held| input_tokens(&held.content).0)
         .fold(0, i64::saturating_add);
     TokenCount(history_estimate(thread).0.saturating_add(inputs))
@@ -396,22 +363,17 @@ pub(super) fn due_by_rejection(thread: &Resident, run: &RunId) -> bool {
         })
 }
 
-pub(super) fn counted_at_its_swap(thread: &Resident, run: &RunId) -> Option<AcceptedInput> {
+pub(super) fn counted_at_its_swap(thread: &Resident, run: &RunId) -> Vec<AcceptedInput> {
     if !after_a_sync_compaction(thread, run) {
-        return None;
+        return Vec::new();
     }
-    let delivered = thread.stored.inputs.delivered();
     thread
         .stored
         .inputs
-        .accepted()
-        .iter()
-        .find(|held| {
-            held.run.is_none()
-                && delivered.contains(&held.id)
-                && thread.stored.summary.latest_counted.contains(&held.id)
-        })
+        .steers()
+        .filter(|held| thread.stored.summary.latest_counted.contains(&held.id))
         .cloned()
+        .collect()
 }
 
 pub(super) fn after_a_sync_compaction(thread: &Resident, run: &RunId) -> bool {
@@ -1386,7 +1348,7 @@ where
     M: ModelPort,
     R: ReviewerPort,
 {
-    let counted = counted(thread, run);
+    let counted = thread.stored.inputs.claimed_by(run);
     let model = thread.config.model.clone();
     let role = thread.stored.facts.role;
     let mut shrinking = Shrinking::default();

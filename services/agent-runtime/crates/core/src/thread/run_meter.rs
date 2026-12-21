@@ -423,6 +423,10 @@ impl RunMeter {
         }
     }
 
+    pub(super) fn forget_deliveries(&mut self) {
+        self.link = None;
+    }
+
     pub(super) fn delivered(&mut self, trace: Option<Traceparent>) {
         if self.link.is_none() {
             self.link = trace;

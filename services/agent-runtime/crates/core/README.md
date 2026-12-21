@@ -82,10 +82,14 @@ is a provider failure that no retry mends and whose code starts with
 A thread in memory is one task (`thread/task.rs`) that owns its
 `ThreadSnapshot` and takes its messages from one queue. While it has a
 delivered input, an open run or a held interrupt it runs a turn
-(`thread/turn.rs`), one `async fn` from the run's start to its idle. A wait
+(`thread/turn.rs`), one `async fn` from the run's start to its idle. A thread
+that rests for its client (`requires_action`) starts its next run only for an
+answer about a call, the end of a command or an interrupt: a message, a mail
+or a rejection it holds waits for the model request that run makes
+([Inputs that join an open run](#inputs-that-join-an-open-run)). A wait
 for a durable write serves the queue and is cut by nothing; the wait for the
 model and the wait before a retry also end when an interrupt is delivered or
-the stop signal fires.
+the stop signal fires. A delivered message cuts neither.
 
 An input and an interrupt each carry their row's place in the mailbox, the
 `accept_order` of Agent Controller's inbox, and the thread decides at receipt
@@ -122,10 +126,11 @@ closeout whose call a later delivery of the interrupt had replaced; a stored
 wait before a retry is
 waited; an owed error or an interrupted run is only closed; and a run that
 holds nothing the model has not seen is only closed with `idle`. A run asks
-the model when it took an input it has not committed yet, when its latest
-request failed and is owed its retry, or when the history holds, after what
-the latest ended request read, a tool result or an entry other than a
-developer's answer to a call.
+the model when it took an input it has not committed yet, when an input waits
+to join it, when its latest request failed and is owed its retry, or when the
+history holds, after what the latest ended request read, a tool result, the
+`internal error` that stands for a rejected input of the run, or an entry
+other than a developer's answer to a call.
 
 A thread asked to yield rests at the end of its step. A wait before a retry
 and the wait for the delivery of an interrupt that refused a write end at
@@ -192,9 +197,11 @@ the announced state. A committed append places its entry, advances
 the version and replaces the announced state; `duplicate` or `conflict` means
 the store is ahead of the thread, which leaves memory and is loaded again.
 Then the turn commits, in order, the inputs its run took at its start and
+the ones that join it
+([Inputs that join an open run](#inputs-that-join-an-open-run)), and
 places the entries that the commit answers, so a notice stands ahead of the
-input that started the run. An input delivered after the run's start is not
-the run's: it stays queued and starts the next run. A run that closes while
+input that started the run. An interrupt that arrives between two commits
+stops at the next one. A run that closes while
 an input it took is still uncommitted in memory, as a turn that failed before
 its commit does, has had that input committed by Agent Controller's closing
 write; the thread leaves memory and is loaded again, so the next run is
@@ -237,13 +244,15 @@ are stored; the queue holds no copy.
 
 Each write's identity is derived from what is stored, so a turn that runs
 again after a reload names the same writes: `run:<first input>` for a run,
-`mreq_<run>_<last sequence>_<attempt>` for a model request, and
+`mreq_<run>_<last sequence>_<attempt>` for a model request,
+with `_s<step>` after it when an earlier request of the run already ended
+under that sequence and stored nothing the next one could be named after, and
 `<request>:start`, `<request>:block:<event>`, `<request>:end` and
 `terminate:<request, run or thread>` for the writes under them.
 
 | A request ends | The turn |
 | --- | --- |
-| with its last event | ends the request as completed; a reply that named no tool goes idle `end_turn`, and one that named a tool goes on as [Tool calls](#tool-calls) says |
+| with its last event | ends the request as completed; a reply that named no tool goes idle `end_turn`, or asks the model again in the same run when an input waits to join it, and one that named a tool goes on as [Tool calls](#tool-calls) says |
 | `Retryable`, attempts left | ends the request with a retry, waits the time that the answer gives, and asks again with the next attempt; the wait is the provider's retry-after, or 1 s doubled per earlier attempt up to 64 s, and never more than 120 s |
 | `Retryable`, no attempt left | ends the request as failed with one error and goes idle `retries_exhausted` |
 | `EndsTurn` | ends the request as failed with one error after the one attempt and goes idle `end_turn`; the next input runs its own turn |
@@ -259,6 +268,50 @@ failure and `internal error` for every other.
 | refused by the thread's interrupt | writes nothing more, waits for that interrupt's delivery and closes the run with it |
 | with an outcome that stays unknown | leaves memory and is loaded again from what is stored |
 | with a refusal | commits one termination that names an input commit that was exhausted, or an invalid sequence for every other write, and leaves memory; a termination that cannot be stored is not tried again |
+
+### Inputs that join an open run
+
+A user's message, a mail and a rejection that reach a thread while its run is
+open are read by that run. They are held as delivered until the run is about to
+make its next model request, are then committed in the order of the mailbox,
+after the results and notices the request brings, and the request holds them. A
+reply that is on its way is never cut for one, and a retry keeps its wait and
+its count of tries. A reviewer's thread takes none.
+
+| An input is delivered | It is read |
+| --- | --- |
+| before the turn decides what its next request commits | by that request |
+| later, or while a request is open | by the request after it, in the same run |
+| while a message or a mail that the run committed has not been read by a completed request | by the request after the one that reads it, so a request that is asked again holds what it held before |
+| after the run asked Agent Controller to store its idle | by the next run |
+| while calls of the run wait for the client | by the request that follows their results. The run rests `requires_action` without it, no run is started for it, and it stays accepted, also on a Runtime that loads the thread |
+| in a run that an interrupt closes | by no run when it is a message or a rejection, which the interrupt cancels, and by the next run when it is a mail |
+
+An entry of a user's message or a mail is read by the model before any summary
+takes its place. While one that the open run committed stands after what the
+latest completed request read, the thread neither waits for a summary, nor
+swaps one in, nor starts one beside the request: it sends the request as it is.
+Only a provider that rejects the request as too long makes the thread summarize
+it. Before the commit the estimate of the request counts what is about to join,
+a rejection as the text `internal error`, so inputs that would reach the
+ceiling wait until the conversation before them is summarized.
+
+A synchronous summary counts the inputs its run took at its start and no other.
+A turn that such a summary ends closes with those, and an input that waited
+beside it starts the next run.
+
+A user's message also ends what the run only observes, when the thread is not
+waiting for its client: a `wait_agent` returns
+([Sub-agent calls](#sub-agent-calls)), and each `execute` or `wait` in flight
+is asked once to yield (`YieldObservation`,
+[Scripts](../../README.md#scripts)). The child and the script go on. A mail and
+a rejection end neither, and nothing is ended while the run is closed, an
+interrupt is held, or a call of the thread or of one of its scripts waits for
+the client. A call counts as waiting from before its declaration is
+written (`ClientDeclaration`), so no message slips in while that write is out.
+The thread tells its waits through one mark (`session/user_steer.rs`): a wait
+that begins while a message waits is told at once, and one that begins after
+the message was committed is not.
 
 ## Tool calls
 
@@ -460,8 +513,10 @@ call on a computer is recorded by neither.
 
 A reply's calls run while the reply still arrives. After the reply's end the
 turn waits until no call stands at the gate. Calls that still wait for an
-answer then close the run as `requires_action` with their events; otherwise
-the turn asks the model again with the results. A request that failed after
+answer then close the run as `requires_action` with their events, and an input
+that was to join the run is left waiting; otherwise
+the turn asks the model again with the results and with the inputs that waited.
+A request that failed after
 it named a call is asked again, or ends its run, only after that call has its
 result. An interrupt's receipt names the calls it closed with their results,
 and the thread places them; a call the receipt left open makes the thread
@@ -520,13 +575,16 @@ which sends that write in turn with its other writes.
 A wait ends at once only for a child that is neither at work nor owes a turn.
 A child that Agent Controller lists as idle but owing a turn, such as a child
 just opened whose prompt has not yet begun its first turn, is waited for as one
-at work: until that turn ends, the wait's timeout, or an interrupt.
+at work: until that turn ends, the wait's timeout, a user's message, or an
+interrupt. A message ends the wait only after a read of the children that began
+once the message had arrived, so a child that ended before the message is
+reported with its answer and not as running.
 
 | The call | Result |
 | --- | --- |
 | `spawn_agent` | Agent Controller's stored result; an error when the name is taken or the limit of open children is reached |
 | `send_message` | Agent Controller's stored result; an error when no child has the name, the child is being closed, or its status takes no mail |
-| `wait_agent` | `task_name`, `session_thread_id`, `status`, `timed_out` and, for a child that is not at work and has sent mail, `final_message:` with the whole mail on the lines after it: the tool sets no bound of its own, a script that called it reads the whole mail as its data, and Agent Controller fits the text the model reads to its 512 KiB of result text around one `…<n> tokens truncated…`; the one sentence `Sub-agent <task_name> failed: its model request failed, and its task is not done.` for a child whose status is `failed` or whose latest mail tells a failed run; no mail for a terminated child. A wait reads the children again each time a child of the session ends a turn and each time a thread of the session accepts agent mail: Agent Controller sends the parent mail in the transaction that ends a child on its own, as when the child's mail is refused, and that mail wakes the wait |
+| `wait_agent` | `task_name`, `session_thread_id`, `status`, `timed_out`, `interrupted_by_new_input: true` only when a user's message ended the wait and, for a child that is not at work and has sent mail, `final_message:` with the whole mail on the lines after it: the tool sets no bound of its own, a script that called it reads the whole mail as its data, and Agent Controller fits the text the model reads to its 512 KiB of result text around one `…<n> tokens truncated…`; the one sentence `Sub-agent <task_name> failed: its model request failed, and its task is not done.` for a child whose status is `failed` or whose latest mail tells a failed run; no mail for a terminated child. A wait reads the children again each time a child of the session ends a turn and each time a thread of the session accepts agent mail: Agent Controller sends the parent mail in the transaction that ends a child on its own, as when the child's mail is refused, and that mail wakes the wait |
 | `interrupt_agent` | `interrupted`, and `status` for a child that stays `failed` or `terminated` |
 | `close_agent`, `resume_agent` | `status` |
 | `list_agents` | `agents`, each with `task_name`, `session_thread_id`, `status` and `agent`, as JSON indented by two spaces |
@@ -815,7 +873,8 @@ out, the cancelled inputs, the count of loads and the count of interrupts
 that ended with no receipt.
 
 The automatic denials of a thread's open run (`OpenRun.auto_denials`) come
-with the thread's load, and a run that the thread opens starts with none.
+with the thread's load, and a run that the thread opens starts with none. A
+message that joins the run leaves their count as it is.
 
 ### Review material
 

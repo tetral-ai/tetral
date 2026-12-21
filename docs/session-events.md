@@ -40,12 +40,28 @@ arrives again with `processed_at` set. The first copy a client reads can
 already hold `processed_at`, when Engine finished the message before the client
 read it. The list shows only the latest state of each event.
 
+A `user.message` sent while the agent works is read during that work. It does
+not cut the reply the agent is writing: the agent reads it with its next model
+request, after the results of the commands that run, and that is when the
+message gets its `processed_at`. The Session shows one
+`session.status_running` and one `session.status_idle` for all of it. A message
+that arrives just as the agent stops starts the next run instead. It also ends a
+wait of the agent for a sub-agent or for a running script, and the sub-agent
+and the script go on.
+
+A message sent just before the agent stops to ask for something
+(`session.status_idle` with `requires_action`) keeps `processed_at: null`
+until every call it waits for is answered, and is then read after their
+results. While the agent waits, a new `user.message` is refused with 409 and
+nothing of the request is stored: answer the calls or send `user.interrupt`
+first.
+
 `processed_at` means that Engine has finished handling the event. It does not
 mean that the agent read the message. Engine also finishes a message the agent
 never takes up, in two cases: an interrupt cancels a message sent before it
-that the agent had not yet taken up, and Engine gives up a message whose
-deliveries to the agent run out. Such a message holds `processed_at` and is
-not part of the agent's history.
+that the agent had not yet read, also while the agent worked, and Engine gives
+up a message whose deliveries to the agent run out. Such a message holds
+`processed_at` and is not part of the agent's history.
 
 A `user.message` or `user.custom_tool_result` too large to reach its thread
 is refused when it is sent: the API answers 400 `invalid_request_error` and

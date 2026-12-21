@@ -22,9 +22,10 @@ use crate::ports::reviewer_port::{Recorded, Review, Staged};
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellEnd, CellOutcome,
     CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, Hints, HostCall, HostEvent,
-    ListFailure, ListRead, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
-    RemoteRun, Returned, Run, RunFailure, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult,
-    ScriptState, ServerList, SessionEnded, SessionLimits, StoredScripts, TOOL_SEARCH_NAME, Waited,
+    ListFailure, ListRead, LocalReport, LossCause, LostScript, Observation, OwnCallResult,
+    RemoteResult, RemoteRun, Returned, Run, RunFailure, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark,
+    ScriptResult, ScriptState, ServerList, SessionEnded, SessionLimits, StoredScripts,
+    TOOL_SEARCH_NAME, Waited,
 };
 use crate::ports::sub_agent_port::Written;
 use crate::ports::turn_port::{ChildRoute, Permission};
@@ -36,12 +37,13 @@ use crate::review::entry::{Shape, entry_of};
 use crate::review::list::ListBounds;
 use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
+use crate::session::user_steer::PreemptionStanding;
 use crate::session_config::{McpServerKind, PermissionPolicy};
 use crate::thread::inputs::ClientAnswer;
 use crate::thread::reviews::{Reviews, Subject, Verdict, developer_messages};
 use crate::thread::snapshot::{ScriptLeftToInterrupt, ThreadAgent};
 use crate::thread::sub_agent_calls::{ChildCall, ChildDesk, ChildWritten, write_about_a_child};
-use crate::thread::task::{Resident, ThreadExit, through};
+use crate::thread::task::{ClientDeclaration, Resident, ThreadExit, through};
 use crate::thread::tool_calls::{
     CallEnd, Launch, NOT_EXECUTED, Work, child_call, child_call_end, give_result, machine_launch,
     record_unless_retried_out, run_call,
@@ -149,10 +151,31 @@ enum Asked {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum SteerYield {
+    Armed,
+    Requested,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WaitAction {
+    Wait {
+        wait: WaitId,
+        steer_yield: SteerYield,
+    },
+    Terminate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
-    First { call: EventId },
+    First {
+        call: EventId,
+        steer_yield: SteerYield,
+    },
     Yielded,
-    Waited { call: EventId },
+    Waited {
+        call: EventId,
+        action: WaitAction,
+    },
 }
 
 struct Script {
@@ -163,6 +186,41 @@ struct Script {
     cell_in_host: Option<HostCellId>,
     phase: Phase,
     drive_sync: Vec<DriveSync>,
+}
+
+impl Script {
+    fn armed_observation(&self) -> Option<Observation> {
+        match &self.phase {
+            Phase::First {
+                steer_yield: SteerYield::Armed,
+                ..
+            } => Some(Observation::Execution(self.execution.clone())),
+            Phase::Waited {
+                action:
+                    WaitAction::Wait {
+                        wait,
+                        steer_yield: SteerYield::Armed,
+                    },
+                ..
+            } => Some(Observation::Wait(wait.clone())),
+            Phase::First { .. } | Phase::Yielded | Phase::Waited { .. } => None,
+        }
+    }
+
+    fn yield_is_requested(&mut self) {
+        match &mut self.phase {
+            Phase::First { steer_yield, .. }
+            | Phase::Waited {
+                action: WaitAction::Wait { steer_yield, .. },
+                ..
+            } => *steer_yield = SteerYield::Requested,
+            Phase::Yielded
+            | Phase::Waited {
+                action: WaitAction::Terminate,
+                ..
+            } => panic!("only an observation that runs is asked to yield"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -318,6 +376,12 @@ impl Scripts {
             .collect()
     }
 
+    pub(super) fn has_any_awaiting_client(&self) -> bool {
+        self.calls
+            .iter()
+            .any(|call| call.standing == Standing::AwaitsAnswer && !call.abandoned)
+    }
+
     fn result_is_owed(&self, execution: &ScriptExecutionId) -> bool {
         self.held.iter().any(|held| held.execution == *execution)
             || self
@@ -330,7 +394,7 @@ impl Scripts {
         self.running
             .iter()
             .filter_map(|script| match &script.phase {
-                Phase::First { call } | Phase::Waited { call } => Some(call.clone()),
+                Phase::First { call, .. } | Phase::Waited { call, .. } => Some(call.clone()),
                 Phase::Yielded => None,
             })
             .chain(
@@ -617,6 +681,14 @@ where
             .session
             .as_ref()
             .map(|session| session.id.clone());
+        let action = if terminate {
+            WaitAction::Terminate
+        } else {
+            WaitAction::Wait {
+                wait: WaitId(desk.calls.fresh_token()),
+                steer_yield: SteerYield::Armed,
+            }
+        };
         let waited = thread.scripts.running.iter_mut().find_map(|script| {
             let in_host = script
                 .cell_in_host
@@ -624,6 +696,7 @@ where
                 .filter(|_| script.phase == Phase::Yielded && script.cell.0 == cell)?;
             script.phase = Phase::Waited {
                 call: event.clone(),
+                action: action.clone(),
             };
             Some((script.execution.clone(), in_host))
         });
@@ -641,17 +714,18 @@ where
         let calls = desk.calls.clone();
         let scope = desk.scope.clone();
         let call = event.clone();
-        let wait = CellWait {
-            session: session.clone(),
-            cell: in_host,
-            wait: WaitId(desk.calls.fresh_token()),
-            yield_time,
-        };
         thread.scripts.spawn(async move {
-            let answered = if terminate {
-                calls.terminate_cell(&scope, &session, &wait.cell).await
-            } else {
-                calls.wait(&scope, wait).await
+            let answered = match action {
+                WaitAction::Terminate => calls.terminate_cell(&scope, &session, &in_host).await,
+                WaitAction::Wait { wait, .. } => {
+                    let wait = CellWait {
+                        session,
+                        cell: in_host,
+                        wait,
+                        yield_time,
+                    };
+                    calls.wait(&scope, wait).await
+                }
             };
             News::Outcome(Reported {
                 call,
@@ -700,6 +774,7 @@ where
         cell_in_host: None,
         phase: Phase::First {
             call: event.clone(),
+            steer_yield: SteerYield::Armed,
         },
         drive_sync: Vec::new(),
     });
@@ -1715,6 +1790,9 @@ where
         route: stand.route,
         server: call.server.clone(),
     };
+    if stand.standing == Standing::AwaitsAnswer {
+        thread.client_declaration = ClientDeclaration::AwaitingWrite;
+    }
     let declared = through(
         thread,
         commands,
@@ -1723,9 +1801,14 @@ where
             .declare_call(&desk.owner, &desk.scope, declaration),
     )
     .await;
-    let event = match applied(declared, Refusal::OfATurnWrite)? {
-        CallDeclared::Stored(event) => event,
-        CallDeclared::ScriptClosed => {
+    let event = match applied(declared, Refusal::OfATurnWrite) {
+        Ok(CallDeclared::Stored(event)) => event,
+        Err(halt) => {
+            thread.client_declaration = ClientDeclaration::None;
+            return Err(halt);
+        }
+        Ok(CallDeclared::ScriptClosed) => {
+            thread.client_declaration = ClientDeclaration::None;
             let about = Completes {
                 invocation: call.invocation.clone(),
                 execution: call.execution.clone(),
@@ -1749,6 +1832,7 @@ where
         queued: false,
         abandoned: false,
     });
+    thread.client_declaration = ClientDeclaration::None;
     Ok(Declared::Held)
 }
 
@@ -2323,7 +2407,45 @@ where
             }
         }
     }
-    settle_held(desk, thread, commands).await
+    settle_held(desk, thread, commands).await?;
+    yield_for_a_steer(desk, thread);
+    Ok(())
+}
+
+pub(super) fn can_yield_for_a_steer(thread: &Resident) -> bool {
+    thread.preemption_standing() == PreemptionStanding::Allowed
+        && thread
+            .scripts
+            .running
+            .iter()
+            .any(|script| script.armed_observation().is_some())
+}
+
+fn yield_for_a_steer<B, M, R>(desk: &Desk<B, M, R>, thread: &mut Resident)
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    if !can_yield_for_a_steer(thread) {
+        return;
+    }
+    let scripts = &mut thread.scripts;
+    let Some(session) = &scripts.session else {
+        panic!("a script is observed in its session");
+    };
+    for script in &mut scripts.running {
+        let Some(observation) = script.armed_observation() else {
+            continue;
+        };
+        script.yield_is_requested();
+        let calls = desk.calls.clone();
+        let scope = desk.scope.clone();
+        let id = session.id.clone();
+        drop(session.tasks.spawn(async move {
+            calls.yield_observation(&scope, &id, observation).await;
+        }));
+    }
 }
 
 fn local_launch(call: EventId, server: &str, tool: &str, input: &Map<String, Value>) -> Launch {
@@ -2381,6 +2503,7 @@ where
         owner: desk.owner.clone(),
         scope: desk.scope.clone(),
         statuses: desk.child_statuses.clone(),
+        user_steers: desk.user_steers.clone(),
     };
     thread.scripts.spawn(async move {
         let end = child_call_end(&desk, &call, launch).await;

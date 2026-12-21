@@ -323,17 +323,19 @@ func TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInput
 	if state := c.inputs(session); state != "inbox=committed,queued owed=1 errors=0 messages=2" {
 		t.Fatalf("after the retirement: %s; want the input the Runtime had not taken handed back", state)
 	}
-	provider.answers("asked again", "the message of the open turn", "a reply to the open turn")
+	provider.holds("asked again", "the message of the open turn", "a reply to the open turn")
 	provider.answers("behind", "the message behind it", "a reply to the message behind it")
 	c.startRuntime("runtime-1", 40, 41, 4)
+	provider.reached("asked again", "arrived", time.Minute)
+	after := c.awaitDelivered(session, 2, "runtime-1")
+	provider.release("asked again")
 	c.awaitTranscript(key, session, time.Minute,
 		"session.thread_created",
 		"user.message the message of the open turn", "session.status_running", "span.model_request_start",
 		"user.message the message behind it",
 		"span.model_request_end is_error=true", "session.status_rescheduled",
-		"span.model_request_start", "agent.message a reply to the open turn", "span.model_request_end is_error=false", "session.status_idle end_turn",
-		"session.status_running", "span.model_request_start", "agent.message a reply to the message behind it", "span.model_request_end is_error=false", "session.status_idle end_turn")
-	after := c.awaitDelivered(session, 2, "runtime-1")
+		"span.model_request_start", "agent.message a reply to the open turn", "span.model_request_end is_error=false",
+		"span.model_request_start", "agent.message a reply to the message behind it", "span.model_request_end is_error=false", "session.status_idle end_turn")
 	nextID, address, order := c.currentProcess("runtime-1")
 	if after.processID != nextID || nextID == before.processID || order <= firstOrder || address != net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40)) {
 		t.Fatalf("after A started again: bound to %s, current %s at %s order %d (was %s order %d)", after.processID, nextID, address, order, before.processID, firstOrder)
@@ -346,7 +348,7 @@ func TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInput
 		t.Fatalf("the model was asked %d times; want the open turn twice and the message behind it once", len(arrivals))
 	}
 	if again, behind := arrivals[1].Body, arrivals[2].Body; strings.Contains(again, "the message behind it") || strings.Count(behind, "the message of the open turn") != 1 || strings.Count(behind, "a reply to the open turn") != 1 {
-		t.Fatalf("the open turn was asked again as %s and the next turn as %s; want the open turn without the message behind it, then each message and reply once", again, behind)
+		t.Fatalf("the open turn was asked again as %s and then as %s; want its own message first, without the one behind it, then each message and reply once", again, behind)
 	}
 }
 

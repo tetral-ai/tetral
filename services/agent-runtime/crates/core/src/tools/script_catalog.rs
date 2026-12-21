@@ -113,7 +113,7 @@ fn built_in_returns(tool: Tool) -> String {
         ),
         Tool::SpawnAgent | Tool::SendMessage => delivered.to_owned(),
         Tool::WaitAgent => format!(
-            "{{ task_name: string; session_thread_id: string; status: {THREAD_STATUS}; timed_out: boolean; final_message?: string }}"
+            "{{ task_name: string; session_thread_id: string; status: {THREAD_STATUS}; timed_out: boolean; interrupted_by_new_input?: true; final_message?: string }}"
         ),
         Tool::InterruptAgent => "{ task_name: string; session_thread_id: string; interrupted: boolean; status?: \"failed\" | \"terminated\" }".to_owned(),
         Tool::CloseAgent => "{ task_name: string; session_thread_id: string; status: \"closed_for_runtime\" | \"failed\" | \"terminated\"; run_outcome?: string }".to_owned(),

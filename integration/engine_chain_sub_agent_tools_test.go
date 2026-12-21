@@ -78,6 +78,8 @@ func TestTheCommandsOfNineChildrenAllReachTheMachineWhileTheirParentWaitsForOneO
 			v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS=9")
 			c := v.c
 			toRuntime := v.reachTheRuntimeThroughARelay()
+			answers := toRuntime.holdEvery("AcceptAgentMail", func(request []byte) bool { return !answersOf("worker9")(request) && answersOf()(request) })
+			ninth := toRuntime.hold("AcceptAgentMail", beforeTheCall, answersOf("worker9"))
 			laptop := c.connectMachine(v.key, "laptop")
 			session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_allow")), onTheLaptop(laptop))
 			var children []string
@@ -141,8 +143,8 @@ func TestTheCommandsOfNineChildrenAllReachTheMachineWhileTheirParentWaitsForOneO
 			}
 			endsTheCommands(false)
 			v.provider.reached("ends", "arrived", 60*time.Second)
+			answers.release()
 			c.awaitMailsTakenByTheMainThread(session, 8)
-			ninth := toRuntime.hold("AcceptAgentMail", beforeTheCall, func([]byte) bool { return true })
 			endsTheCommands(true)
 			ninth.await(30 * time.Second)
 			c.awaitStoredChildren(session, strings.Join(idle, ", "))
@@ -226,10 +228,10 @@ func TestAnEditOfOneChildStartsWhileAnEditOfAnotherChildRuns(t *testing.T) {
 	if want := []string{"edit of left.txt", "edit of right.txt"}; !reflect.DeepEqual(edited, want) {
 		t.Fatalf("with no edit ended the machine holds %q; want the edit of each child %q", edited, want)
 	}
+	v.provider.reached("ends", "arrived", 60*time.Second)
 	for _, instruction := range held {
 		laptop.edits(instruction)
 	}
-	v.provider.reached("ends", "arrived", 60*time.Second)
 	c.awaitStoredChildren(session, "left idle, right idle")
 	c.awaitMailsTakenByTheMainThread(session, 2)
 	v.provider.release("ends")
@@ -361,6 +363,7 @@ func TestACallOfAChildThatWaitsForTheDeveloperIsOnBothStreamsItsAnswerRunsItForT
 	v.provider.reached("opened both", "arrived", 60*time.Second)
 	v.provider.reached("refused ends", "finished", 60*time.Second)
 	c.awaitStoredChildren(session, "asks idle, refused idle")
+	c.awaitMailsTakenByTheMainThread(session, 1)
 	laptop.wasSentNoOtherTool()
 	v.provider.release("opened both")
 	v.provider.reached("hears of the refusal", "finished", 60*time.Second)
@@ -413,7 +416,6 @@ func TestACallOfAChildThatWaitsForTheDeveloperIsOnBothStreamsItsAnswerRunsItForT
 			"agent.tool_use spawn_agent allow",
 			"agent.tool_use exec_command ask, names the child that asks",
 			"agent.tool_use spawn_agent allow",
-			"session.status_idle requires_action, waits for the child's call",
 			"session.status_idle requires_action, waits for the child's call",
 			"user.tool_confirmation allow, names the child that asks",
 			"session.status_idle end_turn",

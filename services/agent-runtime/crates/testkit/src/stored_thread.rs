@@ -1860,7 +1860,6 @@ impl StoredThread {
                 if asked.tool_declaration.is_some() {
                     return self.declare(held, asked);
                 }
-                self.claimed.extend(asked.run_input_ids);
                 let sequence = asked.assistant_context_delta.as_ref().map(|delta| {
                     let sequence = self.reply_sequence(&asked.model_request_id);
                     self.extend_entry(sequence, delta_parts(delta));
@@ -1885,6 +1884,7 @@ impl StoredThread {
                 }
                 match asked.event_type.as_str() {
                     "session.status_running" => {
+                        self.claimed = asked.run_input_ids;
                         self.runs += 1;
                         self.automatic_denials = 0;
                         self.facts.run = Some(event_id.clone());
@@ -1926,6 +1926,12 @@ impl StoredThread {
             }
             "CommitInputs" => {
                 let asked = held.request::<agent_controller::CommitInputsRequest>();
+                if asked.interrupt_ref.is_none()
+                    && self.facts.run.is_some()
+                    && !self.claimed.contains(&asked.runtime_input_id)
+                {
+                    self.claimed.push(asked.runtime_input_id.clone());
+                }
                 let application = match asked.interrupt_ref {
                     Some(_) => commit_inputs_committed::Application::Interrupt(
                         self.interrupt_receipt(&asked.runtime_input_id),
@@ -2175,6 +2181,7 @@ impl StoredThread {
                         self.input_entry(&input);
                     }
                 }
+                self.claimed.clear();
                 let idle_event_id = self.event();
                 held.answer(&agent_controller::FinishIdleResponse {
                     outcome: Some(finish_idle_response::Outcome::Committed(

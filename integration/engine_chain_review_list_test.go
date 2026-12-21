@@ -167,7 +167,6 @@ func TestOfTwoReadsOfTheMessageListThatAreOutTogetherTheReviewOfAChildIsGivenThe
 				t.Fatalf("the review of the main thread begins with\n%s\nwant the fifth message alone beside its transcript", strings.Join(material, "\n"))
 			}
 
-			r.asThread("main", "hears of its denial", "Parent stop.", textReply("Stopped."))
 			r.asThread("main", "takes the fifth", "E pause work", textReply("All done."))
 			r.answers(lead)
 			v.provider.reached("takes the fifth", "finished", 60*time.Second)
@@ -398,7 +397,6 @@ func TestAReadOfTheMessageListThatIsAnsweredWhenTheListOwesNoReadIsNotTakenThoug
 		t.Fatalf("the review of the main thread begins with\n%s\nwant the sixth message alone beside its transcript", strings.Join(material, "\n"))
 	}
 
-	r.asThread("main", "hears of its denial", "Parent stop.", textReply("Stopped."))
 	r.asThread("main", "takes the rest", "F latest", textReply("All done."))
 	r.answers(lead)
 	v.provider.reached("takes the rest", "finished", 60*time.Second)
