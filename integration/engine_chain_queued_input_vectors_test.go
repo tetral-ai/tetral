@@ -344,6 +344,27 @@ func (q *queuedInputs) widestCommandSized(letter byte, target int) sizedMessage 
 	return m
 }
 
+func (q *queuedInputs) waitsForTheCommitOf(role, row string, over, atMost time.Duration) {
+	q.c.t.Helper()
+	asked := 0
+	for _, call := range q.v.controller.callsOf("CommitInputs") {
+		var request agentcontrollerv1.CommitInputsRequest
+		if err := proto.Unmarshal(call.request, &request); err != nil {
+			q.c.t.Fatalf("a CommitInputs does not decode: %v", err)
+		}
+		if request.GetRuntimeInputId() != row {
+			continue
+		}
+		asked++
+		if call.allowed <= over || call.allowed > atMost {
+			q.c.t.Errorf("the Runtime waits %s for the commit of %s; want over %s and at most %s", call.allowed.Round(time.Millisecond), role, over, atMost)
+		}
+	}
+	if asked == 0 {
+		q.c.t.Errorf("no commit of %s reached the Agent Controller", role)
+	}
+}
+
 func (q *queuedInputs) pin(name string) {
 	q.c.t.Helper()
 	encoded, err := json.Marshal(q.vector)
@@ -405,6 +426,9 @@ func TestTheLargestMessageTheEntryTakesFitsOneDeliveryAndOneByteMoreIsRefusedWit
 		}
 		q.summarizedBefore("C")
 		q.delivered("C", rows[2], "message C")
+		q.waitsForTheCommitOf("A", rows[0], 2*time.Second, 3100*time.Millisecond)
+		q.waitsForTheCommitOf("B", rows[1], 20*time.Second, 30*time.Second)
+		q.waitsForTheCommitOf("C", rows[2], 2*time.Second, 3100*time.Millisecond)
 		q.pin("held-largest-message")
 	})
 }

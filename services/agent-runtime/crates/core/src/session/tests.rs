@@ -50,6 +50,7 @@ use crate::ports::turn_port::{
 use crate::prompt::{Announced, FrozenPrompt};
 use crate::review::conversation::Conversation;
 use crate::scope::{Binding, ThreadScope};
+use crate::thread::inputs::AcceptedInput;
 use crate::thread::snapshot::ThreadRole;
 use crate::thread::snapshot::ThreadSnapshot;
 
@@ -114,7 +115,7 @@ impl ContextPort for CannedAgentController {
         &self,
         _signal: &StopSignal,
         _scope: &ThreadScope,
-        _input: &RuntimeInputId,
+        _input: &AcceptedInput,
     ) -> Result<InputCommit, RuntimeFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }

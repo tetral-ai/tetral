@@ -149,9 +149,10 @@ impl AgentControllerCalls for FakeAgentControllerCalls {
         agent_controller_method_deadline(&self.policies, M::NAME, now(), remaining, Some(bytes))
     }
 
-    fn call<M: AgentControllerMethod>(
+    fn call_storing<M: AgentControllerMethod>(
         &self,
         request: M::Request,
+        _stored: EncodedBytes,
         remaining: Option<Instant>,
     ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
         let calls = self.calls.clone();

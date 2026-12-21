@@ -14,6 +14,7 @@ use crate::ids::{
 use crate::prompt::{Announced, DriveSettings, FrozenPrompt};
 use crate::review::messages::LoadedMessages;
 use crate::scope::ThreadScope;
+use crate::thread::inputs::AcceptedInput;
 use crate::thread::snapshot::ThreadSnapshot;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,7 +159,7 @@ pub trait ContextPort: Clone + Send + Sync + 'static {
         &self,
         signal: &StopSignal,
         scope: &ThreadScope,
-        input: &RuntimeInputId,
+        input: &AcceptedInput,
     ) -> impl Future<Output = Result<InputCommit, RuntimeFailure>> + Send;
 
     fn commit_task_notification(

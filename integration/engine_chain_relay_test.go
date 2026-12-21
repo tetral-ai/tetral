@@ -57,6 +57,7 @@ type relayedCall struct {
 	sendStarted time.Time
 	began       time.Time
 	closed      time.Time
+	allowed     time.Duration
 }
 
 type holdPoint int
@@ -226,10 +227,13 @@ func (r *relay) holdEvery(method string, matches func(request []byte) bool) *hel
 	return hold
 }
 
-func (r *relay) begin(method string, request []byte) (*relayedCall, *heldCall) {
+func (r *relay) begin(ctx context.Context, method string, request []byte) (*relayedCall, *heldCall) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	call := &relayedCall{method: method, request: request, began: time.Now()}
+	if deadline, ok := ctx.Deadline(); ok {
+		call.allowed = deadline.Sub(call.began)
+	}
 	r.calls = append(r.calls, call)
 	for _, hold := range r.holds {
 		if (!hold.taken || hold.every) && hold.method == method && (hold.matches == nil || hold.matches(request)) {
@@ -281,7 +285,7 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 	if change != nil {
 		request.data = change(request.data)
 	}
-	call, hold := r.begin(method, request.data)
+	call, hold := r.begin(ctx, method, request.data)
 	if hold != nil && hold.ahead != nil {
 		hold.ahead(request.data)
 	}
