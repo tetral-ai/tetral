@@ -578,16 +578,19 @@ line `## <namespace>` and, for each of its tools in the order of the UTF-8
 bytes of their paths, the line `### <path>`, the tool's description and its
 signature in a `ts` fence. A fence is one backtick longer than the longest
 run of backticks inside it, and a description with a line that opens a fence
-stands in a `text` fence of its own, so that no description ends a fence that
-is not its own.
+with backticks or tildes stands, unchanged, in a `text` fence of its own, so
+that no description ends a fence that is not its own. A line ends at a line
+feed, a carriage return, U+2028 or U+2029, as it does for a property's
+comment.
 
 The whole description is at most 64,000 bytes (`tools/catalog.rs`,
 `LARGEST_EXECUTE_DESCRIPTION`), below the 65,536 bytes the Gateway accepts in
 one text. The declarations are also at most as many bytes as the ceiling of
 the thread's window has tokens (`summary::window_of`), so that a small window
 keeps room for its history. A tool is declared whole or not at all: one whose
-declaration does not fit in what is left is left out, and the tools after it
-are still tried. The Runtime's numbers are written into the template before
+declaration does not fit in what is left, or whose path leaves no signature
+within 16,384 bytes, is left out and counted in its source's line, and the
+tools after it are still tried. The Runtime's numbers are written into the template before
 any tool is, so a `{search_limit}` in a tool's description stays as written.
 
 What is not declared is named before the shared types under `Not declared

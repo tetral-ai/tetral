@@ -12,6 +12,8 @@ pub const CUSTOM: &str = "custom";
 const CUSTOM_DESCRIPTION: &str = "Custom tools registered by the client.";
 const BAD_LIMIT: &str = "limit must be a positive integer";
 const LONGEST_SIGNATURE: usize = 16_384;
+const MOST_RENDERED: usize = 8 * LONGEST_SIGNATURE;
+const LINE_ENDS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 const DEEPEST_TYPE: usize = 12;
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
@@ -264,14 +266,14 @@ fn fence(body: &str) -> String {
 }
 
 fn opens_a_fence(description: &str) -> bool {
-    description.lines().any(|line| {
+    description.split(LINE_ENDS).any(|line| {
         let line = line.trim_start();
         line.starts_with("```") || line.starts_with("~~~")
     })
 }
 
-fn declaration(entry: &Entry) -> String {
-    let signature = signature(entry);
+fn declaration(entry: &Entry) -> Option<String> {
+    let signature = fitting(entry)?;
     let ticks = fence(&signature);
     let description = entry.description.trim();
     let mut block = format!("### {}\n", entry.path);
@@ -283,7 +285,7 @@ fn declaration(entry: &Entry) -> String {
         block.push('\n');
     }
     block.push_str(&format!("{ticks}ts\n{signature}\n{ticks}"));
-    block
+    Some(block)
 }
 
 fn bytes(count: ByteCount) -> usize {
@@ -313,6 +315,9 @@ pub fn declared(sources: &[SourceListing], within: ByteCount, cap: ByteCount) ->
         sorted.sort_by(|one, other| one.path.as_bytes().cmp(other.path.as_bytes()));
         let mut fitted = 0;
         for entry in sorted {
+            let Some(declaration) = declaration(entry) else {
+                continue;
+            };
             let mut piece = String::new();
             if !declarations.is_empty() {
                 piece.push_str("\n\n");
@@ -320,7 +325,7 @@ pub fn declared(sources: &[SourceListing], within: ByteCount, cap: ByteCount) ->
             if fitted == 0 {
                 piece.push_str(&format!("## {}\n", source.namespace));
             }
-            piece.push_str(&declaration(entry));
+            piece.push_str(&declaration);
             if piece.len() > left {
                 continue;
             }
@@ -383,11 +388,15 @@ struct Style {
     bounds: NumericBounds,
 }
 
-struct Room(usize);
+struct Room {
+    left: usize,
+    work: usize,
+}
 
 impl Room {
     fn spend(&mut self, bytes: usize) -> Option<()> {
-        self.0 = self.0.checked_sub(bytes)?;
+        self.left = self.left.checked_sub(bytes)?;
+        self.work = self.work.checked_sub(bytes)?;
         Some(())
     }
 
@@ -397,17 +406,31 @@ impl Room {
     }
 }
 
-fn union(types: Vec<String>, room: &mut Room) -> Option<String> {
-    let mut kept: Vec<String> = Vec::with_capacity(types.len());
-    for rendered in types {
-        if !kept.contains(&rendered) {
-            kept.push(rendered);
+fn union<T>(
+    members: impl IntoIterator<Item = T>,
+    room: &mut Room,
+    mut render: impl FnMut(T, &mut Room) -> Option<String>,
+) -> Option<String> {
+    let whole = room.left;
+    let mut kept: Vec<String> = Vec::new();
+    for member in members {
+        let mut alone = Room {
+            left: whole,
+            work: room.work,
+        };
+        let rendered = render(member, &mut alone)?;
+        room.work = alone.work;
+        if kept.contains(&rendered) {
+            continue;
         }
+        let separator = if kept.is_empty() { 0 } else { " | ".len() };
+        room.left = room.left.checked_sub(separator + rendered.len())?;
+        room.work = room.work.checked_sub(separator)?;
+        kept.push(rendered);
     }
     if kept.is_empty() {
         return room.holds(UNKNOWN.to_owned());
     }
-    room.spend(" | ".len() * (kept.len() - 1))?;
     Some(kept.join(" | "))
 }
 
@@ -434,33 +457,21 @@ fn typed(
         return room.holds(literal(value));
     }
     if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-        let mut literals = Vec::with_capacity(values.len());
-        for value in values {
-            literals.push(room.holds(literal(value))?);
-        }
-        return union(literals, room);
+        return union(values, room, |value, room| room.holds(literal(value)));
     }
     for alternatives in ["anyOf", "oneOf"] {
         if let Some(schemas) = schema.get(alternatives).and_then(Value::as_array) {
-            let mut types = Vec::with_capacity(schemas.len());
-            for schema in schemas {
-                types.push(typed(root, schema, depth + 1, style, room)?);
-            }
-            return union(types, room);
+            return union(schemas, room, |schema, room| {
+                typed(root, schema, depth + 1, style, room)
+            });
         }
     }
     match schema.get("type") {
         Some(Value::String(named)) => named_type(root, schema, named, depth, style, room),
-        Some(Value::Array(named)) => {
-            let mut types = Vec::with_capacity(named.len());
-            for named in named {
-                types.push(match named.as_str() {
-                    Some(named) => named_type(root, schema, named, depth, style, room)?,
-                    None => room.holds(UNKNOWN.to_owned())?,
-                });
-            }
-            union(types, room)
-        }
+        Some(Value::Array(named)) => union(named, room, |named, room| match named.as_str() {
+            Some(named) => named_type(root, schema, named, depth, style, room),
+            None => room.holds(UNKNOWN.to_owned()),
+        }),
         _ => room.holds(UNKNOWN.to_owned()),
     }
 }
@@ -492,7 +503,7 @@ fn prose_of(property: &Value) -> Vec<&str> {
         .and_then(Value::as_str)
         .map(|description| {
             description
-                .split(['\n', '\r', '\u{2028}', '\u{2029}'])
+                .split(LINE_ENDS)
                 .map(str::trim)
                 .filter(|line| !line.is_empty())
                 .collect()
@@ -580,7 +591,10 @@ fn named_type(
 }
 
 fn rendered(entry: &Entry, prose: PropertyProse) -> Option<String> {
-    let mut room = Room(LONGEST_SIGNATURE);
+    let mut room = Room {
+        left: LONGEST_SIGNATURE,
+        work: MOST_RENDERED,
+    };
     let shown = Style {
         prose,
         bounds: NumericBounds::Shown,
@@ -607,10 +621,20 @@ fn rendered(entry: &Entry, prose: PropertyProse) -> Option<String> {
     ))
 }
 
-pub fn signature(entry: &Entry) -> String {
+fn untyped(path: &str) -> String {
+    format!("{path}(input: {UNKNOWN}): Promise<{UNKNOWN}>")
+}
+
+fn fitting(entry: &Entry) -> Option<String> {
     rendered(entry, PropertyProse::Shown)
         .or_else(|| rendered(entry, PropertyProse::Hidden))
-        .unwrap_or_else(|| format!("{}(input: {UNKNOWN}): Promise<{UNKNOWN}>", entry.path))
+        .or_else(|| {
+            Some(untyped(&entry.path)).filter(|signature| signature.len() <= LONGEST_SIGNATURE)
+        })
+}
+
+pub fn signature(entry: &Entry) -> String {
+    fitting(entry).unwrap_or_else(|| untyped(""))
 }
 
 fn terms(text: &str) -> Vec<String> {

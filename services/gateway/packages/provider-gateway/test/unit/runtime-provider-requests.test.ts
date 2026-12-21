@@ -85,9 +85,9 @@ describe("Runtime ProviderRequest vectors", () => {
 	test.each(lowering)("%s lowers for %s", (name, _model, rules) => {
 		const row = rows[name] as Row;
 		const request = runtimeRequest(name, rules.providerId, rules.modelId);
+		const offered = request.tools.map((tool) => [tool.name, tool.description] as const);
 		expect(validateProviderRequest(request)).toMatchObject({ ok: true });
 		const { messages, tools } = lowerProviderRequest(request, rules, { modelOutputTokenLimit: 32_000 });
-		const offered = request.tools.map((tool) => [tool.name, tool.description] as const);
 		expect(offered.map(([offer]) => offer)).toEqual([...row.offers]);
 		expect(Object.entries(tools).map(([offer, tool]) => [offer, tool.description] as const)).toEqual(offered);
 

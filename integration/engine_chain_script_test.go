@@ -764,12 +764,15 @@ func TestAScriptSearchesTheToolsItCanCallByPathAndByWordsRankedBestFirstAndItsSe
 			"type": "object", "properties": properties, "required": []any{"order"}}}
 	}
 	fenced := "Pays an order back. Its amount is no {search_limit} and no {tool_list}.\n```\nrefund A-7"
+	tilded := "Stamps it.\r~~~\rexample"
 	agent := c.createAgentAs(v.key, map[string]any{"name": "with custom tools", "model": anthropicModel, "tools": []any{
 		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}},
 		custom("refund", fenced, map[string]any{
 			"order":  map[string]any{"type": "string", "description": "The order's number,\nlike ```A-7```\ron the\u2028printed\u2029receipt."},
 			"amount": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}}),
 		custom("lookup", "Looks an order up in the shop.", map[string]any{"order": map[string]any{"type": "string", "description": "The order's number."}}),
+		custom("stamp", tilded, map[string]any{"mark": map[string]any{"type": "string"}}),
+		custom("zoom", "Zooms in.", map[string]any{"mark": map[string]any{"type": "string"}}),
 	}})
 	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 
@@ -803,13 +806,15 @@ text(first.items[0].path + " " + first.remaining + " " + JSON.stringify(paid));`
 	offer := v.provider.reached("searches", "finished", 30*time.Second).executeOffer(t)
 	if want := declaredSource("custom",
 		declaredTool("tools.custom.lookup", "Looks an order up in the shop.", lookup),
-		"### tools.custom.refund\n````text\n"+fenced+"\n````\n````ts\n"+refund+"\n````"); offer.declared != want || offer.undeclared != "" {
+		"### tools.custom.refund\n````text\n"+fenced+"\n````\n````ts\n"+refund+"\n````",
+		"### tools.custom.stamp\n```text\n"+tilded+"\n```\n```ts\ntools.custom.stamp(input: { mark?: string }): Promise<"+customToolResult+">\n```",
+		declaredTool("tools.custom.zoom", "Zooms in.", "tools.custom.zoom(input: { mark?: string }): Promise<"+customToolResult+">")); offer.declared != want || offer.undeclared != "" {
 		t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand none undeclared", offer.declared, offer.undeclared, want)
 	}
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
-	spaces := `{"items":[{"description":"Custom tools registered by the client.","path":"tools.custom","tools":2,"type":"namespace"}],"remaining":0}`
+	spaces := `{"items":[{"description":"Custom tools registered by the client.","path":"tools.custom","tools":4,"type":"namespace"}],"remaining":0}`
 	exact := `{"items":[{"description":"Looks an order up in the shop.","path":"tools.custom.lookup","signature":` + jsonText(t, lookup) + `,"type":"tool"}],"remaining":0}`
-	limited := `["tools.custom.lookup"] 1`
+	limited := `["tools.custom.lookup"] 3`
 	worded := `["tools.custom.refund","tools.custom.lookup"] 0`
 	first := `tools.custom.refund 1 {"content":[{"text":"Paid back.","type":"text"}],"is_error":false}`
 	v.awaitTheScriptTurn(t, session, "answers", []string{

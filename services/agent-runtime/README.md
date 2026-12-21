@@ -471,10 +471,17 @@ returns, is the types read from the tool's schemas
 (`tools/script_catalog.rs`): a `$ref` into the same schema is followed,
 anything below twelve levels is `unknown`, a property's description is a `//`
 comment above it, and the `minimum` and `maximum` of a number of the input
-follow its type as a comment. A signature is rendered within 16,384 bytes:
-one that needs more is rendered without the properties' descriptions, and one
-that still needs more, as one whose properties each refer back to it, is
-shown as `(input: unknown): Promise<unknown>`.
+follow its type as a comment. Alternatives (`anyOf`, `oneOf`, an `enum`, a
+list of types) that read as one type are written once, and only what is
+written counts toward the length. A signature is rendered within 16,384
+bytes: one that needs more is rendered without the properties' descriptions,
+and one that still needs more, as one whose properties each refer back to it,
+is shown as `<path>(input: unknown): Promise<unknown>`. One rendering reads
+at most eight times that length (`MOST_RENDERED`), alternatives it then drops
+included, and past it the signature is also the one with `unknown`. A tool
+whose path leaves no room for even that signature is declared nowhere in the
+description, and `tools.tool_search` returns it with its whole path and the
+signature `(input: unknown): Promise<unknown>`.
 
 The life of a script (`crates/core/src/thread/scripts.rs`):
 
