@@ -8,7 +8,7 @@ use crate::ports::script_port::{
 };
 use crate::session_config::{McpToolset, ToolPolicy};
 use crate::tools::catalog::Tool;
-use crate::tools::script_catalog::{CUSTOM, Entry, Listed, Space, path_of, returns_of_mcp};
+use crate::tools::script_catalog::{CUSTOM, Entry, ReturnType, Space, path_of};
 
 const ROUNDS: [u32; 64] = [
     0x428a_2f98,
@@ -279,21 +279,10 @@ pub fn entries_of(source: &Source<'_>, list: &ServerList) -> Vec<Entry> {
                 title: tool.title.clone(),
                 description: Arc::clone(&tool.description),
                 input_schema: serde_json::from_str(&tool.input_schema).unwrap_or(Value::Null),
-                returns: returns_of_mcp(output.as_ref()),
+                returns: ReturnType::McpOutput(output),
             }
         })
         .collect()
-}
-
-pub fn listed_of(source: &Source<'_>, list: &ServerList) -> Vec<Listed> {
-    let mut listed: Vec<Listed> = enabled(source, list)
-        .map(|tool| Listed {
-            path: path_of(Some(&source.namespace), &tool.name),
-            description: Arc::clone(&tool.description),
-        })
-        .collect();
-    listed.sort_by(|one, other| one.path.as_bytes().cmp(other.path.as_bytes()));
-    listed
 }
 
 pub const TARGET: &str = "computer_id";

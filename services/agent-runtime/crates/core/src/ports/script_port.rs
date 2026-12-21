@@ -14,6 +14,7 @@ use crate::scope::ThreadScope;
 
 pub const SEARCH_NAMESPACE: &str = "$engine";
 pub const SEARCH_NAME: &str = "search";
+pub const TOOL_SEARCH_NAME: &str = "tool_search";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the code-mode session has ended")]

@@ -91,6 +91,10 @@ func scriptStormMustReach() []string {
 		"requests to the model that name the now-and-then tool",
 		"commands that ended with another exit code than 0 and whose report their script and the model read",
 		"calls a machine reported after the storm saw their result",
+		"requests for a summary that offer execute as their thread's stored prompt describes it",
+		"requests after a summary replaced the history that offer execute as the swap stored it",
+		"requests that offer execute as the stored prompt describes it after their thread was loaded again",
+		"requests that offer another description of execute than before the swap that stored it",
 	}
 }
 
@@ -2652,11 +2656,18 @@ func (s *scriptStorm) verifies() {
 	}
 	lists := map[string]bool{}
 	for _, arrival := range state.Arrivals {
-		if arrival.Role == "reviewer" || !strings.Contains(arrival.Body, scriptToolListLead[:strings.Index(scriptToolListLead, "(")]) {
+		if arrival.Role == "reviewer" {
 			continue
 		}
 		of := arrival.Session + " " + arrival.Thread
-		listed := arrival.scriptToolList(t)
+		offer, offered, err := executeOfferOf(arrival.Body)
+		if err != nil {
+			t.Errorf("request %d to the model, of %s: %v", arrival.Sequence, of, err)
+		}
+		if !offered || err != nil {
+			continue
+		}
+		listed := offer.undeclared + "\n" + offer.declared
 		if !slices.ContainsFunc(s.sessions, func(session *scriptStormSession) bool { return session.marker == arrival.Session && session.remote }) {
 			if strings.Contains(listed, "tools."+remoteMcpGitHub+".") {
 				t.Errorf("request %d to the model, of %s, names tools of %s in the tool list of execute; its Session has no remote MCP server:\n%s", arrival.Sequence, of, remoteMcpGitHub, listed)
@@ -2914,6 +2925,7 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 	calls, running, since := map[string]spokenBlock{}, map[string]string{}, map[string]int{}
 	lastMessage := 0
 	spoken, shown := s.theSpokenTo(session, thread, arrivals)
+	s.theOffersOfExecuteAreTheStoredOnes(session, thread, arrivals, shown)
 	for at, block := range spoken {
 		switch {
 		case block.kind == "tool_use":
@@ -2972,6 +2984,134 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 type scriptStormShown struct {
 	through           map[int]int
 	replaced, summary map[int]bool
+	swaps             map[int]int
+}
+
+type storedPrompt struct {
+	executes []string
+	at       time.Time
+}
+
+func (s *scriptStorm) thePromptsStoredFor(session *scriptStormSession, thread, id string) []storedPrompt {
+	s.t.Helper()
+	own := func(scope *agentcontrollerv1.RuntimeScope) bool {
+		return scope.GetSessionId() == session.id && scope.GetSessionThreadId() == id
+	}
+	execute := func(definitions string) string {
+		offer, offered, err := executeOfferOf(`{"tools":` + definitions + `}`)
+		if err != nil || !offered {
+			s.t.Errorf("a prompt stored for the thread %s of %s offers execute = %v, with the fault %v; want it offered", thread, session.marker, offered, err)
+		}
+		return offer.description
+	}
+	var first, unanswered storedPrompt
+	for _, call := range s.v.controller.callsOf("StoreThreadPrompt") {
+		request := decoded(s.t, call.request, &agentcontrollerv1.StoreThreadPromptRequest{})
+		switch {
+		case !own(request.GetScope()):
+		case len(call.answers) == 0:
+			if unanswered.executes == nil {
+				unanswered.at = call.began
+			}
+			unanswered.executes = append(unanswered.executes, execute(request.GetToolDefinitionsJson()))
+		case decoded(s.t, call.answers[0], &agentcontrollerv1.StoreThreadPromptResponse{}).GetStored() != nil:
+			first = storedPrompt{executes: []string{execute(request.GetToolDefinitionsJson())}, at: call.began}
+		}
+	}
+	if first.executes == nil {
+		first = unanswered
+	}
+	var stored []storedPrompt
+	if first.executes != nil {
+		stored = append(stored, first)
+	}
+	var order []string
+	swaps, committed := map[string]*storedPrompt{}, map[string]bool{}
+	for _, call := range s.v.controller.callsOf("CommitCompaction") {
+		request := decoded(s.t, call.request, &agentcontrollerv1.CommitCompactionRequest{})
+		summary := request.GetModelRequestId()
+		if !own(request.GetScope()) || committed[summary] {
+			continue
+		}
+		commits := len(call.answers) > 0 && decoded(s.t, call.answers[0], &agentcontrollerv1.CommitCompactionResponse{}).GetCommitted() != nil
+		if !commits && len(call.answers) > 0 {
+			continue
+		}
+		if swaps[summary] == nil {
+			swaps[summary] = &storedPrompt{at: call.began}
+			order = append(order, summary)
+		}
+		if commits {
+			swaps[summary].executes, committed[summary] = nil, true
+		}
+		swaps[summary].executes = append(swaps[summary].executes, execute(request.GetToolDefinitionsJson()))
+	}
+	for _, summary := range order {
+		if committed[summary] || s.c.count(`SELECT count(*) FROM session_thread_summaries WHERE session_id = $1 AND model_request_id = $2 AND state = 'swapped'`, session.id, summary) > 0 {
+			stored = append(stored, *swaps[summary])
+		}
+	}
+	var definitions string
+	if err := s.c.admin.QueryRow(`SELECT tool_definitions_json FROM session_thread_prompts WHERE session_id = $1 AND session_thread_id = $2`, session.id, id).Scan(&definitions); err != nil ||
+		len(stored) == 0 || !slices.Contains(stored[len(stored)-1].executes, execute(definitions)) {
+		s.t.Errorf("the prompt of the thread %s of %s, read with %v, does not describe execute as the last of the %d times a Runtime stored it or swapped it in", thread, session.marker, err, len(stored))
+		return nil
+	}
+	return stored
+}
+
+func (s *scriptStorm) theOffersOfExecuteAreTheStoredOnes(session *scriptStormSession, thread string, arrivals []providerArrival, shown scriptStormShown) {
+	s.t.Helper()
+	id := s.c.mainThread(session.id)
+	if thread != "main" {
+		if err := s.c.admin.QueryRow(`SELECT id FROM session_threads WHERE session_id = $1 AND task_name = $2`, session.id, thread).Scan(&id); err != nil {
+			s.t.Fatalf("the thread named %s of %s: %v", thread, session.marker, err)
+		}
+	}
+	stored := s.thePromptsStoredFor(session, thread, id)
+	if stored == nil {
+		return
+	}
+	var loads []time.Time
+	for _, call := range s.v.controller.callsOf("LoadContext") {
+		if scope := decoded(s.t, call.request, &agentcontrollerv1.LoadContextRequest{}).GetScope(); call.ended && call.code == codes.OK && scope.GetSessionId() == session.id && scope.GetSessionThreadId() == id {
+			loads = append(loads, call.closed)
+		}
+	}
+	for _, arrival := range arrivals {
+		swaps, judged := shown.swaps[arrival.Sequence]
+		if arrival.Session != session.marker || arrival.Thread != thread || arrival.Role == "reviewer" || !judged {
+			continue
+		}
+		offer, offered, err := executeOfferOf(arrival.Body)
+		switch {
+		case err != nil:
+		case !offered:
+			s.t.Errorf("request %d of the thread %s of %s offers no execute; every request of a thread that runs scripts offers it", arrival.Sequence, thread, session.marker)
+		case swaps >= len(stored):
+			s.t.Errorf("request %d of the thread %s of %s holds a history that %d summaries replaced; the thread's prompt was swapped %d times", arrival.Sequence, thread, session.marker, swaps, len(stored)-1)
+		case !slices.Contains(stored[swaps].executes, offer.description):
+			differs, held := 0, stored[swaps].executes[0]
+			for differs < len(held) && differs < len(offer.description) && held[differs] == offer.description[differs] {
+				differs++
+			}
+			s.t.Errorf("request %d of the thread %s of %s offers a description of execute that from byte %d reads %q; the prompt stored for the thread after %d swaps reads %q there",
+				arrival.Sequence, thread, session.marker, differs, offer.description[differs:min(len(offer.description), differs+80)], swaps, held[differs:min(len(held), differs+80)])
+		default:
+			if shown.summary[arrival.Sequence] {
+				s.reached["requests for a summary that offer execute as their thread's stored prompt describes it"]++
+			}
+			if swaps > 0 {
+				s.reached["requests after a summary replaced the history that offer execute as the swap stored it"]++
+				if !slices.ContainsFunc(stored[swaps-1].executes, func(before string) bool { return slices.Contains(stored[swaps].executes, before) }) {
+					s.reached["requests that offer another description of execute than before the swap that stored it"]++
+				}
+			}
+			if slices.ContainsFunc(loads, func(load time.Time) bool { return load.After(stored[swaps].at) && load.UnixMilli() < arrival.At }) {
+				s.reached["requests that offer execute as the stored prompt describes it after their thread was loaded again"]++
+			}
+		}
+	}
 }
 
 func asksForASummary(block spokenBlock) bool {
@@ -3101,9 +3241,9 @@ func (s *scriptStorm) askedOfTheGatewayFor(session *scriptStormSession, thread s
 
 func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, arrivals []providerArrival) ([]spokenBlock, scriptStormShown) {
 	s.t.Helper()
-	shown := scriptStormShown{through: map[int]int{}, replaced: map[int]bool{}, summary: map[int]bool{}}
+	shown := scriptStormShown{through: map[int]int{}, replaced: map[int]bool{}, summary: map[int]bool{}, swaps: map[int]int{}}
 	var all, before []spokenBlock
-	asked := 0
+	asked, swaps := 0, 0
 	var own []providerArrival
 	var histories [][]spokenBlock
 	for _, arrival := range arrivals {
@@ -3136,6 +3276,7 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 	for at, arrival := range own {
 		now := histories[at]
 		if shown.summary[arrival.Sequence] {
+			shown.swaps[arrival.Sequence] = swaps
 			s.reached["summaries the model was asked for"]++
 			after := at + 1
 			for after < len(own) && shown.summary[own[after].Sequence] {
@@ -3278,6 +3419,7 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 				rest = rest[after:]
 			}
 			fresh = append(kept[seen:], rest...)
+			swaps++
 			s.reached["histories a summary replaced"]++
 			if seen > 0 {
 				s.reached["summaries that kept what a request had shown"]++
@@ -3289,7 +3431,7 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 				all = append(all, block)
 			}
 		}
-		shown.through[arrival.Sequence] = len(all)
+		shown.through[arrival.Sequence], shown.swaps[arrival.Sequence] = len(all), swaps
 		before = now
 		asked++
 	}

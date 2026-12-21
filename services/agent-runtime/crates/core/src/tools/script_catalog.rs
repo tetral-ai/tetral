@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
+use crate::ids::ByteCount;
 use crate::session_config::SessionConfig;
 use crate::tools::catalog::{Tool, Toolbox};
 
@@ -10,15 +11,19 @@ pub const NOT_AVAILABLE: &str = "tool not available";
 pub const CUSTOM: &str = "custom";
 const CUSTOM_DESCRIPTION: &str = "Custom tools registered by the client.";
 const BAD_LIMIT: &str = "limit must be a positive integer";
-const MOST_TOOL_LINES: usize = 200;
-const LONGEST_SUMMARY: usize = 200;
 const LONGEST_SIGNATURE: usize = 16_384;
+const MOST_RENDERED: usize = 8 * LONGEST_SIGNATURE;
+const LINE_ENDS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 const DEEPEST_TYPE: usize = 12;
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
 const UNKNOWN: &str = "unknown";
 const OPEN_OBJECT: &str = "{ [key: string]: unknown }";
 const TOOL_ERROR: &str = "{ kind: string; message: string; path?: string; detail?: unknown }";
+const CUSTOM_RETURNS: &str = "{ content: unknown[]; is_error?: boolean }";
+const NO_DECLARATION: &str = "None.";
+const UNDECLARED_HEADING: &str = "Not declared below:";
+const LEAST_FENCE: usize = 3;
 const THREAD_STATUS: &str = "\"idle\" | \"running\" | \"requires_action\" | \"closed_for_runtime\" | \"rescheduling\" | \"terminated\" | \"failed\"";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +35,13 @@ pub struct Entry {
     pub title: Option<Arc<str>>,
     pub description: Arc<str>,
     pub input_schema: Value,
-    pub returns: String,
+    pub returns: ReturnType,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReturnType {
+    Fixed(String),
+    McpOutput(Option<Value>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,22 +56,22 @@ pub struct Catalog {
     spaces: Vec<Space>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Listing {
-    Tools(Vec<Listed>),
+    Tools(Vec<Entry>),
     Unlisted,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Listed {
-    pub path: String,
-    pub description: Arc<str>,
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceListing {
+    pub namespace: Arc<str>,
+    pub listing: Listing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SourceListing {
-    pub source: Arc<str>,
-    pub listing: Listing,
+pub struct Declared {
+    pub undeclared: String,
+    pub declarations: String,
 }
 
 fn is_an_identifier(name: &str) -> bool {
@@ -129,7 +140,7 @@ impl Catalog {
                 title: None,
                 description: spec.description,
                 input_schema: serde_json::from_str(&spec.input_schema).unwrap_or(Value::Null),
-                returns: built_in_returns(tool),
+                returns: ReturnType::Fixed(built_in_returns(tool)),
             });
         }
         if !config.tool_policy.custom.is_empty() {
@@ -138,18 +149,7 @@ impl Catalog {
                 description: CUSTOM_DESCRIPTION.into(),
             });
         }
-        for tool in &config.tool_policy.custom {
-            catalog.entries.push(Entry {
-                path: path_of(Some(CUSTOM), &tool.name),
-                namespace: Some(CUSTOM.into()),
-                name: Arc::clone(&tool.name),
-                server: None,
-                title: None,
-                description: Arc::clone(&tool.description),
-                input_schema: serde_json::from_str(&tool.input_schema).unwrap_or(Value::Null),
-                returns: "{ content: unknown[]; is_error?: boolean }".to_owned(),
-            });
-        }
+        catalog.entries.extend(custom_entries(config));
         catalog.sort();
         catalog
     }
@@ -170,98 +170,190 @@ impl Catalog {
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
+}
 
-    pub fn listed(&self, namespace: &str) -> Vec<Listed> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.namespace.as_deref() == Some(namespace))
-            .map(|entry| Listed {
-                path: entry.path.clone(),
-                description: Arc::clone(&entry.description),
-            })
-            .collect()
+pub fn custom_entries(config: &SessionConfig) -> Vec<Entry> {
+    config
+        .tool_policy
+        .custom
+        .iter()
+        .map(|tool| Entry {
+            path: path_of(Some(CUSTOM), &tool.name),
+            namespace: Some(CUSTOM.into()),
+            name: Arc::clone(&tool.name),
+            server: None,
+            title: None,
+            description: Arc::clone(&tool.description),
+            input_schema: serde_json::from_str(&tool.input_schema).unwrap_or(Value::Null),
+            returns: ReturnType::Fixed(CUSTOM_RETURNS.to_owned()),
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fitted {
+    Some,
+    None,
+}
+
+fn search_of(namespace: &str) -> String {
+    format!("use await tools.tool_search({{ query: \"...\", namespace: \"{namespace}\" }})")
+}
+
+fn unlisted_line(namespace: &str) -> String {
+    format!(
+        "- {namespace}: tools not listed now; {}",
+        search_of(namespace)
+    )
+}
+
+fn omitted_line(namespace: &str, omitted: usize, fitted: Fitted) -> String {
+    let more = match fitted {
+        Fitted::Some => " more",
+        Fitted::None => "",
+    };
+    let tools = if omitted == 1 { "tool" } else { "tools" };
+    format!(
+        "- {namespace}: {omitted}{more} {tools} omitted; {}",
+        search_of(namespace)
+    )
+}
+
+fn longest_line(source: &SourceListing) -> usize {
+    match &source.listing {
+        Listing::Unlisted => unlisted_line(&source.namespace).len(),
+        Listing::Tools(tools) if tools.is_empty() => 0,
+        Listing::Tools(tools) => {
+            let none_fits = omitted_line(&source.namespace, tools.len(), Fitted::None).len();
+            let some_fit = match tools.len() - 1 {
+                0 => 0,
+                left => omitted_line(&source.namespace, left, Fitted::Some).len(),
+            };
+            none_fits.max(some_fit)
+        }
     }
 }
 
-pub fn summary(description: &str) -> String {
-    let mut collapsed = String::with_capacity(description.len());
-    for word in description.split_whitespace() {
-        if !collapsed.is_empty() {
-            collapsed.push(' ');
-        }
-        collapsed.push_str(word);
+fn undeclared(lines: &[String]) -> String {
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n{UNDECLARED_HEADING}\n{}\n", lines.join("\n"))
     }
-    let mut end = collapsed.len();
-    let mut characters = collapsed.char_indices().peekable();
-    while let Some((at, character)) = characters.next() {
-        if matches!(character, '.' | '!' | '?')
-            && characters.peek().is_none_or(|(_, next)| *next == ' ')
-        {
-            end = at + character.len_utf8();
-            break;
-        }
-    }
-    let sentence = &collapsed[..end];
-    if sentence.chars().count() <= LONGEST_SUMMARY {
-        return sentence.to_owned();
-    }
-    let mut cut: String = sentence.chars().take(LONGEST_SUMMARY - 1).collect();
-    cut.push('…');
-    cut
 }
 
-pub fn tool_list(sources: &[SourceListing]) -> String {
-    if sources.is_empty() {
-        return "None.".to_owned();
+fn reserve(sources: &[&SourceListing]) -> usize {
+    let lines: Vec<usize> = sources
+        .iter()
+        .map(|source| longest_line(source))
+        .filter(|longest| *longest > 0)
+        .collect();
+    if lines.is_empty() {
+        0
+    } else {
+        UNDECLARED_HEADING.len() + 2 + lines.iter().map(|line| line + 1).sum::<usize>()
     }
+}
+
+fn fence(body: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for character in body.chars() {
+        run = if character == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    "`".repeat(LEAST_FENCE.max(longest + 1))
+}
+
+fn opens_a_fence(description: &str) -> bool {
+    description.split(LINE_ENDS).any(|line| {
+        let line = line.trim_start();
+        line.starts_with("```") || line.starts_with("~~~")
+    })
+}
+
+fn declaration(entry: &Entry) -> Option<String> {
+    let signature = fitting(entry)?;
+    let ticks = fence(&signature);
+    let description = entry.description.trim();
+    let mut block = format!("### {}\n", entry.path);
+    if opens_a_fence(description) {
+        let ticks = fence(description);
+        block.push_str(&format!("{ticks}text\n{description}\n{ticks}\n"));
+    } else if !description.is_empty() {
+        block.push_str(description);
+        block.push('\n');
+    }
+    block.push_str(&format!("{ticks}ts\n{signature}\n{ticks}"));
+    Some(block)
+}
+
+fn bytes(count: ByteCount) -> usize {
+    usize::try_from(count.0).unwrap_or(usize::MAX)
+}
+
+pub fn declared(sources: &[SourceListing], within: ByteCount, cap: ByteCount) -> Declared {
+    let mut ordered: Vec<&SourceListing> = sources.iter().collect();
+    ordered.sort_by(|one, other| {
+        (&*one.namespace != CUSTOM, one.namespace.as_bytes())
+            .cmp(&(&*other.namespace != CUSTOM, other.namespace.as_bytes()))
+    });
+    let mut left = bytes(within)
+        .saturating_sub(reserve(&ordered))
+        .min(bytes(cap));
+    let mut declarations = String::new();
     let mut lines = Vec::new();
-    let mut left = MOST_TOOL_LINES;
-    for source in sources {
-        match &source.listing {
-            Listing::Unlisted => lines.push(format!(
-                "{}: tools not listed now; use search()",
-                source.source
-            )),
-            Listing::Tools(tools) if tools.len() > left => lines.push(format!(
-                "{}: {} tools; use search()",
-                source.source,
-                tools.len()
-            )),
-            Listing::Tools(tools) => {
-                left -= tools.len();
-                lines.push(format!("{}:", source.source));
-                for tool in tools {
-                    let summary = summary(&tool.description);
-                    lines.push(if summary.is_empty() {
-                        format!("- {}", tool.path)
-                    } else {
-                        format!("- {}: {summary}", tool.path)
-                    });
-                }
+    for source in ordered {
+        let tools = match &source.listing {
+            Listing::Tools(tools) => tools,
+            Listing::Unlisted => {
+                lines.push(unlisted_line(&source.namespace));
+                continue;
             }
+        };
+        let mut sorted: Vec<&Entry> = tools.iter().collect();
+        sorted.sort_by(|one, other| one.path.as_bytes().cmp(other.path.as_bytes()));
+        let mut fitted = 0;
+        for entry in sorted {
+            let Some(declaration) = declaration(entry) else {
+                continue;
+            };
+            let mut piece = String::new();
+            if !declarations.is_empty() {
+                piece.push_str("\n\n");
+            }
+            if fitted == 0 {
+                piece.push_str(&format!("## {}\n", source.namespace));
+            }
+            piece.push_str(&declaration);
+            if piece.len() > left {
+                continue;
+            }
+            left -= piece.len();
+            declarations.push_str(&piece);
+            fitted += 1;
+        }
+        match tools.len() - fitted {
+            0 => {}
+            omitted if fitted == 0 => {
+                lines.push(omitted_line(&source.namespace, omitted, Fitted::None));
+            }
+            omitted => lines.push(omitted_line(&source.namespace, omitted, Fitted::Some)),
         }
     }
-    lines.join("\n")
+    if declarations.is_empty() {
+        declarations.push_str(NO_DECLARATION);
+    }
+    Declared {
+        undeclared: undeclared(&lines),
+        declarations,
+    }
 }
 
 fn literal(value: &Value) -> String {
     match value {
         Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Null => value.to_string(),
         Value::Array(_) | Value::Object(_) => UNKNOWN.to_owned(),
-    }
-}
-
-fn union(types: Vec<String>) -> String {
-    let mut kept: Vec<String> = Vec::with_capacity(types.len());
-    for rendered in types {
-        if !kept.contains(&rendered) {
-            kept.push(rendered);
-        }
-    }
-    if kept.is_empty() {
-        UNKNOWN.to_owned()
-    } else {
-        kept.join(" | ")
     }
 }
 
@@ -278,20 +370,77 @@ fn property_name(name: &str) -> String {
     }
 }
 
-struct Room(usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PropertyProse {
+    Shown,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NumericBounds {
+    Shown,
+    Hidden,
+}
+
+#[derive(Clone, Copy)]
+struct Style {
+    prose: PropertyProse,
+    bounds: NumericBounds,
+}
+
+struct Room {
+    left: usize,
+    work: usize,
+}
 
 impl Room {
+    fn spend(&mut self, bytes: usize) -> Option<()> {
+        self.left = self.left.checked_sub(bytes)?;
+        self.work = self.work.checked_sub(bytes)?;
+        Some(())
+    }
+
     fn holds(&mut self, text: String) -> Option<String> {
-        self.0 = self.0.checked_sub(text.len().max(1))?;
+        self.spend(text.len())?;
         Some(text)
     }
 }
 
-fn type_of(schema: &Value) -> Option<String> {
-    typed(schema, schema, 0, &mut Room(LONGEST_SIGNATURE))
+fn union<T>(
+    members: impl IntoIterator<Item = T>,
+    room: &mut Room,
+    mut render: impl FnMut(T, &mut Room) -> Option<String>,
+) -> Option<String> {
+    let whole = room.left;
+    let mut kept: Vec<String> = Vec::new();
+    for member in members {
+        let mut alone = Room {
+            left: whole,
+            work: room.work,
+        };
+        let rendered = render(member, &mut alone)?;
+        room.work = alone.work;
+        if kept.contains(&rendered) {
+            continue;
+        }
+        let separator = if kept.is_empty() { 0 } else { " | ".len() };
+        room.left = room.left.checked_sub(separator + rendered.len())?;
+        room.work = room.work.checked_sub(separator)?;
+        kept.push(rendered);
+    }
+    if kept.is_empty() {
+        return room.holds(UNKNOWN.to_owned());
+    }
+    Some(kept.join(" | "))
 }
 
-fn typed(root: &Value, schema: &Value, depth: usize, room: &mut Room) -> Option<String> {
+fn typed(
+    root: &Value,
+    schema: &Value,
+    depth: usize,
+    style: Style,
+    room: &mut Room,
+) -> Option<String> {
     let Some(schema) = schema.as_object() else {
         return room.holds(UNKNOWN.to_owned());
     };
@@ -300,7 +449,7 @@ fn typed(root: &Value, schema: &Value, depth: usize, room: &mut Room) -> Option<
     }
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
         return match referenced(root, reference) {
-            Some(target) => typed(root, target, depth + 1, room),
+            Some(target) => typed(root, target, depth + 1, style, room),
             None => room.holds(UNKNOWN.to_owned()),
         };
     }
@@ -308,43 +457,58 @@ fn typed(root: &Value, schema: &Value, depth: usize, room: &mut Room) -> Option<
         return room.holds(literal(value));
     }
     if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-        let mut literals = Vec::with_capacity(values.len());
-        for value in values {
-            literals.push(room.holds(literal(value))?);
-        }
-        return Some(union(literals));
+        return union(values, room, |value, room| room.holds(literal(value)));
     }
     for alternatives in ["anyOf", "oneOf"] {
         if let Some(schemas) = schema.get(alternatives).and_then(Value::as_array) {
-            let mut types = Vec::with_capacity(schemas.len());
-            for schema in schemas {
-                types.push(typed(root, schema, depth + 1, room)?);
-            }
-            return if types.is_empty() {
-                room.holds(UNKNOWN.to_owned())
-            } else {
-                Some(union(types))
-            };
+            return union(schemas, room, |schema, room| {
+                typed(root, schema, depth + 1, style, room)
+            });
         }
     }
     match schema.get("type") {
-        Some(Value::String(named)) => named_type(root, schema, named, depth, room),
-        Some(Value::Array(named)) => {
-            let mut types = Vec::with_capacity(named.len());
-            for named in named {
-                types.push(match named.as_str() {
-                    Some(named) => named_type(root, schema, named, depth, room)?,
-                    None => room.holds(UNKNOWN.to_owned())?,
-                });
-            }
-            if types.is_empty() {
-                room.holds(UNKNOWN.to_owned())
-            } else {
-                Some(union(types))
-            }
-        }
+        Some(Value::String(named)) => named_type(root, schema, named, depth, style, room),
+        Some(Value::Array(named)) => union(named, room, |named, room| match named.as_str() {
+            Some(named) => named_type(root, schema, named, depth, style, room),
+            None => room.holds(UNKNOWN.to_owned()),
+        }),
         _ => room.holds(UNKNOWN.to_owned()),
     }
+}
+
+fn number(schema: &Map<String, Value>, bounds: NumericBounds) -> String {
+    let bound = |name: &str| {
+        schema
+            .get(name)
+            .and_then(Value::as_number)
+            .map(|bound| format!("{name}: {bound}"))
+    };
+    let shown: Vec<String> = match bounds {
+        NumericBounds::Shown => ["minimum", "maximum"]
+            .into_iter()
+            .filter_map(bound)
+            .collect(),
+        NumericBounds::Hidden => Vec::new(),
+    };
+    if shown.is_empty() {
+        "number".to_owned()
+    } else {
+        format!("number /* {} */", shown.join(", "))
+    }
+}
+
+fn prose_of(property: &Value) -> Vec<&str> {
+    property
+        .get("description")
+        .and_then(Value::as_str)
+        .map(|description| {
+            description
+                .split(LINE_ENDS)
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn named_type(
@@ -352,23 +516,26 @@ fn named_type(
     schema: &Map<String, Value>,
     named: &str,
     depth: usize,
+    style: Style,
     room: &mut Room,
 ) -> Option<String> {
     match named {
         "string" => room.holds("string".to_owned()),
-        "number" | "integer" => room.holds("number".to_owned()),
+        "number" | "integer" => room.holds(number(schema, style.bounds)),
         "boolean" => room.holds("boolean".to_owned()),
         "null" => room.holds("null".to_owned()),
         "array" => {
             let items = match schema.get("items") {
-                Some(items) => typed(root, items, depth + 1, room)?,
+                Some(items) => typed(root, items, depth + 1, style, room)?,
                 None => room.holds(UNKNOWN.to_owned())?,
             };
-            Some(if items.contains(' ') {
-                format!("({items})[]")
+            if items.contains([' ', '\n']) {
+                room.spend("()[]".len())?;
+                Some(format!("({items})[]"))
             } else {
-                format!("{items}[]")
-            })
+                room.spend("[]".len())?;
+                Some(format!("{items}[]"))
+            }
         }
         "object" => {
             let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
@@ -382,6 +549,10 @@ fn named_type(
                 .and_then(Value::as_array)
                 .map(|required| required.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
+            let commented = style.prose == PropertyProse::Shown
+                && properties
+                    .values()
+                    .any(|property| !prose_of(property).is_empty());
             let mut fields = Vec::with_capacity(properties.len());
             for (name, property) in properties {
                 let mark = if required.contains(&name.as_str()) {
@@ -390,32 +561,80 @@ fn named_type(
                     "?"
                 };
                 let name = room.holds(property_name(name))?;
-                let rendered = typed(root, property, depth + 1, room)?;
-                fields.push(format!("{name}{mark}: {rendered}"));
+                room.spend(mark.len() + ": ".len())?;
+                let rendered = typed(root, property, depth + 1, style, room)?;
+                if !commented {
+                    fields.push(format!("{name}{mark}: {rendered}"));
+                    continue;
+                }
+                let mut field = String::new();
+                for line in prose_of(property) {
+                    field.push_str(&room.holds(format!("  // {line}\n"))?);
+                }
+                room.spend("  ;\n".len() + "  ".len() * rendered.matches('\n').count())?;
+                field.push_str(&format!(
+                    "  {name}{mark}: {};\n",
+                    rendered.replace('\n', "\n  ")
+                ));
+                fields.push(field);
             }
-            Some(format!("{{ {} }}", fields.join("; ")))
+            if commented {
+                room.spend("{\n}".len())?;
+                Some(format!("{{\n{}}}", fields.concat()))
+            } else {
+                room.spend("{  }".len() + "; ".len() * (fields.len() - 1))?;
+                Some(format!("{{ {} }}", fields.join("; ")))
+            }
         }
         _ => room.holds(UNKNOWN.to_owned()),
     }
 }
 
-pub fn returns_of_mcp(output_schema: Option<&Value>) -> String {
-    let structured = match output_schema {
-        Some(schema) => type_of(schema),
-        None => Some(OPEN_OBJECT.to_owned()),
+fn rendered(entry: &Entry, prose: PropertyProse) -> Option<String> {
+    let mut room = Room {
+        left: LONGEST_SIGNATURE,
+        work: MOST_RENDERED,
     };
-    match structured {
-        Some(structured) => format!("CallToolResult<{structured}>"),
-        None => UNKNOWN.to_owned(),
-    }
+    let shown = Style {
+        prose,
+        bounds: NumericBounds::Shown,
+    };
+    let hidden = Style {
+        prose,
+        bounds: NumericBounds::Hidden,
+    };
+    let schema = &entry.input_schema;
+    let input = typed(schema, schema, 0, shown, &mut room)?;
+    let returns = match &entry.returns {
+        ReturnType::Fixed(returns) => room.holds(returns.clone())?,
+        ReturnType::McpOutput(None) => room.holds(format!("CallToolResult<{OPEN_OBJECT}>"))?,
+        ReturnType::McpOutput(Some(schema)) => {
+            let structured = typed(schema, schema, 0, hidden, &mut room)?;
+            room.spend("CallToolResult<>".len())?;
+            format!("CallToolResult<{structured}>")
+        }
+    };
+    room.spend(entry.path.len() + "(input: ): Promise<>".len())?;
+    Some(format!(
+        "{}(input: {input}): Promise<{returns}>",
+        entry.path
+    ))
+}
+
+fn untyped(path: &str) -> String {
+    format!("{path}(input: {UNKNOWN}): Promise<{UNKNOWN}>")
+}
+
+fn fitting(entry: &Entry) -> Option<String> {
+    rendered(entry, PropertyProse::Shown)
+        .or_else(|| rendered(entry, PropertyProse::Hidden))
+        .or_else(|| {
+            Some(untyped(&entry.path)).filter(|signature| signature.len() <= LONGEST_SIGNATURE)
+        })
 }
 
 pub fn signature(entry: &Entry) -> String {
-    type_of(&entry.input_schema)
-        .filter(|_| entry.returns != UNKNOWN)
-        .map(|input| format!("{}(input: {input}): Promise<{}>", entry.path, entry.returns))
-        .filter(|whole| whole.len() <= LONGEST_SIGNATURE)
-        .unwrap_or_else(|| format!("{}(input: {UNKNOWN}): Promise<{UNKNOWN}>", entry.path))
+    fitting(entry).unwrap_or_else(|| untyped(""))
 }
 
 fn terms(text: &str) -> Vec<String> {

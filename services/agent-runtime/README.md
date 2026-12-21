@@ -450,18 +450,38 @@ the script host, Agent Controller and the MCP Connector are in
 
 The defaults are written into the two descriptions
 (`assets/tool-definitions.json`), with `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT`
-(8) as the default `limit` of `search()`; a default yield time longer than
-the longest is a configuration error. The description of `execute` also names
-the globals the script host gives a script (`text`, `image`, `search`,
-`store`, `load`, `setTimeout`, `clearTimeout`, `yield_control` and `exit`);
-the host runs all of them but `search`, which the Runtime answers
+(8) as the default `limit` of `tools.tool_search()`; a default yield time
+longer than the longest is a configuration error. The description of
+`execute` also names the globals the script host gives a script (`text`,
+`image`, `store`, `load`, `setTimeout`, `clearTimeout`, `yield_control` and
+`exit`), which the host runs, and `tools.tool_search`, which the Runtime
+answers. The global `search` that earlier descriptions named is answered as
+`tools.tool_search` is and no description names it
 ([the script host](../script-host/README.md#what-the-patch-changes-in-the-host)).
-A tool `search` returns comes with its signature, the types read from the
-tool's schemas (`tools/script_catalog.rs`): a `$ref` into the same schema is
-followed, anything below twelve levels is `unknown`, and the names and types
-of one schema are rendered within 16,384 bytes. A schema that needs more, as
-one whose properties each refer back to it, and a signature longer than 16,384
-bytes are shown as `(input: unknown): Promise<unknown>`.
+
+The description of `execute` declares the tools a script can call, each with
+its whole description and its signature, in at most 64,000 bytes; in a window
+whose ceiling is a smaller number of tokens, the declarations take at most
+that number of bytes. A tool that does not fit is left out whole, and its
+source gets a line that tells how to search it
+([tools of a script](crates/core/README.md#tools-of-a-script)).
+
+A tool's signature, in the description and in what `tools.tool_search`
+returns, is the types read from the tool's schemas
+(`tools/script_catalog.rs`): a `$ref` into the same schema is followed,
+anything below twelve levels is `unknown`, a property's description is a `//`
+comment above it, and the `minimum` and `maximum` of a number of the input
+follow its type as a comment. Alternatives (`anyOf`, `oneOf`, an `enum`, a
+list of types) that read as one type are written once, and only what is
+written counts toward the length. A signature is rendered within 16,384
+bytes: one that needs more is rendered without the properties' descriptions,
+and one that still needs more, as one whose properties each refer back to it,
+is shown as `<path>(input: unknown): Promise<unknown>`. One rendering reads
+at most eight times that length (`MOST_RENDERED`), alternatives it then drops
+included, and past it the signature is also the one with `unknown`. A tool
+whose path leaves no room for even that signature is declared nowhere in the
+description, and `tools.tool_search` returns it with its whole path and the
+signature `(input: unknown): Promise<unknown>`.
 
 The life of a script (`crates/core/src/thread/scripts.rs`):
 

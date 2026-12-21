@@ -41,7 +41,7 @@ missing, out of its bounds or of another form fails the parse with a
 | `TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS` | 190000 | a positive integer of at most 2147483647: how long the Runtime waits for the MCP Connector's answer to one call of a remote MCP tool |
 | `TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS`, `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS` | 10000, 300000 | a positive integer of at most 2147483647, the first at most the second: how long `execute` and `wait` wait for a script before they yield when the model names no time, and the longest time the model may name |
 | `TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS` | 10000 | a positive integer of at most 2147483647: the tokens of a script result's text when the model names none |
-| `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT` | 8 | a positive integer of at most 2147483647: the tools one `search()` returns when the script names no limit |
+| `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT` | 8 | a positive integer of at most 2147483647: the tools one `tools.tool_search()` returns when the script names no limit |
 | `TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES` | 268435456 | a positive integer of at most 2147483647: the heap of one code-mode session |
 | `TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS`, `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS` | the row's `timeoutMs` in `agent-controller-method-policy.json` | a positive integer of at most 2147483647, for a `fixed` or a `size_scaled` row only |
 

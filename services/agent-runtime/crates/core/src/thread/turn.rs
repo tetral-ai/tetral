@@ -506,13 +506,13 @@ where
             window: None,
         });
     }
-    if let Readiness::Unready(failure) = store_prompt(desk, thread, commands).await? {
-        return Ok(Readiness::Unready(failure));
-    }
     let window = match summary::window_of(desk, thread, commands).await {
         Ok(window) => window,
         Err(failure) => return Ok(Readiness::Unready(failure)),
     };
+    if let Readiness::Unready(failure) = store_prompt(desk, thread, commands, &window).await? {
+        return Ok(Readiness::Unready(failure));
+    }
     summary::drained(thread)?;
     let mut changed = 0;
     let mut detail = None;
@@ -718,6 +718,7 @@ async fn store_prompt<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
+    window: &Window,
 ) -> Result<Readiness, Halt>
 where
     B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
@@ -742,7 +743,7 @@ where
         Err(failure) => return Ok(Readiness::Unready(failure)),
     };
     let servers = scripts::listed_sources(desk, thread, commands).await;
-    let offer = script_offer(thread.scripts.defaults(), &config, servers);
+    let offer = script_offer(thread.scripts.defaults(), &config, servers, window.ceiling);
     let frozen = build_prompt(&config, &machine_table, &settings, &thread.toolbox, &offer);
     let announced = current_state(&config, &machine_table, &thread.toolbox);
     let stored = through(

@@ -854,7 +854,7 @@ where
         }
     };
     let servers = scripts::listed_sources(desk, thread, commands).await;
-    let offer = script_offer(thread.scripts.defaults(), &config, servers);
+    let offer = script_offer(thread.scripts.defaults(), &config, servers, window.ceiling);
     let frozen = build_prompt(&config, &machine_table, &settings, &thread.toolbox, &offer);
     let announced = current_state(&config, &machine_table, &thread.toolbox);
     let Some(expected) = thread.stored.prompt.as_ref().map(|prompt| prompt.version) else {

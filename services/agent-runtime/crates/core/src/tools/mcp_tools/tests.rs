@@ -169,81 +169,6 @@ fn a_server_whose_toolset_leaves_no_tool_enabled_is_offered_by_no_list_and_keeps
 }
 
 #[test]
-fn the_entries_of_a_source_are_its_enabled_tools_under_their_paths() {
-    let config = config(
-        &["git.hub"],
-        json!([{
-            "type": "mcp_toolset",
-            "mcp_server_name": "git.hub",
-            "configs": [{"name": "drop", "enabled": false}],
-        }]),
-    );
-    let sources = sources(&config.tool_policy);
-    let tool = |name: &str, output: Option<&str>| ListedTool {
-        name: name.into(),
-        title: None,
-        description: format!("Does {name}.").into(),
-        input_schema:
-            r#"{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}"#.into(),
-        output_schema: output.map(Into::into),
-        hints: Hints::default(),
-    };
-    let list = ServerList {
-        title: Some("GitHub".into()),
-        tools: vec![
-            tool("get-issue", None),
-            tool("drop", None),
-            tool(
-                "count",
-                Some(
-                    r#"{"type":"object","properties":{"total":{"type":"number"}},"required":["total"]}"#,
-                ),
-            ),
-        ],
-    };
-    let entries = entries_of(&sources[0], &list);
-    let shown: Vec<(String, String)> = entries
-        .iter()
-        .map(|entry| (entry.path.clone(), entry.returns.clone()))
-        .collect();
-    assert_eq!(
-        (
-            space_of(&sources[0], &list),
-            shown,
-            listed_of(&sources[0], &list),
-            unlisted(&sources[0].namespace, ListFailure::TimedOut),
-        ),
-        (
-            Space {
-                namespace: "git_hub".into(),
-                description: "GitHub".into(),
-            },
-            vec![
-                (
-                    "tools.git_hub[\"get-issue\"]".to_owned(),
-                    "CallToolResult<{ [key: string]: unknown }>".to_owned(),
-                ),
-                (
-                    "tools.git_hub.count".to_owned(),
-                    "CallToolResult<{ total: number }>".to_owned(),
-                ),
-            ],
-            vec![
-                Listed {
-                    path: "tools.git_hub.count".to_owned(),
-                    description: "Does count.".into(),
-                },
-                Listed {
-                    path: "tools.git_hub[\"get-issue\"]".to_owned(),
-                    description: "Does get-issue.".into(),
-                },
-            ],
-            "tools.git_hub cannot be listed now: timed out".to_owned(),
-        )
-    );
-}
-
-#[test]
 fn a_failed_call_throws_what_its_failure_tells_of_whether_it_ran() {
     let texts: Vec<String> = [
         (RunFailure::ResultTooLarge, "The result is too large."),
@@ -405,36 +330,6 @@ fn the_reports_of_a_local_server_merge_into_the_latest_version_of_each_tool_and_
     );
 }
 
-#[test]
-fn the_signature_of_a_local_tool_ends_with_the_computers_that_hold_it() {
-    let reports = [report(
-        "cmp_a",
-        "cua",
-        None,
-        1,
-        vec![reported(
-            "click",
-            r#"{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]}"#,
-            Hints::default(),
-        )],
-    )];
-    let config = config(
-        &["cua"],
-        json!([{"type": "mcp_toolset", "mcp_server_name": "cua"}]),
-    );
-    let sources = sources(&config.tool_policy);
-    let entries = entries_of(&sources[0], &local_tools("cua", &reports).list);
-    let schemas: Vec<&Value> = entries.iter().map(|entry| &entry.input_schema).collect();
-    assert_eq!(
-        schemas,
-        [&json!({
-            "type": "object",
-            "properties": {"x": {"type": "integer"}, "computer_id": {"enum": ["cmp_a"]}},
-            "required": ["x", "computer_id"],
-        })]
-    );
-}
-
 fn listed(name: &str, input_schema: Value, output_schema: Option<Value>) -> ListedTool {
     ListedTool {
         name: name.into(),
@@ -457,31 +352,6 @@ fn signatures_of(server: &str, tools: Vec<ListedTool>) -> Vec<String> {
         .iter()
         .map(crate::tools::script_catalog::signature)
         .collect()
-}
-
-#[test]
-fn a_cyclic_reference_in_a_tools_schemas_is_followed_six_objects_deep_and_then_shown_as_unknown() {
-    let input = json!({"type": "object", "properties": {"next": {"$ref": "#"}}});
-    let output = json!({
-        "$defs": {
-            "node": {
-                "type": "object",
-                "properties": {"child": {"$ref": "#/$defs/node"}},
-                "required": ["child"],
-            },
-        },
-        "$ref": "#/$defs/node",
-    });
-    assert_eq!(
-        signatures_of("graph", vec![listed("walk", input, Some(output))]),
-        [concat!(
-            "tools.graph.walk(input: ",
-            "{ next?: { next?: { next?: { next?: { next?: { next?: unknown } } } } } }",
-            "): Promise<CallToolResult<",
-            "{ child: { child: { child: { child: { child: { child: unknown } } } } } }",
-            ">>"
-        )]
-    );
 }
 
 #[test]
@@ -511,30 +381,51 @@ fn a_schema_whose_hundred_properties_each_refer_back_to_it_is_shown_with_unknown
 }
 
 #[test]
-fn a_signature_of_sixteen_kibibytes_is_shown_whole_and_one_byte_longer_is_shown_with_unknown_types()
-{
+fn a_signature_is_shown_with_its_comments_up_to_sixteen_kibibytes_then_without_them_up_to_the_same_length_and_then_with_unknown_types()
+ {
     let named = |length: usize| {
         let name = "a".repeat(length);
-        json!({"type": "object", "properties": {name.clone(): {"type": "string"}}, "required": [name]})
+        json!({
+            "type": "object",
+            "properties": {name.clone(): {"type": "string", "description": "c"}},
+            "required": [name],
+        })
     };
+    let open = json!({"type": "object"});
     let shown = signatures_of(
         "big",
         vec![
-            listed("call", named(16_296), None),
+            listed("call", named(16_286), None),
+            listed("less", named(16_287), None),
+            listed("bare", named(16_296), None),
             listed("over", named(16_297), None),
+            listed("give", open.clone(), Some(named(16_310))),
+            listed("gave", open.clone(), Some(named(16_320))),
+            listed("gone", open, Some(named(16_321))),
         ],
     );
     let lengths: Vec<usize> = shown.iter().map(String::len).collect();
+    let commented = |length: usize| format!("{{\n  // c\n  {}: string;\n}}", "a".repeat(length));
+    let plain = |length: usize| format!("{{ {}: string }}", "a".repeat(length));
+    let returned = "Promise<CallToolResult<{ [key: string]: unknown }>>";
     assert_eq!(
         (lengths, shown),
         (
-            vec![16_384, 48],
+            vec![16_384, 16_375, 16_384, 48, 16_384, 16_384, 48],
             vec![
-                format!(
-                    "tools.big.call(input: {{ {}: string }}): Promise<CallToolResult<{{ [key: string]: unknown }}>>",
-                    "a".repeat(16_296)
-                ),
+                format!("tools.big.call(input: {}): {returned}", commented(16_286)),
+                format!("tools.big.less(input: {}): {returned}", plain(16_287)),
+                format!("tools.big.bare(input: {}): {returned}", plain(16_296)),
                 "tools.big.over(input: unknown): Promise<unknown>".to_owned(),
+                format!(
+                    "tools.big.give(input: {{}}): Promise<CallToolResult<{}>>",
+                    commented(16_310)
+                ),
+                format!(
+                    "tools.big.gave(input: {{}}): Promise<CallToolResult<{}>>",
+                    plain(16_320)
+                ),
+                "tools.big.gone(input: unknown): Promise<unknown>".to_owned(),
             ],
         )
     );

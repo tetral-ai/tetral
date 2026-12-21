@@ -90,6 +90,151 @@ func (v *conversation) localMcpSession(name, policy string, machines ...*connect
 	return v.c.createSessionOn(v.key, agent, on...)
 }
 
+func TestAServerAndACustomToolNamedToolSearchKeepTheirCallsBesideTheSearchWhichFindsThemUnderBothOfItsNamesAlsoAfterARuntimeRestart(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	const named = "tool_search"
+	laptop := c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{}))
+	agent := c.createAgentAs(v.key, map[string]any{"name": "with tools named as the search", "model": anthropicModel,
+		"mcp_servers": []any{map[string]any{"type": "local", "name": named}},
+		"tools": []any{
+			map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}},
+			mcpToolset(named, "always_allow"),
+			map[string]any{"type": "custom", "name": named, "description": "Searches the shop.", "input_schema": map[string]any{"type": "object"}},
+		}})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	laptop.reportsMcpTools(named, "", mcpTool{Name: "read", Description: "Reads a page.", InputSchema: map[string]any{"type": "object",
+		"properties": map[string]any{"page": map[string]any{"type": "integer", "minimum": 1, "description": "The page's number."}}, "required": []any{"page"}}})
+	signature := fmt.Sprintf("tools.tool_search.read(input: {\n  // The page's number.\n  page: number /* minimum: 1 */;\n  computer_id: %q;\n}): Promise<%s>", computers[0], openToolResult)
+	declared := strings.Join([]string{
+		declaredSource("custom", declaredTool("tools.custom.tool_search", "Searches the shop.", "tools.custom.tool_search(input: {}): Promise<"+customToolResult+">")),
+		declaredSource(named, declaredTool("tools.tool_search.read", "Reads a page.", signature)),
+	}, "\n\n")
+	found := `{"items":[{"description":"Reads a page.","path":"tools.tool_search.read","signature":` + jsonText(t, signature) + `,"type":"tool"}],"remaining":0}`
+	var results []string
+	for turn, message := range []string{"read page one", "read page two"} {
+		page := turn + 1
+		code := fmt.Sprintf(`text(JSON.stringify(await tools.tool_search({query: "read", namespace: "tool_search"})));
+text(JSON.stringify(await search({query: "read", namespace: "tool_search"})));
+const read = await tools.tool_search.read({page: %d, computer_id: %q});
+const kept = await tools.custom.tool_search({page: %d});
+text(read.content[0].text + " " + kept.content[0].text);`, page, computers[0], page)
+		v.provider.expect(providerExpectation{ID: message, Contains: message, Answer: calls(scriptOf(code))})
+		v.provider.expect(providerExpectation{ID: message + " read", Contains: fmt.Sprintf("Read page %d.", page), Answer: textReply("Read.")})
+		c.sendMessage(v.key, session, message)
+		if offer := v.provider.reached(message, "finished", 30*time.Second).executeOffer(t); offer.declared != declared || offer.undeclared != "" {
+			t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand none undeclared", offer.declared, offer.undeclared, declared)
+		}
+		reading, sent := laptop.nextMcpCall(30 * time.Second)
+		if want := fmt.Sprintf(`tool_search.read {"page":%d}`, page); sent != want {
+			t.Fatalf("the laptop was sent %s; want %s, the call of its server", sent, want)
+		}
+		laptop.reportsMcpCall(enginetest.McpCallSucceeded(laptop.machine.ConnectionID, reading.event, enginetest.McpCallResult(enginetest.McpTextContent(fmt.Sprintf("Read page %d.", page)))))
+		asked := c.customToolUse(v.key, session, 30*time.Second)
+		if input, _ := json.Marshal(asked["input"]); asked["name"] != named || string(input) != fmt.Sprintf(`{"page":%d}`, page) {
+			t.Fatalf("the client was asked for %v %s; want its tool %s with page %d", asked["name"], input, named, page)
+		}
+		if answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
+			map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": fmt.Sprintf("Kept page %d.", page)}}},
+		}}); answer.status != http.StatusOK {
+			t.Fatalf("the client's answer of its tool = %d %s; want 200", answer.status, answer.body)
+		}
+		v.provider.reached(message+" read", "finished", 30*time.Second)
+		c.awaitIdle(v.key, session, page)
+		laptop.wasSentNoOtherTool()
+		results = append(results, fmt.Sprintf("agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|%s|%s|Read page %d. Kept page %d.", found, found, page, page))
+		if turn == 0 {
+			v.restartRuntime()
+		}
+	}
+	got, nested := scriptResults(c.sessionEvents(v.key, session))
+	if !reflect.DeepEqual(got, results) {
+		t.Fatalf("the scripts' results read %q; want %q", got, results)
+	}
+	if want := []string{"agent.mcp_tool_use tool_search.read allow", "agent.custom_tool_use", "agent.mcp_tool_use tool_search.read allow", "agent.custom_tool_use"}; !reflect.DeepEqual(nested, want) {
+		t.Fatalf("the scripts' calls were written as %q; want %q, the searches writing none", nested, want)
+	}
+}
+
+func TestAToolWhoseNameLeavesNoRoomForASignatureIsLeftOutOfExecuteWhileTheLongestNameThatFitsIsDeclaredAndASearchStillGivesItsWholePath(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	untyped := "(input: unknown): Promise<unknown>"
+	longest := 16_384 - len("tools.cua."+untyped)
+	code := `const all = await tools.tool_search({namespace: "cua"});
+const long = all.items.reduce((one, other) => (other.path.length > one.path.length ? other : one));
+const exact = await tools.tool_search({query: long.path});
+text(JSON.stringify(all.items.map((item) => item.path.length)));
+text([exact.items.length, exact.items[0].path === long.path, exact.items[0].signature.length, exact.items[0].signature.slice(-34)].join(" "));`
+	for _, row := range []struct {
+		machine  string
+		letters  int
+		declared bool
+	}{{"laptop", longest, true}, {"desktop", longest + 1, false}} {
+		machine := c.connectMachineWithLocalMcp(v.key, row.machine, protocol.Some(protocol.LocalMcpCapability{}))
+		session, computers := v.localMcpSession("with a long name on the "+row.machine, "always_allow", machine)
+		name := strings.Repeat("a", row.letters)
+		machine.reportsMcpTools(localMcpServer, "",
+			mcpTool{Name: name, Description: "Is long.", InputSchema: map[string]any{"type": "object"}},
+			mcpTool{Name: "zoom", Description: "Zooms in.", InputSchema: map[string]any{"type": "object"}})
+		zoom := declaredTool("tools.cua.zoom", "Zooms in.", fmt.Sprintf("tools.cua.zoom(input: { computer_id: %q }): Promise<%s>", computers[0], openToolResult))
+		declared, undeclared, signature := declaredSource("cua", declaredTool("tools.cua."+name, "Is long.", "tools.cua."+name+untyped), zoom), "", 16_384
+		if !row.declared {
+			declared, undeclared, signature = declaredSource("cua", zoom), undeclaredLine("cua", "1 more tool omitted"), len(untyped)
+		}
+		asks := "find the long one on the " + row.machine
+		v.provider.expect(providerExpectation{ID: "runs on the " + row.machine, Contains: asks, Answer: calls(scriptOf(code))})
+		v.provider.expect(providerExpectation{ID: "answers on the " + row.machine, Contains: fmt.Sprintf("[%d,", len("tools.cua."+name)), Answer: textReply("Seen.")})
+		c.sendMessage(v.key, session, asks)
+		offer := v.provider.reached("runs on the "+row.machine, "finished", 30*time.Second).executeOffer(t)
+		if offer.declared != declared || offer.undeclared != undeclared {
+			t.Fatalf("with a name of %d letters execute declares %d bytes of tools that end in %q and names as undeclared %q; want the %d bytes that end in %q, and %q",
+				row.letters, len(offer.declared), offer.declared[max(0, len(offer.declared)-160):], offer.undeclared, len(declared), declared[max(0, len(declared)-160):], undeclared)
+		}
+		v.provider.reached("answers on the "+row.machine, "finished", 30*time.Second)
+		c.awaitIdle(v.key, session, 1)
+		results, nested := scriptResults(c.sessionEvents(v.key, session))
+		if want := []string{fmt.Sprintf("agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|[%d,%d]|1 true %d %s",
+			len("tools.cua."+name), len("tools.cua.zoom"), signature, untyped)}; !reflect.DeepEqual(results, want) || len(nested) != 0 {
+			t.Fatalf("with a name of %d letters the script's result reads %q with the calls %q; want %q and no call", row.letters, results, nested, want)
+		}
+	}
+}
+
+func TestASearchOfALocalServerWhoseToolsAreNotReadInTimeThrowsThatItTimedOutAndTheNextSearchFindsItsTool(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{}))
+	session, _ := v.localMcpSession("with a slow list", "always_allow", laptop)
+	laptop.reportsMcpTools(localMcpServer, "", mcpTool{Name: "zoom", Description: "Zooms in.", InputSchema: map[string]any{"type": "object"}})
+	code := scriptAttempts + `await attempt("search", async () => (await tools.tool_search({namespace: "cua"})).items.map((item) => item.path));
+text(said.join("\n"));`
+	v.provider.expect(providerExpectation{ID: "runs", Held: true, Contains: "list them", Answer: calls(scriptOf(code))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "search threw", Answer: textReply("Not now.")})
+	c.sendMessage(v.key, session, "list them")
+	v.provider.reached("runs", "arrived", 30*time.Second)
+	held := v.controller.hold("ListLocalMcpTools", beforeTheCall, nil)
+	t.Cleanup(held.release)
+	v.provider.release("runs")
+	held.await(10 * time.Second)
+	v.provider.reached("answers", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+	held.release()
+	v.provider.expect(providerExpectation{ID: "runs again", Contains: "list them again", Answer: calls(scriptOf(code))})
+	v.provider.expect(providerExpectation{ID: "answers again", Contains: "search returned", Answer: textReply("Listed.")})
+	c.sendMessage(v.key, session, "list them again")
+	v.provider.reached("answers again", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 2)
+	heading := "agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|"
+	results, nested := scriptResults(c.sessionEvents(v.key, session))
+	if want := []string{heading + "search threw tools.cua cannot be listed now: timed out", heading + `search returned ["tools.cua.zoom"]`}; !reflect.DeepEqual(results, want) || len(nested) != 0 {
+		t.Fatalf("the scripts' results read %q with the calls %q; want %q and no call", results, nested, want)
+	}
+}
+
 func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHoldsTheToolsLatestVersionUnderANamespaceOfItsOwnServer(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
@@ -111,6 +256,7 @@ func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHold
 			mcpToolset("custom", "always_allow"),
 			mcpToolset("custom_6cdfd2", "always_allow"),
 			map[string]any{"type": "mcp_toolset", "mcp_server_name": "desk", "default_config": map[string]any{"enabled": false}},
+			map[string]any{"type": "custom", "name": "note", "description": "Keeps a note.", "input_schema": map[string]any{"type": "object"}},
 		}})
 	session, computers := c.createSessionOn(v.key, agent,
 		map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"},
@@ -133,17 +279,19 @@ func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHold
 	laptop.reportsMcpTools("custom_6cdfd2", "", reads("theirs"))
 	laptop.reportsMcpTools("custom_6cdfd27", "", reads("what no toolset offers"))
 	laptop.reportsMcpTools("desk", "", reads("the desk"))
-	laptop.reportsMcpTools(localMcpServer, "An older title", typed,
+	zoom := mcpTool{Name: "zoom", Description: "Zooms in.", InputSchema: map[string]any{"type": "object",
+		"properties": map[string]any{"factor": map[string]any{"type": "integer", "minimum": 2, "description": "How many times closer."}}, "required": []any{"factor"}}}
+	laptop.reportsMcpTools(localMcpServer, "An older title", typed, zoom,
 		mcpTool{Name: "click", Description: "Clicks as it once did.", InputSchema: point()},
 		mcpTool{Name: "own", Description: "Names a computer itself.", InputSchema: map[string]any{"type": "object",
 			"properties": map[string]any{"computer_id": map[string]any{"type": "string"}}}})
-	desktop.reportsMcpTools(localMcpServer, "Computer Use", typed,
+	desktop.reportsMcpTools(localMcpServer, "Computer Use", typed, zoom,
 		mcpTool{Name: "click", Description: "Clicks a point.", InputSchema: point("x")})
 
 	code := scriptAttempts + fmt.Sprintf(`const laptop = %q, desktop = %q, tablet = %q;
-const found = await search({namespace: "cua"});
+const found = await tools.tool_search({query: "type", namespace: "cua"});
 text(JSON.stringify(found.items.map((item) => item.signature)));
-text(JSON.stringify(await search({})));
+text(JSON.stringify(await tools.tool_search({})));
 let typed;
 await attempt("typed", async () => { typed = await tools.cua.type({text: "hi", computer_id: laptop}); return typed; });
 await attempt("clicked", () => tools.cua.click({x: 4, computer_id: desktop}));
@@ -164,9 +312,24 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "off threw", Answer: textReply("Typed and clicked.")})
 	c.sendMessage(v.key, session, "use the computers")
 
-	first := v.provider.reached("runs", "finished", 30*time.Second)
-	if got, want := first.scriptToolList(t), "cua:\n- tools.cua.click: Clicks a point.\n- tools.cua.type: Types a text.\ncustom:\n- tools.custom_6cdfd271.read: Reads ours.\ncustom_6cdfd2:\n- tools.custom_6cdfd2.read: Reads theirs."; got != want {
-		t.Fatalf("the model was told of the tools %q; want %q", got, want)
+	both := fmt.Sprintf("%q | %q", onLaptop, onDesktop)
+	if onDesktop < onLaptop {
+		both = fmt.Sprintf("%q | %q", onDesktop, onLaptop)
+	}
+	reading := func(namespace, whose string) string {
+		return declaredSource(namespace, declaredTool("tools."+namespace+".read", "Reads "+whose+".",
+			fmt.Sprintf("tools.%s.read(input: { computer_id: %q }): Promise<%s>", namespace, onLaptop, openToolResult)))
+	}
+	offer := v.provider.reached("runs", "finished", 30*time.Second).executeOffer(t)
+	if declared, undeclared := strings.Join([]string{
+		declaredSource("custom", declaredTool("tools.custom.note", "Keeps a note.", "tools.custom.note(input: {}): Promise<"+customToolResult+">")),
+		declaredSource("cua",
+			declaredTool("tools.cua.click", "Clicks a point.", fmt.Sprintf("tools.cua.click(input: { x: number; computer_id: %q }): Promise<%s>", onDesktop, openToolResult)),
+			declaredTool("tools.cua.zoom", "Zooms in.", "tools.cua.zoom(input: {\n  // How many times closer.\n  factor: number /* minimum: 2 */;\n  computer_id: "+both+";\n}): Promise<"+openToolResult+">")),
+		reading("custom_6cdfd2", "theirs"),
+		reading("custom_6cdfd271", "ours"),
+	}, "\n\n"), undeclaredLine("cua", "1 more tool omitted"); offer.declared != declared || offer.undeclared != undeclared {
+		t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand %q", offer.declared, offer.undeclared, declared, undeclared)
 	}
 	typing, sent := laptop.nextMcpCall(30 * time.Second)
 	if want := `cua.type {"text":"hi"}`; sent != want {
@@ -216,16 +379,8 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 	}
 
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
-	both := fmt.Sprintf("%q | %q", onLaptop, onDesktop)
-	if onDesktop < onLaptop {
-		both = fmt.Sprintf("%q | %q", onDesktop, onLaptop)
-	}
-	signatures := `["` + strings.ReplaceAll(strings.Join([]string{
-		fmt.Sprintf("tools.cua.click(input: { x: number; computer_id: %q }): Promise<CallToolResult<{ [key: string]: unknown }>>", onDesktop),
-		fmt.Sprintf("tools.cua.type(input: { text: string; computer_id: %s }): Promise<CallToolResult<{ [key: string]: unknown }>>", both),
-	}, "\x00"), `"`, `\"`) + `"]`
-	signatures = strings.ReplaceAll(signatures, "\x00", `","`)
-	spaces := `{"items":[{"description":"Computer Use","path":"tools.cua","tools":2,"type":"namespace"},{"description":"custom_6cdfd2","path":"tools.custom_6cdfd2","tools":1,"type":"namespace"},{"description":"custom","path":"tools.custom_6cdfd271","tools":1,"type":"namespace"}],"remaining":0}`
+	signatures := jsonText(t, []string{"tools.cua.type(input: { text: string; computer_id: " + both + " }): Promise<" + openToolResult + ">"})
+	spaces := `{"items":[{"description":"Computer Use","path":"tools.cua","tools":3,"type":"namespace"},{"description":"Custom tools registered by the client.","path":"tools.custom","tools":1,"type":"namespace"},{"description":"custom_6cdfd2","path":"tools.custom_6cdfd2","tools":1,"type":"namespace"},{"description":"custom","path":"tools.custom_6cdfd271","tools":1,"type":"namespace"}],"remaining":0}`
 	olderOn, conflict := "tool not available on "+onLaptop, "tools.cua.own cannot be called: its own parameter computer_id conflicts with the computer_id that names the call's computer."
 	unnamed, elsewhere := "computer_id is required: name one of this session's computers.", "Unknown computer_id cmp_elsewhere: it is not one of this session's computers."
 	untooled := "tool not available on " + onTablet

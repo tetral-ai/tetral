@@ -7,37 +7,112 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 )
 
-const scriptToolListLead = "get its signature with `search({ query: \"<path>\" })`:\n"
+const (
+	executeDescriptionLimit = 64_000
+	scriptSearchSteps       = "1. Search: `text(JSON.stringify(await tools.tool_search({ query: \"...\", limit: 8 })))` searches every namespace"
+	scriptUndeclaredLead    = "\nNot declared below:\n"
+	scriptSharedTypesLead   = "\nShared MCP Types:\n"
+	scriptDeclarationsLead  = "\nTools you can call inside `execute`, declared by namespace:\n"
+	openToolResult          = "CallToolResult<{ [key: string]: unknown }>"
+	customToolResult        = "{ content: unknown[]; is_error?: boolean }"
+)
 
-func (a providerArrival) scriptToolList(t *testing.T) string {
-	t.Helper()
-	var body struct {
+type executeOffer struct {
+	description string
+	undeclared  string
+	declared    string
+}
+
+func executeOfferOf(body string) (offer executeOffer, offered bool, err error) {
+	var request struct {
 		Tools []struct {
 			Name        string `json:"name"`
 			Description string `json:"description"`
 		} `json:"tools"`
 	}
-	if err := json.Unmarshal([]byte(a.Body), &body); err != nil {
-		t.Fatalf("the request of %s is no JSON: %v", a.Expectation, err)
+	if err := json.Unmarshal([]byte(body), &request); err != nil {
+		return offer, false, fmt.Errorf("the request is no JSON: %w", err)
 	}
-	for _, tool := range body.Tools {
+	for _, tool := range request.Tools {
 		if tool.Name != "execute" {
 			continue
 		}
-		_, list, found := strings.Cut(tool.Description, scriptToolListLead)
-		if !found {
-			t.Fatalf("the description of execute holds no tool list: %q", tool.Description)
+		offer.description = tool.Description
+		if len(tool.Description) > executeDescriptionLimit {
+			return offer, true, fmt.Errorf("the description of execute is %d bytes; want at most %d", len(tool.Description), executeDescriptionLimit)
 		}
-		return list
+		lead, declared, found := strings.Cut(tool.Description, scriptDeclarationsLead)
+		if !found {
+			return offer, true, fmt.Errorf("the description of execute declares no tools: %q", tool.Description)
+		}
+		guidance, _, found := strings.Cut(lead, scriptSharedTypesLead)
+		if !found || !strings.Contains(guidance, scriptSearchSteps) {
+			return offer, true, fmt.Errorf("the description of execute does not tell how to search before its shared types: %q", lead)
+		}
+		offer.declared = declared
+		if _, undeclared, found := strings.Cut(guidance, scriptUndeclaredLead); found {
+			offer.undeclared = strings.TrimSuffix(undeclared, "\n")
+		}
+		return offer, true, nil
 	}
-	t.Fatalf("the request of %s offers no execute", a.Expectation)
-	return ""
+	return offer, false, nil
+}
+
+func (a providerArrival) executeOffer(t *testing.T) executeOffer {
+	t.Helper()
+	offer, offered, err := executeOfferOf(a.Body)
+	if err != nil {
+		t.Fatalf("the request of %s: %v", a.Expectation, err)
+	}
+	if !offered {
+		t.Fatalf("the request of %s offers no execute", a.Expectation)
+	}
+	return offer
+}
+
+func declaredTool(path, description, signature string) string {
+	block := "### " + path + "\n"
+	if description != "" {
+		block += description + "\n"
+	}
+	return block + "```ts\n" + signature + "\n```"
+}
+
+func declaredSource(namespace string, tools ...string) string {
+	return "## " + namespace + "\n" + strings.Join(tools, "\n\n")
+}
+
+func undeclaredLine(namespace, what string) string {
+	return fmt.Sprintf("- %s: %s; use await tools.tool_search({ query: \"...\", namespace: %q })", namespace, what, namespace)
+}
+
+func jsonText(t *testing.T, value any) string {
+	t.Helper()
+	var encoded strings.Builder
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSuffix(encoded.String(), "\n")
+}
+
+func scriptResults(events []map[string]any) (results, nested []string) {
+	for _, line := range withoutScriptTimes(timeless(transcript(events))) {
+		switch {
+		case strings.HasPrefix(line, "agent.tool_result ok Script completed"):
+			results = append(results, line)
+		case line == "agent.tool_use execute allow":
+		case strings.HasPrefix(line, "agent.tool_use"), strings.HasPrefix(line, "agent.mcp_tool_use"), strings.HasPrefix(line, "agent.custom_tool_use"):
+			nested = append(nested, line)
+		}
+	}
+	return results, nested
 }
 
 func hint(value bool) *bool { return &value }
@@ -80,20 +155,29 @@ func TestAScriptFindsAndCallsTheToolsOfARemoteMCPServerAndReadsEachResultAsItsDa
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
-	mcp, session := v.remoteMcpSession("with a remote server", []any{mcpToolset(remoteMcpGitHub, "always_allow")}, remoteMcpGitHub)
-	number := map[string]any{"type": "object", "properties": map[string]any{"number": map[string]any{"type": "integer"}}, "required": []any{"number"}}
+	mcp, session := v.remoteMcpSession("with remote servers", []any{
+		mcpToolset(remoteMcpSlack, "always_allow"), mcpToolset(remoteMcpGitHub, "always_allow", map[string]any{"name": "drop_issue", "enabled": false}),
+		map[string]any{"type": "custom", "name": "note", "description": "Keeps a note.", "input_schema": map[string]any{"type": "object"}},
+	}, remoteMcpSlack, remoteMcpGitHub)
+	number := map[string]any{"type": "object", "properties": map[string]any{
+		"number": map[string]any{"type": "integer", "minimum": 1, "description": "The issue's number."}}, "required": []any{"number"}}
 	mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{
 		{Name: "get_issue", Description: "Reads an issue. It changes nothing.", InputSchema: number, Annotations: &mcpToolAnnotations{ReadOnlyHint: hint(true)},
-			OutputSchema: map[string]any{"type": "object", "properties": map[string]any{"state": map[string]any{"type": "string"}}, "required": []any{"state"}}},
+			OutputSchema: map[string]any{"type": "object", "properties": map[string]any{
+				"state":    map[string]any{"type": "string", "description": "open or closed"},
+				"comments": map[string]any{"type": "integer", "minimum": 0}}, "required": []any{"state"}}},
 		{Name: "close-issue", Description: "Closes an issue.", InputSchema: number},
+		{Name: "drop_issue", Description: "Drops an issue.", InputSchema: number},
 	})
+	mcp.setTools(remoteMcpSlack, "Slack", []mcpTool{{Name: "post", Description: "Posts a message.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{
+		"text": map[string]any{"type": "string"}, "pins": map[string]any{"type": "integer", "maximum": 3}}, "required": []any{"text"}}}})
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "read", Tool: "get_issue", Answer: mcpAnswer{Kind: "result", Result: map[string]any{
 		"content": []any{mcpText("Issue 7 is open.")}, "structuredContent": map[string]any{"state": "open"}}}})
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "closed", Tool: "close-issue", Answer: mcpContentResult(true, mcpText("Issue 7 is locked."))})
 
-	code := `const spaces = await search({});
-const exact = await search({query: "tools.github.get_issue"});
-const named = await search({namespace: "tools.github"});
+	code := `const spaces = await tools.tool_search({});
+const exact = await tools.tool_search({query: "tools.github.get_issue"});
+const named = await tools.tool_search({namespace: "tools.github"});
 const read = await tools.github.get_issue({number: 7});
 const closed = await tools.github["close-issue"]({number: 7});
 text(JSON.stringify(spaces));
@@ -107,14 +191,24 @@ text(JSON.stringify(closed));`
 	feed := c.follow(v.key, session)
 	c.sendMessage(v.key, session, "look at issue 7")
 
-	first := v.provider.reached("runs", "finished", 30*time.Second)
-	if got, want := first.scriptToolList(t), "github:\n- tools.github.get_issue: Reads an issue.\n- tools.github[\"close-issue\"]: Closes an issue."; got != want {
-		t.Fatalf("the model was told of the tools %q; want %q", got, want)
+	numbered := "{\n  // The issue's number.\n  number: number /* minimum: 1 */;\n}"
+	getIssue := "tools.github.get_issue(input: " + numbered + "): Promise<CallToolResult<{\n  comments?: number;\n  // open or closed\n  state: string;\n}>>"
+	offer := v.provider.reached("runs", "finished", 30*time.Second).executeOffer(t)
+	if want := strings.Join([]string{
+		declaredSource("custom", declaredTool("tools.custom.note", "Keeps a note.", "tools.custom.note(input: {}): Promise<"+customToolResult+">")),
+		declaredSource("github",
+			declaredTool("tools.github.get_issue", "Reads an issue. It changes nothing.", getIssue),
+			declaredTool(`tools.github["close-issue"]`, "Closes an issue.", `tools.github["close-issue"](input: `+numbered+"): Promise<"+openToolResult+">")),
+		declaredSource("slack", declaredTool("tools.slack.post", "Posts a message.",
+			"tools.slack.post(input: { pins?: number /* maximum: 3 */; text: string }): Promise<"+openToolResult+">")),
+	}, "\n\n"); offer.declared != want || offer.undeclared != "" {
+		t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand none undeclared", offer.declared, offer.undeclared, want)
 	}
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
-	spaces := `{"items":[{"description":"GitHub","path":"tools.github","tools":2,"type":"namespace"}],"remaining":0}`
+	spaces := `{"items":[{"description":"Custom tools registered by the client.","path":"tools.custom","tools":1,"type":"namespace"},` +
+		`{"description":"GitHub","path":"tools.github","tools":2,"type":"namespace"},{"description":"Slack","path":"tools.slack","tools":1,"type":"namespace"}],"remaining":0}`
 	exact := `{"items":[{"description":"Reads an issue. It changes nothing.","path":"tools.github.get_issue",` +
-		`"signature":"tools.github.get_issue(input: { number: number }): Promise<CallToolResult<{ state: string }>>","type":"tool"}],"remaining":0}`
+		`"signature":` + jsonText(t, getIssue) + `,"type":"tool"}],"remaining":0}`
 	named := `["tools.github.get_issue","tools.github[\"close-issue\"]"]`
 	read := `{"content":[{"text":"Issue 7 is open.","type":"text"}],"structuredContent":{"state":"open"}}`
 	closed := `{"content":[{"text":"Issue 7 is locked.","type":"text"}],"isError":true}`
@@ -288,9 +382,9 @@ func TestARemoteMCPServerThatCannotBeReachedHoldsNoInputAndFailsOnlyTheSearchesA
 	mcp.refuse(remoteMcpSlack)
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "first", Tool: "get_issue", Held: true, Answer: mcpTextResult("Issue 1 is open.")})
 
-	code := scriptAttempts + `await attempt("slack", () => search({namespace: "slack"}));
-await attempt("every", () => search({}));
-await attempt("github", () => search({namespace: "github"}));
+	code := scriptAttempts + `await attempt("slack", () => tools.tool_search({namespace: "slack"}));
+await attempt("every", () => tools.tool_search({}));
+await attempt("github", () => tools.tool_search({namespace: "github"}));
 await attempt("post", () => tools.slack.post({text: "hi"}));
 await attempt("first", () => tools.github.get_issue({number: 1}));
 await attempt("added", () => tools.github.added({}));
@@ -299,9 +393,10 @@ text(said.join("\n"));`
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "added returned", Answer: textReply("Slack is away.")})
 	c.sendMessage(v.key, session, "post it")
 
-	first := v.provider.reached("runs", "finished", 30*time.Second)
-	if got, want := first.scriptToolList(t), "slack: tools not listed now; use search()\ngithub:\n- tools.github.get_issue: Reads an issue."; got != want {
-		t.Fatalf("the model was told of the tools %q; want %q", got, want)
+	issueSignature := "tools.github.get_issue(input: { number?: number }): Promise<" + openToolResult + ">"
+	offer := v.provider.reached("runs", "finished", 30*time.Second).executeOffer(t)
+	if declared, undeclared := declaredSource("github", declaredTool("tools.github.get_issue", "Reads an issue.", issueSignature)), undeclaredLine("slack", "tools not listed now"); offer.declared != declared || offer.undeclared != undeclared {
+		t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand %q", offer.declared, offer.undeclared, declared, undeclared)
 	}
 	mcp.reached(remoteMcpGitHub, "first", "arrived", 30*time.Second)
 	mcp.setTools(remoteMcpGitHub, "", []mcpTool{issue, {Name: "added", Description: "Was added later.", InputSchema: map[string]any{"type": "object"}}})
@@ -313,7 +408,7 @@ text(said.join("\n"));`
 	said := strings.Join([]string{
 		"slack threw " + unlisted,
 		"every threw " + unlisted,
-		`github returned {"items":[{"description":"Reads an issue.","path":"tools.github.get_issue","signature":"tools.github.get_issue(input: { number?: number }): Promise<CallToolResult<{ [key: string]: unknown }>>","type":"tool"}],"remaining":0}`,
+		`github returned {"items":[{"description":"Reads an issue.","path":"tools.github.get_issue","signature":` + jsonText(t, issueSignature) + `,"type":"tool"}],"remaining":0}`,
 		"post threw " + unlisted,
 		`first returned {"content":[{"text":"Issue 1 is open.","type":"text"}]}`,
 		`added returned {"content":[{"text":"It is there.","type":"text"}]}`,
@@ -346,7 +441,112 @@ text(said.join("\n"));`
 	}
 }
 
-func TestTheToolListOfExecuteNamesTheToolsOfASourceOnlyWhileTwoHundredLinesHoldThemAlsoInTheRequestAfterASummary(t *testing.T) {
+func TestASignatureWhoseAlternativesAreOneTypeKeepsTheCommentsItHasRoomForAsWithOneAlternativeInItsInputAndInItsOutput(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	mcp, session := v.remoteMcpSession("with alike alternatives", []any{mcpToolset(remoteMcpGitHub, "always_allow")}, remoteMcpGitHub)
+	told := "Where it is kept. " + strings.Repeat("x", 8_250)
+	site := func(format string) map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{"site": map[string]any{"type": "string", "format": format, "description": told}}}
+	}
+	either := func(alternatives ...any) map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{"value": map[string]any{"anyOf": alternatives}}}
+	}
+	plain := map[string]any{"type": "object"}
+	mcp.setTools(remoteMcpGitHub, "", []mcpTool{
+		{Name: "one_in", Description: "Takes one.", InputSchema: either(site("uri"))},
+		{Name: "two_in", Description: "Takes two.", InputSchema: either(site("uri"), site("email"))},
+		{Name: "one_out", Description: "Gives one.", InputSchema: plain, OutputSchema: either(site("uri"))},
+		{Name: "two_out", Description: "Gives two.", InputSchema: plain, OutputSchema: either(site("uri"), site("email"))},
+	})
+	valued := "{ value?: {\n  // " + told + "\n  site?: string;\n} }"
+	signatures := map[string]string{}
+	var declared []string
+	for _, tool := range []struct{ name, description string }{{"one_in", "Takes one."}, {"one_out", "Gives one."}, {"two_in", "Takes two."}, {"two_out", "Gives two."}} {
+		path := "tools.github." + tool.name
+		signatures[path] = path + "(input: " + valued + "): Promise<" + openToolResult + ">"
+		if strings.HasSuffix(tool.name, "_out") {
+			signatures[path] = path + "(input: {}): Promise<CallToolResult<" + valued + ">>"
+		}
+		if len(valued) <= 16_384/2 || len(signatures[path]) > 16_384 {
+			t.Fatalf("the type this test builds is %d bytes in a signature of %d; want more than half of 16,384 in at most 16,384", len(valued), len(signatures[path]))
+		}
+		declared = append(declared, declaredTool(path, tool.description, signatures[path]))
+	}
+	code := `const found = await tools.tool_search({namespace: "github"});
+text(JSON.stringify(found.items.map((item) => [item.path, item.signature.length, item.signature.slice(0, 48), item.signature.slice(-48)])));
+const of = Object.fromEntries(found.items.map((item) => [item.path, item.signature]));
+text([of["tools.github.one_in"].replaceAll("one_in", "two_in") === of["tools.github.two_in"], of["tools.github.one_out"].replaceAll("one_out", "two_out") === of["tools.github.two_out"]].join(" "));`
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "compare them", Answer: calls(scriptOf(code))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "Script completed", Answer: textReply("Seen.")})
+	c.sendMessage(v.key, session, "compare them")
+	offer := v.provider.reached("runs", "finished", 30*time.Second).executeOffer(t)
+	if want := declaredSource("github", declared...); offer.declared != want || offer.undeclared != "" {
+		t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand none undeclared", offer.declared, offer.undeclared, want)
+	}
+	v.provider.reached("answers", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+	var found [][]any
+	for _, path := range []string{"tools.github.one_in", "tools.github.one_out", "tools.github.two_in", "tools.github.two_out"} {
+		signature := signatures[path]
+		found = append(found, []any{path, len(signature), signature[:48], signature[len(signature)-48:]})
+	}
+	results, nested := scriptResults(c.sessionEvents(v.key, session))
+	if want := []string{"agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|" + jsonText(t, found) + "|true true"}; !reflect.DeepEqual(results, want) || len(nested) != 0 {
+		t.Fatalf("the script's result reads %q with the calls %q; want %q and no call", results, nested, want)
+	}
+}
+
+func TestExecuteDeclaresTheToolThatFillsItsDescriptionToTheLastByteAndLeavesOutWholeTheOneThatIsAByteLonger(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	offered := func(agent, message string, vaults ...string) executeOffer {
+		t.Helper()
+		session := c.createSessionWithVaults(v.key, agent, vaults...)
+		v.provider.expect(providerExpectation{ID: message, Contains: message, Answer: textReply("Seen.")})
+		c.sendMessage(v.key, session, message)
+		offer := v.provider.reached(message, "finished", 30*time.Second).executeOffer(t)
+		c.awaitIdle(v.key, session, 1)
+		return offer
+	}
+	noAgentTools := map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}}
+	probe := declaredSource("custom", declaredTool("tools.custom.probe", "Probes.", "tools.custom.probe(input: {}): Promise<"+customToolResult+">"))
+	measured := offered(c.createAgentAs(v.key, map[string]any{"name": "with one small tool", "model": anthropicModel, "tools": []any{noAgentTools,
+		map[string]any{"type": "custom", "name": "probe", "description": "Probes.", "input_schema": map[string]any{"type": "object"}}}}), "measure it")
+	if measured.declared != probe || measured.undeclared != "" {
+		t.Fatalf("execute declares the tools\n%s\nand names as undeclared %q; want\n%s\nand none undeclared", measured.declared, measured.undeclared, probe)
+	}
+	outsideTheDeclarations := len(measured.description) - len(probe)
+
+	undeclared := undeclaredLine("github", "1 more tool omitted")
+	room := executeDescriptionLimit - outsideTheDeclarations - len(scriptUndeclaredLead+undeclared+"\n")
+	filling := func(description string) string {
+		return declaredSource("github", declaredTool("tools.github.b_fill", description, "tools.github.b_fill(input: {}): Promise<"+openToolResult+">"))
+	}
+	wide := strings.Repeat("界", (room-len(filling("."))-2)/len("界"))
+	fills := wide + strings.Repeat(".", room-len(filling(wide)))
+	if len(filling(fills)) != room || len(fills) == len([]rune(fills)) {
+		t.Fatalf("the declaration this test builds is %d bytes of %d characters; want the %d bytes the description has left, in characters of several bytes", len(filling(fills)), len([]rune(fills)), room)
+	}
+	mcp := v.provider.withRemoteMcp()
+	vault, credential := c.remoteMcpVault(v.key, remoteMcpGitHubURL, "token-of-"+remoteMcpGitHub)
+	mcp.credentials = map[string][2]string{remoteMcpGitHub: {vault, credential}}
+	mcp.setTools(remoteMcpGitHub, "", []mcpTool{
+		{Name: "b_fill", Description: fills, InputSchema: map[string]any{"type": "object"}},
+		{Name: "a_over", Description: fills + ".", InputSchema: map[string]any{"type": "object"}},
+	})
+	offer := offered(c.createAgentAs(v.key, map[string]any{"name": "with a tool at the limit", "model": anthropicModel,
+		"mcp_servers": []any{map[string]any{"type": "url", "name": remoteMcpGitHub, "url": remoteMcpGitHubURL}},
+		"tools":       []any{noAgentTools, mcpToolset(remoteMcpGitHub, "always_allow")}}), "fill it", vault)
+	if offer.declared != filling(fills) || offer.undeclared != undeclared || len(offer.description) != executeDescriptionLimit || strings.Contains(offer.description, "a_over") {
+		t.Fatalf("execute declares %d bytes of tools in a description of %d bytes, names as undeclared %q and names the longer tool: %t; want the %d bytes of the tool that fills it, %d bytes in all, %q and no word of the tool that is a byte longer",
+			len(offer.declared), len(offer.description), offer.undeclared, strings.Contains(offer.description, "a_over"), room, executeDescriptionLimit, undeclared)
+	}
+}
+
+func TestTheDeclarationsOfExecuteStayWithinTheCeilingOfASmallWindowAndAreBuiltFromTheServersNewListAfterASummary(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -357,58 +557,93 @@ func TestTheToolListOfExecuteNamesTheToolsOfASourceOnlyWhileTwoHundredLinesHoldT
 		mcpToolset(remoteMcpGitHub, "always_allow"), mcpToolset(remoteMcpSlack, "always_allow"),
 		custom("lookup", "Looks an order up."), custom("refund", "Refunds an order."),
 	}, remoteMcpGitHub, remoteMcpSlack)
-	mcp.setTools(remoteMcpGitHub, "", mcpTools("hub", 120))
+	const ceilingOfTheWindow = 16_000
+	declaring := func(issue, property, padding string) string {
+		return strings.Join([]string{
+			declaredSource("custom",
+				declaredTool("tools.custom.lookup", "Looks an order up.", "tools.custom.lookup(input: {}): Promise<"+customToolResult+">"),
+				declaredTool("tools.custom.refund", "Refunds an order.", "tools.custom.refund(input: {}): Promise<"+customToolResult+">")),
+			declaredSource("github",
+				declaredTool("tools.github.get_issue", issue, "tools.github.get_issue(input: { "+property+"?: number }): Promise<"+openToolResult+">"),
+				declaredTool("tools.github.pad", padding, "tools.github.pad(input: {}): Promise<"+openToolResult+">")),
+		}, "\n\n")
+	}
+	padding := strings.Repeat("p", ceilingOfTheWindow-len(declaring("Reads an issue.", "number", "p"))+1)
+	told, toldAfter := declaring("Reads an issue.", "number", padding), declaring("Finds an issue.", "ticket", padding)
+	if len(told) != ceilingOfTheWindow || len(toldAfter) != ceilingOfTheWindow {
+		t.Fatalf("the declarations this test expects are %d and %d bytes; want %d, the ceiling of the window in tokens", len(told), len(toldAfter), ceilingOfTheWindow)
+	}
+	undeclared := undeclaredLine("slack", "100 tools omitted")
+	github := func(issue, property string) []mcpTool {
+		return []mcpTool{
+			{Name: "get_issue", Description: issue, InputSchema: map[string]any{"type": "object", "properties": map[string]any{property: map[string]any{"type": "integer"}}}},
+			{Name: "pad", Description: padding, InputSchema: map[string]any{"type": "object"}},
+		}
+	}
+	mcp.setTools(remoteMcpGitHub, "", github("Reads an issue.", "number"))
 	mcp.setTools(remoteMcpSlack, "", mcpTools("chat", 100))
 	mcp.script(remoteMcpSlack, mcpResult{ID: "folded", Tool: "chat99", Answer: mcpTextResult("Found.")})
 	mcp.script(remoteMcpSlack, mcpResult{ID: "folded again", Tool: "chat99", Answer: mcpTextResult("Found again.")})
 
-	code := `const found = await search({query: "tools.slack.chat99"});
-const read = await tools.slack.chat99({query: "x"});
-text(found.items[0].path + " " + read.content[0].text);`
-	lines := []string{"github:"}
-	names := make([]string, 120)
-	for i := range names {
-		names[i] = fmt.Sprintf("tools.github.hub%d", i)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		lines = append(lines, fmt.Sprintf("- %s: The tool %s.", name, strings.TrimPrefix(name, "tools.github.")))
-	}
-	lines = append(lines, "slack: 100 tools; use search()", "custom:", "- tools.custom.lookup: Looks an order up.", "- tools.custom.refund: Refunds an order.")
-	told := strings.Join(lines, "\n")
-	if named := strings.Count(told, "\n- "); named != 122 {
-		t.Fatalf("the list this test expects names %d tools; want 122", named)
+	code := `const page = await tools.tool_search({namespace: "slack"});
+const found = await tools.tool_search({query: "chat99", namespace: "slack"});
+const read = await eval(found.items[0].path)({query: "x"});
+text(JSON.stringify(page.items.map((item) => item.path)) + " " + page.remaining);
+text(JSON.stringify(found));
+text("read " + read.content[0].text);`
+	page := `["tools.slack.chat0","tools.slack.chat1","tools.slack.chat10","tools.slack.chat11","tools.slack.chat12","tools.slack.chat13","tools.slack.chat14","tools.slack.chat15"] 92`
+	found := `{"items":[{"description":"The tool chat99.","path":"tools.slack.chat99","signature":"tools.slack.chat99(input: { query?: string }): Promise<` + openToolResult + `>","type":"tool"}],"remaining":0}`
+	offers := func(what string, offer executeOffer, declared string) {
+		t.Helper()
+		if offer.declared != declared || offer.undeclared != undeclared {
+			t.Fatalf("%s declares the tools\n%s\nand names as undeclared %q; want\n%s\nand %q", what, offer.declared, offer.undeclared, declared, undeclared)
+		}
 	}
 
 	v.provider.expect(providerExpectation{ID: "runs", Contains: "find it", Answer: calls(scriptOf(code))})
-	v.provider.expect(providerExpectation{ID: "answers", Route: "anthropic-messages", Contains: "tools.slack.chat99 Found.", Answer: reportedReply("Found it.", 20_000)})
+	v.provider.expect(providerExpectation{ID: "answers", Route: "anthropic-messages", Contains: "read Found.", Answer: reportedReply("Found it.", 20_000)})
 	c.sendMessage(v.key, session, "find it")
-	if got := v.provider.reached("runs", "finished", 30*time.Second).scriptToolList(t); got != told {
-		t.Fatalf("the model was told of the tools %q; want %q", got, told)
-	}
+	offers("the first request", v.provider.reached("runs", "finished", 30*time.Second).executeOffer(t), told)
 	v.provider.reached("answers", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 1)
 	if summaries := c.summariesOf(session); len(summaries) != 0 {
 		t.Fatalf("below its ceiling the thread stored the summaries %q; want none", summaries)
 	}
 
+	if open := mcp.awaitStreams(remoteMcpGitHub, 1, 10*time.Second); open != 1 {
+		t.Fatalf("the Engine holds %d notification streams of the server; want one", open)
+	}
+	listed := len(mcp.lists(remoteMcpGitHub))
+	mcp.setTools(remoteMcpGitHub, "", github("Finds an issue.", "ticket"))
+	if told := mcp.listChanged(remoteMcpGitHub); told != 1 {
+		t.Fatalf("the server told %d streams that its tools changed; want one", told)
+	}
+	c.eventually("the Engine has listed the tools of the server that said they changed", 10*time.Second, func() (bool, string) {
+		lists := mcp.lists(remoteMcpGitHub)
+		return len(lists) > listed && lists[len(lists)-1] == `"" answered=true`, strings.Join(lists, ", ")
+	})
+
 	v.provider.expect(providerExpectation{ID: "summary", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nKeep the tools.")})
 	v.provider.expect(providerExpectation{ID: "runs again", Contains: "Keep the tools.", Answer: calls(scriptOf(code))})
-	v.provider.expect(providerExpectation{ID: "answers again", Contains: "tools.slack.chat99 Found again.", Answer: textReply("Found it again.")})
-	c.sendMessage(v.key, session, "find it once more "+strings.Repeat("w", 40_000))
-	if got := v.provider.reached("summary", "finished", 30*time.Second).scriptToolList(t); got != told {
-		t.Fatalf("the request for the summary told the model of the tools %q; want %q", got, told)
-	}
-	if got := v.provider.reached("runs again", "finished", 30*time.Second).scriptToolList(t); got != told {
-		t.Fatalf("after the summary the model was told of the tools %q; want %q", got, told)
-	}
+	v.provider.expect(providerExpectation{ID: "answers again", Contains: "read Found again.", Answer: textReply("Found it again.")})
+	c.sendMessage(v.key, session, "find it once more "+strings.Repeat("w", 16_000))
+	offers("the request for the summary", v.provider.reached("summary", "finished", 30*time.Second).executeOffer(t), told)
+	offers("the first request after the summary", v.provider.reached("runs again", "finished", 30*time.Second).executeOffer(t), toldAfter)
 	v.provider.reached("answers again", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 2)
 	if summaries := c.summariesOf(session); len(summaries) != 1 {
 		t.Fatalf("the thread stored the summaries %q; want the one of its second turn", summaries)
 	}
+	heading := "agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|" + page + "|" + found + "|read "
+	results, nested := scriptResults(c.sessionEvents(v.key, session))
+	if want := []string{heading + "Found.", heading + "Found again."}; !reflect.DeepEqual(results, want) {
+		t.Fatalf("the scripts' results read %q; want %q", results, want)
+	}
+	if want := []string{"agent.mcp_tool_use slack.chat99 allow", "agent.mcp_tool_use slack.chat99 allow"}; !reflect.DeepEqual(nested, want) {
+		t.Fatalf("the scripts' calls were written as %q; want %q, the searches writing none", nested, want)
+	}
 	if got, want := mcp.received(remoteMcpSlack), []string{"chat99 map[query:x]", "chat99 map[query:x]"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the server whose tools the list does not name received the calls %q; want %q, the two of the scripts", got, want)
+		t.Fatalf("the server whose tools execute does not declare received the calls %q; want %q, one of each script", got, want)
 	}
 }
 
@@ -945,7 +1180,7 @@ func TestARemoteMCPServerIsReachedOverOneConnectionAndItsToolsAreListedAgainWhen
 		result.Answer = mcpTextResult("by " + result.ID)
 		mcp.script(remoteMcpGitHub, result)
 	}
-	listed := `text(JSON.stringify((await search({namespace: "tools.github"})).items.map((item) => item.path)));
+	listed := `text(JSON.stringify((await tools.tool_search({namespace: "tools.github"})).items.map((item) => item.path)));
 `
 	turns := []struct{ message, code, read string }{
 		{"turn one", scriptAttempts + listed + `await attempt("once", () => tools.github.first({}));
@@ -1088,7 +1323,8 @@ func TestAScriptReadsTheStoredPicturesOfARemoteMCPResultAndATextForEachPartThatI
 	mcp, session := v.remoteMcpSession("with a server of pictures", []any{mcpToolset(remoteMcpGitHub, "always_allow")}, remoteMcpGitHub)
 	mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{
 		{Name: "draw", Description: "Draws.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
-		{Name: "tree", Description: "Walks a tree.", InputSchema: mcpCyclicSchema()},
+		{Name: "tree", Description: "Walks a tree.", InputSchema: mcpCyclicSchema(),
+			OutputSchema: map[string]any{"type": "object", "properties": map[string]any{"next": map[string]any{"$ref": "#"}}}},
 	})
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "kinds", Tool: "draw", Answer: mcpContentResult(false,
 		mcpText("drawn"),
@@ -1104,7 +1340,7 @@ func TestAScriptReadsTheStoredPicturesOfARemoteMCPResultAndATextForEachPartThatI
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "heavy", Tool: "draw", Answer: mcpContentResult(false, mcpGeneratedBinary("audio", "audio/wav", 10485761, "RIFF"))})
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "full", Tool: "draw", Answer: mcpContentResult(false, mcpGeneratedBinary("audio", "audio/wav", 10485760, "RIFF"))})
 
-	code := scriptAttempts + `text(JSON.stringify((await search({query: "tools.github.tree"})).items.map((item) => item.signature)));
+	code := scriptAttempts + `text(JSON.stringify((await tools.tool_search({query: "tools.github.tree"})).items.map((item) => item.signature)));
 let kinds;
 await attempt("kinds", async () => { kinds = await tools.github.draw({}); return kinds; });
 await attempt("wide", () => tools.github.draw({}));
@@ -1119,7 +1355,8 @@ image({type: "image", attachment_ref: kinds.content[3].resource.attachment_ref})
 	c.sendMessage(v.key, session, "draw them")
 
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
-	tree := `["tools.github.tree(input: { root?: { child?: { child?: { child?: { child?: { child?: unknown } } } } } }): Promise<CallToolResult<{ [key: string]: unknown }>>"]`
+	tree := `["tools.github.tree(input: { root?: { child?: { child?: { child?: { child?: { child?: unknown } } } } } }): ` +
+		`Promise<CallToolResult<{ next?: { next?: { next?: { next?: { next?: { next?: unknown } } } } } }>>"]`
 	omitted := func(mimeType string, bytes int) string {
 		return fmt.Sprintf("[Binary MCP content omitted: %s, %d bytes]", mimeType, bytes)
 	}

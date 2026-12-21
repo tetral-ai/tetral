@@ -4,8 +4,9 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::ids::{CharCount, Milliseconds, TokenCount};
+use crate::ids::{ByteCount, CharCount, Milliseconds, TokenCount};
 use crate::session_config::{ListedAgent, SessionConfig};
+use crate::tools::script_catalog::{SourceListing, declared};
 
 const DEFINITIONS: &str = include_str!("../../../../assets/tool-definitions.json");
 const MODEL_MEDIA: &str =
@@ -182,10 +183,11 @@ pub struct ScriptDefaults {
     pub search_limit: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScriptOffer {
     pub defaults: ScriptDefaults,
-    pub tool_list: Arc<str>,
+    pub sources: Vec<SourceListing>,
+    pub declarations: ByteCount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -321,7 +323,9 @@ const WHOLE_CONVERSATION: &str = "all";
 const YIELD_TIME: &str = "{yield_time_ms}";
 const OUTPUT_TOKENS: &str = "{max_output_tokens}";
 const SEARCH_LIMIT: &str = "{search_limit}";
+const UNDECLARED_TOOLS: &str = "{undeclared_tools}";
 const TOOL_LIST: &str = "{tool_list}";
+const LARGEST_EXECUTE_DESCRIPTION: usize = 64_000;
 
 impl Toolbox {
     pub fn embedded() -> Toolbox {
@@ -505,14 +509,12 @@ impl Toolbox {
             .into_iter()
             .map(|tool| {
                 let mut spec = self.definition(tool, config).spec;
-                if tool.family() == ToolFamily::Script {
-                    spec.description = spec
-                        .description
-                        .replace(YIELD_TIME, &offer.defaults.yield_time.0.to_string())
-                        .replace(OUTPUT_TOKENS, &offer.defaults.output.0.to_string())
-                        .replace(SEARCH_LIMIT, &offer.defaults.search_limit.to_string())
-                        .replace(TOOL_LIST, &offer.tool_list)
-                        .into();
+                match tool {
+                    Tool::Execute => spec.description = execute(&spec.description, offer).into(),
+                    Tool::Wait => {
+                        spec.description = with_defaults(&spec.description, offer.defaults).into();
+                    }
+                    _ => {}
                 }
                 spec
             })
@@ -568,6 +570,38 @@ impl Toolbox {
             ImageInput::Refused
         }
     }
+}
+
+fn with_defaults(template: &str, defaults: ScriptDefaults) -> String {
+    template
+        .replace(YIELD_TIME, &defaults.yield_time.0.to_string())
+        .replace(OUTPUT_TOKENS, &defaults.output.0.to_string())
+        .replace(SEARCH_LIMIT, &defaults.search_limit.to_string())
+}
+
+fn execute(template: &str, offer: &ScriptOffer) -> String {
+    let fixed = with_defaults(template, offer.defaults);
+    let Some((lead, rest)) = fixed.split_once(UNDECLARED_TOOLS) else {
+        panic!("the description of execute holds the place of its undeclared tools");
+    };
+    let Some((between, tail)) = rest.split_once(TOOL_LIST) else {
+        panic!("the description of execute holds the place of its tool declarations");
+    };
+    let held = lead.len() + between.len() + tail.len();
+    let within = LARGEST_EXECUTE_DESCRIPTION.saturating_sub(held);
+    let declared = declared(
+        &offer.sources,
+        ByteCount(u64::try_from(within).unwrap_or(u64::MAX)),
+        offer.declarations,
+    );
+    [
+        lead,
+        &declared.undeclared,
+        between,
+        &declared.declarations,
+        tail,
+    ]
+    .concat()
 }
 
 fn definition(tool: WireTool, texts: &BTreeMap<String, String>) -> ToolDefinition {
