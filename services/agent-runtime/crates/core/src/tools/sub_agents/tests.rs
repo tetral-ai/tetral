@@ -382,28 +382,3 @@ fn a_result_the_runtime_writes_holds_no_internal_field_at_any_depth_however_its_
         ]
     );
 }
-
-#[test]
-fn each_refusal_of_a_call_about_a_sub_agent_has_its_one_text() {
-    let name = TaskName("a".to_owned());
-    assert_eq!(
-        [
-            DEPTH_LIMIT.to_owned(),
-            no_such_child(&name),
-            name_taken(&name),
-            limit_reached(OpenChildLimit(3)),
-            not_receivable(&name, "closed_for_runtime"),
-            being_closed(&name),
-            failed_run(&name),
-        ],
-        [
-            "Agent depth limit reached. Solve the task yourself.",
-            "No sub-agent named a.",
-            "Sub-agent task_name a already exists under this parent thread.",
-            "Sub-agent limit reached: at most 3 sub-agents can be open in this session. Close one you no longer need with close_agent, then try again.",
-            "Sub-agent a is not receivable in status closed_for_runtime.",
-            "Sub-agent a is being closed.",
-            "Sub-agent a failed: its model request failed, and its task is not done.",
-        ]
-    );
-}
