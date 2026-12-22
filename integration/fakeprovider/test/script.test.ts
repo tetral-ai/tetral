@@ -126,18 +126,21 @@ test("an expectation of a thread is met by the request whose last named prompt i
   ];
   const asked = (path: string, body: unknown): Promise<string> =>
     fetch(`${fake.url}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": "key" }, body: JSON.stringify(body) }).then((answer) => answer.text());
-  for (const thread of ["digger", "filler", "main", "sorter", "packer"]) {
-    await fake.expect({ id: thread, thread, contains: "split the work", answer: { kind: "reply", events: [{ type: "text", text: `for ${thread}` }] } });
+  for (const thread of ["digger", "filler", "main", "main again", "copier", "sorter", "packer"]) {
+    await fake.expect({ id: thread, thread: thread.split(" ")[0]!, contains: "split the work", answer: { kind: "reply", events: [{ type: "text", text: `for ${thread}` }] } });
   }
   const messages = (extra: unknown[]): unknown => ({ model: "claude-opus-5-5", max_tokens: 64, stream: true, messages: [...copied, ...extra] });
   await asked("/v1/messages", messages([{ role: "user", content: [{ type: "text", text: "[[thread filler]] do your part" }] }]));
   const ended = "Script with cell ID 1 is no longer running.\nThe script stopped before it finished.\nTool calls made by this script:\n1. spawn_agent {\"prompt\":\"[[thread filler]] do your part\"}: completed";
   await asked("/v1/messages", messages([{ role: "assistant", content: [spawned("filler")] }, { role: "user", content: [told("filler"), { type: "text", text: ended }] }]));
+  const whole = [{ type: "text", text: "Script with cell ID 1 failed\nWall time 0.1 seconds\nOutput:\n" }, { type: "text", text: ended.slice(ended.indexOf("Tool calls")) }];
+  await asked("/v1/messages", messages([{ role: "user", content: whole }]));
+  await asked("/v1/messages", messages([{ role: "user", content: [...whole, { type: "text", text: "[[thread copier]] do your part" }] }]));
   await asked("/v1/messages", { model: "claude-opus-5-5", max_tokens: 64, stream: true, messages: [copied[0], { role: "user", content: [{ type: "text", text: "[[thread digger]] do your part" }, { type: "text", text: "and hurry" }] }] });
   await asked("/v1/responses", { model: "gpt-6.2-astra", stream: true, input: [{ role: "user", content: [{ type: "input_text", text: "split the work" }] }, { role: "user", content: [{ type: "input_text", text: "[[thread sorter]] do your part" }] }] });
   await asked("/chat/completions", { model: "m", stream: true, messages: [{ role: "user", content: "split the work" }, { role: "user", content: "[[thread packer]] do your part" }] });
   const state = await fake.state();
   expect([state.arrivals.map((arrival) => [arrival.expectation, arrival.thread]), state.unmet, state.violations]).toEqual([
-    [["filler", "filler"], ["main", "main"], ["digger", "digger"], ["sorter", "sorter"], ["packer", "packer"]], [], [],
+    [["filler", "filler"], ["main", "main"], ["main again", "main"], ["copier", "copier"], ["digger", "digger"], ["sorter", "sorter"], ["packer", "packer"]], [], [],
   ]);
 });

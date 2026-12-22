@@ -29,6 +29,7 @@ use crate::review::list::ReviewList;
 use crate::review::messages::{DeveloperMessages, MessageRow};
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
+use crate::session::user_steer::{PreemptionStanding, UserSteers};
 use crate::session_config::SessionConfig;
 use crate::thread::agent_config::config_of;
 use crate::thread::inputs::{
@@ -382,6 +383,7 @@ where
         std::mem::take(&mut stored.script_notices),
         std::mem::take(&mut stored.scripts_left_to_interrupt),
     );
+    let user_steers = UserSteers::kept_in(&setup.owner);
     let desk = Desk {
         scope: setup.scope,
         calls: setup.calls,
@@ -389,6 +391,7 @@ where
         reviewer: setup.reviewer,
         pressure: setup.pressure,
         child_statuses: setup.child_statuses.clone(),
+        user_steers: user_steers.clone(),
         developer_messages: setup.developer_messages.clone(),
         owner: setup.owner,
         signal,
@@ -438,6 +441,9 @@ where
         review_list: Arc::new(ReviewList::default()),
         developer_messages: setup.developer_messages,
         child_statuses: setup.child_statuses,
+        user_steers,
+        preemption_told: PreemptionStanding::Blocked,
+        client_declaration: ClientDeclaration::None,
         meter: RunMeter::new(setup.runs, setup.cold_start, run_at_load),
     };
     (
@@ -454,6 +460,12 @@ where
 pub(super) enum Activity {
     Resting,
     InATurn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClientDeclaration {
+    None,
+    AwaitingWrite,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -486,6 +498,9 @@ pub(super) struct Resident {
     pub(super) review_list: Arc<ReviewList>,
     developer_messages: DeveloperMessages,
     child_statuses: ChildStatuses,
+    user_steers: UserSteers,
+    preemption_told: PreemptionStanding,
+    pub(super) client_declaration: ClientDeclaration,
     pub(super) meter: RunMeter,
 }
 
@@ -559,6 +574,7 @@ where
         if thread.first_turn != FirstTurn::AfterItsDelivery {
             thread.meter.settled();
         }
+        thread.sync_user_steers(&desk.signal).await;
         let mut news = thread.scripts.take_news();
         let woken = either(commands.receive(&desk.signal), news.receive(&desk.signal)).await;
         thread.scripts.put_news(news);
@@ -608,6 +624,7 @@ pub(super) async fn through<W: Future>(
 ) -> W::Output {
     let mut wait = pin!(wait);
     loop {
+        thread.sync_user_steers(signal).await;
         match either(wait.as_mut(), commands.receive(signal)).await {
             Either::First(output) => return output,
             Either::Second(Ok(Some(command))) => {
@@ -687,6 +704,7 @@ async fn paused<W: Future>(
 ) -> Result<W::Output, Pause> {
     let mut wait = pin!(wait);
     loop {
+        thread.sync_user_steers(signal).await;
         if thread.interrupt.is_some() {
             return Err(Pause::Cut(Cut::Interrupted));
         }
@@ -694,11 +712,12 @@ async fn paused<W: Future>(
             return Err(Pause::Yielded);
         }
         if stirring == Stirring::EndsTheWait
-            && thread
+            && (thread
                 .stored
                 .inputs
                 .first_about_a_call(thread.stored.requests.open.is_some())
                 .is_some()
+                || scripts::can_yield_for_a_steer(thread))
         {
             return Err(Pause::Stirred);
         }
@@ -715,6 +734,33 @@ async fn paused<W: Future>(
 impl Resident {
     pub(super) fn yields(&self) -> bool {
         self.yielding.is_some()
+    }
+
+    fn has_a_client_call_pending(&self) -> bool {
+        self.client_declaration == ClientDeclaration::AwaitingWrite
+            || !self.stored.calls.awaiting_answer().is_empty()
+            || self.scripts.has_any_awaiting_client()
+    }
+
+    pub(super) fn preemption_standing(&self) -> PreemptionStanding {
+        let allowed = self.stored.facts.role != ThreadRole::Reviewer
+            && self.stored.facts.run.is_some()
+            && self.interrupt.is_none()
+            && !self.has_a_client_call_pending()
+            && self.stored.inputs.has_a_users_steer();
+        if allowed {
+            PreemptionStanding::Allowed
+        } else {
+            PreemptionStanding::Blocked
+        }
+    }
+
+    async fn sync_user_steers(&mut self, signal: &StopSignal) {
+        let standing = self.preemption_standing();
+        if standing != self.preemption_told {
+            self.preemption_told = standing;
+            self.user_steers.stands(standing, signal).await;
+        }
     }
 
     pub(super) fn drop_answers_to_calls_it_no_longer_holds(&mut self) {
@@ -757,9 +803,21 @@ impl Resident {
         }
     }
 
+    pub(super) fn resumes_after_its_client(&self) -> bool {
+        self.stored.facts.run.is_none() && self.stored.facts.stop == Some(IdleStop::RequiresAction)
+    }
+
+    pub(super) fn starters(&self) -> Vec<RuntimeInputId> {
+        let inputs = &self.stored.inputs;
+        match &self.stored.facts.run {
+            Some(open) => inputs.claimed_by(&open.id),
+            None if self.resumes_after_its_client() => inputs.delivered_about_a_call(),
+            None => inputs.delivered(),
+        }
+    }
+
     pub(super) fn continuation_is_due(&self) -> bool {
-        self.stored.facts.run.is_none()
-            && self.stored.facts.stop == Some(IdleStop::RequiresAction)
+        self.resumes_after_its_client()
             && self.stored.calls.awaiting_answer().is_empty()
             && self.scripts.awaiting_the_client().is_empty()
             && !self.scripts.await_their_interrupt()
@@ -772,10 +830,13 @@ impl Resident {
         match self.stored.facts.status {
             ThreadStatus::Closed | ThreadStatus::Ended => false,
             ThreadStatus::Idle | ThreadStatus::Running | ThreadStatus::Rescheduling => {
-                self.stored.facts.run.is_some()
-                    || self.interrupt.is_some()
-                    || self.stored.inputs.has_a_delivered_input()
-                    || self.continuation_is_due()
+                let brings_a_run = if self.resumes_after_its_client() {
+                    self.stored.inputs.first_about_a_call(false).is_some()
+                        || self.continuation_is_due()
+                } else {
+                    self.stored.inputs.has_a_delivered_input()
+                };
+                self.stored.facts.run.is_some() || self.interrupt.is_some() || brings_a_run
             }
         }
     }
@@ -789,7 +850,6 @@ impl Resident {
                 reply,
                 slot,
             } => {
-                let awaited = self.first_turn;
                 self.first_turn = FirstTurn::Unheld;
                 let delivered = match (&input.content, stored, self.stored.facts.role) {
                     (InputContent::Messages(messages), Some(stored), ThreadRole::Main) => Some(
@@ -798,13 +858,13 @@ impl Resident {
                     _ => None,
                 };
                 let mail = matches!(input.content, InputContent::AgentMail(_));
+                let id = input.id.clone();
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
-                if acceptance == Acceptance::Accepted
-                    || (acceptance == Acceptance::Duplicate
-                        && awaited == FirstTurn::AfterItsDelivery)
+                if let (Some(trace), Acceptance::Accepted | Acceptance::Duplicate) =
+                    (trace, acceptance)
                 {
-                    self.meter.delivered(trace);
+                    self.stored.inputs.delivered_under(&id, trace);
                 }
                 if mail && acceptance == Acceptance::Accepted {
                     self.child_statuses.changed(signal).await;

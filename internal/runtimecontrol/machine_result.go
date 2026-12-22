@@ -216,7 +216,7 @@ func renderEnvelope(source MachineResultSource, settled machineSettlement) (Rend
 func commandData(r commandRendering) map[string]any {
 	stdout := streamText(r.Result["stdout"])
 	stderr := streamText(r.Result["stderr"])
-	originalTokens := tokenCount(len(stdout)) + tokenCount(len(stderr))
+	originalTokens := tokenCount(int64(len(stdout))) + tokenCount(int64(len(stderr)))
 	stdout, stderr, cut := cutOutputs(stdout, stderr, r.Budget)
 	data := map[string]any{"wall_time_seconds": r.Seconds, "stdout": stdout, "stderr": stderr}
 	if exitCode, err := integerOf(r.Result["exit_code"]); err == nil {
@@ -296,7 +296,7 @@ type commandRendering struct {
 func commandLines(r commandRendering) string {
 	stdout := streamText(r.Result["stdout"])
 	stderr := streamText(r.Result["stderr"])
-	originalTokens := tokenCount(len(stdout)) + tokenCount(len(stderr))
+	originalTokens := tokenCount(int64(len(stdout))) + tokenCount(int64(len(stderr)))
 	stdout, stderr, cut := cutOutputs(stdout, stderr, r.Budget)
 	lines := []string{"Wall time: " + strconv.FormatFloat(r.Seconds, 'f', 4, 64) + " seconds"}
 	if exitCode, err := integerOf(r.Result["exit_code"]); err == nil {
@@ -315,7 +315,7 @@ func commandLines(r commandRendering) string {
 		lines = append(lines, "Process running with session ID "+strconv.FormatInt(r.ModelSessionID, 10))
 	}
 	if cut {
-		lines = append(lines, "Original token count: "+strconv.Itoa(originalTokens))
+		lines = append(lines, "Original token count: "+strconv.FormatInt(originalTokens, 10))
 	}
 	innerKind := ""
 	if r.Status == "error" {
@@ -381,8 +381,12 @@ func outputBudget(inputJSON string) int {
 	return int(*input.MaxOutputTokens) * bytesPerToken
 }
 
-func tokenCount(byteCount int) int {
-	return (byteCount + bytesPerToken - 1) / bytesPerToken
+func tokenCount(byteCount int64) int64 {
+	whole := byteCount / bytesPerToken
+	if byteCount%bytesPerToken > 0 {
+		whole++
+	}
+	return whole
 }
 
 func cutOutputs(stdout, stderr string, budget int) (string, string, bool) {
@@ -413,7 +417,7 @@ func headAndTail(text string, share int) string {
 	for tail < len(text) && !utf8.RuneStart(text[tail]) {
 		tail++
 	}
-	return text[:head] + truncationMarker(tail-head) + text[tail:]
+	return text[:head] + truncationMarker(int64(tail-head)) + text[tail:]
 }
 
 func integerOf(value any) (int64, error) {

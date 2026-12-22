@@ -168,7 +168,7 @@ func (c *engineChain) awaitResults(key, session string, count int) []string {
 	return results
 }
 
-func (c *engineChain) measured(offset int, name string, labelled ...string) float64 {
+func (c *engineChain) metricLines(offset int) []string {
 	c.t.Helper()
 	answer, err := http.Get("http://" + c.address(offset) + "/metrics")
 	if err != nil {
@@ -179,9 +179,14 @@ func (c *engineChain) measured(offset int, name string, labelled ...string) floa
 	if err != nil || answer.StatusCode != http.StatusOK {
 		c.t.Fatalf("the metrics at %s: %d, %v", c.address(offset), answer.StatusCode, err)
 	}
+	return strings.Split(string(text), "\n")
+}
+
+func (c *engineChain) measured(offset int, name string, labelled ...string) float64 {
+	c.t.Helper()
 	total, series := 0.0, 0
 lines:
-	for _, line := range strings.Split(string(text), "\n") {
+	for _, line := range c.metricLines(offset) {
 		labels, value, found := strings.Cut(line, " ")
 		if !found || (labels != name && !strings.HasPrefix(labels, name+"{")) {
 			continue

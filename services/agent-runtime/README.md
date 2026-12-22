@@ -75,14 +75,20 @@ A thread task runs one turn at a time (`crates/core/README.md`, Thread
 level): it starts the run, stores the prompt once, tells the model what
 changed since the prompt was stored, commits the inputs that started the run,
 asks the model through the Gateway and stores the reply as it arrives, ends the request
-and goes idle. Each of those steps is a durable write that
+and goes idle. A message, a mail or a rejection that arrives meanwhile is
+committed before the run's next model request and read by it; a reply is never
+cut for one, and a run whose reply named no tool asks once more when one waits,
+except in a sub-agent's thread, where a mail alone starts the next run
+([Inputs that join an open run](crates/core/README.md#inputs-that-join-an-open-run)).
+Each of those steps is a durable write that
 Agent Controller answers before the task changes what it holds, and each
 write's identity is derived from stored facts, so the same turn run again
 names the same writes. A thread that cannot tell whether a write landed leaves
 memory and is loaded again; nothing it held is the truth but the inputs it
-had answered as accepted, which the loaded thread runs with no further
-delivery. A load that fails for a cause that may pass is asked again by the
-Runtime itself, so the turn goes on with no further input.
+had answered as accepted, which the loaded thread reads, in its open run or
+in the next, with no further delivery. A load that fails for a cause that may
+pass is asked again by the Runtime itself, so the turn goes on with no further
+input.
 
 ```text
 delivered input
@@ -90,8 +96,17 @@ delivered input
   -> model request start -> binding token -> Gateway stream
        -> thinking / text blocks, written as they arrive
   -> request end: completed | retry (wait, ask again) | failed
+       -> results of calls, inputs that joined the run -> input commits
+          -> the next model request of the same run
   -> idle (end_turn | retries_exhausted), or one termination of the thread
 ```
+
+A run that rests `requires_action` leaves a message that arrived before the
+rest unread until the client has answered every call: the message stays
+accepted, starts no run of its own, and is read after the calls' results. The
+Session is not released from its Runtime while it waits, since an accepted
+input is still owed. A message sent during the rest never reaches the Runtime:
+Entry answers it `409` while a call waits for its answer.
 
 The context a model is sent is built from what durable ACKs confirmed, outside
 the turn state machine. A model Request ID identifies the provider attempt, an
@@ -161,17 +176,18 @@ document).
   and out. A rejection as too long shortens it to 85%, 70%, 50% and
   35% of its limit. A reply without the template is asked again once with a
   reminder. A retried summary counts against the compaction budget. The
-  summary request counts the inputs the Runtime held when the turn checked
-  the ceiling, those of its run and those delivered but not yet claimed;
-  once the summary is swapped in, its run commits the unclaimed ones after
-  the checkpoint, in their order, so its next request holds them. A
-  Runtime that loads the thread after the swap commits those the
-  Controller has delivered to it again until a request of the run
-  completes; the others, and an input that arrives after the check, wait
-  for the next run, and an interrupt before the commit acts on these
-  inputs as on any uncommitted one. A turn that a summary request ends,
-  also by a second `entry_changed` swap, ends with exactly the inputs that
-  request counted. The run that swapped a
+  summary request counts the inputs its run took at its start and no input
+  that waits to join the run. Once the summary is swapped in, the run commits
+  its own inputs and the waiting ones after the checkpoint, in their order, so
+  its next request holds them; one that is delivered again only after a
+  Runtime was lost joins the request after that. An interrupt before the
+  commit acts on these inputs as on any uncommitted one. A turn that a summary
+  request ends, also by a second `entry_changed` swap, ends with exactly the
+  inputs that request counted, and a message, a mail or a rejection that
+  waited beside it is neither stored nor marked by that failure: it starts the
+  next run. A message or a mail that joined the run, and the end of a script
+  that the Runtime watched, are not summarized before a completed request has
+  read them. The run that swapped a
   synchronous summary in, until a request of it completes, does not check
   the ceiling again and ends a request rejected as too long: the
   conversation cannot be shortened. Any other run, also the one after a
@@ -532,7 +548,9 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   part and every `wait` in flight before it rests, except when a call of its
   scripts waits for its client, no call of its scripts runs or waits for its
   review, and the turn runs no call but those first parts and `wait`s: it
-  then rests `requires_action` with them still in flight. A turn that rests
+  then rests `requires_action` with them still in flight. A user's message
+  that waits to join the run makes each first part and each `wait` in flight
+  yield at once, unless a call of the thread waits for its client. A turn that rests
   `requires_action` keeps its scripts running: their calls go on and their
   news is taken while the thread rests.
 - **Wait.** A `wait` names a cell whose script the last result left running.
@@ -543,11 +561,43 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   at that moment, is answered `Script failed` with `Script error:\nNo script
   with cell ID <n> is running.`, an error result.
 
+- **Watched.** A script that a user's message made yield last goes on when the
+  model then answers in text alone: the run stays open, and the Runtime
+  observes the script in the model's place with a `Wait` of the longest yield
+  time that belongs to no call. When that time passes or the script yields by
+  itself, the Runtime keeps what the script gave and observes it again at once, so
+  that two scripts which end one after the other are read by one request. It
+  does not observe again while a call of the thread waits for its client or a
+  user's message waits to be read; a message makes a watched script yield as
+  it does an `execute`, and once the model has read it the choice is the
+  model's again. A `wait` of the model takes over what the Runtime kept, also
+  when that `wait` leaves the script running, and a script whose last `wait`
+  ran to its yield time ends with its turn as any other. The end of a watched
+  script is stored by `SettleScriptCompletion` and read by the run's next
+  request as a `runtime_notification` under the key
+  `script_completed:<execution ID>`: `Script with cell ID <n> completed`,
+  `failed` or `terminated` with the time since the Runtime began to watch,
+  then its texts and images, its drive sync and, when it did not complete, the
+  list of its calls. While the thread rests `requires_action` such an end is
+  stored and starts no run. What the Runtime keeps of a watched script is
+  bounded (`tools/script_output.rs`): the first and the last 262,144 bytes of
+  its text, 32 images, and one report of its drive sync with at most 100
+  entries of a list in 65,536 bytes; the count of what was cut goes on past
+  that, one warning and one mark tell it, and `[<n> image(s) omitted: output
+  limit reached]` counts the images. The 32 images are one allowance for all
+  that is told at once: an end, or a `wait` of the model that takes over a
+  watched script, holds the images that were kept and then those the script
+  gave last, until there are 32. A script that the Runtime did not observe
+  since the model last did has no bound on its images. An image reference
+  longer than the 128 bytes of an identifier is dropped when it arrives and is
+  read as `[image not found]`. What is kept is in memory only: it is lost with the
+  Runtime, and the notice of the lost script lists its calls.
+
 | A result begins | When |
 | --- | --- |
 | `Script completed` | the script ended |
 | `Script failed` | the script threw, an error result; also the result of a call that could not run its script: `The script could not be started and did not run. You may retry with a fresh execute call.` when the thread's session cannot be opened, `The script is larger than a script can be.` when the `execute` request passes 64 MiB |
-| `Script running with cell ID <n>` | its yield time passed while it runs; `<n>` is the `cell_id` for `wait` |
+| `Script running with cell ID <n>` | its yield time passed, or a user's message arrived, while it runs; `<n>` is the `cell_id` for `wait` |
 | `Script terminated` | a `wait` with `terminate: true` ended it |
 
 Agent Controller adds to a result that ends a script and begins `Script
@@ -561,7 +611,8 @@ What ends a script, and what the model then reads:
 | End | What the Runtime does | What the model reads |
 | --- | --- | --- |
 | its own end: completed, failed, or ended by a `wait` with `terminate` | writes the call's result with the script's state `ended`; Agent Controller closes the script with the cause `ended` | that result; no notice |
-| the end of its turn (`end_turn`, `retries_exhausted`) while it runs | asks the host to terminate its cell, forgets it and calls `SettleLostScript` with the turn's end; the settlement returns the stored results of the script's `execute` and `wait`s, and on any the thread leaves memory and is read again before its turn closes | the notice, in the thread's next model request |
+| its own end while the Runtime watches it | stores the end by `SettleScriptCompletion`, which closes the script with the cause `ended` and answers the entry it wrote; an answer that the script was closed before, or that its end is left to an interrupt while no turn runs, makes the thread leave memory and be read again | the entry `Script with cell ID <n> …`, once, in the same run's next request; no notice |
+| the end of its turn (`end_turn`, `retries_exhausted`) while it runs, unless a user's message made it yield last and the turn ends in text alone | asks the host to terminate its cell, forgets it and calls `SettleLostScript` with the turn's end; the settlement returns the stored results of the script's `execute` and `wait`s, and on any the thread leaves memory and is read again before its turn closes | the notice, in the thread's next model request |
 | an interrupt of the thread | closes the thread's host session, which ends all of the thread's scripts and drops what `store()` saved; Agent Controller's commit of the interrupt closes each running script with the cause `interrupt`, and its receipt carries the thread's notices | the notices, in the thread's next model request |
 | the loss of the host session | records `script.session_ended`, forgets every script of the thread and calls `SettleLostScript` with the cause `lost` for each; a thread that takes no turn then leaves memory to be read again; the next `execute` opens a new session | the notice, before the thread's next model request |
 | a hand-over of the thread | closes the host session and calls `SettleLostScript` with the cause `lost` for each script that runs, each one declared and not yet started and each one a load named as left to an interrupt | the notice, in the thread's next model request; with the thread's interrupt held and not committed, the result that interrupt's commit writes |
@@ -625,7 +676,12 @@ Runtime sends `grpc.health.v1.Health/Check` with the Engine Session every
 with its answer unread, so that the host's peer clock does not run out while
 a script waits
 ([the script host](../script-host/README.md#one-process-per-engine-session)).
-A `wait` that fails is followed by a `CancelWait`. A host that cannot be
+A `wait` that fails is followed by a `CancelWait`. A user's message is
+followed by one `YieldObservation` for each `execute`, each `wait` and each
+observation of the Runtime's own in flight, named by its execution or its wait, within 10 seconds and with its
+answer unread: the exchange it names returns as at the end of its yield time,
+and an observation that has ended by then is left as it ended. A `wait` with
+`terminate: true` is never asked to yield. A host that cannot be
 reached fails the opening, so the `execute` is answered as a script that
 could not be started; a Runtime built with no host (`ScriptHost::absent`)
 answers every `execute` the same way.
@@ -635,14 +691,18 @@ Invariants a replacement must preserve:
 - Every `execute` and `wait` ends with exactly one result: the Runtime's when
   the script ends, yields or cannot run, or the one Agent Controller writes
   when it closes the script first.
-- A script is closed once. The first of its own ending result, the commit of
-  an interrupt, a `SettleLostScript`, a load, a loss repair, a release and a
+- A script is closed once. The first of its own ending result, its watched
+  end, the commit of an interrupt, a `SettleLostScript`, a load, a loss repair, a release and a
   termination closes it; every later closeout finds it no longer running and
   changes nothing, and a result the Runtime writes later for a call the
   closeout answered is answered `duplicate` with the stored result.
-- A script that anything but its own result ended after its `execute` was
-  answered running is told to the model once, by its notice, before the
-  thread's next model request.
+- A script that ended after its `execute` was answered running is told to the
+  model once: by the result of a `wait`, by the entry of its watched end, or,
+  when anything else ended it, by its notice before the thread's next model
+  request.
+- An observation of the Runtime's own answers no call of the model, and Agent
+  Controller refuses the end it tells while an `execute` or a `wait` of the
+  script has no result.
 - The Runtime settles no lost script of a thread whose interrupt is held and
   not committed; the interrupt's commit closes it.
 - No result that leaves a script running is written while a call of the
@@ -985,13 +1045,19 @@ for stderr, after the business resource owner completes its cleanup.
 A run is the unit of the Runtime's trace, summary record and duration metric;
 nothing is recorded per turn. When a thread starts a run, or continues one
 that it found open, it starts a new trace whose root span `run` carries
-`session.id`, `thread.id` and `workspace.id` and links to the span of the call
-whose delivery started it, sampled at the trace ratio. Each model request of
-the thread, of its summaries and of a review of its calls is a span
-`chat <model>` under the run's span, with `model_request.id`, `provider.id`,
-`model.id`, `outcome` (`completed`, `failed` or `stopped`) and the request's
-four token counts, and no content. A call the run dispatches carries the run's
-trace, so an instruction to a computer carries it too.
+`session.id`, `thread.id` and `workspace.id`, sampled at the trace ratio. The
+span links to the span of the call that delivered the input the run was
+started with, the first that carried a trace when it was started with several.
+A run that follows a rest `requires_action` is started with an answer or the
+end of a command, never with a message that waited through the rest. No run is
+linked to the delivery of an input that joined a run already open, and a run
+found open is linked only when an input it was started with is delivered again
+before its commit. Each model request of the thread, of its summaries and of a
+review of its calls is a span `chat <model>` under the run's span, with
+`model_request.id`, `provider.id`, `model.id`, `outcome` (`completed`,
+`failed` or `stopped`) and the request's four token counts, and no content. A
+call the run dispatches carries the run's trace, so an instruction to a
+computer carries it too.
 
 When the run ends the thread records one `INFO` `run.completed`, in the run's
 trace, and observes `runtimepod_run_duration_seconds{scope}` with the

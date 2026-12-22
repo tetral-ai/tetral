@@ -43,7 +43,7 @@ func TestRuntimeAPIMethodAuthorizerGivesTheGatewayItsCallsOnly(t *testing.T) {
 		agentcontrollerv1.AgentControllerService_RelinquishMcpToolResult_FullMethodName,
 	}
 	for _, role := range []roletoken.Role{roletoken.RoleGateway, roletoken.RoleAgentController, roletoken.RoleEntry, ""} {
-		for _, method := range append(append(append([]string{}, provider...), mcp...), agentcontrollerv1.AgentControllerService_WriteEvent_FullMethodName, "/unknown") {
+		for _, method := range append(append(append([]string{}, provider...), mcp...), agentcontrollerv1.AgentControllerService_WriteEvent_FullMethodName, agentcontrollerv1.AgentControllerService_SettleScriptCompletion_FullMethodName, "/unknown") {
 			want := role == roletoken.RoleGateway && (containsAuthMethod(provider, method) || containsAuthMethod(mcp, method))
 			err := MethodAuthorizer(auth.Identity{Role: role}, method)
 			if want {
@@ -62,6 +62,7 @@ func TestRuntimeAPIMethodAuthorizerPreservesRuntimePrivileges(t *testing.T) {
 	caller := auth.Identity{Role: roletoken.RoleRuntime}
 	for _, method := range []string{
 		agentcontrollerv1.AgentControllerService_SettleToolResult_FullMethodName,
+		agentcontrollerv1.AgentControllerService_SettleScriptCompletion_FullMethodName,
 		agentcontrollerv1.AgentControllerService_RefreshRuntimeBindingToken_FullMethodName,
 		agentcontrollerv1.AgentControllerService_AdmitChildInterrupt_FullMethodName,
 		agentcontrollerv1.AgentControllerService_AwaitChildInterrupt_FullMethodName,

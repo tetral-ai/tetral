@@ -84,6 +84,7 @@ agent_controller_methods! {
     AwaitToolCall: AwaitToolCallRequest => AwaitToolCallResponse [scope tool_use_event_id];
     SettleMachineCallResult: SettleMachineCallResultRequest => SettleMachineCallResultResponse [scope tool_use_event_id];
     SettleLostScript: SettleLostScriptRequest => SettleLostScriptResponse [scope];
+    SettleScriptCompletion: SettleScriptCompletionRequest => SettleScriptCompletionResponse [scope];
     ReadRunningScripts: ReadRunningScriptsRequest => ReadRunningScriptsResponse [scope];
     ReadMcpToolResult: ReadMcpToolResultRequest => ReadMcpToolResultResponse [scope tool_use_event_id];
     ListLocalMcpTools: ListLocalMcpToolsRequest => ListLocalMcpToolsResponse [scope];

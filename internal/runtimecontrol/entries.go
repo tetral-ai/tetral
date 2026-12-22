@@ -44,6 +44,19 @@ func MediaPart(attachmentRef string, mimeType string) map[string]any {
 	return map[string]any{"type": "media", "attachmentRef": attachmentRef, "mimeType": mimeType}
 }
 
+func ResultParts(result ToolResult) []map[string]any {
+	parts := make([]map[string]any, 0, len(result.Items))
+	for _, item := range result.Items {
+		switch {
+		case item.Media != nil:
+			parts = append(parts, MediaPart(item.Media.AttachmentID, item.Media.MediaType))
+		case item.Text != "":
+			parts = append(parts, TextPart(item.Text))
+		}
+	}
+	return parts
+}
+
 func InsertHistoryEntryTx(ctx context.Context, tx *dbconnect.Tx, entry HistoryEntry) (int64, bool, error) {
 	scope := entry.Scope
 	if entry.InputKey != "" {

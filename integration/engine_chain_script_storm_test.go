@@ -57,6 +57,7 @@ var (
 	scriptStormStep       = regexp.MustCompile(`attempt\("([^"]+)"`)
 	scriptStormCell       = regexp.MustCompile(`^Script running with cell ID (\d+)`)
 	scriptStormNotice     = regexp.MustCompile(`^Script with cell ID (\d+) is no longer running\.`)
+	scriptStormWatchedEnd = regexp.MustCompile(`^Script with cell ID (\d+) (?:completed|failed|terminated)\n`)
 	scriptStormListed     = regexp.MustCompile(`(?m)^\d+\. (\S+) (.*): (completed|failed)$`)
 	scriptStormExits      = []int{0, 3, 7}
 	scriptStormAnswer     = regexp.MustCompile(`(?:out of|answer to|pressed for) (evt_[0-9a-f]{16})`)
@@ -1593,9 +1594,15 @@ func (s *scriptStorm) rests() (bool, string) {
 		if time.Since(session.leftSince) <= time.Second {
 			continue
 		}
-		waiting, err := s.c.admin.Query(`SELECT thread.id, thread.role = 'main' FROM session_threads thread WHERE thread.session_id = $1 AND EXISTS (
+		waiting, err := s.c.admin.Query(`SELECT thread.id, thread.role = 'main' FROM session_threads thread WHERE thread.session_id = $1 AND (EXISTS (
 			SELECT 1 FROM session_tool_calls call WHERE call.session_id = thread.session_id AND call.session_thread_id = thread.id
-			   AND call.tool_name = 'wait' AND call.result_event_id IS NULL AND call.status <> 'cancelled') ORDER BY thread.id`, session.id)
+			   AND call.tool_name = 'wait' AND call.result_event_id IS NULL AND call.status <> 'cancelled')
+			OR thread.status = 'running' AND NOT EXISTS (
+			SELECT 1 FROM session_tool_calls call WHERE call.session_id = thread.session_id AND call.session_thread_id = thread.id
+			   AND call.result_event_id IS NULL AND call.status <> 'cancelled')
+			AND (SELECT bool_or(started.canonical_execution_input LIKE '%setTimeout(done, 600000)%') FROM session_scripts script
+			   JOIN session_tool_calls started ON started.session_id = script.session_id AND started.tool_use_event_id = script.execute_tool_use_event_id
+			  WHERE script.session_id = thread.session_id AND script.session_thread_id = thread.id AND script.status = 'running')) ORDER BY thread.id`, session.id)
 		if err != nil {
 			s.t.Fatal(err)
 		}
@@ -2952,6 +2959,19 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 				delete(running, call.cell)
 			}
 		case block.kind == "text" && block.role == "user":
+			if told := scriptStormWatchedEnd.FindStringSubmatch(block.text); told != nil {
+				code, known := running[told[1]]
+				if !known {
+					s.breaks("the model of the thread %s of %s was told at place %d of its history %q of a script its history shows no longer running", thread, session.marker, at+1, block.text)
+					continue
+				}
+				if ended[code] == 0 {
+					ended[code] = at + 1
+				}
+				delete(running, told[1])
+				s.reached["scripts whose end the model read without a wait"]++
+				continue
+			}
 			if told := scriptStormNotice.FindStringSubmatch(block.text); told != nil {
 				code, known := running[told[1]]
 				if !known {

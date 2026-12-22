@@ -378,7 +378,7 @@ func TestAHeldWriteEarnsCreditOnlyFromTheAnswerThatSaysItsMethodWrote(t *testing
 		"CloseOutApprovalReviewerCall": "closed_out", "SettleSubAgentCall": "settled", "ClaimMcpToolResult": "acquired", "CommitMcpToolResult": "committed",
 		"RelinquishMcpToolResult": "relinquished", "CommitRuntimeTermination": "committed", "StoreThreadPrompt": "stored",
 		"AppendRuntimeNotification": "committed", "StoreSummary": "stored", "CommitCompaction": "committed", "VoidSummary": "voided",
-		"RecordModelRequestSpans": "recorded", "SettleLostScript": "settled",
+		"RecordModelRequestSpans": "recorded", "SettleLostScript": "settled", "SettleScriptCompletion": "committed",
 	}
 	methods := agentControllerMethods()
 	for _, entry := range agentControllerCensus {
@@ -773,6 +773,8 @@ var heldRows = map[string]heldRow{
 			}
 			return "ended", before == "running"
 		}},
+	"SettleScriptCompletion": {what: "its script", keys: []string{"scope.session_id", "execution_id"},
+		read: `SELECT status FROM session_scripts WHERE session_id = $1 AND execution_id = $2`, moves: movesFrom([]string{"running"}, "ended")},
 	"CommitRuntimeTermination": {what: "its thread", keys: []string{"scope.session_id", "scope.session_thread_id"},
 		read: `SELECT t.role || ' thread ' || t.status || CASE WHEN t.role = 'main' THEN ' in a ' || s.status || ' Session' ELSE '' END
 			FROM session_threads t JOIN sessions s ON s.workspace_id = t.workspace_id AND s.id = t.session_id WHERE t.session_id = $1 AND t.id = $2`,

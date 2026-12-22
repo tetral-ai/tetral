@@ -102,28 +102,25 @@ func TestAMessageOfTheMainThreadToAChildWhoseReviewIsAwaitedIsDeliveredAndTheRev
 		t.Fatal("the message to the child ended its awaited review at the provider; want the review still awaited")
 	}
 
-	r.asThread("fresh", "fresh ends", "Not yet.", textReply("Done by fresh."))
-	r.asThread("main", "notes", "Done by fresh.", textReply("Noted."))
 	v.provider.expect(providerExpectation{ID: "fresh takes the message", Thread: "fresh", Contains: "and mind the tests", Held: true, Answer: calls(callOf("exec_command", twice))})
 	r.answers(awaited)
-	v.provider.reached("notes", "finished", 60*time.Second)
 	v.provider.reached("fresh takes the message", "arrived", 60*time.Second)
 	later := r.willBeAnswered(twice, denying("Still not."))
 	r.asThread("fresh", "fresh writes", "Still not.", calls(callOf("send_message", map[string]any{"task_name": "main", "message": "let me"})))
-	r.asThread("fresh", "fresh ends again", "let me", textReply("Done again by fresh."))
-	r.asThread("main", "notes again", "Done again by fresh.", textReply("Noted again."))
+	r.asThread("fresh", "fresh ends", "let me", textReply("Done by fresh."))
+	r.asThread("main", "notes", "Done by fresh.", textReply("Noted."))
 	v.provider.release("fresh takes the message")
 	v.provider.reached(later.id, "finished", 60*time.Second)
 	first := append(untaken("user: split the work"), numbered("agent_message: "+named("fresh", "do the part of fresh"))...)
 	r.isAskedAbout(awaited, first...)
-	if asked := r.isAskedAbout(later, with(first, numbered(calling(once), resulting(deniedBecause("exec_command", "Not yet.")), "assistant: Done by fresh.", "agent_message: "+written)...)...); asked.Review.Actions != 2 {
+	if asked := r.isAskedAbout(later, with(first, numbered(calling(once), resulting(deniedBecause("exec_command", "Not yet.")), "agent_message: "+written)...)...); asked.Review.Actions != 2 {
 		t.Fatalf("the review of the run that took the message holds %d actions; want two, the child's conversation continued", asked.Review.Actions)
 	}
-	refused := timeless(v.provider.reached("fresh ends again", "finished", 60*time.Second).asked(t).history)
+	refused := timeless(v.provider.reached("fresh ends", "finished", 60*time.Second).asked(t).history)
 	if got, want := refused[len(refused)-1], `user: result of send_message failed "Agent depth limit reached. Solve the task yourself."`; got != want {
 		t.Fatalf("the child's own message to the main thread ended as %q; want %q", got, want)
 	}
-	v.provider.reached("notes again", "finished", 60*time.Second)
+	v.provider.reached("notes", "finished", 60*time.Second)
 	c.awaitRest(v.key, session)
 	r.nothingOfAReviewIsLeftOpen()
 }
@@ -155,10 +152,9 @@ func TestTheFinalAnswerOfAChildToAMainThreadWhoseReviewIsAwaitedIsDeliveredAndTh
 		t.Fatal("the child's final answer ended the main thread's awaited review at the provider; want the review still awaited")
 	}
 
-	r.asThread("main", "rests", "Not yet.", textReply("Stopped."))
-	r.asThread("main", "takes the answer", "Stopped.", calls(callOf("exec_command", twice)))
+	r.asThread("main", "takes the answer", "Done by fresh.", calls(callOf("exec_command", twice)))
 	later := r.willBeAnswered(twice, denying("Still not."))
-	r.asThread("main", "ends", "Still not.", textReply("Stopped again."))
+	r.asThread("main", "ends", "Still not.", textReply("Stopped."))
 	r.answers(awaited)
 	v.provider.reached("ends", "finished", 60*time.Second)
 	c.awaitRest(v.key, session)
@@ -166,7 +162,7 @@ func TestTheFinalAnswerOfAChildToAMainThreadWhoseReviewIsAwaitedIsDeliveredAndTh
 	opening := []string{"tool_call: spawn_agent " + quoted(opened.Arguments), `tool_result: task_name: fresh\nsession_thread_id: ` + ids["fresh"] + `\nstatus: delivered`}
 	first := numbered(with([]string{"user: split the work"}, opening...)...)
 	r.isAskedAbout(awaited, first...)
-	if asked := r.isAskedAbout(later, with(first, numbered(with(opening, calling(once), resulting(deniedBecause("exec_command", "Not yet.")), "assistant: Stopped.",
+	if asked := r.isAskedAbout(later, with(first, numbered(with(opening, calling(once), resulting(deniedBecause("exec_command", "Not yet.")),
 		"agent_message: "+strings.ReplaceAll(answer, "\n", `\n`))...)...)...); asked.Review.Actions != 2 {
 		t.Fatalf("the review of the run that took the final answer holds %d actions; want two, the main thread's conversation continued", asked.Review.Actions)
 	}
@@ -177,6 +173,7 @@ func TestTheDenialsOfAChildsRunAreCountedApartFromItsParents(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN=1")
 	c := v.c
+	answers := v.holdTheAnswersOfSubAgents()
 	laptop := c.connectMachine(v.key, "laptop")
 	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "auto")), onTheLaptop(laptop))
 	r := &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
@@ -197,6 +194,8 @@ func TestTheDenialsOfAChildsRunAreCountedApartFromItsParents(t *testing.T) {
 	r.asThread("main", "ends", "Done by fresh.", textReply("Stopped."))
 	r.asThread("main", "notes", "Stopped.", textReply("Noted."))
 	v.provider.release("fresh calls")
+	v.provider.reached("ends", "arrived", 60*time.Second)
+	answers.release()
 	v.provider.reached("notes", "finished", 60*time.Second)
 	c.awaitRest(v.key, session)
 	r.reviewerIsAsked(2)

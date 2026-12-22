@@ -82,6 +82,7 @@ var agentControllerCensus = []censusEntry{
 	{"ListLocalMcpTools", "", readsOnly},
 	{"ReadMcpToolResult", "", readsOnly},
 	{"SettleLostScript", "the results of a script lost with its link to the Script Host", inTheScriptsOfAThread},
+	{"SettleScriptCompletion", "the end of a script that the Runtime watched", inTheScriptsOfAThread},
 	{"ReadRunningScripts", "", readsOnly},
 }
 

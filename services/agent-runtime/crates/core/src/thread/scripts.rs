@@ -21,13 +21,14 @@ use crate::ports::review_port::ReviewRecord;
 use crate::ports::reviewer_port::{Recorded, Review, Staged};
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellEnd, CellOutcome,
-    CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, Hints, HostCall, HostEvent,
-    ListFailure, ListRead, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
-    RemoteRun, Returned, Run, RunFailure, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult,
-    ScriptState, ServerList, SessionEnded, SessionLimits, StoredScripts, TOOL_SEARCH_NAME, Waited,
+    CellWait, Completed, Completion, ExecuteStart, Executed, Hints, HostCall, HostEvent,
+    ListFailure, ListRead, LocalReport, LossCause, LostScript, Observation, OutputItem,
+    OwnCallResult, RemoteResult, RemoteRun, Returned, Run, RunFailure, SEARCH_NAME,
+    SEARCH_NAMESPACE, ScriptCompletion, ScriptMark, ScriptResult, ScriptState, ServerList,
+    SessionEnded, SessionLimits, StoredCompletion, StoredScripts, TOOL_SEARCH_NAME, Waited,
 };
 use crate::ports::sub_agent_port::Written;
-use crate::ports::turn_port::{ChildRoute, Permission};
+use crate::ports::turn_port::{ChildRoute, Permission, WriteAnswer};
 use crate::ports::{
     ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
 };
@@ -36,12 +37,13 @@ use crate::review::entry::{Shape, entry_of};
 use crate::review::list::ListBounds;
 use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
+use crate::session::user_steer::PreemptionStanding;
 use crate::session_config::{McpServerKind, PermissionPolicy};
 use crate::thread::inputs::ClientAnswer;
 use crate::thread::reviews::{Reviews, Subject, Verdict, developer_messages};
 use crate::thread::snapshot::{ScriptLeftToInterrupt, ThreadAgent};
 use crate::thread::sub_agent_calls::{ChildCall, ChildDesk, ChildWritten, write_about_a_child};
-use crate::thread::task::{Resident, ThreadExit, through};
+use crate::thread::task::{ClientDeclaration, Resident, ThreadExit, through};
 use crate::thread::tool_calls::{
     CallEnd, Launch, NOT_EXECUTED, Work, child_call, child_call_end, give_result, machine_launch,
     record_unless_retried_out, run_call,
@@ -60,7 +62,8 @@ use crate::tools::permission::{
 use crate::tools::script_catalog::{
     CUSTOM, Catalog, Listing, NOT_AVAILABLE, SourceListing, path_of, searched, searched_namespace,
 };
-use crate::tools::script_drive_sync::merged;
+use crate::tools::script_drive_sync::DriveSyncAccumulator;
+use crate::tools::script_output::{BufferedOutput, Output, received};
 use crate::tools::script_result::{Status, failed_with, not_running, not_started, rendered};
 
 const COMPONENT: &str = "agent-runtime";
@@ -123,6 +126,7 @@ pub(super) enum News {
     Outcome(Reported),
     CallEnded {
         call: EventId,
+        launched_in: Option<ObservationEpoch>,
         end: CallEnd,
     },
     RemoteEnded {
@@ -135,8 +139,13 @@ pub(super) enum News {
     },
 }
 
+enum ReportedOwner {
+    ModelCall(EventId),
+    Internal,
+}
+
 pub(super) struct Reported {
-    call: EventId,
+    owner: ReportedOwner,
     execution: ScriptExecutionId,
     sent: Instant,
     budget: TokenCount,
@@ -148,11 +157,41 @@ enum Asked {
     Waited(Waited),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ObservationEpoch(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SteerYield {
+    Armed,
+    Requested,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WaitAction {
+    Wait {
+        wait: WaitId,
+        steer_yield: SteerYield,
+    },
+    Terminate,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
-    First { call: EventId },
-    Yielded,
-    Waited { call: EventId },
+    First {
+        call: EventId,
+        steer_yield: SteerYield,
+    },
+    Yielded {
+        by_steer: bool,
+    },
+    Waited {
+        call: EventId,
+        action: WaitAction,
+    },
+    Observing {
+        wait: WaitId,
+        steer_yield: SteerYield,
+    },
 }
 
 struct Script {
@@ -162,7 +201,82 @@ struct Script {
     cell: CellId,
     cell_in_host: Option<HostCellId>,
     phase: Phase,
-    drive_sync: Vec<DriveSync>,
+    observation: ObservationEpoch,
+    steered_observation: Option<ObservationEpoch>,
+    observing_since: Option<Instant>,
+    watched_output: Option<BufferedOutput>,
+    drive_sync: DriveSyncAccumulator,
+}
+
+impl Script {
+    fn armed_observation(&self) -> Option<Observation> {
+        match &self.phase {
+            Phase::First {
+                steer_yield: SteerYield::Armed,
+                ..
+            } => Some(Observation::Execution(self.execution.clone())),
+            Phase::Waited {
+                action:
+                    WaitAction::Wait {
+                        wait,
+                        steer_yield: SteerYield::Armed,
+                    },
+                ..
+            }
+            | Phase::Observing {
+                wait,
+                steer_yield: SteerYield::Armed,
+            } => Some(Observation::Wait(wait.clone())),
+            Phase::First { .. }
+            | Phase::Yielded { .. }
+            | Phase::Waited { .. }
+            | Phase::Observing { .. } => None,
+        }
+    }
+
+    fn was_asked_to_yield(&self) -> bool {
+        match &self.phase {
+            Phase::First { steer_yield, .. }
+            | Phase::Waited {
+                action: WaitAction::Wait { steer_yield, .. },
+                ..
+            }
+            | Phase::Observing { steer_yield, .. } => *steer_yield == SteerYield::Requested,
+            Phase::Yielded { .. }
+            | Phase::Waited {
+                action: WaitAction::Terminate,
+                ..
+            } => false,
+        }
+    }
+
+    fn lets_a_steer_end_its_calls(&self) -> bool {
+        let is_observed_by_the_model = matches!(
+            self.phase,
+            Phase::First { .. }
+                | Phase::Waited {
+                    action: WaitAction::Wait { .. },
+                    ..
+                }
+        );
+        is_observed_by_the_model && self.steered_observation != Some(self.observation)
+    }
+
+    fn yield_is_requested(&mut self) {
+        match &mut self.phase {
+            Phase::First { steer_yield, .. }
+            | Phase::Waited {
+                action: WaitAction::Wait { steer_yield, .. },
+                ..
+            }
+            | Phase::Observing { steer_yield, .. } => *steer_yield = SteerYield::Requested,
+            Phase::Yielded { .. }
+            | Phase::Waited {
+                action: WaitAction::Terminate,
+                ..
+            } => panic!("only an observation that runs is asked to yield"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -318,20 +432,37 @@ impl Scripts {
             .collect()
     }
 
+    pub(super) fn has_any_awaiting_client(&self) -> bool {
+        self.calls
+            .iter()
+            .any(|call| call.standing == Standing::AwaitsAnswer && !call.abandoned)
+    }
+
     fn result_is_owed(&self, execution: &ScriptExecutionId) -> bool {
         self.held.iter().any(|held| held.execution == *execution)
-            || self
-                .running
-                .iter()
-                .any(|script| script.execution == *execution && script.phase != Phase::Yielded)
+            || self.running.iter().any(|script| {
+                script.execution == *execution && script.phase != Phase::Yielded { by_steer: false }
+            })
+    }
+
+    pub(super) fn has_observing(&self) -> bool {
+        self.running
+            .iter()
+            .any(|script| matches!(script.phase, Phase::Observing { .. }))
+    }
+
+    pub(super) fn has_steer_yielded(&self) -> bool {
+        self.running
+            .iter()
+            .any(|script| script.phase == Phase::Yielded { by_steer: true })
     }
 
     pub(super) fn in_flight(&self) -> Vec<EventId> {
         self.running
             .iter()
             .filter_map(|script| match &script.phase {
-                Phase::First { call } | Phase::Waited { call } => Some(call.clone()),
-                Phase::Yielded => None,
+                Phase::First { call, .. } | Phase::Waited { call, .. } => Some(call.clone()),
+                Phase::Yielded { .. } | Phase::Observing { .. } => None,
             })
             .chain(
                 self.left_to_interrupt
@@ -439,6 +570,27 @@ impl Scripts {
         self.unconfirmed.clear();
         self.gate.clear();
         self.session = None;
+    }
+
+    fn note_a_steered_wait(
+        &mut self,
+        call: &EventId,
+        launched_in: Option<ObservationEpoch>,
+        end: &CallEnd,
+    ) {
+        if !matches!(end, CallEnd::Answered(answer) if answer.steered) {
+            return;
+        }
+        let execution = self
+            .calls
+            .iter()
+            .find(|held| held.event == *call)
+            .map(|held| held.execution.clone());
+        if let Some(script) = execution.and_then(|execution| self.script(&execution))
+            && launched_in == Some(script.observation)
+        {
+            script.steered_observation = launched_in;
+        }
     }
 
     fn remember_cancelled(&mut self, invocation: InvocationId) {
@@ -617,14 +769,28 @@ where
             .session
             .as_ref()
             .map(|session| session.id.clone());
+        let action = if terminate {
+            WaitAction::Terminate
+        } else {
+            WaitAction::Wait {
+                wait: WaitId(desk.calls.fresh_token()),
+                steer_yield: SteerYield::Armed,
+            }
+        };
         let waited = thread.scripts.running.iter_mut().find_map(|script| {
+            let has_yielded = matches!(script.phase, Phase::Yielded { .. });
             let in_host = script
                 .cell_in_host
                 .clone()
-                .filter(|_| script.phase == Phase::Yielded && script.cell.0 == cell)?;
+                .filter(|_| has_yielded && script.cell.0 == cell)?;
             script.phase = Phase::Waited {
                 call: event.clone(),
+                action: action.clone(),
             };
+            script.observing_since = None;
+            if matches!(action, WaitAction::Wait { .. }) {
+                script.observation = ObservationEpoch(script.observation.0 + 1);
+            }
             Some((script.execution.clone(), in_host))
         });
         let (Some(session), Some((execution, in_host))) = (session, waited) else {
@@ -641,20 +807,21 @@ where
         let calls = desk.calls.clone();
         let scope = desk.scope.clone();
         let call = event.clone();
-        let wait = CellWait {
-            session: session.clone(),
-            cell: in_host,
-            wait: WaitId(desk.calls.fresh_token()),
-            yield_time,
-        };
         thread.scripts.spawn(async move {
-            let answered = if terminate {
-                calls.terminate_cell(&scope, &session, &wait.cell).await
-            } else {
-                calls.wait(&scope, wait).await
+            let answered = match action {
+                WaitAction::Terminate => calls.terminate_cell(&scope, &session, &in_host).await,
+                WaitAction::Wait { wait, .. } => {
+                    let wait = CellWait {
+                        session,
+                        cell: in_host,
+                        wait,
+                        yield_time,
+                    };
+                    calls.wait(&scope, wait).await
+                }
             };
             News::Outcome(Reported {
-                call,
+                owner: ReportedOwner::ModelCall(call),
                 execution,
                 sent,
                 budget,
@@ -700,8 +867,13 @@ where
         cell_in_host: None,
         phase: Phase::First {
             call: event.clone(),
+            steer_yield: SteerYield::Armed,
         },
-        drive_sync: Vec::new(),
+        observation: ObservationEpoch(1),
+        steered_observation: None,
+        observing_since: None,
+        watched_output: None,
+        drive_sync: DriveSyncAccumulator::default(),
     });
     let calls = desk.calls.clone();
     let scope = desk.scope.clone();
@@ -717,7 +889,7 @@ where
     thread.scripts.spawn(async move {
         let answered = calls.execute(&scope, start).await;
         News::Outcome(Reported {
-            call,
+            owner: ReportedOwner::ModelCall(call),
             execution,
             sent,
             budget,
@@ -776,7 +948,7 @@ where
             break;
         };
         if let Some(script) = thread.scripts.script(&held.execution) {
-            held.result.drive_sync = merged(std::mem::take(&mut script.drive_sync));
+            held.result.drive_sync = script.drive_sync.take();
         }
         settle(desk, thread, commands, None, held.result).await?;
     }
@@ -847,7 +1019,14 @@ where
         News::Outcome(reported) => {
             outcome(desk, thread, commands, work, reported).await?;
         }
-        News::CallEnded { call, end } => ended(desk, thread, commands, call, end).await?,
+        News::CallEnded {
+            call,
+            launched_in,
+            end,
+        } => {
+            thread.scripts.note_a_steered_wait(&call, launched_in, &end);
+            ended(desk, thread, commands, call, end).await?;
+        }
         News::RemoteEnded { call, run } => {
             remote_ended(desk, thread, commands, call, run).await?;
         }
@@ -884,8 +1063,11 @@ where
             return lost(desk, thread, commands, work).await;
         }
         Ok(Asked::Executed(Executed::TooLarge)) => {
+            let ReportedOwner::ModelCall(call) = reported.owner else {
+                panic!("only the execute of a model is refused for the size of its script");
+            };
             let result = ScriptResult {
-                call: reported.call,
+                call,
                 script: ended_mark(reported.execution.clone()),
                 items: failed_with(SCRIPT_TOO_LARGE, wall),
                 cut: None,
@@ -908,6 +1090,23 @@ where
         return Ok(());
     };
     script.cell_in_host = Some(cell_in_host);
+    let items = received(items);
+    let call = match reported.owner {
+        ReportedOwner::ModelCall(call) => call,
+        ReportedOwner::Internal => {
+            let standpoint = match work {
+                Some(_) => Standpoint::InATurn,
+                None => Standpoint::AtRest,
+            };
+            let seen = Seen {
+                execution: reported.execution,
+                budget: reported.budget,
+                items,
+                end,
+            };
+            return observed(desk, thread, commands, standpoint, seen).await;
+        }
+    };
     let cell = script.cell.clone();
     let status = Status::of(&end, &cell);
     let error = match &end {
@@ -919,9 +1118,13 @@ where
     let Some(script) = thread.scripts.script(&reported.execution) else {
         return Ok(());
     };
-    let stated = rendered(&status, wall, items, error.as_deref(), reported.budget);
+    let output = match script.watched_output.take() {
+        Some(kept) => kept.ended_with(items),
+        None => Output::whole(items),
+    };
+    let stated = rendered(&status, wall, output, error.as_deref(), reported.budget);
     let mut result = ScriptResult {
-        call: reported.call,
+        call,
         script: Some(ScriptMark {
             execution: reported.execution.clone(),
             state: if yielded {
@@ -936,7 +1139,9 @@ where
         drive_sync: None,
     };
     if yielded {
-        script.phase = Phase::Yielded;
+        script.phase = Phase::Yielded {
+            by_steer: script.was_asked_to_yield(),
+        };
         if waits {
             if let Some(work) = work {
                 work.release(&result.call);
@@ -947,12 +1152,187 @@ where
             });
             return Ok(());
         }
-        result.drive_sync = merged(std::mem::take(&mut script.drive_sync));
+        result.drive_sync = script.drive_sync.take();
     } else {
-        result.drive_sync = merged(std::mem::take(&mut script.drive_sync));
+        result.drive_sync = script.drive_sync.take();
         thread.scripts.forget(&reported.execution);
     }
     settle(desk, thread, commands, work, result).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standpoint {
+    InATurn,
+    AtRest,
+}
+
+struct Seen {
+    execution: ScriptExecutionId,
+    budget: TokenCount,
+    items: Vec<OutputItem>,
+    end: CellEnd,
+}
+
+fn is_watched_further(thread: &Resident) -> bool {
+    !something_waits_for_the_client(thread)
+        && thread.interrupt.is_none()
+        && !thread.yields()
+        && thread.stored.facts.owed_error.is_none()
+        && !thread.stored.inputs.has_a_users_steer()
+}
+
+fn watch<B, M, R>(desk: &Desk<B, M, R>, scripts: &mut Scripts, execution: &ScriptExecutionId)
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let yield_time = scripts.settings.longest_yield;
+    let budget = scripts.settings.defaults.output;
+    let Some(session) = scripts.session.as_ref().map(|session| session.id.clone()) else {
+        panic!("a script is observed in its session");
+    };
+    let Some(script) = scripts.script(execution) else {
+        panic!("only a running script is observed");
+    };
+    let Some(cell) = script.cell_in_host.clone() else {
+        panic!("a script that yielded has its cell in the host");
+    };
+    let wait = WaitId(desk.calls.fresh_token());
+    let sent = now();
+    script.observing_since.get_or_insert(sent);
+    script
+        .watched_output
+        .get_or_insert_with(BufferedOutput::default);
+    script.phase = Phase::Observing {
+        wait: wait.clone(),
+        steer_yield: SteerYield::Armed,
+    };
+    let calls = desk.calls.clone();
+    let scope = desk.scope.clone();
+    let execution = execution.clone();
+    scripts.spawn(async move {
+        let wait = CellWait {
+            session,
+            cell,
+            wait,
+            yield_time,
+        };
+        let answered = calls.wait(&scope, wait).await;
+        News::Outcome(Reported {
+            owner: ReportedOwner::Internal,
+            execution,
+            sent,
+            budget,
+            answered: answered.map(Asked::Waited),
+        })
+    });
+}
+
+pub(super) async fn observe_steer_yielded<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    work: &mut Work,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let scripts = &mut thread.scripts;
+    let left: Vec<&Script> = scripts
+        .running
+        .iter()
+        .filter(|script| script.phase == Phase::Yielded { by_steer: true })
+        .collect();
+    if scripts.session.is_none() || left.iter().any(|script| script.cell_in_host.is_none()) {
+        return lost(desk, thread, commands, Some(work)).await;
+    }
+    let left: Vec<ScriptExecutionId> = left
+        .into_iter()
+        .map(|script| script.execution.clone())
+        .collect();
+    for execution in &left {
+        watch(desk, scripts, execution);
+    }
+    Ok(())
+}
+
+async fn observed<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    standpoint: Standpoint,
+    seen: Seen,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let is_watched_further = is_watched_further(thread);
+    let Some(script) = thread.scripts.script(&seen.execution) else {
+        return Ok(());
+    };
+    let Some(mut kept) = script.watched_output.take() else {
+        panic!("the output of a script that the Runtime observes is kept");
+    };
+    let error = match &seen.end {
+        CellEnd::Yielded => {
+            let was_asked_to_yield = script.was_asked_to_yield();
+            kept.add(seen.items);
+            script.watched_output = Some(kept);
+            script.phase = Phase::Yielded { by_steer: true };
+            if is_watched_further && !was_asked_to_yield {
+                watch(desk, &mut thread.scripts, &seen.execution);
+            }
+            return Ok(());
+        }
+        CellEnd::Failed(message) => Some(Arc::clone(message)),
+        CellEnd::Completed | CellEnd::Terminated => None,
+    };
+    let wall = script
+        .observing_since
+        .map_or(Duration::ZERO, |since| now().duration_since(since));
+    let status = Status::of(&seen.end, &script.cell).in_its_cell(&script.cell);
+    let stated = rendered(
+        &status,
+        wall,
+        kept.ended_with(seen.items),
+        error.as_deref(),
+        seen.budget,
+    );
+    let completion = ScriptCompletion {
+        execution: seen.execution.clone(),
+        items: stated.items,
+        cut: stated.cut,
+        is_error: error.is_some(),
+        drive_sync: script.drive_sync.take(),
+    };
+    let written = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.calls
+            .settle_script_completion(&desk.owner, &desk.scope, completion),
+    )
+    .await;
+    if matches!(
+        (&written, standpoint),
+        (Ok(WriteAnswer::BarrierStale), Standpoint::AtRest)
+    ) {
+        return Err(Halt::Leaves(ThreadExit::Reload));
+    }
+    let stored = applied(written, Refusal::OfATurnWrite)?;
+    thread.scripts.forget(&seen.execution);
+    match stored {
+        StoredCompletion::Entry(entry) => {
+            thread.stored.history.place(entry);
+            Ok(())
+        }
+        StoredCompletion::AlreadyClosed => Err(Halt::Leaves(ThreadExit::Reload)),
+    }
 }
 
 async fn lost<B, M, R>(
@@ -1715,6 +2095,9 @@ where
         route: stand.route,
         server: call.server.clone(),
     };
+    if stand.standing == Standing::AwaitsAnswer {
+        thread.client_declaration = ClientDeclaration::AwaitingWrite;
+    }
     let declared = through(
         thread,
         commands,
@@ -1723,9 +2106,14 @@ where
             .declare_call(&desk.owner, &desk.scope, declaration),
     )
     .await;
-    let event = match applied(declared, Refusal::OfATurnWrite)? {
-        CallDeclared::Stored(event) => event,
-        CallDeclared::ScriptClosed => {
+    let event = match applied(declared, Refusal::OfATurnWrite) {
+        Ok(CallDeclared::Stored(event)) => event,
+        Err(halt) => {
+            thread.client_declaration = ClientDeclaration::None;
+            return Err(halt);
+        }
+        Ok(CallDeclared::ScriptClosed) => {
+            thread.client_declaration = ClientDeclaration::None;
             let about = Completes {
                 invocation: call.invocation.clone(),
                 execution: call.execution.clone(),
@@ -1749,6 +2137,7 @@ where
         queued: false,
         abandoned: false,
     });
+    thread.client_declaration = ClientDeclaration::None;
     Ok(Declared::Held)
 }
 
@@ -2015,7 +2404,7 @@ where
     let scripts = &mut thread.scripts;
     if let (Some(drive_sync), Some(script)) = (outcome.drive_sync, scripts.script(&call.execution))
     {
-        script.drive_sync.push(drive_sync);
+        script.drive_sync.add(drive_sync);
     }
     if call.abandoned {
         return Ok(());
@@ -2307,7 +2696,7 @@ where
         if tool.family() == ToolFamily::SubAgent {
             let execution = call.execution.clone();
             match child_launch(thread, &desk.scope, &started, &execution, tool, &input) {
-                Ok(launch) => start_child(desk, thread, started, launch),
+                Ok(launch) => start_child(desk, thread, started, &execution, launch),
                 Err(text) => {
                     let result = OwnCallResult::Thrown(text);
                     own(desk, thread, commands, &started, result, Run::DidNotRun).await?;
@@ -2323,7 +2712,45 @@ where
             }
         }
     }
-    settle_held(desk, thread, commands).await
+    settle_held(desk, thread, commands).await?;
+    yield_for_a_steer(desk, thread);
+    Ok(())
+}
+
+pub(super) fn can_yield_for_a_steer(thread: &Resident) -> bool {
+    thread.preemption_standing() == PreemptionStanding::Allowed
+        && thread
+            .scripts
+            .running
+            .iter()
+            .any(|script| script.armed_observation().is_some())
+}
+
+fn yield_for_a_steer<B, M, R>(desk: &Desk<B, M, R>, thread: &mut Resident)
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    if !can_yield_for_a_steer(thread) {
+        return;
+    }
+    let scripts = &mut thread.scripts;
+    let Some(session) = &scripts.session else {
+        panic!("a script is observed in its session");
+    };
+    for script in &mut scripts.running {
+        let Some(observation) = script.armed_observation() else {
+            continue;
+        };
+        script.yield_is_requested();
+        let calls = desk.calls.clone();
+        let scope = desk.scope.clone();
+        let id = session.id.clone();
+        drop(session.tasks.spawn(async move {
+            calls.yield_observation(&scope, &id, observation).await;
+        }));
+    }
 }
 
 fn local_launch(call: EventId, server: &str, tool: &str, input: &Map<String, Value>) -> Launch {
@@ -2370,22 +2797,39 @@ fn child_launch(
     )
 }
 
-fn start_child<B, M, R>(desk: &Desk<B, M, R>, thread: &Resident, call: EventId, launch: ChildCall)
-where
+fn start_child<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &Resident,
+    call: EventId,
+    execution: &ScriptExecutionId,
+    launch: ChildCall,
+) where
     B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
+    let script = thread
+        .scripts
+        .running
+        .iter()
+        .find(|script| script.execution == *execution);
+    let launched_in = script.map(|script| script.observation);
+    let is_ended_by_a_steer = script.is_some_and(Script::lets_a_steer_end_its_calls);
     let desk = ChildDesk {
         calls: desk.calls.clone(),
         owner: desk.owner.clone(),
         scope: desk.scope.clone(),
         statuses: desk.child_statuses.clone(),
+        user_steers: is_ended_by_a_steer.then(|| desk.user_steers.clone()),
     };
     thread.scripts.spawn(async move {
         let end = child_call_end(&desk, &call, launch).await;
         record_unless_late(&desk.scope, &call, &end);
-        News::CallEnded { call, end }
+        News::CallEnded {
+            call,
+            launched_in,
+            end,
+        }
     });
 }
 
@@ -2401,7 +2845,11 @@ where
     thread.scripts.spawn(async move {
         let end = run_call(&calls, &owner, &scope, &call, launch).await;
         record_unless_late(&scope, &call, &end);
-        News::CallEnded { call, end }
+        News::CallEnded {
+            call,
+            launched_in: None,
+            end,
+        }
     });
 }
 

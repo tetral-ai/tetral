@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use opentelemetry_sdk::trace::SpanData;
 use serde_json::{Value, json};
-use tetral_observability::start_root_span;
+use tetral_observability::{HeldSpan, start_root_span};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry};
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
 use review_turns::*;
+use runtime_commands::MODEL;
 use tool_turns::*;
 
 fn records_named(recorded: &Recorded, prefix: &str) -> Vec<Value> {
@@ -206,6 +207,206 @@ fn a_run_records_its_model_tool_and_review_time_apart_in_one_trace_linked_to_the
                 (true, Some("completed".to_owned()), Some("11".to_owned())),
                 (true, Some("completed".to_owned()), Some("11".to_owned())),
             ]
+        );
+    });
+}
+
+fn linked_callers(recorded: &Recorded, callers: &[(&'static str, HeldSpan)]) -> Vec<Vec<String>> {
+    recorded.telemetry.flush_spans(FLUSH_BUDGET);
+    recorded
+        .spans
+        .spans()
+        .iter()
+        .filter(|span| span.name == "run")
+        .map(|span| {
+            span.links
+                .links
+                .iter()
+                .map(|link| {
+                    let linked = link.span_context.span_id().to_string();
+                    callers
+                        .iter()
+                        .find(|(_, caller)| {
+                            caller
+                                .traceparent()
+                                .is_some_and(|caller| caller.span_id() == linked)
+                        })
+                        .map_or(linked, |(name, _)| (*name).to_owned())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn committed_in_the_open_run(turns: &ToolTurns<'_>) -> Vec<String> {
+    let mut inputs = turns.load().open_run_committed_input_ids;
+    inputs.sort();
+    inputs
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThirdMessage {
+    OnceTheRunRests,
+    WhileTheSecondIsCommitted,
+    OnceTheSecondIsCommitted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct TwoRuns {
+    links: Vec<Vec<String>>,
+    committed_in_each: [Vec<String>; 2],
+    asked: Vec<Vec<String>>,
+}
+
+fn two_runs_of_three_messages(third: ThirdMessage) -> TwoRuns {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let callers =
+            ["first", "joins", "next"].map(|name| (name, start_root_span(name, None, &[])));
+        let delivery = turns.message_under("rin_1", &callers[0].1);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        let delivery = turns.message_under("rin_2", &callers[1].1);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        stream.send(said("evt_first", "noted"));
+        stream.send(finished());
+        if third == ThirdMessage::WhileTheSecondIsCommitted {
+            let commit = turns.until("CommitInputs").await;
+            let delivery = turns.message_under("rin_3", &callers[2].1);
+            turns
+                .answered(delivery)
+                .await
+                .expect("the input is accepted");
+            turns.serve(commit);
+        }
+        let mut stream = turns.until_asked().await.open();
+        let in_the_first = committed_in_the_open_run(&turns);
+        if third == ThirdMessage::OnceTheRunRests {
+            stream.send(said("evt_joined", "noted as well"));
+            stream.send(finished());
+            turns.quiet().await;
+        }
+        if third != ThirdMessage::WhileTheSecondIsCommitted {
+            let delivery = turns.message_under("rin_3", &callers[2].1);
+            turns
+                .answered(delivery)
+                .await
+                .expect("the input is accepted");
+        }
+        if third != ThirdMessage::OnceTheRunRests {
+            stream.send(provider_error("provider_unavailable", false));
+        }
+        drop(stream);
+        let mut stream = turns.until_asked().await.open();
+        let in_the_second = committed_in_the_open_run(&turns);
+        stream.send(said("evt_next", "noted again"));
+        stream.send(finished());
+        turns.quiet().await;
+        turns.harness.root.close().await;
+
+        TwoRuns {
+            links: linked_callers(&recorded, &callers),
+            committed_in_each: [in_the_first, in_the_second],
+            asked: turns.asked.iter().map(texts_of).collect(),
+        }
+    })
+}
+
+#[test]
+fn a_run_is_linked_to_the_call_that_delivered_its_own_message_and_not_to_the_one_whose_message_joined_the_run_before()
+ {
+    let words =
+        |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| (*text).to_owned()).collect() };
+    for (third, before_the_third) in [
+        (
+            ThirdMessage::OnceTheRunRests,
+            &["rin_1", "noted", "rin_2", "noted as well"][..],
+        ),
+        (
+            ThirdMessage::WhileTheSecondIsCommitted,
+            &["rin_1", "noted", "rin_2"][..],
+        ),
+        (
+            ThirdMessage::OnceTheSecondIsCommitted,
+            &["rin_1", "noted", "rin_2"][..],
+        ),
+    ] {
+        let mut last = words(before_the_third);
+        last.push("rin_3".to_owned());
+        assert_eq!(
+            two_runs_of_three_messages(third),
+            TwoRuns {
+                links: vec![words(&["first"]), words(&["next"])],
+                committed_in_each: [words(&["rin_1", "rin_2"]), words(&["rin_3"])],
+                asked: vec![words(&["rin_1"]), words(&["rin_1", "noted", "rin_2"]), last],
+            },
+            "the third message arrives {third:?}"
+        );
+    }
+}
+
+#[test]
+fn a_run_that_the_clients_answer_starts_is_linked_to_that_answer_and_one_found_open_to_no_message_that_joins_it()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("always_ask"));
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        let callers = ["first", "waits", "answers", "wakes"]
+            .map(|name| (name, start_root_span(name, None, &[])));
+        let delivery = turns.message_under("rin_1", &callers[0].1);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        let delivery = turns.message_under("rin_2", &callers[1].1);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        stream.send(tool_use("make", "exec_command", &exec(LAPTOP, "make")));
+        stream.send(finished());
+        turns.through("FinishIdle").await;
+        let answer = turns.answer_call("rin_answer", "make", "allow", None);
+        let answer = turns.resolve_under(answer, &callers[2].1);
+        turns
+            .answered(answer)
+            .await
+            .expect("the answer is accepted");
+        ends(&mut turns, "make", output("built")).await;
+        let stream = turns.until_asked().await.open();
+        let committed = committed_in_the_open_run(&turns);
+        drop(stream);
+
+        let mut turns = turns.restarted(registry_settings());
+        let delivery = turns.message_under("rin_3", &callers[3].1);
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        stream.send(said("evt_built", "noted"));
+        stream.send(finished());
+        let asked = closes_with_text(&mut turns, "noted again").await;
+        turns.quiet().await;
+        turns.harness.root.close().await;
+
+        assert_eq!(texts_of(&asked).last().map(String::as_str), Some("rin_3"));
+        assert_eq!(turns.stored.runs_started(), 2);
+        assert_eq!(committed, ["rin_2", "rin_answer"]);
+        assert_eq!(
+            linked_callers(&recorded, &callers),
+            [&["first"][..], &["answers"][..], &[][..]]
         );
     });
 }

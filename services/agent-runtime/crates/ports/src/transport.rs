@@ -59,6 +59,7 @@ const SIZE_CLASSES: &[(&str, SizeClass)] = &[
     ("ReadAgentMail", SizeClass::DurableContext),
     ("WriteEvent", SizeClass::DurableContext),
     ("SettleToolResult", SizeClass::DurableContext),
+    ("SettleScriptCompletion", SizeClass::DurableContext),
     ("WriteRequestEnd", SizeClass::DurableContext),
     ("FinishIdle", SizeClass::DurableContext),
     ("CommitRuntimeTermination", SizeClass::DurableContext),

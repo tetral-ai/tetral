@@ -43,9 +43,11 @@ func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheM
 			besideOtherTests(t)
 			v := newRelayedConversation(t)
 			c := v.c
+			toRuntime := v.reachTheRuntimeThroughARelay()
 			laptop := c.connectMachine(v.key, "laptop")
 			agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
 			session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+			var handedBack *heldCall
 			listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
 			listed := "agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n"
 			completed := scriptCallsHeading + "1. exec_command " + listing + ": completed\n" + `{"exit_code":0,"stderr":"","stdout":"a.txt\n",wall_time_seconds:N}`
@@ -99,19 +101,20 @@ func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheM
 				starts := map[string]any{"yield_time_ms": 300, "code": `text("first"); await new Promise((done) => setTimeout(done, 600000));`}
 				v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
 				v.provider.expect(providerExpectation{ID: "leaves", Contains: "Script running with cell ID 1", Held: true, Answer: textReply("Never said.")})
-				v.provider.expect(providerExpectation{ID: "after", Contains: "no longer running", Answer: textReply("Lost then.")})
+				v.provider.expect(providerExpectation{ID: "after", Contains: "no longer running", Held: true, Answer: textReply("Lost then.")})
 				v.provider.expect(providerExpectation{ID: "then", Contains: "and then", Answer: textReply("Then.")})
 				c.sendMessage(v.key, session, "start it")
 				v.provider.reached("leaves", "arrived", 30*time.Second)
 				c.sendMessage(v.key, session, "and then")
+				c.awaitDelivered(session, 2, "runtime-1")
+				handedBack = toRuntime.hold("AcceptInput", beforeTheCall, nil)
 				events = slices.Concat(opening, []string{
 					"agent.tool_result ok " + running + "|first",
 					"span.model_request_start",
 					"user.message and then",
 					"span.model_request_end is_error=true",
 					"session.status_rescheduled",
-				}, closing, []string{
-					"session.status_running",
+				}, closing[:len(closing)-1], []string{
 					"span.model_request_start",
 					"agent.message Then.",
 					"span.model_request_end is_error=false",
@@ -121,6 +124,13 @@ func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheM
 			}
 			v.killRuntime()
 			v.startRuntime()
+			if handedBack != nil {
+				v.provider.reached("after", "arrived", afterTheLongestPause)
+				handedBack.await(afterTheLongestPause)
+				handedBack.release()
+				c.awaitDelivered(session, 2, "runtime-1")
+				v.provider.release("after")
+			}
 			v.awaitTheScriptTurn(t, session, "after", events, history)
 			if lostWhile == "the model is asked after it yielded" {
 				then := v.provider.reached("then", "finished", 30*time.Second).asked(t)

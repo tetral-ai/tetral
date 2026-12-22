@@ -733,6 +733,7 @@ func TestAPredefinedChildKeepsTheContextWindowItsAgentHadWhenTheSessionStartedAn
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
+	answers := v.holdTheAnswersOfSubAgents()
 	worker := c.createAgentAs(v.key, map[string]any{"name": "worker", "model": modelOf(workerModel, 48_000)})
 	lead := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": modelOf(leadModel, 64_000),
 		"multiagent": subAgents("disabled", map[string]any{"type": "agent", "id": worker}, map[string]any{"type": "self"})})
@@ -759,6 +760,7 @@ func TestAPredefinedChildKeepsTheContextWindowItsAgentHadWhenTheSessionStartedAn
 	c.sendMessage(v.key, session, "split the work")
 	v.provider.reached("earlier summary", "finished", 60*time.Second)
 	v.provider.reached("ends", "arrived", 60*time.Second)
+	answers.release()
 	c.awaitMailsTakenByTheMainThread(session, 2)
 	v.provider.release("ends")
 	v.provider.reached("notes", "finished", 60*time.Second)

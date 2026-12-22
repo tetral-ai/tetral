@@ -377,7 +377,7 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
     for (const block of blocks) {
       if (block.type === "tool_result") continue;
       const text = block.text ?? "";
-      for (const match of text.matchAll(/Script with cell ID (\d+) is no longer running/g)) leaves(cells, match[1]!);
+      for (const match of text.matchAll(/Script with cell ID (\d+) (?:is no longer running|completed\n|failed\n|terminated\n)/g)) leaves(cells, match[1]!);
       if (text.startsWith("Message Type: ") || text.startsWith("Process with session ID ")) byItsDeveloper = false;
       else if (names(text, marker)) byItsDeveloper = true;
     }

@@ -2026,6 +2026,40 @@ export interface LostScriptLeftToInterrupt {
 export interface LostScriptStale {
 }
 
+export interface SettleScriptCompletionRequest {
+  scope: RuntimeScope | undefined;
+  executionId: string;
+  outputJson: string;
+  isError: boolean;
+  scriptDriveSync: ScriptDriveSync | undefined;
+  scriptOutputCut: ScriptOutputCut | undefined;
+}
+
+export interface SettleScriptCompletionResponse {
+  committed?: ScriptCompletionCommitted | undefined;
+  duplicate?: ScriptCompletionDuplicate | undefined;
+  stale?: ScriptCompletionStale | undefined;
+  alreadyClosed?: ScriptCompletionAlreadyClosed | undefined;
+  leftToInterrupt?: ScriptCompletionLeftToInterrupt | undefined;
+}
+
+export interface ScriptCompletionCommitted {
+  entry: LoadedEntry | undefined;
+}
+
+export interface ScriptCompletionDuplicate {
+  entry: LoadedEntry | undefined;
+}
+
+export interface ScriptCompletionStale {
+}
+
+export interface ScriptCompletionAlreadyClosed {
+}
+
+export interface ScriptCompletionLeftToInterrupt {
+}
+
 export interface ReadRunningScriptsRequest {
   scope: RuntimeScope | undefined;
 }
@@ -27668,6 +27702,580 @@ export const LostScriptStale: MessageFns<LostScriptStale> = {
   },
 };
 
+function createBaseSettleScriptCompletionRequest(): SettleScriptCompletionRequest {
+  return {
+    scope: undefined,
+    executionId: "",
+    outputJson: "",
+    isError: false,
+    scriptDriveSync: undefined,
+    scriptOutputCut: undefined,
+  };
+}
+
+export const SettleScriptCompletionRequest: MessageFns<SettleScriptCompletionRequest> = {
+  encode(message: SettleScriptCompletionRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.executionId !== "") {
+      writer.uint32(18).string(message.executionId);
+    }
+    if (message.outputJson !== "") {
+      writer.uint32(26).string(message.outputJson);
+    }
+    if (message.isError !== false) {
+      writer.uint32(32).bool(message.isError);
+    }
+    if (message.scriptDriveSync !== undefined) {
+      ScriptDriveSync.encode(message.scriptDriveSync, writer.uint32(42).fork()).join();
+    }
+    if (message.scriptOutputCut !== undefined) {
+      ScriptOutputCut.encode(message.scriptOutputCut, writer.uint32(50).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleScriptCompletionRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleScriptCompletionRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.executionId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.outputJson = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.isError = reader.bool();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.scriptDriveSync = ScriptDriveSync.decode(reader, reader.uint32());
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.scriptOutputCut = ScriptOutputCut.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SettleScriptCompletionRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      executionId: isSet(object.executionId)
+        ? globalThis.String(object.executionId)
+        : isSet(object.execution_id)
+        ? globalThis.String(object.execution_id)
+        : "",
+      outputJson: isSet(object.outputJson)
+        ? globalThis.String(object.outputJson)
+        : isSet(object.output_json)
+        ? globalThis.String(object.output_json)
+        : "",
+      isError: isSet(object.isError)
+        ? globalThis.Boolean(object.isError)
+        : isSet(object.is_error)
+        ? globalThis.Boolean(object.is_error)
+        : false,
+      scriptDriveSync: isSet(object.scriptDriveSync)
+        ? ScriptDriveSync.fromJSON(object.scriptDriveSync)
+        : isSet(object.script_drive_sync)
+        ? ScriptDriveSync.fromJSON(object.script_drive_sync)
+        : undefined,
+      scriptOutputCut: isSet(object.scriptOutputCut)
+        ? ScriptOutputCut.fromJSON(object.scriptOutputCut)
+        : isSet(object.script_output_cut)
+        ? ScriptOutputCut.fromJSON(object.script_output_cut)
+        : undefined,
+    };
+  },
+
+  toJSON(message: SettleScriptCompletionRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.executionId !== "") {
+      obj.executionId = message.executionId;
+    }
+    if (message.outputJson !== "") {
+      obj.outputJson = message.outputJson;
+    }
+    if (message.isError !== false) {
+      obj.isError = message.isError;
+    }
+    if (message.scriptDriveSync !== undefined) {
+      obj.scriptDriveSync = ScriptDriveSync.toJSON(message.scriptDriveSync);
+    }
+    if (message.scriptOutputCut !== undefined) {
+      obj.scriptOutputCut = ScriptOutputCut.toJSON(message.scriptOutputCut);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SettleScriptCompletionRequest>, I>>(base?: I): SettleScriptCompletionRequest {
+    return SettleScriptCompletionRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SettleScriptCompletionRequest>, I>>(
+    object: I,
+  ): SettleScriptCompletionRequest {
+    const message = createBaseSettleScriptCompletionRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.executionId = object.executionId ?? "";
+    message.outputJson = object.outputJson ?? "";
+    message.isError = object.isError ?? false;
+    message.scriptDriveSync = (object.scriptDriveSync !== undefined && object.scriptDriveSync !== null)
+      ? ScriptDriveSync.fromPartial(object.scriptDriveSync)
+      : undefined;
+    message.scriptOutputCut = (object.scriptOutputCut !== undefined && object.scriptOutputCut !== null)
+      ? ScriptOutputCut.fromPartial(object.scriptOutputCut)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSettleScriptCompletionResponse(): SettleScriptCompletionResponse {
+  return {
+    committed: undefined,
+    duplicate: undefined,
+    stale: undefined,
+    alreadyClosed: undefined,
+    leftToInterrupt: undefined,
+  };
+}
+
+export const SettleScriptCompletionResponse: MessageFns<SettleScriptCompletionResponse> = {
+  encode(message: SettleScriptCompletionResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.committed !== undefined) {
+      ScriptCompletionCommitted.encode(message.committed, writer.uint32(10).fork()).join();
+    }
+    if (message.duplicate !== undefined) {
+      ScriptCompletionDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      ScriptCompletionStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    if (message.alreadyClosed !== undefined) {
+      ScriptCompletionAlreadyClosed.encode(message.alreadyClosed, writer.uint32(34).fork()).join();
+    }
+    if (message.leftToInterrupt !== undefined) {
+      ScriptCompletionLeftToInterrupt.encode(message.leftToInterrupt, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleScriptCompletionResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleScriptCompletionResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.committed = ScriptCompletionCommitted.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.duplicate = ScriptCompletionDuplicate.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.stale = ScriptCompletionStale.decode(reader, reader.uint32());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.alreadyClosed = ScriptCompletionAlreadyClosed.decode(reader, reader.uint32());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.leftToInterrupt = ScriptCompletionLeftToInterrupt.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SettleScriptCompletionResponse {
+    return {
+      committed: isSet(object.committed) ? ScriptCompletionCommitted.fromJSON(object.committed) : undefined,
+      duplicate: isSet(object.duplicate) ? ScriptCompletionDuplicate.fromJSON(object.duplicate) : undefined,
+      stale: isSet(object.stale) ? ScriptCompletionStale.fromJSON(object.stale) : undefined,
+      alreadyClosed: isSet(object.alreadyClosed)
+        ? ScriptCompletionAlreadyClosed.fromJSON(object.alreadyClosed)
+        : isSet(object.already_closed)
+        ? ScriptCompletionAlreadyClosed.fromJSON(object.already_closed)
+        : undefined,
+      leftToInterrupt: isSet(object.leftToInterrupt)
+        ? ScriptCompletionLeftToInterrupt.fromJSON(object.leftToInterrupt)
+        : isSet(object.left_to_interrupt)
+        ? ScriptCompletionLeftToInterrupt.fromJSON(object.left_to_interrupt)
+        : undefined,
+    };
+  },
+
+  toJSON(message: SettleScriptCompletionResponse): unknown {
+    const obj: any = {};
+    if (message.committed !== undefined) {
+      obj.committed = ScriptCompletionCommitted.toJSON(message.committed);
+    }
+    if (message.duplicate !== undefined) {
+      obj.duplicate = ScriptCompletionDuplicate.toJSON(message.duplicate);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = ScriptCompletionStale.toJSON(message.stale);
+    }
+    if (message.alreadyClosed !== undefined) {
+      obj.alreadyClosed = ScriptCompletionAlreadyClosed.toJSON(message.alreadyClosed);
+    }
+    if (message.leftToInterrupt !== undefined) {
+      obj.leftToInterrupt = ScriptCompletionLeftToInterrupt.toJSON(message.leftToInterrupt);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SettleScriptCompletionResponse>, I>>(base?: I): SettleScriptCompletionResponse {
+    return SettleScriptCompletionResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SettleScriptCompletionResponse>, I>>(
+    object: I,
+  ): SettleScriptCompletionResponse {
+    const message = createBaseSettleScriptCompletionResponse();
+    message.committed = (object.committed !== undefined && object.committed !== null)
+      ? ScriptCompletionCommitted.fromPartial(object.committed)
+      : undefined;
+    message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
+      ? ScriptCompletionDuplicate.fromPartial(object.duplicate)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? ScriptCompletionStale.fromPartial(object.stale)
+      : undefined;
+    message.alreadyClosed = (object.alreadyClosed !== undefined && object.alreadyClosed !== null)
+      ? ScriptCompletionAlreadyClosed.fromPartial(object.alreadyClosed)
+      : undefined;
+    message.leftToInterrupt = (object.leftToInterrupt !== undefined && object.leftToInterrupt !== null)
+      ? ScriptCompletionLeftToInterrupt.fromPartial(object.leftToInterrupt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseScriptCompletionCommitted(): ScriptCompletionCommitted {
+  return { entry: undefined };
+}
+
+export const ScriptCompletionCommitted: MessageFns<ScriptCompletionCommitted> = {
+  encode(message: ScriptCompletionCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.entry !== undefined) {
+      LoadedEntry.encode(message.entry, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptCompletionCommitted {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptCompletionCommitted();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.entry = LoadedEntry.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptCompletionCommitted {
+    return { entry: isSet(object.entry) ? LoadedEntry.fromJSON(object.entry) : undefined };
+  },
+
+  toJSON(message: ScriptCompletionCommitted): unknown {
+    const obj: any = {};
+    if (message.entry !== undefined) {
+      obj.entry = LoadedEntry.toJSON(message.entry);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptCompletionCommitted>, I>>(base?: I): ScriptCompletionCommitted {
+    return ScriptCompletionCommitted.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptCompletionCommitted>, I>>(object: I): ScriptCompletionCommitted {
+    const message = createBaseScriptCompletionCommitted();
+    message.entry = (object.entry !== undefined && object.entry !== null)
+      ? LoadedEntry.fromPartial(object.entry)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseScriptCompletionDuplicate(): ScriptCompletionDuplicate {
+  return { entry: undefined };
+}
+
+export const ScriptCompletionDuplicate: MessageFns<ScriptCompletionDuplicate> = {
+  encode(message: ScriptCompletionDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.entry !== undefined) {
+      LoadedEntry.encode(message.entry, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptCompletionDuplicate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptCompletionDuplicate();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.entry = LoadedEntry.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptCompletionDuplicate {
+    return { entry: isSet(object.entry) ? LoadedEntry.fromJSON(object.entry) : undefined };
+  },
+
+  toJSON(message: ScriptCompletionDuplicate): unknown {
+    const obj: any = {};
+    if (message.entry !== undefined) {
+      obj.entry = LoadedEntry.toJSON(message.entry);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptCompletionDuplicate>, I>>(base?: I): ScriptCompletionDuplicate {
+    return ScriptCompletionDuplicate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptCompletionDuplicate>, I>>(object: I): ScriptCompletionDuplicate {
+    const message = createBaseScriptCompletionDuplicate();
+    message.entry = (object.entry !== undefined && object.entry !== null)
+      ? LoadedEntry.fromPartial(object.entry)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseScriptCompletionStale(): ScriptCompletionStale {
+  return {};
+}
+
+export const ScriptCompletionStale: MessageFns<ScriptCompletionStale> = {
+  encode(_: ScriptCompletionStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptCompletionStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptCompletionStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ScriptCompletionStale {
+    return {};
+  },
+
+  toJSON(_: ScriptCompletionStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptCompletionStale>, I>>(base?: I): ScriptCompletionStale {
+    return ScriptCompletionStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptCompletionStale>, I>>(_: I): ScriptCompletionStale {
+    const message = createBaseScriptCompletionStale();
+    return message;
+  },
+};
+
+function createBaseScriptCompletionAlreadyClosed(): ScriptCompletionAlreadyClosed {
+  return {};
+}
+
+export const ScriptCompletionAlreadyClosed: MessageFns<ScriptCompletionAlreadyClosed> = {
+  encode(_: ScriptCompletionAlreadyClosed, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptCompletionAlreadyClosed {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptCompletionAlreadyClosed();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ScriptCompletionAlreadyClosed {
+    return {};
+  },
+
+  toJSON(_: ScriptCompletionAlreadyClosed): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptCompletionAlreadyClosed>, I>>(base?: I): ScriptCompletionAlreadyClosed {
+    return ScriptCompletionAlreadyClosed.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptCompletionAlreadyClosed>, I>>(_: I): ScriptCompletionAlreadyClosed {
+    const message = createBaseScriptCompletionAlreadyClosed();
+    return message;
+  },
+};
+
+function createBaseScriptCompletionLeftToInterrupt(): ScriptCompletionLeftToInterrupt {
+  return {};
+}
+
+export const ScriptCompletionLeftToInterrupt: MessageFns<ScriptCompletionLeftToInterrupt> = {
+  encode(_: ScriptCompletionLeftToInterrupt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptCompletionLeftToInterrupt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptCompletionLeftToInterrupt();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ScriptCompletionLeftToInterrupt {
+    return {};
+  },
+
+  toJSON(_: ScriptCompletionLeftToInterrupt): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptCompletionLeftToInterrupt>, I>>(base?: I): ScriptCompletionLeftToInterrupt {
+    return ScriptCompletionLeftToInterrupt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptCompletionLeftToInterrupt>, I>>(_: I): ScriptCompletionLeftToInterrupt {
+    const message = createBaseScriptCompletionLeftToInterrupt();
+    return message;
+  },
+};
+
 function createBaseReadRunningScriptsRequest(): ReadRunningScriptsRequest {
   return { scope: undefined };
 }
@@ -28430,6 +29038,18 @@ export const AgentControllerServiceService = {
       Buffer.from(SettleLostScriptResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SettleLostScriptResponse => SettleLostScriptResponse.decode(value),
   },
+  settleScriptCompletion: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/SettleScriptCompletion" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SettleScriptCompletionRequest): Buffer =>
+      Buffer.from(SettleScriptCompletionRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SettleScriptCompletionRequest => SettleScriptCompletionRequest.decode(value),
+    responseSerialize: (value: SettleScriptCompletionResponse): Buffer =>
+      Buffer.from(SettleScriptCompletionResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SettleScriptCompletionResponse =>
+      SettleScriptCompletionResponse.decode(value),
+  },
   readRunningScripts: {
     path: "/tetral.agent_controller.v1.AgentControllerService/ReadRunningScripts" as const,
     requestStream: false as const,
@@ -28499,6 +29119,7 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   listLocalMcpTools: handleUnaryCall<ListLocalMcpToolsRequest, ListLocalMcpToolsResponse>;
   readMcpToolResult: handleUnaryCall<ReadMcpToolResultRequest, ReadMcpToolResultResponse>;
   settleLostScript: handleUnaryCall<SettleLostScriptRequest, SettleLostScriptResponse>;
+  settleScriptCompletion: handleUnaryCall<SettleScriptCompletionRequest, SettleScriptCompletionResponse>;
   readRunningScripts: handleUnaryCall<ReadRunningScriptsRequest, ReadRunningScriptsResponse>;
 }
 
@@ -29192,6 +29813,21 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SettleLostScriptResponse) => void,
+  ): ClientUnaryCall;
+  settleScriptCompletion(
+    request: SettleScriptCompletionRequest,
+    callback: (error: ServiceError | null, response: SettleScriptCompletionResponse) => void,
+  ): ClientUnaryCall;
+  settleScriptCompletion(
+    request: SettleScriptCompletionRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SettleScriptCompletionResponse) => void,
+  ): ClientUnaryCall;
+  settleScriptCompletion(
+    request: SettleScriptCompletionRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SettleScriptCompletionResponse) => void,
   ): ClientUnaryCall;
   readRunningScripts(
     request: ReadRunningScriptsRequest,

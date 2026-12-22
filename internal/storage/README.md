@@ -232,7 +232,7 @@ row; that is a rule of the code, listed here.
 | `session_thread_summaries` | Agent Controller: `StoreSummary` and the end of a synchronous summary request insert a row, `CommitCompaction` and `VoidSummary` settle it | Agent Controller LoadContext, `CommitCompaction` and `VoidSummary` |
 | `session_tool_calls` | Agent Controller declaration, settlement and interrupt; Agent Controller settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Agent Controller LoadContext, api approval lookup, `internal/childcontrol` |
 | `session_runtime_operations` | Agent Controller, one receipt per operation and idempotency key | Agent Controller replay of the same operation |
-| `session_scripts` | Agent Controller through `internal/runtimecontrol`: the declaration of an allowed `execute` and of each call of its script, the script's results, `SettleLostScript`, an interrupt's commit, `LoadContext`, the notice's append, `delivery`, retirement repair, idle release and termination | each writer, for the row it changes; `LoadContext` and an interrupt's receipt for a thread's notices |
+| `session_scripts` | Agent Controller through `internal/runtimecontrol`: the declaration of an allowed `execute` and of each call of its script, the script's results, `SettleScriptCompletion`, `SettleLostScript`, an interrupt's commit, `LoadContext`, the notice's append, `delivery`, retirement repair, idle release and termination | each writer, for the row it changes; `LoadContext` and an interrupt's receipt for a thread's notices |
 | `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Agent Controller), Session creation, Session termination; binding and cleanup columns: Agent Controller (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Agent Controller, repair, api idle check |
 | `session_runtime_bindings` | Agent Controller (placement, delivery, retirement repair, Session cleanup); Agent Controller termination closeout and Agent Controller handoff release through `internal/runtimecontrol` | Agent Controller delivery, reconcile and repair; Agent Controller receipt fences |
 | `runtime_identities`, `runtime_processes` | Agent Controller process registration, report and promotion | Agent Controller receipt fences; Agent Controller placement and delivery fences |
@@ -354,7 +354,7 @@ The context-window projection that `LoadContext` replays on a cold start.
 | --- | --- |
 | `user` | an accepted input; `source` names it (`user`, `agent_message`, `tool_confirmation`, `approval_review`) |
 | `assistant` | assistant output and tool state; `agent.tool_use` and `agent.tool_result` append parts to the model request's Assistant message |
-| `runtime_notification` | a model-visible runtime notice, such as a background command's completion; neither a public `user.message` nor a second tool result. A notice that a thread appends carries its `notice_key`, unique for one thread; only this kind holds one |
+| `runtime_notification` | a model-visible runtime notice, such as a background command's completion or the end of a script that the Runtime watched; neither a public `user.message` nor a second tool result. A notice that a thread appends and the end of a script carry their `notice_key`, unique for one thread; only this kind holds one |
 | `compaction` | the active context-window boundary; `LoadContext` starts at the latest one and loads later rows by sequence |
 
 Usage, status, request and transport metadata, billing data and attachment bytes

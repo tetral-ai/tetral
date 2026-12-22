@@ -12,9 +12,10 @@ use tetral_runtime_core::ports::ScriptPort;
 use tetral_runtime_core::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellWait, Completed,
     Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, Hints, HostEvent, ListFailure,
-    ListRead, ListedTool, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
-    RemoteRun, ReportedAt, ResultItem, Returned, Run, ScriptResult, ScriptState, ServerList,
-    SessionEnded, SessionLimits, SettledCall, StoredResult, StoredScripts, Waited,
+    ListRead, ListedTool, LocalReport, LossCause, LostScript, Observation, OutputCut,
+    OwnCallResult, RemoteResult, RemoteRun, ReportedAt, ResultItem, Returned, Run,
+    ScriptCompletion, ScriptResult, ScriptState, ServerList, SessionEnded, SessionLimits,
+    SettledCall, StoredCompletion, StoredResult, StoredScripts, Waited,
 };
 use tetral_runtime_core::ports::turn_port::{ChildRoute, Permission, WriteAnswer, WriteResult};
 use tetral_runtime_core::scope::ThreadScope;
@@ -23,7 +24,8 @@ use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     list_local_mcp_tools_response, read_mcp_tool_result_response, read_running_scripts_response,
     script_call_outcome, script_result_state, settle_lost_script_response,
-    settle_machine_call_result_response, settle_tool_result_response, write_event_response,
+    settle_machine_call_result_response, settle_script_completion_response,
+    settle_tool_result_response, write_event_response,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -32,9 +34,11 @@ use crate::agent_controller_adapter::AgentControllerAdapter;
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
     ListLocalMcpTools, ReadMcpToolResult, ReadRunningScripts, RefreshRuntimeBindingToken,
-    SettleLostScript, SettleMachineCallResult, SettleToolResult, WriteEvent,
+    SettleLostScript, SettleMachineCallResult, SettleScriptCompletion, SettleToolResult,
+    WriteEvent,
 };
 use crate::scope_wire::wire_scope;
+use crate::thread_load::context_entry;
 use crate::tool_results::stored_tool_result;
 use crate::turn_adapter::general;
 
@@ -184,6 +188,15 @@ fn items_json(items: Vec<ResultItem>) -> String {
     Value::Array(items).to_string()
 }
 
+fn wire_cut(cut: OutputCut) -> agent_controller::ScriptOutputCut {
+    agent_controller::ScriptOutputCut {
+        item: u32::try_from(cut.item).unwrap_or(u32::MAX),
+        marker_offset: cut.marker_at.0,
+        removed_bytes: cut.removed.0,
+        warning_bytes: cut.warning.0,
+    }
+}
+
 fn uuid_v4() -> String {
     let mut bytes = [0_u8; 16];
     if SystemRandom::new().fill(&mut bytes).is_err() {
@@ -238,6 +251,17 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
         cell: &HostCellId,
     ) -> Result<Waited, SessionEnded> {
         self.scripts.terminate(&scope.session, session, cell).await
+    }
+
+    async fn yield_observation(
+        &self,
+        scope: &ThreadScope,
+        session: &ScriptSessionId,
+        observation: Observation,
+    ) {
+        self.scripts
+            .yield_observation(&scope.session, session, observation)
+            .await;
     }
 
     async fn complete(
@@ -432,12 +456,7 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
                     }),
                 script_drive_sync: result.drive_sync.map(wire_drive_sync),
                 script_data_json: None,
-                script_output_cut: result.cut.map(|cut| agent_controller::ScriptOutputCut {
-                    item: u32::try_from(cut.item).unwrap_or(u32::MAX),
-                    marker_offset: cut.marker_at.0,
-                    removed_bytes: cut.removed.0,
-                    warning_bytes: cut.warning.0,
-                }),
+                script_output_cut: result.cut.map(wire_cut),
             };
         self.durable::<SettleToolResult, _>(owner, request, general, |response| {
             let part = |wire: Option<agent_controller::RuntimeContextToolResult>| {
@@ -453,6 +472,49 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
                     Ok(WriteAnswer::Duplicate(part(duplicate.result)?))
                 }
                 Some(settle_tool_result_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+                None => Err(TurnWriteError::of_malformed_answer()),
+            }
+        })
+        .await
+    }
+
+    async fn settle_script_completion(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        completion: ScriptCompletion,
+    ) -> WriteResult<StoredCompletion> {
+        let request = agent_controller::SettleScriptCompletionRequest {
+            scope: Some(wire_scope(scope)),
+            execution_id: completion.execution.0,
+            output_json: items_json(completion.items),
+            is_error: completion.is_error,
+            script_drive_sync: completion.drive_sync.map(wire_drive_sync),
+            script_output_cut: completion.cut.map(wire_cut),
+        };
+        self.durable::<SettleScriptCompletion, _>(owner, request, general, |response| {
+            let entry = |wire: Option<agent_controller::LoadedEntry>| {
+                wire.as_ref()
+                    .and_then(|wire| context_entry(wire).ok())
+                    .map(StoredCompletion::Entry)
+                    .ok_or_else(TurnWriteError::of_malformed_answer)
+            };
+            match response.outcome {
+                Some(settle_script_completion_response::Outcome::Committed(committed)) => {
+                    Ok(WriteAnswer::Committed(entry(committed.entry)?))
+                }
+                Some(settle_script_completion_response::Outcome::Duplicate(duplicate)) => {
+                    Ok(WriteAnswer::Duplicate(entry(duplicate.entry)?))
+                }
+                Some(settle_script_completion_response::Outcome::AlreadyClosed(_)) => {
+                    Ok(WriteAnswer::Committed(StoredCompletion::AlreadyClosed))
+                }
+                Some(settle_script_completion_response::Outcome::LeftToInterrupt(_)) => {
+                    Ok(WriteAnswer::BarrierStale)
+                }
+                Some(settle_script_completion_response::Outcome::Stale(_)) => {
+                    Ok(WriteAnswer::Stale)
+                }
                 None => Err(TurnWriteError::of_malformed_answer()),
             }
         })

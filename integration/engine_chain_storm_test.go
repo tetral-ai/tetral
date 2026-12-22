@@ -2282,13 +2282,7 @@ func (s *compactionStorm) stopsItsChild(name string) *compactingSession {
 			s.asks(name, "spawns", work, false, calls(spawn(kid, map[string]any{"fork_turns": "none"})))
 			s.asks(name, "interrupts", work, true, calls(about("interrupt_agent", kid)))
 			s.asks(name, "closes", work, false, calls(about("close_agent", kid)))
-			rests := 2
-			if duringTheSummary {
-				rests = 1
-			}
-			for at := range rests {
-				s.asks(name, fmt.Sprintf("rests %d", at), work, false, textReply("The work of "+name+" rests."))
-			}
+			s.asks(name, "rests", work, false, textReply("The work of "+name+" rests."))
 			first := calls(callOf("exec_command", map[string]any{"cmd": "ls", "computer_id": "cmp_missing"}))
 			first.Events = append([]providerReplyEvent{{Type: "text", Text: "notes of " + kid + " " + strings.Repeat("k", 2*ceiling)}}, first.Events...)
 			first.Usage = &providerUsage{InputTokens: 1_000, OutputTokens: 20}
@@ -2312,6 +2306,7 @@ func (s *compactionStorm) stopsItsChild(name string) *compactingSession {
 			s.asks(kid, "done", "The part of "+kid+".", false, textReply(kid+" done"))
 			v.provider.release(kid + " summary")
 			v.provider.reached(kid+" done", "finished", 30*time.Second)
+			c.awaitMailsTakenByTheMainThread(x.id, 1)
 			v.provider.release(name + " interrupts")
 		},
 		func() {

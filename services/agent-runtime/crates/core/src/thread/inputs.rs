@@ -1,13 +1,17 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::Deserialize;
+use tetral_observability::Traceparent;
 
 use crate::ids::{
     AttachmentId, ContentDigest, EventId, InputOrder, MediaType, RunId, RuntimeInputId,
 };
 use crate::machine_table::MachineMessage;
 use crate::tools::calls::Decision;
+
+const MESSAGES: &str = "messages";
+const AGENT_MAIL: &str = "agent_mail";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessagePart {
@@ -49,6 +53,42 @@ impl InputContent {
             | InputContent::CustomResult { .. }
             | InputContent::Stored { .. } => true,
             InputContent::TaskNotification | InputContent::AgentMail(_) => false,
+        }
+    }
+
+    fn joins_the_conversation(&self) -> bool {
+        match self {
+            InputContent::Messages(_)
+            | InputContent::Rejection
+            | InputContent::AgentMail(_)
+            | InputContent::Stored { .. } => true,
+            InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
+            | InputContent::TaskNotification => false,
+        }
+    }
+
+    pub fn is_agent_mail(&self) -> bool {
+        match self {
+            InputContent::AgentMail(_) => true,
+            InputContent::Stored { kind } => kind.as_ref() == AGENT_MAIL,
+            InputContent::Messages(_)
+            | InputContent::Rejection
+            | InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
+            | InputContent::TaskNotification => false,
+        }
+    }
+
+    fn is_a_users_message(&self) -> bool {
+        match self {
+            InputContent::Messages(_) => true,
+            InputContent::Stored { kind } => kind.as_ref() == MESSAGES,
+            InputContent::Rejection
+            | InputContent::AgentMail(_)
+            | InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
+            | InputContent::TaskNotification => false,
         }
     }
 }
@@ -115,6 +155,7 @@ pub struct ThreadInputs {
     notices: Vec<QueuedNotice>,
     committed: BTreeSet<RuntimeInputId>,
     undelivered: BTreeSet<RuntimeInputId>,
+    traces: BTreeMap<RuntimeInputId, Traceparent>,
     interrupted_through: Option<InputOrder>,
     settled_through: Option<InputOrder>,
 }
@@ -209,6 +250,16 @@ impl ThreadInputs {
         }
     }
 
+    pub fn delivered_under(&mut self, id: &RuntimeInputId, trace: Traceparent) {
+        if self.accepted.iter().any(|held| held.id == *id) {
+            self.traces.entry(id.clone()).or_insert(trace);
+        }
+    }
+
+    pub fn first_trace_of(&self, ids: &[RuntimeInputId]) -> Option<Traceparent> {
+        ids.iter().find_map(|id| self.traces.get(id).copied())
+    }
+
     pub fn accepted(&self) -> &[AcceptedInput] {
         &self.accepted
     }
@@ -229,17 +280,41 @@ impl ThreadInputs {
             .collect()
     }
 
+    pub fn steers(&self) -> impl Iterator<Item = &AcceptedInput> {
+        self.accepted.iter().filter(|held| {
+            held.run.is_none()
+                && !self.undelivered.contains(&held.id)
+                && held.content.joins_the_conversation()
+        })
+    }
+
+    pub fn has_a_steer(&self) -> bool {
+        self.steers().next().is_some()
+    }
+
+    pub fn has_a_steer_besides_mail(&self) -> bool {
+        self.steers().any(|held| !held.content.is_agent_mail())
+    }
+
+    pub fn has_a_users_steer(&self) -> bool {
+        self.steers().any(|held| held.content.is_a_users_message())
+    }
+
+    pub fn delivered_about_a_call(&self) -> Vec<RuntimeInputId> {
+        self.accepted
+            .iter()
+            .filter(|held| {
+                !self.undelivered.contains(&held.id) && !held.content.joins_the_conversation()
+            })
+            .map(|held| held.id.clone())
+            .collect()
+    }
+
     pub fn first_about_a_call(&self, a_request_is_open: bool) -> Option<&AcceptedInput> {
         self.accepted.iter().find(|held| {
             !self.undelivered.contains(&held.id)
-                && match held.content {
-                    InputContent::Confirmation { .. } | InputContent::CustomResult { .. } => true,
-                    InputContent::TaskNotification => !a_request_is_open,
-                    InputContent::Messages(_)
-                    | InputContent::Rejection
-                    | InputContent::AgentMail(_)
-                    | InputContent::Stored { .. } => false,
-                }
+                && !held.content.joins_the_conversation()
+                && !(a_request_is_open && held.content == InputContent::TaskNotification)
         })
     }
 
@@ -257,12 +332,14 @@ impl ThreadInputs {
         self.accepted.retain(|held| held.id != *id);
         self.notices.retain(|held| held.id != *id);
         self.undelivered.remove(id);
+        self.traces.remove(id);
         self.committed.insert(id.clone());
     }
 
     pub fn cancel(&mut self, id: &RuntimeInputId) {
         self.accepted.retain(|held| held.id != *id);
         self.undelivered.remove(id);
+        self.traces.remove(id);
     }
 
     pub fn claim(&mut self, ids: &[RuntimeInputId], run: &RunId) {

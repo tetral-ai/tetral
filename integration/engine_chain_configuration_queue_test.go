@@ -264,7 +264,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	history = append(history, answered("", "a reply to the message before the change")[1:]...)
 	if held := provider.reached("before", "arrived", 30*time.Second).asked(t).history; !slices.Contains(held, "user: a message after the change") {
 		provider.answers("after", "a message after the change", "a reply to the message after the change")
-		history = append(history, answered("", "a reply to the message after the change")[1:]...)
+		history = append(history[:len(history)-1], answered("", "a reply to the message after the change")[2:]...)
 	}
 	provider.release("before")
 	c.awaitTranscript(key, session, 30*time.Second, history...)

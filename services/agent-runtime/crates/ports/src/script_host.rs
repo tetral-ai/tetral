@@ -10,7 +10,7 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_core::ports::script_port::{
     CellEnd, CellOutcome, CellWait, Completed, Completion, ExecuteStart, Executed, HostCall,
-    HostEvent, OutputItem, SessionEnded, SessionLimits, Waited,
+    HostEvent, Observation, OutputItem, SessionEnded, SessionLimits, Waited,
 };
 use tetral_runtime_grpc::codex::code_mode::v1::code_mode_host_client::CodeModeHostClient;
 use tetral_runtime_kernel::{
@@ -392,6 +392,36 @@ impl ScriptHost {
             waited(answered.into_inner())
         };
         bounded(CALL_DEADLINE, exchange).await
+    }
+
+    pub(crate) async fn yield_observation(
+        &self,
+        session: &SessionId,
+        script_session: &ScriptSessionId,
+        observation: Observation,
+    ) {
+        let Some(link) = &self.link else {
+            return;
+        };
+        let request = host::YieldObservationRequest {
+            session_id: script_session.0.clone(),
+            observation: Some(match observation {
+                Observation::Execution(execution) => {
+                    host::yield_observation_request::Observation::ExecutionId(execution.0)
+                }
+                Observation::Wait(wait) => {
+                    host::yield_observation_request::Observation::WaitId(wait.0)
+                }
+            }),
+        };
+        let exchange = async {
+            link.client()
+                .yield_observation(link.request(session, request, Some(CALL_DEADLINE))?)
+                .await
+                .map(|_| ())
+                .map_err(ended)
+        };
+        let _ = bounded(CALL_DEADLINE, exchange).await;
     }
 
     pub(crate) async fn complete(

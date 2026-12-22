@@ -335,6 +335,22 @@ func TestALossOfTheRuntimeHeldAtEachWriteOfASummaryStopsOnItsSideOfTheWriteAndTh
 func TestALossOfTheRuntimeHeldAtEachWriteOfTheScriptsOfAThreadStopsOnItsSideOfTheWriteAndTheSessionGoesOn(t *testing.T) {
 	t.Parallel()
 	eachHeldLoss(t, inTheScriptsOfAThread, func(t *testing.T, book *targetedLossBook, target *targetedLoss) {
+		if target.method == "SettleScriptCompletion" {
+			v := newRelayedConversation(t, heldLossDrain)
+			laptop, session, computer := v.sessionOnAConnectedComputer()
+			s := v.sceneOf(session)
+			s.decidesAfterTheFirst(false)
+			code := fmt.Sprintf(`await tools.exec_command({cmd: "make", computer_id: %q}); text("built");`, computer)
+			v.provider.expect(providerExpectation{ID: "runs", Contains: heldLossMarker + " build it", Answer: calls(callOf("execute", map[string]any{"code": code}))})
+			v.provider.expect(providerExpectation{ID: "answers", Contains: heldLossMarker + " how far", Answer: textReply("It still runs.")})
+			v.c.sendMessage(v.key, session, heldLossMarker+" build it")
+			run := laptop.nextTool(30 * time.Second)
+			v.c.sendMessage(v.key, session, heldLossMarker+" how far")
+			v.provider.reached("answers", "finished", 30*time.Second)
+			s.losesAt(book, target, func() { laptop.ends(run, 0, "built\n", "") })
+			s.goesOnAfterTheLoss()
+			return
+		}
 		link := newHostLink(t)
 		v := newRelayedConversation(t, heldLossDrain, "TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String())
 		c := v.c

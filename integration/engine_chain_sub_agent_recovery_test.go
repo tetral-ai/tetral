@@ -333,6 +333,7 @@ func TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDevelope
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
+	toRuntime := v.reachTheRuntimeThroughARelay()
 	laptop := c.connectMachine(v.key, "laptop")
 	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_ask")), onTheLaptop(laptop))
 	l := &leadOfAWorker{v: v, session: session}
@@ -358,13 +359,18 @@ func TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDevelope
 	}
 	point := v.holdsThePoint(laptop, session)
 
-	isToBeAsked := func(arm string) {
-		l.main(arm, "Ran.", textReply("Heard."))
+	isToBeAsked := func(arm string) *heldCall {
+		v.provider.expect(providerExpectation{ID: arm, Thread: "main", Contains: "Ran.", Held: true, Answer: textReply("Heard.")})
 		l.main(arm+", of the mail", "Heard.", textReply("Noted."))
+		return toRuntime.holdEvery("AcceptAgentMail", answersOf("runner"))
 	}
-	isAskedToItsEnd := func(arm string) []providerArrival {
+	isAskedToItsEnd := func(arm string, answer *heldCall) []providerArrival {
 		t.Helper()
-		asked := []providerArrival{v.provider.reached(arm, "finished", 60*time.Second), v.provider.reached(arm+", of the mail", "finished", 60*time.Second)}
+		asked := []providerArrival{v.provider.reached(arm, "arrived", 60*time.Second)}
+		answer.release()
+		c.awaitMailsTakenByTheMainThread(session, 1)
+		v.provider.release(arm)
+		asked = append(asked, v.provider.reached(arm+", of the mail", "finished", 60*time.Second))
 		c.eventually("the Session rests for the developer's answer", 30*time.Second, func() (bool, string) {
 			lines := transcript(c.sessionEvents(v.key, session))
 			return strings.HasPrefix(lines[len(lines)-1], "session.status_idle requires_action"), lines[len(lines)-1]
@@ -382,9 +388,9 @@ func TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDevelope
 		laptop.wasSentNoOtherTool()
 		return asked
 	}
-	isToBeAsked("held in memory")
+	answer := isToBeAsked("held in memory")
 	v.provider.release("runs")
-	hot := isAskedToItsEnd("held in memory")
+	hot := isAskedToItsEnd("held in memory", answer)
 	point.wasContinuedInMemory()
 	stored := l.stores()
 
@@ -395,7 +401,7 @@ func TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDevelope
 		t.Fatalf("after the loss of the Runtime the database and the Session's events are, apart from %d children set to work again,\n%s\nwant those of the point, the one child waiting for the developer and the other set to work again\n%s", setToWorkAgain, after, atThePoint)
 	}
 	laptop.wasSentNoOtherTool()
-	isToBeAsked("loaded")
+	answer = isToBeAsked("loaded")
 	v.runtime.signal(syscall.SIGTERM)
 	v.theRuntimeToldToStopDrains()
 	v.provider.release("runs again")
@@ -408,7 +414,7 @@ func TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDevelope
 		t.Fatalf("with no Runtime after the stop the children are stored as %q; want the reply of the one at work stored to its end, %q", children, waiting)
 	}
 	v.startRuntime()
-	cold := isAskedToItsEnd("loaded")
+	cold := isAskedToItsEnd("loaded", answer)
 
 	point.wasAskedTheSameRequests(hot, cold)
 	if again, setToWorkAgain := apartFromChildrenSetToWorkAgain(l.stores()); !holdTheSameLines(again, stored) || setToWorkAgain != 1 {

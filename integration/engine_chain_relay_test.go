@@ -100,6 +100,18 @@ func (h *heldCall) release() {
 	})
 }
 
+func (h *heldCall) takes(method string, request []byte) bool {
+	if h.method != method || h.taken && !h.every || h.matches != nil && !h.matches(request) {
+		return false
+	}
+	select {
+	case <-h.opened:
+		return !h.every
+	default:
+		return true
+	}
+}
+
 func (h *heldCall) lose() { h.decided.Do(func() { h.verdict <- false }) }
 
 type relay struct {
@@ -107,11 +119,12 @@ type relay struct {
 	address string
 	conn    *grpc.ClientConn
 
-	mu       sync.Mutex
-	calls    []*relayedCall
-	holds    []*heldCall
-	rewrites map[string]func(request []byte) []byte
-	doors    map[string]func(request []byte) <-chan struct{}
+	mu           sync.Mutex
+	calls        []*relayedCall
+	holds        []*heldCall
+	rewrites     map[string]func(request []byte) []byte
+	doors        map[string]func(request []byte) <-chan struct{}
+	headersFirst bool
 }
 
 func (r *relay) passesWhenOpened(method string, door func(request []byte) <-chan struct{}) {
@@ -227,6 +240,14 @@ func (r *relay) holdEvery(method string, matches func(request []byte) bool) *hel
 	return hold
 }
 
+func (v *conversation) reachTheScriptHostThroughARelay() *relay {
+	v.c.t.Helper()
+	toHost := newRelay(v.c.t, v.c.address(15))
+	toHost.headersFirst = true
+	v.settings = append(v.settings, "TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+toHost.address)
+	return toHost
+}
+
 func (r *relay) begin(ctx context.Context, method string, request []byte) (*relayedCall, *heldCall) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -236,7 +257,7 @@ func (r *relay) begin(ctx context.Context, method string, request []byte) (*rela
 	}
 	r.calls = append(r.calls, call)
 	for _, hold := range r.holds {
-		if (!hold.taken || hold.every) && hold.method == method && (hold.matches == nil || hold.matches(request)) {
+		if hold.takes(method, request) {
 			hold.taken = true
 			if !hold.every {
 				hold.call = call
@@ -318,6 +339,13 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 	r.mu.Unlock()
 	if err := backend.CloseSend(); err != nil {
 		return end(err)
+	}
+	if r.headersFirst {
+		if header, err := backend.Header(); err == nil {
+			if err := stream.SendHeader(header); err != nil {
+				return end(err)
+			}
+		}
 	}
 	for {
 		answer := &relayedFrame{}

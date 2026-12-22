@@ -1134,7 +1134,7 @@ fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_mo
 }
 
 #[test]
-fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that_run_and_starts_the_next()
+fn an_input_that_reaches_a_run_while_its_first_input_is_committed_is_left_out_of_the_first_request_and_read_by_the_second()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -1152,7 +1152,7 @@ fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that
         assert_eq!(
             first_asked,
             model_request("mreq_1_1_0", "evt_2", vec![user("rin_1")]),
-            "the run asks the model with the input that started it and no other"
+            "the first request of the run holds the input that started it and no other"
         );
         let mut stream = model.open();
         stream.send(text("evt_text", "hi"));
@@ -1184,135 +1184,15 @@ fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that
                     asked("mreq_1_1_0", 0),
                     answered,
                     end("mreq_1_1_0", json!({"finish": "stop", "usage": [11, 7]})),
-                    idle("evt_1", "end_turn"),
-                    run_start("rin_2"),
                     commit("rin_2"),
-                    request_start("mreq_5_3_0", 3),
+                    request_start("mreq_1_3_0", 3),
                     json!("token"),
-                    asked("mreq_5_3_0", 0),
+                    asked("mreq_1_3_0", 0),
                 ],
                 model_request(
-                    "mreq_5_3_0",
-                    "evt_6",
+                    "mreq_1_3_0",
+                    "evt_4",
                     vec![user("rin_1"), assistant("hi"), user("rin_2")]
-                ),
-            )
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-#[test]
-fn a_turn_that_ends_with_an_error_before_its_input_was_committed_is_read_again_from_what_is_stored_and_the_next_input_starts_a_run_under_its_own_name()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let mut turn = Turn::start(harness, with_both_drives(StoredThread::default()));
-        let config = session_config(1, "Operate.", json!([scratch()]));
-        let machines = json!([ephemeral("comp_laptop")]);
-        turn.deliver_loaded("rin_1", session_load(&config, machines.clone()))
-            .await
-            .expect("the delivery is answered");
-        for _ in 0..4 {
-            let _ = turn
-                .until("ReadDriveSettings")
-                .await
-                .fail(GrpcCode::Unavailable);
-        }
-        let closing = turn.until("FinishIdle").await;
-        let failed_turn = turn.taken();
-        let second = turn.deliver("rin_2").answer().await;
-        turn.stored.answer(closing);
-        let read_again = turn.harness.agent_controller.next().await;
-        assert_eq!(
-            sent(&read_again),
-            json!("load"),
-            "the thread whose closing committed its input reads what is stored before it starts a run"
-        );
-        let mut stored = session_load(&config, machines);
-        stored.entries = vec![agent_controller::LoadedEntry {
-            input_key: Some("rin_1:0".to_owned()),
-            ..loaded_entry(1, "user", &[json!({"type": "text", "text": "rin_1"})])
-        }];
-        let second_stored =
-            json!([{"type": "user.message", "content": [{"type": "text", "text": "rin_2"}]}])
-                .to_string();
-        stored.inputs = vec![agent_controller::LoadedInput {
-            runtime_input_id: "rin_2".to_owned(),
-            input_kind: "messages".to_owned(),
-            status: "accepted".to_owned(),
-            content_bytes: second_stored.len() as i64,
-            content_json: Some(second_stored),
-            accept_order: 2,
-            ..Default::default()
-        }];
-        read_again.answer(&stored);
-        let asked_model = turn.until_the_model_is_asked().await.request();
-        let next_turn = turn.taken();
-
-        let unread = |id: &str, attempt: i64, backoff: i64| {
-            vec![
-                json!({"drives": ["drive_scratch"]}),
-                request_start(id, 0),
-                end(
-                    id,
-                    json!({"error": "runtime_persistence_error", "retry": [attempt, backoff]}),
-                ),
-            ]
-        };
-        let mut failed = vec![run_start("rin_1"), json!("token")];
-        failed.extend(unread("mreq_1_0_0", 1, 1_000));
-        failed.extend(unread("mreq_1_0_1", 2, 2_000));
-        failed.extend(unread("mreq_1_0_2", 3, 4_000));
-        failed.extend([
-            json!({"drives": ["drive_scratch"]}),
-            request_start("mreq_1_0_3", 0),
-            end(
-                "mreq_1_0_3",
-                json!({
-                    "error": "runtime_persistence_error",
-                    "turn_error": ["unknown_error", "internal error", "exhausted", "retries_exhausted"],
-                }),
-            ),
-            idle("evt_1", "retries_exhausted"),
-        ]);
-        let drives_text = format!("Drives of this session:\n- {SCRATCH_LINE}\n{DRIVES_CLOSING}");
-        let mut system = base_and_agent();
-        system.push(segment(
-            gateway::SystemSegmentKind::Drives,
-            gateway::SystemCacheHint::Session,
-            &drives_text,
-        ));
-        system.push(computers_segment(COMPUTERS_TEXT));
-        assert_eq!(
-            (
-                failed_turn,
-                second,
-                &next_turn[..3],
-                &next_turn[4..],
-                asked_model
-            ),
-            (
-                failed,
-                accepted(),
-                &[
-                    run_start("rin_2"),
-                    json!("token"),
-                    json!({"drives": ["drive_scratch"]}),
-                ][..],
-                &[
-                    commit("rin_2"),
-                    request_start("mreq_11_2_0", 2),
-                    json!("token"),
-                    asked("mreq_11_2_0", 7_000),
-                ][..],
-                model_request_under(
-                    "mreq_11_2_0",
-                    "evt_12",
-                    system,
-                    vec![user("rin_1"), user("rin_2")]
                 ),
             )
         );
@@ -1961,6 +1841,8 @@ async fn read_again_holding_an_input_it_acknowledged(harness: Harness) -> (Turn,
 
 fn stored_with_the_second_input_not_yet_answered() -> agent_controller::LoadContextResponse {
     let mut stored = load_in_a_run("evt_1", "running", 0);
+    stored.entries[0].input_key = Some("rin_1:0".to_owned());
+    stored.open_run_committed_input_ids = vec!["rin_1".to_owned()];
     stored.inputs = vec![agent_controller::LoadedInput {
         status: "delivering".to_owned(),
         accept_order: 2,
@@ -1974,7 +1856,7 @@ fn stored_with_the_second_input_not_yet_answered() -> agent_controller::LoadCont
 }
 
 #[test]
-fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wait_and_then_runs_the_input_it_had_acknowledged_with_no_delivery()
+fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wait_and_then_reads_the_input_it_had_acknowledged_with_no_delivery()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -2012,7 +1894,7 @@ fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wai
             sent.iter()
                 .filter(|call| call.get("run").is_some() || call.get("commit").is_some())
                 .collect::<Vec<_>>(),
-            vec![&run_start("rin_2"), &commit("rin_2")]
+            vec![&commit("rin_2")]
         );
         turn.harness.root.close().await;
     });

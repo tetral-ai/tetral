@@ -145,6 +145,7 @@ impl Work {
             owner: desk.owner.clone(),
             scope: desk.scope.clone(),
             statuses: desk.child_statuses.clone(),
+            user_steers: Some(desk.user_steers.clone()),
         };
         let reporter = self.reporter.clone();
         let signal = self.tasks.signal();

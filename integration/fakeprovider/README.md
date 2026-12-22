@@ -94,7 +94,9 @@ starts with a copy of its parent's conversation holds its parent's entries
 before its own prompt. A text that tells a thread its script is no longer
 running lists the calls that script made, a prompt it gave a child among them;
 such a text, which begins `Script with cell ID <n> is no longer running.`,
-names no thread. An expectation with `thread` is met only by a request
+names no thread. Nor do the texts after one that begins `Script with cell ID
+<n> completed`, `failed` or `terminated` in the same message, which are what
+that script gave, but for one that opens with the mark. An expectation with `thread` is met only by a request
 of that thread; each recorded arrival, and each violation, names its thread.
 ### A reviewer's request
 
@@ -390,7 +392,8 @@ that call stays open. One reply in twenty runs
 a script that does not parse and one in twenty waits for a cell that is not.
 While the request's results show a script running (a result that begins
 `Script running with cell ID <n>`, with no later result of a `wait` for that
-cell and no later text `Script with cell ID <n> is no longer running`), six
+cell and no later text `Script with cell ID <n>` that says it `is no longer
+running`, `completed`, `failed` or was `terminated`), six
 replies in ten wait for it: for a short time, for ten minutes, or to end it.
 
 The main thread of a Session with `sub_agents` also calls the seven tools: it

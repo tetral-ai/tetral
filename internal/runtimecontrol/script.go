@@ -88,6 +88,10 @@ func ScriptStatusItem(scriptStatus string, wall time.Duration) string {
 	return scriptStatus + "\nWall time " + strconv.FormatInt(tenths/10, 10) + "." + strconv.FormatInt(tenths%10, 10) + " seconds\nOutput:\n"
 }
 
+func ScriptCellStatus(cellID, scriptStatus string) string {
+	return "Script with cell ID " + cellID + strings.TrimPrefix(scriptStatus, "Script")
+}
+
 func ScriptErrorItem(message string) string {
 	return "Script error:\n" + message
 }
@@ -147,7 +151,7 @@ func SetScriptCellTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroll
 	if cellID == "" {
 		return status.Error(codes.InvalidArgument, "running script names no cell")
 	}
-	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	script, found, err := LockScriptTx(ctx, tx, scope, executionID)
 	if err != nil {
 		return err
 	}
@@ -165,7 +169,7 @@ func SetScriptCellTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroll
 	return err
 }
 
-func lockScriptTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) (Script, bool, error) {
+func LockScriptTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) (Script, bool, error) {
 	script := Script{ExecutionID: executionID}
 	var cellID, notice sql.NullString
 	err := tx.QueryRow(ctx,
@@ -248,7 +252,7 @@ func ScriptNoticesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroll
 }
 
 func TakeScriptNoticeTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string, now time.Time) (string, bool, error) {
-	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	script, found, err := LockScriptTx(ctx, tx, scope, executionID)
 	if err != nil || !found || script.Notice == "" {
 		return "", false, err
 	}
@@ -261,7 +265,7 @@ func TakeScriptNoticeTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 }
 
 func ScriptOwnResultsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) ([]ClosedCall, string, bool, error) {
-	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	script, found, err := LockScriptTx(ctx, tx, scope, executionID)
 	if err != nil || !found {
 		return nil, "", false, err
 	}
@@ -287,7 +291,7 @@ func ScriptOwnResultsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 }
 
 func ScriptOpenOwnCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) ([]string, error) {
-	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	script, found, err := LockScriptTx(ctx, tx, scope, executionID)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -311,7 +315,7 @@ func ScriptOpenOwnCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcon
 }
 
 func ScriptOwnsResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID, toolUseEventID string) (bool, error) {
-	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	script, found, err := LockScriptTx(ctx, tx, scope, executionID)
 	if err != nil || !found {
 		return false, err
 	}
@@ -326,7 +330,7 @@ func ScriptOwnsResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 }
 
 func ScriptCallListOfTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) (string, error) {
-	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	script, found, err := LockScriptTx(ctx, tx, scope, executionID)
 	if err != nil || !found {
 		return "", err
 	}
@@ -392,7 +396,7 @@ func CloseScriptTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroller
 	default:
 		return false, status.Error(codes.Internal, "script closeout cause is invalid")
 	}
-	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	script, found, err := LockScriptTx(ctx, tx, scope, executionID)
 	if err != nil || !found || script.Status != "running" {
 		return false, err
 	}

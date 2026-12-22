@@ -2594,6 +2594,61 @@ pub struct LostScriptLeftToInterrupt {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LostScriptStale {
 }
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SettleScriptCompletionRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub execution_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub output_json: ::prost::alloc::string::String,
+    #[prost(bool, tag="4")]
+    pub is_error: bool,
+    #[prost(message, optional, tag="5")]
+    pub script_drive_sync: ::core::option::Option<ScriptDriveSync>,
+    #[prost(message, optional, tag="6")]
+    pub script_output_cut: ::core::option::Option<ScriptOutputCut>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SettleScriptCompletionResponse {
+    #[prost(oneof="settle_script_completion_response::Outcome", tags="1, 2, 3, 4, 5")]
+    pub outcome: ::core::option::Option<settle_script_completion_response::Outcome>,
+}
+/// Nested message and enum types in `SettleScriptCompletionResponse`.
+pub mod settle_script_completion_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Committed(super::ScriptCompletionCommitted),
+        #[prost(message, tag="2")]
+        Duplicate(super::ScriptCompletionDuplicate),
+        #[prost(message, tag="3")]
+        Stale(super::ScriptCompletionStale),
+        #[prost(message, tag="4")]
+        AlreadyClosed(super::ScriptCompletionAlreadyClosed),
+        #[prost(message, tag="5")]
+        LeftToInterrupt(super::ScriptCompletionLeftToInterrupt),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptCompletionCommitted {
+    #[prost(message, optional, tag="1")]
+    pub entry: ::core::option::Option<LoadedEntry>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptCompletionDuplicate {
+    #[prost(message, optional, tag="1")]
+    pub entry: ::core::option::Option<LoadedEntry>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptCompletionStale {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptCompletionAlreadyClosed {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptCompletionLeftToInterrupt {
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReadRunningScriptsRequest {
     #[prost(message, optional, tag="1")]

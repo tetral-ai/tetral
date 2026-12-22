@@ -24,7 +24,9 @@ use crate::session_config::SessionConfig;
 use crate::thread::reply_reader::{Heard, Listening, Said, Spoken, StreamEnd};
 use crate::thread::reviews::{Reviews, Subject, developer_messages};
 use crate::thread::run_meter::Chat;
-use crate::thread::task::{Cut, Resident, ThreadExit, Yielding, through, until_cut};
+use crate::thread::task::{
+    ClientDeclaration, Cut, Resident, ThreadExit, Yielding, through, until_cut,
+};
 use crate::thread::tool_calls::{Woke, Work, attend, tend};
 use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
 use crate::tools::calls::{OpenCall, Standing};
@@ -534,6 +536,9 @@ where
         request: request.clone(),
         block: CompletedBlock::ToolUse(declaration),
     };
+    if standing == Standing::AwaitsAnswer {
+        thread.client_declaration = ClientDeclaration::AwaitingWrite;
+    }
     let written = through(
         thread,
         commands,
@@ -543,8 +548,13 @@ where
     .await;
     let written = match applied(written, Refusal::OfATurnWrite) {
         Ok(written) => written,
-        Err(Halt::Barrier) => return Ok(Stored::Cut),
-        Err(halt) => return Err(halt),
+        Err(halt) => {
+            thread.client_declaration = ClientDeclaration::None;
+            return match halt {
+                Halt::Barrier => Ok(Stored::Cut),
+                halt => Err(halt),
+            };
+        }
     };
     let mut parts: Vec<ContextPart> = reasoning.into_iter().map(reasoning_part).collect();
     parts.push(ContextPart::ToolCall {
@@ -568,6 +578,7 @@ where
         standing,
         task: None,
     });
+    thread.client_declaration = ClientDeclaration::None;
     tend(desk, thread, commands, work).await?;
     Ok(Stored::Kept)
 }
