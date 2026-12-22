@@ -350,8 +350,8 @@ pinned Agent version and each listed Agent, reject any ID outside the lineup
 `openai/gpt-6.2-sol`, `openai/gpt-6-luna`, `anthropic/claude-opus-5-5`,
 `anthropic/claude-fable-5-2`, `anthropic/claude-sonnet-5-5`,
 `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`,
-`moonshotai/kimi-k3.1-pro`, `zai/glm-5.4`, `stepfun/step-5`,
-`minimax/minimax-m4`. A stored Agent version whose model
+`moonshotai/kimi-k3.1-pro`, `moonshotai/kimi-k3.2-flash`, `zai/glm-5.4`,
+`stepfun/step-5`, `minimax/minimax-m4`. A stored Agent version whose model
 left the lineup is refused the same way by an update that omits `model` and by a
 Session create; an update that names a lineup model succeeds. Such a version
 still reads as it was stored. The API file names a model two ways: a request

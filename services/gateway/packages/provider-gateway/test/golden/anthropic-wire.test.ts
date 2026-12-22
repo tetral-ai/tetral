@@ -144,6 +144,7 @@ describe("provider golden fixture provenance", () => {
 		"anthropic/claude-haiku-5-5": "medium",
 		"deepseek/deepseek-flash": "high",
 		"moonshotai/kimi-k3.1-pro": undefined,
+		"moonshotai/kimi-k3.2-flash": undefined,
 		"zai/glm-5.4": "max",
 		"stepfun/step-5": "max",
 		"minimax/minimax-m4": "max",
@@ -158,6 +159,7 @@ describe("provider golden fixture provenance", () => {
 		"anthropic/claude-haiku-5-5": "native_json_schema",
 		"deepseek/deepseek-flash": "json_object",
 		"moonshotai/kimi-k3.1-pro": "unsupported",
+		"moonshotai/kimi-k3.2-flash": "unsupported",
 		"zai/glm-5.4": "unsupported",
 		"stepfun/step-5": "native_json_schema",
 		"minimax/minimax-m4": "unsupported",
@@ -2156,13 +2158,13 @@ describe("recorded exchanges replayed under each lineup model of their base reco
 			directory: "moonshotai-k3",
 			fixture: KimiK3FixtureUrl,
 			credential: sessionKimiCredential,
-			models: [{ providerId: "moonshotai", modelId: "kimi-k3.1-pro", effort: undefined, request: kimiK3GoldenRequest }],
+			models: ["kimi-k3.1-pro", "kimi-k3.2-flash"].map((modelId) => ({ providerId: "moonshotai", modelId, effort: undefined, request: () => kimiK3GoldenRequest(modelId) })),
 		},
 		{
 			directory: "moonshotai-k3-cache-hit",
 			fixture: KimiCacheHitFixtureUrl,
 			credential: sessionKimiCredential,
-			models: [{ providerId: "moonshotai", modelId: "kimi-k3.1-pro", effort: undefined, request: kimiCacheHitGoldenRequest }],
+			models: ["kimi-k3.1-pro", "kimi-k3.2-flash"].map((modelId) => ({ providerId: "moonshotai", modelId, effort: undefined, request: () => kimiCacheHitGoldenRequest(modelId) })),
 		},
 		{
 			directory: "zai",
@@ -3322,11 +3324,11 @@ function anthropicCacheHitGoldenRequest(modelId = "claude-opus-5-5"): ProviderRe
 	});
 }
 
-function kimiK3GoldenRequest(): ProviderRequest {
+function kimiK3GoldenRequest(modelId = "kimi-k3.1-pro"): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_live_k3_1",
 		modelRequestId: "mreq_live_k3_1",
-		model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
+		model: { providerId: "moonshotai", modelId, variant: "" },
 		sessionId: "sesn_live_k3_fixture",
 		system: [
 			{
@@ -3435,11 +3437,11 @@ function kimiK3ReplayGoldenRequest(
 	};
 }
 
-function kimiCacheHitGoldenRequest(): ProviderRequest {
+function kimiCacheHitGoldenRequest(modelId = "kimi-k3.1-pro"): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_cache_hit_kimi_1",
 		modelRequestId: "mreq_cache_hit_kimi_1",
-		model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
+		model: { providerId: "moonshotai", modelId, variant: "" },
 		sessionId: "sesn_cache_hit_kimi_fixture",
 		system: [
 			{

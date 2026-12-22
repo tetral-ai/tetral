@@ -48,6 +48,7 @@ var catalogWire = map[string]modelWire{
 	"anthropic/claude-haiku-5-5":  {"claude-haiku-5-5", anthropicMessagesURL, anthropicPlatformKey},
 	"deepseek/deepseek-flash":     {"deepseek-flash", "https://api.deepseek.com/chat/completions", deepseekPlatformKey},
 	"moonshotai/kimi-k3.1-pro":    {"k3.1-pro", "https://api.kimi.com/coding/v1/messages", ""},
+	"moonshotai/kimi-k3.2-flash":  {"k3.2-flash", "https://api.kimi.com/coding/v1/messages", ""},
 	"zai/glm-5.4":                 {"glm-5.4", "https://api.z.ai/api/coding/paas/v4/chat/completions", ""},
 	"stepfun/step-5":              {"step-5", "https://api.stepfun.com/v1/chat/completions", stepfunPlatformKey},
 	"minimax/minimax-m4":          {"MiniMax-M4", "https://api.minimax.cn/anthropic/v1/messages", minimaxPlatformKey},

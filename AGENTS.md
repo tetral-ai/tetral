@@ -10,6 +10,7 @@ The rules live in the documents and tests that own them.
 |---|---|
 | find the test behind a symptom, a log line or a subject | `python3 scripts/chain.py find WORD...` |
 | trace a failure to its owner | the `investigate` skill |
+| add a model or replace one | the `add-model` skill |
 | run whole-system tests as a CI shard does | `python3 scripts/chain.py run TestName[/case]...` |
 | check a change before a commit, and once before a pull request | the `verify` skill, [docs/testing.md](docs/testing.md#before-a-push) |
 | review a change | [REVIEW.md](REVIEW.md), the `engine-review` skill |
