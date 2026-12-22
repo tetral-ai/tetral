@@ -440,16 +440,26 @@ func TestAScriptWhoseCallWaitsForTheClientIsKeptOverItsTimersWhileTheEndOfAnothe
 			}
 			shortEnd := endOfCell(p.shortCell, "completed", "short ends")
 			if lost {
+				rests := func(requests int, stops ...string) {
+					t.Helper()
+					c.awaitIdleStops(v.key, session, append([]string{"requires_action"}, stops...)...)
+					if got := len(v.provider.arrivals()); got != requests {
+						t.Fatalf("the Session rests after %d requests to the model; want %d", got, requests)
+					}
+					p.settlements("1 ends told by 1 writes, 0 scripts stopped")
+				}
 				v.killRuntime()
+				p.expects("reads the loss", "short ends", false, textReply("One was lost."))
 				v.startRuntime()
+				stop := "user: Script with cell ID " + p.longCell + " is no longer running.\nThe script stopped before it finished. Values saved with store() were cleared." + scriptStoppedAdvice + "\n" + scriptCallsHeading +
+					fmt.Sprintf("1. view_image {\"computer_id\":%q,\"path\":\"/long/1.png\"}: completed\n[image/png omitted]\n2. exec_command {\"cmd\":\"make\",\"computer_id\":%[1]q}: failed\n", p.computer) +
+					"Tool execution was cancelled; the call took no effect."
+				linesAre(t, "the request that no message asked for", afterTheReply(p.asked("reads the loss"), "Both still run."), append(slices.Clone(shortEnd), stop))
+				rests(3, "end_turn")
 				p.expects("later", "go on", false, textReply("Later."))
 				p.says("go on")
-				got := afterTheReply(p.asked("later"), "Both still run.")
-				told := strings.Join(got, "\n")
-				if !slices.Equal(got[:len(shortEnd)], shortEnd) || strings.Count(told, "is no longer running") != 1 || !strings.Contains(told, "Script with cell ID "+p.longCell+" is no longer running.") {
-					t.Fatalf("after the loss the next turn reads\n%s\nwant the end of the short script and the stop of the long one alone", told)
-				}
-				p.settlements("1 ends told by 1 writes, 0 scripts stopped")
+				linesAre(t, "the next turn", afterTheReply(p.asked("later"), "One was lost."), []string{"user: go on"})
+				rests(4, "end_turn", "end_turn")
 				return
 			}
 			p.expects("reads the short", "short ends", false, textReply("One is left."))
