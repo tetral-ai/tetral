@@ -51,6 +51,7 @@ service AgentControllerService {
   rpc ListLocalMcpTools(ListLocalMcpToolsRequest) returns (ListLocalMcpToolsResponse);
   rpc ReadMcpToolResult(ReadMcpToolResultRequest) returns (ReadMcpToolResultResponse);
   rpc SettleLostScript(SettleLostScriptRequest) returns (SettleLostScriptResponse);
+  rpc SettleScriptCompletion(SettleScriptCompletionRequest) returns (SettleScriptCompletionResponse);
   rpc ReadRunningScripts(ReadRunningScriptsRequest) returns (ReadRunningScriptsResponse);
 }
 
@@ -1665,6 +1666,37 @@ message LostScriptSettled {
 
 message LostScriptLeftToInterrupt {}
 message LostScriptStale {}
+
+message SettleScriptCompletionRequest {
+  RuntimeScope scope = 1;
+  string execution_id = 2;
+  string output_json = 3;
+  bool is_error = 4;
+  ScriptDriveSync script_drive_sync = 5;
+  ScriptOutputCut script_output_cut = 6;
+}
+
+message SettleScriptCompletionResponse {
+  oneof outcome {
+    ScriptCompletionCommitted committed = 1;
+    ScriptCompletionDuplicate duplicate = 2;
+    ScriptCompletionStale stale = 3;
+    ScriptCompletionAlreadyClosed already_closed = 4;
+    ScriptCompletionLeftToInterrupt left_to_interrupt = 5;
+  }
+}
+
+message ScriptCompletionCommitted {
+  LoadedEntry entry = 1;
+}
+
+message ScriptCompletionDuplicate {
+  LoadedEntry entry = 1;
+}
+
+message ScriptCompletionStale {}
+message ScriptCompletionAlreadyClosed {}
+message ScriptCompletionLeftToInterrupt {}
 
 message ReadRunningScriptsRequest {
   RuntimeScope scope = 1;

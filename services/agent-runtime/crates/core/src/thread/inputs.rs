@@ -11,6 +11,7 @@ use crate::machine_table::MachineMessage;
 use crate::tools::calls::Decision;
 
 const MESSAGES: &str = "messages";
+const AGENT_MAIL: &str = "agent_mail";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessagePart {
@@ -62,6 +63,18 @@ impl InputContent {
             | InputContent::AgentMail(_)
             | InputContent::Stored { .. } => true,
             InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
+            | InputContent::TaskNotification => false,
+        }
+    }
+
+    pub fn is_agent_mail(&self) -> bool {
+        match self {
+            InputContent::AgentMail(_) => true,
+            InputContent::Stored { kind } => kind.as_ref() == AGENT_MAIL,
+            InputContent::Messages(_)
+            | InputContent::Rejection
+            | InputContent::Confirmation { .. }
             | InputContent::CustomResult { .. }
             | InputContent::TaskNotification => false,
         }
@@ -277,6 +290,10 @@ impl ThreadInputs {
 
     pub fn has_a_steer(&self) -> bool {
         self.steers().next().is_some()
+    }
+
+    pub fn has_a_steer_besides_mail(&self) -> bool {
+        self.steers().any(|held| !held.content.is_agent_mail())
     }
 
     pub fn has_a_users_steer(&self) -> bool {

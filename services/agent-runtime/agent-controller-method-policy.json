@@ -280,6 +280,12 @@
     "kind": "fixed"
   },
   {
+    "method": "SettleScriptCompletion",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/SettleScriptCompletion",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
     "method": "ReadRunningScripts",
     "path": "/tetral.agent_controller.v1.AgentControllerService/ReadRunningScripts",
     "timeoutMs": 3000,

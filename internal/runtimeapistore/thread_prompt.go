@@ -123,6 +123,9 @@ func (s *PostgreSQLStore) AppendRuntimeNotification(ctx context.Context, request
 		if inputKey && runtimeInputID == "" {
 			return status.Error(codes.InvalidArgument, "runtime notification key is invalid")
 		}
+		if strings.HasPrefix(key, scriptCompletedNoticeKeyPrefix) {
+			return status.Error(codes.FailedPrecondition, "script completion notice key is reserved")
+		}
 		var existing int64
 		err = tx.QueryRow(ctx,
 			`SELECT sequence FROM session_messages
@@ -190,7 +193,8 @@ func (s *PostgreSQLStore) AppendRuntimeNotification(ctx context.Context, request
 		}
 		var sequence int64
 		if text != "" {
-			if sequence, err = appendNoticeEntryTx(ctx, tx, scope, key, text, now); err != nil {
+			parts := []map[string]any{runtimecontrol.TextPart(text)}
+			if sequence, err = appendNoticeEntryTx(ctx, tx, scope, key, text, parts, now); err != nil {
 				return err
 			}
 		}
@@ -213,7 +217,7 @@ func (s *PostgreSQLStore) AppendRuntimeNotification(ctx context.Context, request
 	return response, err
 }
 
-func appendNoticeEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, key, text string, now time.Time) (int64, error) {
+func appendNoticeEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, key, text string, parts []map[string]any, now time.Time) (int64, error) {
 	payloadJSON, err := runtimecontrol.MarshalJSON(map[string]any{"type": "runtime_notification", "notice_key": key, "text": text})
 	if err != nil {
 		return 0, err
@@ -230,7 +234,7 @@ func appendNoticeEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcont
 		return 0, err
 	}
 	sequence, _, err := runtimecontrol.InsertHistoryEntryTx(ctx, tx, runtimecontrol.HistoryEntry{
-		Scope: scope, Kind: "runtime_notification", NoticeKey: key, Parts: []map[string]any{runtimecontrol.TextPart(text)}, Now: now,
+		Scope: scope, Kind: "runtime_notification", NoticeKey: key, Parts: parts, Now: now,
 	})
 	return sequence, err
 }

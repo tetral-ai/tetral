@@ -282,13 +282,14 @@ its count of tries. A reviewer's thread takes none.
 | --- | --- |
 | before the turn decides what its next request commits | by that request |
 | later, or while a request is open | by the request after it, in the same run |
+| when it is a mail to a sub-agent, after the reply in text alone that ends the run was asked for | by the next run, so the parent is sent the answer of each run |
 | while a message or a mail that the run committed has not been read by a completed request | by the request after the one that reads it, so a request that is asked again holds what it held before |
 | after the run asked Agent Controller to store its idle | by the next run |
 | while calls of the run wait for the client | by the request that follows their results. The run rests `requires_action` without it, no run is started for it, and it stays accepted, also on a Runtime that loads the thread |
 | in a run that an interrupt closes | by no run when it is a message or a rejection, which the interrupt cancels, and by the next run when it is a mail |
 
-An entry of a user's message or a mail is read by the model before any summary
-takes its place. While one that the open run committed stands after what the
+An entry of a user's message or a mail, and the end of a script that the
+Runtime watched, is read by the model before any summary takes its place. While one that the open run committed stands after what the
 latest completed request read, the thread neither waits for a summary, nor
 swaps one in, nor starts one beside the request: it sends the request as it is.
 Only a provider that rejects the request as too long makes the thread summarize
@@ -304,7 +305,12 @@ A user's message also ends what the run only observes, when the thread is not
 waiting for its client: a `wait_agent` returns
 ([Sub-agent calls](#sub-agent-calls)), and each `execute` or `wait` in flight
 is asked once to yield (`YieldObservation`,
-[Scripts](../../README.md#scripts)). The child and the script go on. A mail and
+[Scripts](../../README.md#scripts)). The child and the script go on, and after
+a reply in text alone the run stays open to watch the script. A `wait_agent`
+that a script calls returns for a message only while an `execute` or a `wait` of
+the model observes the script, and once for each of those
+(`ObservationEpoch`): a script that calls it again then waits for the child,
+and does not turn while the message waits to be read. A mail and
 a rejection end neither, and nothing is ended while the run is closed, an
 interrupt is held, or a call of the thread or of one of its scripts waits for
 the client. A call counts as waiting from before its declaration is

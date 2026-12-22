@@ -335,68 +335,88 @@ func TestAMessageEndsTheWaitForASubAgentThatStillWorksAndAMailOfAnotherSubAgentD
 	c.inOneRun(session, 2)
 }
 
-func TestAMailSentToASubAgentWhileItsModelWritesIsReadInTheSameRunAndOneSentOnceItsRunClosesStartsTheNext(t *testing.T) {
+func TestAMailThatFindsASubAgentWritingItsAnswerStartsItsNextRunAndOneThatFindsItAtWorkIsReadInThatRun(t *testing.T) {
 	t.Parallel()
-	for _, when := range []string{"while its model writes", "once its run closes"} {
+	for _, when := range []string{"while its model writes", "once its run closes", "while its model writes, and its Runtime is lost before the run closes", "while its command runs"} {
 		t.Run(when, func(t *testing.T) {
 			besideOtherTests(t)
 			v := newRelayedConversation(t)
 			c := v.c
-			session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+			laptop := c.connectMachine(v.key, "laptop")
+			session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_allow")), onTheLaptop(laptop))
 			main := c.mainThread(session)
-			closes := when == "once its run closes"
-			var closing *heldCall
-			if closes {
-				closing = v.controller.hold("FinishIdle", beforeTheCall, func(request []byte) bool { return of(session)(request) && !strings.Contains(string(request), main) })
-			}
+			lost := strings.HasSuffix(when, "before the run closes")
+			atWork := when == "while its command runs"
+			closing := v.controller.hold("FinishIdle", beforeTheCall, func(request []byte) bool { return of(session)(request) && !strings.Contains(string(request), main) })
 			message := named("worker", "one more thing")
+			works := map[string]any{"cmd": "make", "computer_id": computers[0]}
+			first := textReply("First part.")
+			if atWork {
+				first = calls(callOf("exec_command", works))
+			}
 			v.provider.expect(providerExpectation{ID: "opens", Thread: "main", Contains: "start it", Answer: calls(spawn("worker", map[string]any{"fork_turns": "none"}))})
-			v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: textReply("First part.")})
+			v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: first})
 			v.provider.expect(providerExpectation{ID: "writes", Thread: "main", Contains: "do the part of worker", Held: true, Answer: calls(callOf("send_message", map[string]any{"task_name": "worker", "message": message}))})
-			v.provider.expect(providerExpectation{ID: "works on", Thread: "worker", Contains: "one more thing", Answer: textReply("Both parts.")})
-			v.provider.expect(providerExpectation{ID: "sent", Thread: "main", Contains: "one more thing", Held: true, Answer: textReply("Sent.")})
-			v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Both parts.", Answer: textReply("Noted.")})
+			v.provider.expect(providerExpectation{ID: "sent", Thread: "main", Contains: "one more thing", Answer: textReply("Sent.")})
+			v.provider.expect(providerExpectation{ID: "works on", Thread: "worker", Contains: "one more thing", Answer: textReply("Second part.")})
 			c.sendMessage(v.key, session, "start it")
 			v.provider.reached("works", "arrived", 60*time.Second)
 			v.provider.reached("writes", "arrived", 60*time.Second)
-			if closes {
+			var command toolInstruction
+			switch {
+			case when == "once its run closes":
 				v.provider.release("works")
 				closing.await(30 * time.Second)
+			case atWork:
+				v.provider.release("works")
+				command = laptop.nextTool(30 * time.Second)
 			}
 			v.provider.release("writes")
-			v.provider.reached("sent", "arrived", 60*time.Second)
+			v.provider.reached("sent", "finished", 60*time.Second)
+			c.eventually("the parent rests", 30*time.Second, func() (bool, string) {
+				rows := c.rowsOfTheThread(session, main)
+				return strings.HasPrefix(rows, "idle no run "), rows
+			})
 			worker := c.childrenByName(v.key, session, "worker")["worker"]
 			c.eventually("the sub-agent's Runtime holds the mail", 30*time.Second, func() (bool, string) {
 				held := c.inputsOfTheThread(session, worker)
 				return held == "agent_mail committed, agent_mail accepted", held
 			})
-			if closes {
-				closing.release()
+			began := []string{"user: " + named("worker", "do the part of worker"), "assistant: First part.", "user: " + message}
+			answers := []string{"user: " + finalAnswer("worker", "First part."), "user: " + finalAnswer("worker", "Second part.")}
+			notes := "First part."
+			if atWork {
+				began = []string{began[0], callLine("exec_command", works), resultLine("exec_command", "Wall time: N seconds\nProcess exited with code 0\nStdout:\nbuilt\n"), began[2]}
+				answers, notes = answers[1:], "Second part."
+				laptop.ends(command, 0, "built\n", "")
+			}
+			v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: notes, Answer: textReply("Noted.")})
+			if !atWork {
+				v.provider.expect(providerExpectation{ID: "notes again", Thread: "main", Contains: "Second part.", Answer: textReply("Noted again.")})
+				if when != "once its run closes" {
+					v.provider.release("works")
+					closing.await(30 * time.Second)
+				}
+			}
+			if lost {
+				v.killRuntime()
+				v.startRuntime()
 			} else {
-				v.provider.release("works")
+				closing.release()
 			}
 			asked := v.provider.reached("works on", "finished", 60*time.Second).asked(t)
-			if want := []string{"user: " + named("worker", "do the part of worker"), "assistant: First part.", "user: " + message}; !reflect.DeepEqual(asked.history, want) {
-				t.Fatalf("the sub-agent is asked again with %q; want %q", asked.history, want)
+			linesAre(t, "the sub-agent's request that holds the mail", timeless(asked.history), began)
+			last := "notes again"
+			if atWork {
+				last = "notes"
 			}
-			mails, runs := 1, 1
-			if closes {
-				mails, runs = 2, 2
-			}
-			c.awaitMailsTakenByTheMainThread(session, mails)
-			v.provider.release("sent")
-			noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
+			noted := v.provider.reached(last, "finished", 60*time.Second).asked(t)
+			linesAre(t, "of its sub-agent the parent", finalAnswersIn(noted.history), answers)
 			c.awaitRest(v.key, session)
-			if got := c.count(`SELECT count(DISTINCT run_id) FROM session_runtime_inbox WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'agent_mail'`, session, worker); got != runs {
-				t.Fatalf("the sub-agent read its two mails in %d runs; want %d", got, runs)
+			if got := c.count(`SELECT count(DISTINCT run_id) FROM session_runtime_inbox WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'agent_mail'`, session, worker); got != len(answers) {
+				t.Fatalf("the sub-agent read its two mails in %d runs; want %d, one for each answer", got, len(answers))
 			}
-			want := []string{"user: " + finalAnswer("worker", "Both parts.")}
-			if closes {
-				want = []string{"user: " + finalAnswer("worker", "First part."), want[0]}
-			}
-			if got := finalAnswersIn(noted.history); !reflect.DeepEqual(got, want) {
-				t.Fatalf("the parent reads the answers %q; want %q", got, want)
-			}
+			c.awaitMailsTakenByTheMainThread(session, len(answers))
 		})
 	}
 }

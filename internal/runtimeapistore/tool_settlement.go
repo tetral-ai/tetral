@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -264,10 +265,11 @@ func declaredScriptSettlement(request *agentcontrollerv1.SettleToolResultRequest
 		return scriptSettlement{}, invalid
 	}
 	if cut := request.GetScriptOutputCut(); cut != nil {
-		if script.state == nil || cut.GetItem() > math.MaxInt32 || cut.GetMarkerOffset() > math.MaxInt32 || cut.GetRemovedBytes() > math.MaxInt32 || cut.GetWarningBytes() > math.MaxInt32 {
+		stated, fits := statedCutFromWire(cut)
+		if script.state == nil || !fits {
 			return scriptSettlement{}, invalid
 		}
-		script.cut = &runtimecontrol.StatedCut{Item: int(cut.GetItem()), MarkerOffset: int(cut.GetMarkerOffset()), RemovedBytes: int(cut.GetRemovedBytes()), WarningBytes: int(cut.GetWarningBytes())}
+		script.cut = stated
 	}
 	if request.ScriptDataJson != nil {
 		canonical, err := runtimecontrol.CanonicalRunToolJSON(request.GetScriptDataJson())
@@ -280,13 +282,28 @@ func declaredScriptSettlement(request *agentcontrollerv1.SettleToolResultRequest
 	return script, nil
 }
 
+func statedCutFromWire(cut *agentcontrollerv1.ScriptOutputCut) (*runtimecontrol.StatedCut, bool) {
+	if cut.GetItem() > math.MaxInt32 || cut.GetMarkerOffset() > math.MaxInt32 || cut.GetWarningBytes() > math.MaxInt32 ||
+		cut.GetRemovedBytes() == 0 || cut.GetRemovedBytes() > math.MaxInt64 {
+		return nil, false
+	}
+	return &runtimecontrol.StatedCut{
+		Item: int(cut.GetItem()), MarkerOffset: int(cut.GetMarkerOffset()),
+		RemovedBytes: int64(cut.GetRemovedBytes()), WarningBytes: int(cut.GetWarningBytes()),
+	}, true
+}
+
+func statedCutDigest(cut *runtimecontrol.StatedCut) []int64 {
+	return []int64{int64(cut.Item), int64(cut.MarkerOffset), cut.RemovedBytes, int64(cut.WarningBytes)}
+}
+
 func (s scriptSettlement) digest() any {
 	if s.state == nil && s.data == nil {
 		return nil
 	}
 	digest := map[string]any{"data": s.data, "drive_sync": s.driveSync}
 	if s.cut != nil {
-		digest["cut"] = []int{s.cut.Item, s.cut.MarkerOffset, s.cut.RemovedBytes, s.cut.WarningBytes}
+		digest["cut"] = statedCutDigest(s.cut)
 	}
 	if s.state != nil {
 		digest["execution_id"] = s.state.GetScriptExecutionId()
@@ -307,12 +324,8 @@ func applyScriptResultStateTx(
 	now time.Time,
 ) error {
 	executionID := script.state.GetScriptExecutionId()
-	if script.driveSync != nil {
-		block, err := runtimecontrol.ScriptDriveSyncBlock(scope.GetSessionId(), script.driveSync)
-		if err != nil {
-			return status.Error(codes.InvalidArgument, "script result is invalid")
-		}
-		result.Items = append(result.Items, runtimecontrol.ResultItem{Text: block})
+	if err := appendScriptDriveSync(scope, script.driveSync, result); err != nil {
+		return err
 	}
 	if running := script.state.GetRunning(); running != nil {
 		return runtimecontrol.SetScriptCellTx(ctx, tx, scope, executionID, toolUseEventID, running.GetCellId(), now)
@@ -331,20 +344,34 @@ func applyScriptResultStateTx(
 	if !closed {
 		return status.Error(codes.FailedPrecondition, "script result does not fit its script")
 	}
+	return appendScriptCallListTx(ctx, tx, scope, executionID, result, runtimecontrol.ScriptStatusFailed, runtimecontrol.ScriptStatusTerminated)
+}
+
+func appendScriptDriveSync(scope *agentcontrollerv1.RuntimeScope, driveSync *runtimecontrol.ScriptDriveSync, result *runtimecontrol.ToolResult) error {
+	if driveSync == nil {
+		return nil
+	}
+	block, err := runtimecontrol.ScriptDriveSyncBlock(scope.GetSessionId(), driveSync)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, "script result is invalid")
+	}
+	result.Items = append(result.Items, runtimecontrol.ResultItem{Text: block})
+	return nil
+}
+
+func appendScriptCallListTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string, result *runtimecontrol.ToolResult, statuses ...string) error {
 	first := ""
 	if len(result.Items) > 0 && result.Items[0].Media == nil {
 		first = result.Items[0].Text
 	}
-	if !strings.HasPrefix(first, runtimecontrol.ScriptStatusFailed+"\n") && !strings.HasPrefix(first, runtimecontrol.ScriptStatusTerminated+"\n") {
+	if !slices.ContainsFunc(statuses, func(status string) bool { return strings.HasPrefix(first, status+"\n") }) {
 		return nil
 	}
 	callList, err := runtimecontrol.ScriptCallListOfTx(ctx, tx, scope, executionID)
-	if err != nil {
+	if err != nil || callList == "" {
 		return err
 	}
-	if callList != "" {
-		result.Items = append(result.Items, runtimecontrol.ResultItem{Text: callList})
-	}
+	result.Items = append(result.Items, runtimecontrol.ResultItem{Text: callList})
 	return nil
 }
 

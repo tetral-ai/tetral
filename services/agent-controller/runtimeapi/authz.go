@@ -72,6 +72,7 @@ func isRuntimeMethod(method string) bool {
 		agentcontrollerv1.AgentControllerService_ListLocalMcpTools_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ReadMcpToolResult_FullMethodName,
 		agentcontrollerv1.AgentControllerService_SettleLostScript_FullMethodName,
+		agentcontrollerv1.AgentControllerService_SettleScriptCompletion_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ReadRunningScripts_FullMethodName:
 		return true
 	default:

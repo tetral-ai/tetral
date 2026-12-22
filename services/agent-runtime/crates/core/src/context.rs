@@ -8,6 +8,7 @@ use crate::ids::{
 };
 
 const NOTICE_INPUT_PREFIX: &str = "input:";
+const SCRIPT_COMPLETED_PREFIX: &str = "script_completed:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
@@ -139,6 +140,14 @@ impl Context for MemoryContext {
 impl ContextEntry {
     pub fn has_developer_authority(&self) -> bool {
         self.kind == EntryKind::User && self.source == Some(UserSource::User)
+    }
+
+    pub fn tells_a_script_completion(&self) -> bool {
+        self.kind == EntryKind::Notification
+            && self
+                .notice
+                .as_ref()
+                .is_some_and(|key| key.0.starts_with(SCRIPT_COMPLETED_PREFIX))
     }
 
     pub fn is_news_to_the_model(&self) -> bool {

@@ -140,7 +140,7 @@ whose warning is not where it is stated to be (`StatedCut.Marks`). The
 warning is no output of the script either: the second cut keeps it whole and
 counts none of its bytes, is made around the mark in the output alone, and
 the one mark that stays counts every byte left out of the script's output by
-both cuts, so `<n>` is the bytes of the output missing between the kept head
+both cuts, as a 64-bit number that stops at its largest value, so `<n>` is the bytes of the output missing between the kept head
 and the kept tail divided by 4, rounded up. What fits is the bound less the
 texts that are kept whole, the warning and the mark; a warning that does not
 fit whole beside those texts and the mark is left out, and the mark alone
@@ -753,7 +753,9 @@ with no result, `The script ended before this call returned: the call may
 have run; check effects before retrying.`, cut to 1,000 bytes (250 tokens)
 that keep its head and tail around `…<n> tokens truncated…`. The same list is
 added to a result the Runtime writes that ends the script and begins `Script
-failed\n` or `Script terminated\n` (`ScriptCallListOfTx`).
+failed\n` or `Script terminated\n`, and to the end of a watched script that
+begins `Script with cell ID <n> failed\n` or `… terminated\n`
+(`ScriptCallListOfTx`, `ScriptCellStatus`).
 
 ### The notice
 
@@ -772,6 +774,7 @@ the append of a notice for a script that owes none is refused
 | Caller | Cause | When |
 | --- | --- | --- |
 | `runtimeapistore` `SettleToolResult` (`CloseScriptTx`) | `ended` | the Runtime writes the result of the script's `execute` or `wait` that names it ended |
+| `runtimeapistore` `SettleScriptCompletion` (`CloseScriptTx`) | `ended` | the script ended while the Runtime watched it and no `execute` or `wait` of it was open; the transaction also stores the end as an entry of the thread's history |
 | `runtimeapistore` `SettleLostScript` (`CloseScriptTx`) | `turn_end` or `lost` | the Runtime ends a turn while the script runs, lost its host session, or rests for a hand-over; a `lost` script of a thread whose interrupt is not committed is answered as left to the interrupt and stays `running` |
 | `runtimeapistore` commit of an interrupt (`settleInterruptedThreadToolsTx`, `CloseThreadScriptsTx`) | `interrupt` | the Runtime commits the thread's interrupt; the receipt carries the thread's notices |
 | `runtimeapistore` `LoadContext` (`closeLoadedThreadScriptsTx`, `CloseLostThreadScriptsTx`) | `lost` | a load of a thread with a running script; the load returns the thread's notices and the scripts it left to an interrupt |

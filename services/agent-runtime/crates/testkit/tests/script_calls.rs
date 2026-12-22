@@ -7,7 +7,7 @@ use prost::Message;
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
-    ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ScriptExecutionId,
+    ByteCount, ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ScriptExecutionId,
     ScriptSessionId, TokenCount,
 };
 use tetral_runtime_core::ports::ScriptPort;
@@ -16,6 +16,7 @@ use tetral_runtime_core::ports::script_port::{
     OutputItem,
 };
 use tetral_runtime_core::tools::script_drive_sync::merged;
+use tetral_runtime_core::tools::script_output::{BufferedOutput, Output};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_protocol::codex::code_mode::v1 as host;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -122,6 +123,208 @@ fn a_merged_report_keeps_entries_while_it_fits_its_byte_bound_and_drops_every_en
                 ..DriveSync::default()
             }),
         )
+    );
+}
+
+fn fits(sync: &DriveSync) -> bool {
+    let list = |entries: &[DriveSyncEntry]| -> Vec<Value> {
+        entries
+            .iter()
+            .map(|held| serde_json::from_str(&held.entry).unwrap_or(Value::Null))
+            .collect()
+    };
+    let mut object = json!({
+        "committed": sync.committed,
+        "deleted": sync.deleted,
+        "unmounted": list(&sync.unmounted),
+        "rejected": list(&sync.rejected),
+        "not_synced": list(&sync.not_synced),
+    });
+    for (name, total) in [
+        ("unmounted_total", sync.unmounted_total),
+        ("rejected_total", sync.rejected_total),
+        ("not_synced_total", sync.not_synced_total),
+    ] {
+        if let Some(total) = total {
+            object[name] = json!(total);
+        }
+    }
+    object.to_string().len() <= LARGEST_DRIVE_SYNC
+}
+
+fn merged_from_all_calls_together(calls: &[DriveSync]) -> DriveSync {
+    let count = |entries: &[DriveSyncEntry]| i64::try_from(entries.len()).unwrap_or(i64::MAX);
+    let lists_of = |call: &DriveSync| {
+        [
+            (0, call.unmounted.clone(), call.unmounted_total),
+            (1, call.rejected.clone(), call.rejected_total),
+            (2, call.not_synced.clone(), call.not_synced_total),
+        ]
+    };
+    let mut totals = [0_i64; 3];
+    let mut whole = [Vec::new(), Vec::new(), Vec::new()];
+    for (list, entries, stated) in calls.iter().flat_map(lists_of) {
+        totals[list] += stated.unwrap_or(count(&entries));
+        whole[list].extend(entries);
+    }
+    let of = |kept: &[Vec<DriveSyncEntry>; 3]| {
+        let total = |list: usize| Some(totals[list]).filter(|total| *total > count(&kept[list]));
+        DriveSync {
+            committed: calls.iter().map(|call| call.committed).sum(),
+            deleted: calls.iter().map(|call| call.deleted).sum(),
+            unmounted: kept[0].clone(),
+            rejected: kept[1].clone(),
+            not_synced: kept[2].clone(),
+            unmounted_total: total(0),
+            rejected_total: total(1),
+            not_synced_total: total(2),
+        }
+    };
+    let mut kept = [Vec::new(), Vec::new(), Vec::new()];
+    for (list, entries) in whole.into_iter().enumerate() {
+        for entry in entries.into_iter().take(100) {
+            let mut tried = kept.clone();
+            tried[list].push(entry);
+            if !fits(&of(&tried)) {
+                return of(&kept);
+            }
+            kept = tried;
+        }
+    }
+    of(&kept)
+}
+
+#[test]
+fn the_reports_of_calls_that_end_one_after_the_other_merge_into_what_all_of_them_give_together() {
+    let sized = |sizes: &[usize]| sizes.iter().copied().map(text_entry).collect::<Vec<_>>();
+    let not_synced = |sizes: &[usize]| DriveSync {
+        committed: 1,
+        not_synced: sized(sizes),
+        ..DriveSync::default()
+    };
+    let unmounted = |sizes: &[usize]| DriveSync {
+        deleted: 1,
+        unmounted: sized(sizes),
+        ..DriveSync::default()
+    };
+    let cut_by_its_machine = DriveSync {
+        rejected: sized(&[300, 300]),
+        rejected_total: Some(900),
+        ..DriveSync::default()
+    };
+    let most = [1_070; 60];
+    let mut cases = vec![
+        vec![not_synced(&most), not_synced(&[2_000]), not_synced(&[50])],
+        vec![not_synced(&most), not_synced(&[500]), not_synced(&[50])],
+        vec![not_synced(&most), unmounted(&[4_000]), not_synced(&[50])],
+        vec![
+            not_synced(&[900; 40]),
+            unmounted(&[900; 40]),
+            not_synced(&[900]),
+        ],
+        vec![
+            cut_by_its_machine.clone(),
+            not_synced(&most),
+            not_synced(&[50]),
+        ],
+        vec![
+            unmounted(&[40_000, 40_000]),
+            cut_by_its_machine,
+            not_synced(&[50]),
+        ],
+        vec![
+            not_synced(&[20; 99]),
+            not_synced(&[20; 3]),
+            unmounted(&[20]),
+        ],
+    ];
+    let mut drawn = 7_u64;
+    let mut draw = |below: u64| {
+        drawn = drawn
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (drawn >> 33) % below
+    };
+    for _ in 0..60 {
+        let calls = 1 + draw(6);
+        cases.push(
+            (0..calls)
+                .map(|_| {
+                    let mut listed = |most: u64| -> Vec<DriveSyncEntry> {
+                        let widest = [60, 1_200, 9_000][usize::try_from(draw(3)).unwrap_or(0)];
+                        (0..draw(most))
+                            .map(|_| text_entry(usize::try_from(20 + draw(widest)).unwrap_or(20)))
+                            .collect()
+                    };
+                    let (unmounted, rejected, not_synced) = (listed(20), listed(45), listed(70));
+                    let rejected_total =
+                        (draw(3) == 0).then(|| i64::try_from(rejected.len()).unwrap_or(0) + 1);
+                    DriveSync {
+                        committed: 1,
+                        unmounted,
+                        rejected,
+                        not_synced,
+                        rejected_total,
+                        ..DriveSync::default()
+                    }
+                })
+                .collect(),
+        );
+    }
+    for (number, calls) in cases.into_iter().enumerate() {
+        let together = merged_from_all_calls_together(&calls);
+        assert_eq!(merged(calls), Some(together), "the calls of case {number}");
+    }
+}
+
+#[test]
+fn the_output_kept_of_a_script_is_its_first_and_its_last_quarter_of_a_mebibyte_whole_characters_and_the_count_of_the_rest()
+ {
+    const HALF: usize = 262_144;
+    let line = "€uro ";
+    let mut kept = BufferedOutput::default();
+    let mut written = String::from("!");
+    kept.add(vec![OutputItem::Text("!".into())]);
+    for _ in 0..200_000 {
+        kept.add(vec![
+            OutputItem::Text(line.into()),
+            OutputItem::Image("att_1".into()),
+        ]);
+        written.push_str(line);
+    }
+    let Output { items, gap } = kept.ended_with(vec![OutputItem::Text("end".into())]);
+    let Some(gap) = gap else {
+        panic!("the output is longer than what is kept of it");
+    };
+    let (mut head, mut tail, mut images) = (String::new(), String::new(), 0);
+    for (number, item) in items.iter().enumerate() {
+        match item {
+            OutputItem::Text(text) if number < gap.item => head.push_str(text),
+            OutputItem::Text(text) if number == gap.item => {
+                let (before, after) = text.split_at(gap.at);
+                head.push_str(before);
+                tail.push_str(after);
+            }
+            OutputItem::Text(text) => tail.push_str(text),
+            OutputItem::Image(_) => images += 1,
+        }
+    }
+    let tail = tail
+        .strip_suffix("end[199968 image(s) omitted: output limit reached]")
+        .unwrap_or_default();
+    let lost = written.len() - head.len() - tail.len();
+    assert_eq!(
+        (
+            (HALF - 2..=HALF).contains(&head.len()) && written.starts_with(&head),
+            (HALF - 2..=HALF).contains(&tail.len()) && written.ends_with(tail),
+            images,
+            items.len() <= 2 * 32 + 4,
+            gap.bytes,
+        ),
+        (true, true, 32, true, ByteCount(lost as u64)),
+        "{} bytes of the start and {} of the end are kept",
+        head.len(),
+        tail.len()
     );
 }
 

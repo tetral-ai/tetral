@@ -2,6 +2,8 @@ package runtimeapistore
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -12,7 +14,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const scriptNoticeKeyPrefix = "script:"
+const (
+	scriptNoticeKeyPrefix          = "script:"
+	scriptCompletedNoticeKeyPrefix = "script_completed:"
+	scriptCompletionSourceKind     = "settle_script_completion"
+)
 
 func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentcontrollerv1.SettleLostScriptRequest) (*agentcontrollerv1.SettleLostScriptResponse, error) {
 	scope := request.GetScope()
@@ -74,6 +80,211 @@ func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentco
 		return nil, err
 	}
 	return response, nil
+}
+
+type scriptCompletion struct {
+	executionID string
+	result      runtimecontrol.ToolResult
+	driveSync   *runtimecontrol.ScriptDriveSync
+	cut         *runtimecontrol.StatedCut
+	requestHash string
+}
+
+func declaredScriptCompletion(request *agentcontrollerv1.SettleScriptCompletionRequest) (scriptCompletion, error) {
+	invalid := status.Error(codes.InvalidArgument, "script completion is invalid")
+	completion := scriptCompletion{executionID: request.GetExecutionId(), driveSync: runtimecontrol.ScriptDriveSyncFromWire(request.GetScriptDriveSync())}
+	if completion.executionID == "" || request.GetOutputJson() == "" {
+		return scriptCompletion{}, status.Error(codes.InvalidArgument, "script completion is incomplete")
+	}
+	canonical, err := runtimecontrol.CanonicalRunToolJSON(request.GetOutputJson())
+	if err != nil {
+		return scriptCompletion{}, invalid
+	}
+	var items []json.RawMessage
+	if json.Unmarshal([]byte(canonical), &items) != nil {
+		return scriptCompletion{}, invalid
+	}
+	if completion.result, err = runtimecontrol.DeclaredScriptResult(request.GetOutputJson(), request.GetIsError()); err != nil {
+		return scriptCompletion{}, invalid
+	}
+	digest := map[string]any{
+		"operation_kind": scriptCompletionSourceKind,
+		"execution_id":   completion.executionID,
+		"output":         json.RawMessage(canonical),
+		"is_error":       request.GetIsError(),
+		"drive_sync":     completion.driveSync,
+	}
+	if cut := request.GetScriptOutputCut(); cut != nil {
+		stated, fits := statedCutFromWire(cut)
+		if !fits || !stated.Marks(completion.result) {
+			return scriptCompletion{}, invalid
+		}
+		completion.cut = stated
+		digest["cut"] = statedCutDigest(stated)
+	}
+	requestJSON, err := json.Marshal(digest)
+	if err != nil {
+		return scriptCompletion{}, invalid
+	}
+	completion.requestHash = runtimecontrol.RequestHash(string(requestJSON))
+	return completion, nil
+}
+
+func (s *PostgreSQLStore) SettleScriptCompletion(
+	ctx context.Context,
+	request *agentcontrollerv1.SettleScriptCompletionRequest,
+) (response *agentcontrollerv1.SettleScriptCompletionResponse, resultErr error) {
+	scope := request.GetScope()
+	evidence := runtimeDeclarationRejectionEvidence{
+		Kind:          "schema",
+		Operation:     scriptCompletionSourceKind,
+		OperationID:   request.GetExecutionId(),
+		MessageOrPart: "tool",
+	}
+	defer func() { logRuntimeDeclarationRejected(ctx, s.Logger, scope, evidence, resultErr) }()
+	completion, err := declaredScriptCompletion(request)
+	if err != nil {
+		return nil, err
+	}
+	evidence.Kind = "transaction"
+	now := s.now()
+	response = &agentcontrollerv1.SettleScriptCompletionResponse{}
+	if err := s.withScopeTx(ctx, scope, "runtimeapi.settle_script_completion", func(tx *dbconnect.Tx) error {
+		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId()); err != nil {
+			return err
+		}
+		if err := verifyRuntimeDeclarationCaller(ctx, scope); err != nil {
+			return err
+		}
+		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if err := proof.requireCurrent(tx); err != nil {
+			return err
+		}
+		if existing, found, err := readRuntimeAPIOperationBySourceTx(ctx, tx, scope, runtimeAPIOpSettleToolResult, scriptCompletionSourceKind, completion.executionID); err != nil {
+			return err
+		} else if found {
+			if existing.RequestHash != completion.requestHash {
+				return status.Error(codes.AlreadyExists, "script completion idempotency conflict")
+			}
+			entry, err := scriptCompletionEntryTx(ctx, tx, scope, completion.executionID)
+			if err != nil {
+				return err
+			}
+			response.Outcome = &agentcontrollerv1.SettleScriptCompletionResponse_Duplicate{Duplicate: &agentcontrollerv1.ScriptCompletionDuplicate{Entry: entry}}
+			return nil
+		}
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		evidence.ThreadRole = threadScope.Role
+		script, found, err := runtimecontrol.LockScriptTx(ctx, tx, scope, completion.executionID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return status.Error(codes.FailedPrecondition, "script is unknown")
+		}
+		if script.Status != "running" {
+			response.Outcome = &agentcontrollerv1.SettleScriptCompletionResponse_AlreadyClosed{AlreadyClosed: &agentcontrollerv1.ScriptCompletionAlreadyClosed{}}
+			return nil
+		}
+		interrupted, err := runtimecontrol.ThreadInterruptAcceptedTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if interrupted {
+			response.Outcome = &agentcontrollerv1.SettleScriptCompletionResponse_LeftToInterrupt{LeftToInterrupt: &agentcontrollerv1.ScriptCompletionLeftToInterrupt{}}
+			return nil
+		}
+		open, err := runtimecontrol.ScriptOpenOwnCallsTx(ctx, tx, scope, completion.executionID)
+		if err != nil {
+			return err
+		}
+		if script.CellID == "" || len(open) > 0 {
+			return status.Error(codes.FailedPrecondition, "script has an open model-owned call")
+		}
+		entry, err := writeScriptCompletionTx(ctx, tx, scope, threadScope, script, completion, now)
+		if err != nil {
+			return err
+		}
+		response.Outcome = &agentcontrollerv1.SettleScriptCompletionResponse_Committed{Committed: &agentcontrollerv1.ScriptCompletionCommitted{Entry: entry}}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func writeScriptCompletionTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *agentcontrollerv1.RuntimeScope,
+	thread runtimecontrol.ThreadMutationScope,
+	script runtimecontrol.Script,
+	completion scriptCompletion,
+	now time.Time,
+) (*agentcontrollerv1.LoadedEntry, error) {
+	closed, err := runtimecontrol.CloseScriptTx(ctx, tx, scope, thread, script.ExecutionID, runtimecontrol.ScriptCauseEnded, now)
+	if err != nil {
+		return nil, err
+	}
+	if !closed {
+		return nil, status.Error(codes.FailedPrecondition, "script completion does not fit its script")
+	}
+	result := completion.result
+	if err := runtimecontrol.ResolveResultMediaTx(ctx, tx, scope, &result); err != nil {
+		return nil, err
+	}
+	if err := appendScriptDriveSync(scope, completion.driveSync, &result); err != nil {
+		return nil, err
+	}
+	if err := appendScriptCallListTx(ctx, tx, scope, script.ExecutionID, &result,
+		runtimecontrol.ScriptCellStatus(script.CellID, runtimecontrol.ScriptStatusFailed),
+		runtimecontrol.ScriptCellStatus(script.CellID, runtimecontrol.ScriptStatusTerminated),
+	); err != nil {
+		return nil, err
+	}
+	runtimecontrol.FitStatedResultText(&result, completion.cut)
+	var text strings.Builder
+	for _, item := range result.Items {
+		if item.Media == nil {
+			text.WriteString(item.Text)
+		}
+	}
+	key := scriptCompletedNoticeKeyPrefix + script.ExecutionID
+	if _, err := appendNoticeEntryTx(ctx, tx, scope, key, text.String(), runtimecontrol.ResultParts(result), now); err != nil {
+		return nil, err
+	}
+	if err := runtimecontrol.InsertOperationTx(ctx, tx, scope, runtimecontrol.OperationInsert{
+		Operation: runtimeAPIOpSettleToolResult, SourceKind: scriptCompletionSourceKind,
+		IdempotencyKey: script.ExecutionID, RequestHash: completion.requestHash, AckStatus: runtimecontrol.AckCommitted, Now: now,
+	}); err != nil {
+		return nil, err
+	}
+	return scriptCompletionEntryTx(ctx, tx, scope, script.ExecutionID)
+}
+
+func scriptCompletionEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) (*agentcontrollerv1.LoadedEntry, error) {
+	var sequence int64
+	if err := tx.QueryRow(ctx,
+		`SELECT sequence FROM session_messages
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND notice_key = $4`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), scriptCompletedNoticeKeyPrefix+executionID,
+	).Scan(&sequence); err != nil {
+		return nil, err
+	}
+	entries, err := loadThreadEntriesTx(ctx, tx, scope, []int64{sequence})
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != 1 {
+		return nil, status.Error(codes.Internal, "script completion has no stored entry")
+	}
+	return entries[0], nil
 }
 
 func (s *PostgreSQLStore) ReadRunningScripts(ctx context.Context, request *agentcontrollerv1.ReadRunningScriptsRequest) (*agentcontrollerv1.ReadRunningScriptsResponse, error) {

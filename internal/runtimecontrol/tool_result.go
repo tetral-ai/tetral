@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -223,14 +224,21 @@ func validateResultOutput(output any, mediaFields []string) error {
 type StatedCut struct {
 	Item         int
 	MarkerOffset int
-	RemovedBytes int
+	RemovedBytes int64
 	WarningBytes int
 }
 
 const truncationWarningLead = "Warning: truncated output (original token count: "
 
-func truncationMarker(removedBytes int) string {
-	return "…" + strconv.Itoa(tokenCount(removedBytes)) + " tokens truncated…"
+func truncationMarker(removedBytes int64) string {
+	return "…" + strconv.FormatInt(tokenCount(removedBytes), 10) + " tokens truncated…"
+}
+
+func removedInAll(earlier int64, more int) int64 {
+	if int64(more) > math.MaxInt64-earlier {
+		return math.MaxInt64
+	}
+	return earlier + int64(more)
 }
 
 func firstStated(result ToolResult) int {
@@ -275,7 +283,7 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 	if total <= RuntimeToolOutputJSONMaxBytes || first < 0 {
 		return
 	}
-	warning, earlierRemoved, markedAt := "", 0, -1
+	warning, earlierRemoved, markedAt := "", int64(0), -1
 	if earlier != nil {
 		kept := earlier.WarningBytes
 		warning, texts[first] = texts[first][:kept], texts[first][kept:]
@@ -303,7 +311,7 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 			kept += len(item.Text)
 		}
 	}
-	room := RuntimeToolOutputJSONMaxBytes - kept - len(truncationMarker(earlierRemoved+written))
+	room := RuntimeToolOutputJSONMaxBytes - kept - len(truncationMarker(removedInAll(earlierRemoved, written)))
 	if room < len(warning) {
 		warning = ""
 	}
@@ -334,7 +342,7 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 			tail++
 		}
 		tail = max(tail, head)
-		removed += tail - head
+		removed = removedInAll(removed, tail-head)
 		if marks < 0 && end > headEnd {
 			marks = index
 		}

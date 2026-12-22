@@ -1,3 +1,4 @@
+use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use crate::ports::sub_agent_port::{
 };
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
-use crate::session::user_steer::UserSteers;
+use crate::session::user_steer::{UserSteerWatch, UserSteers};
 use crate::thread::completion::tells_a_failed_run;
 use crate::thread::tool_calls::{NOT_EXECUTED, record_fault, record_unless_retried_out};
 use crate::tools::catalog::Tool;
@@ -40,6 +41,7 @@ pub(super) enum ChildWrite {
 pub(super) struct Answer {
     pub(super) text: Arc<str>,
     pub(super) data: Arc<str>,
+    pub(super) steered: bool,
 }
 
 pub(super) enum ChildCallEnd {
@@ -62,13 +64,23 @@ pub(super) struct ChildDesk<B> {
     pub(super) owner: Spawner,
     pub(super) scope: ThreadScope,
     pub(super) statuses: ChildStatuses,
-    pub(super) user_steers: UserSteers,
+    pub(super) user_steers: Option<UserSteers>,
 }
 
 fn answered(tool: Tool, result: serde_json::Value) -> ChildCallEnd {
     ChildCallEnd::Answered(Answer {
         data: data_for_a_script(result.clone()).into(),
         text: text_for_the_model(tool, result).into(),
+        steered: false,
+    })
+}
+
+fn steered(child: &Child) -> ChildCallEnd {
+    let result = waited(child, WaitEnd::Steered, None);
+    ChildCallEnd::Answered(Answer {
+        data: data_for_a_script(result.clone()).into(),
+        text: text_for_the_model(Tool::WaitAgent, result).into(),
+        steered: true,
     })
 }
 
@@ -281,14 +293,19 @@ async fn wait<B: SubAgentPort>(
     let (calls, owner, scope) = (&desk.calls, &desk.owner, &desk.scope);
     let signal = owner.signal();
     let deadline = timeout.map(|timeout| now() + Duration::from_millis(timeout.0));
-    let Ok(steer) = desk.user_steers.watch(&signal).await else {
-        return Ok(ChildCallEnd::Unproven(None));
+    let steer = match &desk.user_steers {
+        Some(user_steers) => match user_steers.watch(&signal).await {
+            Ok(steer) => Some(steer),
+            Err(Stopped) => return Ok(ChildCallEnd::Unproven(None)),
+        },
+        None => None,
     };
+    let is_steered = || steer.as_ref().is_some_and(UserSteerWatch::is_steered);
     loop {
         let Ok(status) = desk.statuses.watch(&signal).await else {
             return Ok(ChildCallEnd::Unproven(None));
         };
-        let steered_before_the_read = steer.is_steered();
+        let steered_before_the_read = is_steered();
         let children = calls.children(owner, scope).await?;
         let Some(child) = children.iter().find(|child| child.task_name == *task_name) else {
             return Ok(refused(no_such_child(task_name)));
@@ -307,22 +324,28 @@ async fn wait<B: SubAgentPort>(
                 return Ok(ChildCallEnd::Answered(Answer {
                     text: failed_run(task_name).into(),
                     data: data_for_a_script(result).into(),
+                    steered: false,
                 }));
             }
             return Ok(answered(Tool::WaitAgent, result));
         }
         if steered_before_the_read {
-            let result = waited(child, WaitEnd::Steered, None);
-            return Ok(answered(Tool::WaitAgent, result));
+            return Ok(steered(child));
         }
-        if steer.is_steered() {
+        if is_steered() {
             continue;
         }
         if deadline.is_some_and(|deadline| now() >= deadline) {
             let result = waited(child, WaitEnd::TimedOut, None);
             return Ok(answered(Tool::WaitAgent, result));
         }
-        let changed = either(status.passed(), steer.steered());
+        let arrives = async {
+            match &steer {
+                Some(steer) => steer.steered().await,
+                None => pending().await,
+            }
+        };
+        let changed = either(status.passed(), arrives);
         let woken = async {
             match deadline {
                 Some(deadline) => drop(either(changed, sleep_until(deadline)).await),

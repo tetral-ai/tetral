@@ -65,6 +65,7 @@ const (
 	AgentControllerService_ListLocalMcpTools_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ListLocalMcpTools"
 	AgentControllerService_ReadMcpToolResult_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ReadMcpToolResult"
 	AgentControllerService_SettleLostScript_FullMethodName              = "/tetral.agent_controller.v1.AgentControllerService/SettleLostScript"
+	AgentControllerService_SettleScriptCompletion_FullMethodName        = "/tetral.agent_controller.v1.AgentControllerService/SettleScriptCompletion"
 	AgentControllerService_ReadRunningScripts_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/ReadRunningScripts"
 )
 
@@ -118,6 +119,7 @@ type AgentControllerServiceClient interface {
 	ListLocalMcpTools(ctx context.Context, in *ListLocalMcpToolsRequest, opts ...grpc.CallOption) (*ListLocalMcpToolsResponse, error)
 	ReadMcpToolResult(ctx context.Context, in *ReadMcpToolResultRequest, opts ...grpc.CallOption) (*ReadMcpToolResultResponse, error)
 	SettleLostScript(ctx context.Context, in *SettleLostScriptRequest, opts ...grpc.CallOption) (*SettleLostScriptResponse, error)
+	SettleScriptCompletion(ctx context.Context, in *SettleScriptCompletionRequest, opts ...grpc.CallOption) (*SettleScriptCompletionResponse, error)
 	ReadRunningScripts(ctx context.Context, in *ReadRunningScriptsRequest, opts ...grpc.CallOption) (*ReadRunningScriptsResponse, error)
 }
 
@@ -589,6 +591,16 @@ func (c *agentControllerServiceClient) SettleLostScript(ctx context.Context, in 
 	return out, nil
 }
 
+func (c *agentControllerServiceClient) SettleScriptCompletion(ctx context.Context, in *SettleScriptCompletionRequest, opts ...grpc.CallOption) (*SettleScriptCompletionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SettleScriptCompletionResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_SettleScriptCompletion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentControllerServiceClient) ReadRunningScripts(ctx context.Context, in *ReadRunningScriptsRequest, opts ...grpc.CallOption) (*ReadRunningScriptsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadRunningScriptsResponse)
@@ -649,6 +661,7 @@ type AgentControllerServiceServer interface {
 	ListLocalMcpTools(context.Context, *ListLocalMcpToolsRequest) (*ListLocalMcpToolsResponse, error)
 	ReadMcpToolResult(context.Context, *ReadMcpToolResultRequest) (*ReadMcpToolResultResponse, error)
 	SettleLostScript(context.Context, *SettleLostScriptRequest) (*SettleLostScriptResponse, error)
+	SettleScriptCompletion(context.Context, *SettleScriptCompletionRequest) (*SettleScriptCompletionResponse, error)
 	ReadRunningScripts(context.Context, *ReadRunningScriptsRequest) (*ReadRunningScriptsResponse, error)
 	mustEmbedUnimplementedAgentControllerServiceServer()
 }
@@ -797,6 +810,9 @@ func (UnimplementedAgentControllerServiceServer) ReadMcpToolResult(context.Conte
 }
 func (UnimplementedAgentControllerServiceServer) SettleLostScript(context.Context, *SettleLostScriptRequest) (*SettleLostScriptResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SettleLostScript not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) SettleScriptCompletion(context.Context, *SettleScriptCompletionRequest) (*SettleScriptCompletionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SettleScriptCompletion not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) ReadRunningScripts(context.Context, *ReadRunningScriptsRequest) (*ReadRunningScriptsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadRunningScripts not implemented")
@@ -1651,6 +1667,24 @@ func _AgentControllerService_SettleLostScript_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentControllerService_SettleScriptCompletion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SettleScriptCompletionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).SettleScriptCompletion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_SettleScriptCompletion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).SettleScriptCompletion(ctx, req.(*SettleScriptCompletionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentControllerService_ReadRunningScripts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReadRunningScriptsRequest)
 	if err := dec(in); err != nil {
@@ -1859,6 +1893,10 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SettleLostScript",
 			Handler:    _AgentControllerService_SettleLostScript_Handler,
+		},
+		{
+			MethodName: "SettleScriptCompletion",
+			Handler:    _AgentControllerService_SettleScriptCompletion_Handler,
 		},
 		{
 			MethodName: "ReadRunningScripts",

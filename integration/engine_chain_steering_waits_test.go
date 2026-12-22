@@ -305,3 +305,230 @@ text("steered: " + (waited.interrupted_by_new_input === true)); text(waited.fina
 		}
 	}
 }
+
+func (w *waitingLead) nestedWaits() (uses, results int) {
+	w.c.t.Helper()
+	asked := map[string]bool{}
+	for _, event := range w.c.sessionEvents(w.v.key, w.session) {
+		id, _ := event["id"].(string)
+		answered, _ := event["tool_use_id"].(string)
+		switch {
+		case event["type"] == "agent.tool_use" && event["name"] == "wait_agent":
+			uses++
+			asked[id] = true
+		case event["type"] == "agent.tool_result" && asked[answered]:
+			results++
+		}
+	}
+	return uses, results
+}
+
+func (w *waitingLead) staysAt(when string, uses, results, reads int) {
+	w.c.t.Helper()
+	want := fmt.Sprintf("%d waits called, %d ended, %d reads of the sub-agents", uses, results, reads)
+	seen := func() string {
+		called, ended := w.nestedWaits()
+		return fmt.Sprintf("%d waits called, %d ended, %d reads of the sub-agents", called, ended, w.v.controller.countOf("ListChildThreads"))
+	}
+	w.c.eventually(when+" the script's waits come to rest", 30*time.Second, func() (bool, string) {
+		got := seen()
+		return got == want, got + "; want " + want
+	})
+	time.Sleep(time.Second)
+	if got := seen(); got != want {
+		w.c.t.Fatalf("%s, one second later, the script shows %s; want still %s", when, got, want)
+	}
+}
+
+func TestAMessageEndsAtMostOneWaitOfAScriptForEachTimeTheModelObservesItAndTheScriptThenWaitsForItsSubAgent(t *testing.T) {
+	t.Parallel()
+	const loop = `let r; do { r = await tools.wait_agent({task_name: "worker"}); text(JSON.stringify(r)); } while (r.status === "running");`
+	lead := withToolsAndSubAgents("lead", "always_allow")
+	settled := func(w *waitingLead) string {
+		return `{"final_message":` + quoted(finalAnswer("worker", "Done by worker.")) + `,"session_thread_id":"` + w.worker + `","status":"idle","task_name":"worker","timed_out":false}`
+	}
+	begins := func(t *testing.T, code string, yieldTime int) (*waitingLead, *connectedMachine, func(cmd string) map[string]any) {
+		t.Helper()
+		v := newRelayedConversation(t)
+		w := &waitingLead{v: v, c: v.c, toHost: v.reachTheScriptHostThroughARelay()}
+		w.answers = v.holdTheAnswersOfSubAgents()
+		laptop := v.c.connectMachine(v.key, "laptop")
+		session, computers := v.c.createSessionOn(v.key, v.c.createAgentAs(v.key, lead), onTheLaptop(laptop))
+		w.session = session
+		command := func(cmd string) map[string]any {
+			return map[string]any{"cmd": cmd, "computer_id": computers[0], "yield_time_ms": 120000}
+		}
+		w.opens(calls(callOf("execute", map[string]any{"yield_time_ms": yieldTime, "code": strings.ReplaceAll(code, "FIRST", quoted(command("first")))})))
+		return w, laptop, command
+	}
+	ends := func(w *waitingLead, last string, want ...string) {
+		w.c.t.Helper()
+		w.v.provider.release("worker")
+		w.answers.await(30 * time.Second)
+		w.c.awaitStoredChildren(w.session, "worker idle")
+		history := withoutScriptTimes(w.v.provider.reached(last, "arrived", 60*time.Second).asked(w.c.t).history)
+		linesAre(w.c.t, "at last the model", history[len(history)-len(want):], want)
+		w.workerEnds(last)
+	}
+
+	t.Run("the script waits again before the host yields it", func(t *testing.T) {
+		besideOtherTests(t)
+		w, _, _ := begins(t, loop, 60000)
+		yields := w.toHost.hold("YieldObservation", beforeTheCall, func([]byte) bool { return true })
+		reads := w.v.controller.countOf("ListChildThreads")
+		w.v.provider.release("starts")
+		w.awaitReads("the script waits for the sub-agent", reads+1)
+		w.main("answers", "correction 1", false, textReply("Changed."))
+		w.main("reads the end", "final_message", true, textReply("Read."))
+		w.corrects(1)
+		yields.await(30 * time.Second)
+		w.staysAt("while the host is not yet asked to yield", 2, 1, reads+3)
+		yields.release()
+		w.v.provider.reached("answers", "finished", 30*time.Second)
+		w.staysAt("once the model answered", 2, 1, reads+3)
+		ends(w, "reads the end", append([]string{resultLine("execute", runningCell("1"), w.steeredResult()), "user: correction 1", "assistant: Changed."},
+			endOfCell("1", "completed", settled(w))...)...)
+	})
+
+	t.Run("the script starts to wait once the model no longer observes it", func(t *testing.T) {
+		besideOtherTests(t)
+		w, laptop, command := begins(t, `await tools.exec_command(FIRST); `+loop, 1000)
+		observes := map[string]any{"cell_id": "1", "yield_time_ms": 60000}
+		w.main("commands", "Script running", false, calls(callOf("exec_command", command("long"))))
+		w.main("answers", "correction 1", false, calls(callOf("wait", observes)))
+		w.main("reads the end", "final_message", true, textReply("Read."))
+		w.v.provider.release("starts")
+		first := laptop.nextTool(30 * time.Second)
+		long := laptop.nextTool(30 * time.Second)
+		reads := w.v.controller.countOf("ListChildThreads")
+		laptop.ends(first, 0, "one\n", "")
+		w.awaitReads("the script waits for the sub-agent", reads+1)
+		w.corrects(1)
+		w.staysAt("with the message unread behind a command", 1, 0, reads+1)
+		laptop.ends(long, 0, "two\n", "")
+		w.v.provider.reached("answers", "finished", 30*time.Second)
+		ends(w, "reads the end", "user: correction 1", callLine("wait", observes), resultLine("wait", "Script completed\nWall time N seconds\nOutput:\n", settled(w)))
+		w.yielded(0, "over the whole turn")
+	})
+
+	t.Run("the script starts to wait while only the Runtime watches it", func(t *testing.T) {
+		besideOtherTests(t)
+		w, laptop, _ := begins(t, `await tools.exec_command(FIRST); `+loop, 60000)
+		w.main("answers", "correction 1", false, textReply("Changed."))
+		w.main("answers again", "correction 2", false, textReply("Changed again."))
+		w.main("reads the end", "final_message", true, textReply("Read."))
+		w.v.provider.release("starts")
+		first := laptop.nextTool(30 * time.Second)
+		w.corrects(1)
+		w.v.provider.reached("answers", "finished", 30*time.Second)
+		c := w.c
+		c.eventually("the Runtime watches the script", 30*time.Second, func() (bool, string) {
+			waits := w.toHost.countOf("Wait")
+			return waits == 1, fmt.Sprint(waits)
+		})
+		reads := w.v.controller.countOf("ListChildThreads")
+		laptop.ends(first, 0, "one\n", "")
+		w.awaitReads("the script waits for the sub-agent", reads+1)
+		yields := w.toHost.hold("YieldObservation", beforeTheCall, func([]byte) bool { return true })
+		w.corrects(2)
+		yields.await(30 * time.Second)
+		w.staysAt("while the host is not yet asked to yield again", 1, 0, reads+1)
+		yields.release()
+		w.v.provider.reached("answers again", "finished", 30*time.Second)
+		w.yielded(2, "over both messages")
+		ends(w, "reads the end", append([]string{"user: correction 1", "assistant: Changed.", "user: correction 2", "assistant: Changed again."},
+			endOfCell("1", "completed", settled(w))...)...)
+	})
+
+	t.Run("the model observes the script again before its first wait has ended", func(t *testing.T) {
+		besideOtherTests(t)
+		w, _, _ := begins(t, loop, 60000)
+		observes := map[string]any{"cell_id": "1", "yield_time_ms": 60000}
+		reads := w.v.controller.countOf("ListChildThreads")
+		stale := w.v.controller.hold("ListChildThreads", beforeItsAnswer, of(w.session))
+		w.v.provider.release("starts")
+		stale.await(30 * time.Second)
+		w.main("observes", "correction 1", false, calls(callOf("wait", observes)))
+		w.main("answers", "correction 2", false, textReply("Changed."))
+		w.main("reads the end", "final_message", true, textReply("Read."))
+		w.corrects(1)
+		w.c.eventually("the model observes the script again", 30*time.Second, func() (bool, string) {
+			waits := w.toHost.countOf("Wait")
+			return waits == 1, fmt.Sprint(waits)
+		})
+		stale.release()
+		w.staysAt("once the first wait ended late", 2, 1, reads+3)
+		yields := w.toHost.hold("YieldObservation", beforeTheCall, func([]byte) bool { return true })
+		w.corrects(2)
+		yields.await(30 * time.Second)
+		w.staysAt("once the second message came", 3, 2, reads+5)
+		yields.release()
+		ends(w, "reads the end", append([]string{resultLine("wait", runningCell("1"), w.steeredResult(), w.steeredResult()), "user: correction 2", "assistant: Changed."},
+			endOfCell("1", "completed", settled(w))...)...)
+	})
+}
+
+func TestAParentThatWaitsForASubAgentWaitsOverTheGapBetweenTheRunThatAnsweredAndTheRunThatItsMailStarts(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	secondMail := v.reachTheRuntimeThroughARelay().hold("AcceptAgentMail", beforeTheCall, func(request []byte) bool { return strings.Contains(string(request), "Second part.") })
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	main := c.mainThread(session)
+	message := named("worker", "one more thing")
+	expects := func(id, thread, contains string, held bool, answer providerAnswer) {
+		v.provider.expect(providerExpectation{ID: id, Thread: thread, Contains: contains, Held: held, Answer: answer})
+	}
+	expects("opens", "main", "start it", false, calls(spawn("worker", map[string]any{"fork_turns": "none"})))
+	expects("first part", "worker", "", true, textReply("First part."))
+	expects("sends", "main", "do the part of worker", false, calls(callOf("send_message", map[string]any{"task_name": "worker", "message": message})))
+	expects("waits", "main", "one more thing", false, calls(about("wait_agent", "worker")))
+	expects("second part", "worker", "one more thing", true, textReply("Second part."))
+	c.sendMessage(v.key, session, "start it")
+	v.provider.reached("first part", "arrived", 60*time.Second)
+	v.provider.reached("waits", "finished", 60*time.Second)
+	reads := func(more int) {
+		t.Helper()
+		c.eventually("the wait has read the sub-agent", 30*time.Second, func() (bool, string) {
+			got := v.controller.countOf("ListChildThreads")
+			return got >= more, fmt.Sprint(got)
+		})
+	}
+	reads(1)
+	worker := c.childrenByName(v.key, session, "worker")["worker"]
+	c.eventually("the sub-agent's Runtime holds the mail", 30*time.Second, func() (bool, string) {
+		held := c.inputsOfTheThread(session, worker)
+		return held == "agent_mail committed, agent_mail accepted", held
+	})
+	starts := v.controller.hold("WriteEvent", beforeTheCall, func(request []byte) bool {
+		return writes(session, "session.status_running")(request) && strings.Contains(string(request), worker)
+	})
+	before := v.controller.countOf("ListChildThreads")
+	v.provider.release("first part")
+	starts.await(30 * time.Second)
+	c.awaitMailsTakenByTheMainThread(session, 1)
+	reads(before + 1)
+	time.Sleep(time.Second)
+	if got := c.storedChildren(session); !strings.Contains(got, "worker idle") {
+		t.Fatalf("between its runs the sub-agent is stored as %q; want it idle", got)
+	}
+	if rows := c.rowsOfTheThread(session, main); strings.HasPrefix(rows, "idle ") || slices.ContainsFunc(c.results(v.key, session), func(result string) bool { return strings.Contains(result, "First part.") }) {
+		t.Fatalf("in the gap between the runs the wait of the parent ended: %q, %q", rows, c.results(v.key, session))
+	}
+	expects("notes", "main", "Second part.", true, textReply("Noted."))
+	expects("reads both", "main", "Noted.", false, textReply("Noted again."))
+	starts.release()
+	v.provider.reached("second part", "arrived", 60*time.Second)
+	v.provider.release("second part")
+	history := v.provider.reached("notes", "arrived", 60*time.Second).asked(t).history
+	if got, want := resultsOf(history, "wait_agent"), []string{"task_name: worker\nsession_thread_id: " + worker + "\nstatus: idle\ntimed_out: false\nfinal_message:\n" + finalAnswer("worker", "Second part.")}; !slices.Equal(got, want) {
+		t.Fatalf("the wait of the parent ended with %q; want %q", got, want)
+	}
+	secondMail.release()
+	c.awaitMailsTakenByTheMainThread(session, 2)
+	v.provider.release("notes")
+	history = v.provider.reached("reads both", "finished", 60*time.Second).asked(t).history
+	linesAre(t, "of its sub-agent the parent", finalAnswersIn(history), []string{"user: " + finalAnswer("worker", "First part."), "user: " + finalAnswer("worker", "Second part.")})
+	c.awaitRest(v.key, session)
+	c.awaitMailsTakenByTheMainThread(session, 2)
+}

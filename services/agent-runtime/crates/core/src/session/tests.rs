@@ -3,8 +3,8 @@ use crate::ports::ScriptPort;
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallSettlement as ScriptCallSettlement, CellWait,
     Completed, Completion, ExecuteStart, Executed, HostEvent, ListFailure, ListRead, LocalReport,
-    LossCause, LostScript, Observation, OwnCallResult, RemoteResult, RemoteRun, ScriptResult,
-    ServerList, SessionEnded, SessionLimits, StoredScripts, Waited,
+    LossCause, LostScript, Observation, OwnCallResult, RemoteResult, RemoteRun, ScriptCompletion,
+    ScriptResult, ServerList, SessionEnded, SessionLimits, StoredCompletion, StoredScripts, Waited,
 };
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -520,6 +520,15 @@ impl ScriptPort for CannedAgentController {
         _scope: &ThreadScope,
         _result: ScriptResult,
     ) -> WriteResult<ContextPart> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn settle_script_completion(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _completion: ScriptCompletion,
+    ) -> WriteResult<StoredCompletion> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 

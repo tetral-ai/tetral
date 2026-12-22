@@ -281,7 +281,10 @@ where
             let asks_its_client = !thread.scripts.awaiting_the_client().is_empty()
                 && !thread.scripts.have_a_call_running()
                 && work.runs_none_but(&in_flight);
-            if asks_its_client || !(work.has_a_call_in_flight() || !in_flight.is_empty()) {
+            let something_runs = work.has_a_call_in_flight()
+                || !in_flight.is_empty()
+                || thread.scripts.has_observing();
+            if asks_its_client || !something_runs {
                 break;
             }
             let resting = pin!(pending::<()>());
@@ -327,6 +330,10 @@ where
             return Ok(Turn::Closed);
         }
         if !has_work_for_the_model(thread, run) {
+            if thread.scripts.has_steer_yielded() {
+                scripts::observe_steer_yielded(desk, thread, commands, work).await?;
+                continue;
+            }
             close(desk, thread, commands, run, TurnStop::EndTurn).await?;
             return Ok(Turn::Closed);
         }
@@ -375,8 +382,11 @@ fn has_work_for_the_model(thread: &Resident, run: &RunId) -> bool {
         ended.outcome == RequestOutcomeKind::Failed && ended.run.as_ref() == Some(run)
     });
     let brings_an_input = !thread.stored.inputs.claimed_by(run).is_empty();
-    let is_steered =
-        thread.stored.facts.role != ThreadRole::Reviewer && thread.stored.inputs.has_a_steer();
+    let is_steered = match thread.stored.facts.role {
+        ThreadRole::Reviewer => false,
+        ThreadRole::Main => thread.stored.inputs.has_a_steer(),
+        ThreadRole::SubAgent => thread.stored.inputs.has_a_steer_besides_mail(),
+    };
     let seen = latest.map_or(ContextSequence(0), |ended| ended.through);
     owes_a_retry
         || brings_an_input
@@ -397,7 +407,7 @@ fn is_an_input_of_the_run(thread: &Resident, entry: &ContextEntry) -> bool {
         .any(|input| of_the_run.contains(input))
 }
 
-fn owes_a_first_delivery(thread: &Resident) -> bool {
+fn asked_through(thread: &Resident) -> ContextSequence {
     let requests = &thread.stored.requests;
     let completed = requests
         .latest_completed
@@ -411,15 +421,26 @@ fn owes_a_first_delivery(thread: &Resident) -> bool {
                 && ended.error == Some(RequestErrorKind::ContextOverflow)
         })
         .map_or(ContextSequence(0), |ended| ended.through);
+    completed.max(overflowed)
+}
+
+fn owes_a_first_delivery(thread: &Resident) -> bool {
+    let asked_through = asked_through(thread);
     thread.stored.history.view().iter().any(|entry| {
         entry.kind == EntryKind::User
             && matches!(
                 entry.source,
                 Some(UserSource::User | UserSource::AgentMessage)
             )
-            && entry.sequence > completed.max(overflowed)
+            && entry.sequence > asked_through
             && is_an_input_of_the_run(thread, entry)
     })
+}
+
+fn owes_a_script_completion_delivery(thread: &Resident) -> bool {
+    let asked_through = asked_through(thread);
+    let mut entries = thread.stored.history.view().iter();
+    entries.any(|entry| entry.sequence > asked_through && entry.tells_a_script_completion())
 }
 
 fn claimed_by_the_run(thread: &Resident, run: &RunId) -> Vec<AcceptedInput> {
@@ -605,7 +626,7 @@ where
         let readiness = summary::readiness(desk, thread, run, &window, estimate);
         let planned = match summary::planned(thread, readiness) {
             Planned::Swap(..) | Planned::Wait | Planned::Summarize | Planned::Send(_)
-                if owes_a_first_delivery(thread) =>
+                if owes_a_first_delivery(thread) || owes_a_script_completion_delivery(thread) =>
             {
                 Planned::Send(Background::Rests)
             }

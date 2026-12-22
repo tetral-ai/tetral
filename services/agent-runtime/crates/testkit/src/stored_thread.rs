@@ -11,8 +11,9 @@ use tetral_runtime_protocol::tetral::agent_controller::v1::{
     commit_inputs_response, commit_runtime_termination_response,
     commit_task_notification_result_response, finish_idle_response, read_drive_settings_response,
     read_running_scripts_response, script_call_outcome, settle_lost_script_response,
-    settle_machine_call_result_response, settle_tool_result_response, store_thread_prompt_response,
-    write_event_response, write_request_end_committed, write_request_end_response,
+    settle_machine_call_result_response, settle_script_completion_response,
+    settle_tool_result_response, store_thread_prompt_response, write_event_response,
+    write_request_end_committed, write_request_end_response,
 };
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 
@@ -1447,6 +1448,53 @@ impl StoredThread {
         });
     }
 
+    fn settle_script_completion(&mut self, held: HeldCall) {
+        let asked = held.request::<agent_controller::SettleScriptCompletionRequest>();
+        let answer = |outcome| agent_controller::SettleScriptCompletionResponse {
+            outcome: Some(outcome),
+        };
+        let key = format!("script_completed:{}", asked.execution_id);
+        let stored = self
+            .entries
+            .iter()
+            .find(|entry| entry.notice_key.as_deref() == Some(key.as_str()));
+        if let Some(entry) = stored {
+            let _ = held.answer(&answer(
+                settle_script_completion_response::Outcome::Duplicate(
+                    agent_controller::ScriptCompletionDuplicate {
+                        entry: Some(entry.clone()),
+                    },
+                ),
+            ));
+            return;
+        }
+        let Value::Array(items) = parsed(&asked.output_json) else {
+            panic!("the output of a script that ended unwatched is a list of its items");
+        };
+        let parts_json = items
+            .into_iter()
+            .map(|mut item| {
+                if item["type"] == "media" {
+                    item["mimeType"] = json!("image/png");
+                }
+                item.to_string()
+            })
+            .collect();
+        let entry = agent_controller::LoadedEntry {
+            sequence: self.place(),
+            kind: "runtime_notification".to_owned(),
+            notice_key: Some(key),
+            parts_json,
+            ..Default::default()
+        };
+        self.entries.push(entry.clone());
+        let _ = held.answer(&answer(
+            settle_script_completion_response::Outcome::Committed(
+                agent_controller::ScriptCompletionCommitted { entry: Some(entry) },
+            ),
+        ));
+    }
+
     fn commit_notification(&mut self, held: HeldCall) {
         let asked = held.request::<agent_controller::CommitTaskNotificationResultRequest>();
         let input = asked.runtime_input_id;
@@ -1827,6 +1875,7 @@ impl StoredThread {
             "AwaitToolCall" => return self.await_call(held),
             "SettleMachineCallResult" => return self.settle_machine_call(held),
             "SettleLostScript" => return self.settle_lost_script(held),
+            "SettleScriptCompletion" => return self.settle_script_completion(held),
             "ReadRunningScripts" => return self.read_running_scripts(held),
             "CommitTaskNotificationResult" => return self.commit_notification(held),
             method if CHILD_METHODS.contains(&method) => return self.answer_about_children(held),

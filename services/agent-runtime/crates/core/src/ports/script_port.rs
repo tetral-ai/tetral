@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tetral_runtime_kernel::{QueueSender, Spawner};
 
-use crate::context::ContextPart;
+use crate::context::{ContextEntry, ContextPart};
 use crate::failures::RuntimeFailure;
 use crate::ids::{
     ByteCount, CellId, ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ModelSessionId,
@@ -333,6 +333,21 @@ pub struct ScriptResult {
     pub drive_sync: Option<DriveSync>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptCompletion {
+    pub execution: ScriptExecutionId,
+    pub items: Vec<ResultItem>,
+    pub cut: Option<OutputCut>,
+    pub is_error: bool,
+    pub drive_sync: Option<DriveSync>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredCompletion {
+    Entry(Arc<ContextEntry>),
+    AlreadyClosed,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LossCause {
     TurnEnd,
@@ -440,6 +455,13 @@ pub trait ScriptPort: Clone + Send + Sync + 'static {
         scope: &ThreadScope,
         result: ScriptResult,
     ) -> impl Future<Output = WriteResult<ContextPart>> + Send;
+
+    fn settle_script_completion(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        completion: ScriptCompletion,
+    ) -> impl Future<Output = WriteResult<StoredCompletion>> + Send;
 
     fn settle_lost_script(
         &self,
