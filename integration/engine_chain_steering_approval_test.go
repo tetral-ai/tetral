@@ -44,7 +44,7 @@ func (v *conversation) noRunTakes(session string, inputs ...string) {
 
 func TestAMessageThatFindsARunAboutToRestForItsClientIsReadRightAfterTheCallsResultsByTheRuntimeThatHeldTheThreadAndByOneThatLoadsIt(t *testing.T) {
 	t.Parallel()
-	for _, by := range []string{"the Runtime that held the thread", "a Runtime that loads it"} {
+	for _, by := range []string{"the Runtime that held the thread", "a Runtime that loads it", "a Runtime that loads it once both answers and results are stored"} {
 		t.Run(by, func(t *testing.T) {
 			besideOtherTests(t)
 			v := newRelayedConversation(t, upkeepRunsEverySecond)
@@ -98,7 +98,31 @@ func TestAMessageThatFindsARunAboutToRestForItsClientIsReadRightAfterTheCallsRes
 			run := laptop.nextTool(30 * time.Second)
 			c.awaitDelivered(session, 2, "runtime-1")
 			c.waitsUnread(v.key, session, "also lint it")
-			laptop.ends(run, 0, "built\n", "")
+			if by == "a Runtime that loads it once both answers and results are stored" {
+				joins := v.controller.hold("CommitInputs", beforeTheCall, of(session))
+				laptop.ends(run, 0, "built\n", "")
+				joins.await(30 * time.Second)
+				lost, _ := c.binding(session)
+				v.killRuntime()
+				limits := v.gateway.hold("DescribeModelLimits", beforeTheCall, func([]byte) bool { return true })
+				v.startRuntime()
+				limits.await(60 * time.Second)
+				held := c.awaitDelivered(session, 2, "runtime-1")
+				c.waitsUnread(v.key, session, "also lint it")
+				inbox, loads := c.inbox(session), v.inputsOfTheOpenRunRead(session)
+				if rows := c.rowsOf(session); held.bindingID == lost.bindingID || !strings.Contains(rows, inbox[1].id+"/accepted/"+held.bindingID) {
+					t.Fatalf("after the loss of the binding %s the inputs are stored as %q; want the message accepted under the binding %s of the replacement", lost.bindingID, rows, held.bindingID)
+				}
+				if got, want := loads[len(loads)-1], []string{inbox[len(inbox)-1].id}; len(loads) != 2 || !slices.Equal(got, want) || inbox[len(inbox)-1].kind != "tool_confirmation" {
+					t.Fatalf("the reads of the thread name the committed inputs of its open run as %q; want two reads, the last with the second answer %q", loads, want)
+				}
+				if arrivals, results := len(v.provider.arrivals()), len(c.results(v.key, session)); arrivals != 1 || results != 2 {
+					t.Fatalf("before the replacement plans its request the model was asked %d times and %d results are stored; want 1 and 2", arrivals, results)
+				}
+				limits.release()
+			} else {
+				laptop.ends(run, 0, "built\n", "")
+			}
 
 			asked := v.provider.reached("fixed", "finished", 30*time.Second).asked(t)
 			if got, want := timeless(asked.history), []string{
@@ -240,9 +264,14 @@ func TestACallThatWaitsForTheClientKeepsAMessageFromEndingTheWaitForASubAgentUnt
 			besideOtherTests(t)
 			v := newRelayedConversation(t)
 			c := v.c
+			nested := how == "both in a script"
+			var toHost *relay
+			if nested {
+				toHost = v.reachTheScriptHostThroughARelay()
+				v.restartRuntime()
+			}
 			laptop := c.connectMachine(v.key, "laptop")
 			session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_ask")), onTheLaptop(laptop))
-			nested := how == "both in a script"
 			command := map[string]any{"cmd": "make", "computer_id": computers[0]}
 			code := fmt.Sprintf(`const [waited, ran] = await Promise.all([tools.wait_agent({task_name: "worker1"}), tools.exec_command(%s)]); text(JSON.stringify(waited)); text(ran.stdout);`, quoted(command))
 			blocked := calls(about("wait_agent", "worker1"), callOf("exec_command", command))
@@ -289,6 +318,11 @@ func TestACallThatWaitsForTheClientKeepsAMessageFromEndingTheWaitForASubAgentUnt
 			if stops := strings.Count(strings.Join(c.startsAndStops(v.key, session), "\n"), "session.status_idle"); stops != 0 {
 				t.Fatalf("the Session rested %d times while the wait for the sub-agent was out; want never", stops)
 			}
+			if nested {
+				if executes, yields := toHost.countOf("Execute"), toHost.countOf("YieldObservation"); executes != 1 || yields != 0 {
+					t.Fatalf("while the script's call waits for the client the script host was sent %d scripts and asked to yield %d times; want 1 and 0", executes, yields)
+				}
+			}
 
 			if nested {
 				v.provider.expect(providerExpectation{ID: "steered", Thread: "main", Contains: "a correction", Answer: calls(callOf("wait", map[string]any{"cell_id": "1", "yield_time_ms": 60000}))})
@@ -303,8 +337,8 @@ func TestACallThatWaitsForTheClientKeepsAMessageFromEndingTheWaitForASubAgentUnt
 			ids := c.childrenByName(v.key, session, "worker1", "worker2")
 			if nested {
 				v.provider.reached("steered", "finished", 20*time.Second)
-				if yields := c.observationsYielded(); yields != 1 {
-					t.Fatalf("the script host was asked to yield %d times; want once, after the client answered", yields)
+				if sent, counted := toHost.countOf("YieldObservation"), c.observationsYielded(); sent != 1 || counted != 1 {
+					t.Fatalf("the script host was asked to yield %d times and counts %d; want once, after the client answered", sent, counted)
 				}
 			} else {
 				c.eventually("the wait ends once the client answered", 20*time.Second, func() (bool, string) {

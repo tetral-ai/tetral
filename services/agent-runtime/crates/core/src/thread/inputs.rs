@@ -1,7 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::Deserialize;
+use tetral_observability::Traceparent;
 
 use crate::ids::{
     AttachmentId, ContentDigest, EventId, InputOrder, MediaType, RunId, RuntimeInputId,
@@ -141,6 +142,7 @@ pub struct ThreadInputs {
     notices: Vec<QueuedNotice>,
     committed: BTreeSet<RuntimeInputId>,
     undelivered: BTreeSet<RuntimeInputId>,
+    traces: BTreeMap<RuntimeInputId, Traceparent>,
     interrupted_through: Option<InputOrder>,
     settled_through: Option<InputOrder>,
 }
@@ -235,6 +237,16 @@ impl ThreadInputs {
         }
     }
 
+    pub fn delivered_under(&mut self, id: &RuntimeInputId, trace: Traceparent) {
+        if self.accepted.iter().any(|held| held.id == *id) {
+            self.traces.entry(id.clone()).or_insert(trace);
+        }
+    }
+
+    pub fn first_trace_of(&self, ids: &[RuntimeInputId]) -> Option<Traceparent> {
+        ids.iter().find_map(|id| self.traces.get(id).copied())
+    }
+
     pub fn accepted(&self) -> &[AcceptedInput] {
         &self.accepted
     }
@@ -303,12 +315,14 @@ impl ThreadInputs {
         self.accepted.retain(|held| held.id != *id);
         self.notices.retain(|held| held.id != *id);
         self.undelivered.remove(id);
+        self.traces.remove(id);
         self.committed.insert(id.clone());
     }
 
     pub fn cancel(&mut self, id: &RuntimeInputId) {
         self.accepted.retain(|held| held.id != *id);
         self.undelivered.remove(id);
+        self.traces.remove(id);
     }
 
     pub fn claim(&mut self, ids: &[RuntimeInputId], run: &RunId) {

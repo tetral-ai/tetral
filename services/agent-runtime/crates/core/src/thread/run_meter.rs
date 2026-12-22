@@ -400,7 +400,6 @@ pub(super) struct RunMeter {
     metrics: RunMetrics,
     cold_start: Option<ThreadColdStart>,
     taken_over: Option<Instant>,
-    link: Option<Traceparent>,
     run: Option<Metering>,
 }
 
@@ -418,29 +417,23 @@ impl RunMeter {
             metrics,
             cold_start,
             taken_over,
-            link: None,
             run: None,
         }
     }
 
-    pub(super) fn forget_deliveries(&mut self) {
-        self.link = None;
-    }
-
-    pub(super) fn delivered(&mut self, trace: Option<Traceparent>) {
-        if self.link.is_none() {
-            self.link = trace;
-        }
-    }
-
-    pub(super) fn begin(&mut self, scope: &ThreadScope, answered: Option<EventId>) -> HeldSpan {
+    pub(super) fn begin(
+        &mut self,
+        scope: &ThreadScope,
+        started_by: Option<Traceparent>,
+        answered: Option<EventId>,
+    ) -> HeldSpan {
         let (began, taken_over) = match self.taken_over.take() {
             Some(loaded) => (loaded, true),
             None => (now(), false),
         };
         let span = start_root_span(
             RUN_SPAN,
-            self.link.take(),
+            started_by,
             &[
                 ("session.id", FieldValue::from(scope.session.0.as_str())),
                 ("thread.id", FieldValue::from(scope.thread.0.as_str())),

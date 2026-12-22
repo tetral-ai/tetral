@@ -807,6 +807,15 @@ impl Resident {
         self.stored.facts.run.is_none() && self.stored.facts.stop == Some(IdleStop::RequiresAction)
     }
 
+    pub(super) fn starters(&self) -> Vec<RuntimeInputId> {
+        let inputs = &self.stored.inputs;
+        match &self.stored.facts.run {
+            Some(open) => inputs.claimed_by(&open.id),
+            None if self.resumes_after_its_client() => inputs.delivered_about_a_call(),
+            None => inputs.delivered(),
+        }
+    }
+
     pub(super) fn continuation_is_due(&self) -> bool {
         self.resumes_after_its_client()
             && self.stored.calls.awaiting_answer().is_empty()
@@ -841,7 +850,6 @@ impl Resident {
                 reply,
                 slot,
             } => {
-                let awaited = self.first_turn;
                 self.first_turn = FirstTurn::Unheld;
                 let delivered = match (&input.content, stored, self.stored.facts.role) {
                     (InputContent::Messages(messages), Some(stored), ThreadRole::Main) => Some(
@@ -850,16 +858,13 @@ impl Resident {
                     _ => None,
                 };
                 let mail = matches!(input.content, InputContent::AgentMail(_));
-                if !self.stored.inputs.has_a_delivered_input() {
-                    self.meter.forget_deliveries();
-                }
+                let id = input.id.clone();
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
-                if acceptance == Acceptance::Accepted
-                    || (acceptance == Acceptance::Duplicate
-                        && awaited == FirstTurn::AfterItsDelivery)
+                if let (Some(trace), Acceptance::Accepted | Acceptance::Duplicate) =
+                    (trace, acceptance)
                 {
-                    self.meter.delivered(trace);
+                    self.stored.inputs.delivered_under(&id, trace);
                 }
                 if mail && acceptance == Acceptance::Accepted {
                     self.child_statuses.changed(signal).await;

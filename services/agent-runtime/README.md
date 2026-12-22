@@ -1006,13 +1006,19 @@ for stderr, after the business resource owner completes its cleanup.
 A run is the unit of the Runtime's trace, summary record and duration metric;
 nothing is recorded per turn. When a thread starts a run, or continues one
 that it found open, it starts a new trace whose root span `run` carries
-`session.id`, `thread.id` and `workspace.id` and links to the span of the call
-whose delivery started it, sampled at the trace ratio. Each model request of
-the thread, of its summaries and of a review of its calls is a span
-`chat <model>` under the run's span, with `model_request.id`, `provider.id`,
-`model.id`, `outcome` (`completed`, `failed` or `stopped`) and the request's
-four token counts, and no content. A call the run dispatches carries the run's
-trace, so an instruction to a computer carries it too.
+`session.id`, `thread.id` and `workspace.id`, sampled at the trace ratio. The
+span links to the span of the call that delivered the input the run was
+started with, the first that carried a trace when it was started with several.
+A run that follows a rest `requires_action` is started with an answer or the
+end of a command, never with a message that waited through the rest. No run is
+linked to the delivery of an input that joined a run already open, and a run
+found open is linked only when an input it was started with is delivered again
+before its commit. Each model request of the thread, of its summaries and of a
+review of its calls is a span `chat <model>` under the run's span, with
+`model_request.id`, `provider.id`, `model.id`, `outcome` (`completed`,
+`failed` or `stopped`) and the request's four token counts, and no content. A
+call the run dispatches carries the run's trace, so an instruction to a
+computer carries it too.
 
 When the run ends the thread records one `INFO` `run.completed`, in the run's
 trace, and observes `runtimepod_run_duration_seconds{scope}` with the

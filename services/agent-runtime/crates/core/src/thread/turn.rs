@@ -163,7 +163,8 @@ where
             | InputContent::AgentMail(_)
             | InputContent::Stored { .. } => None,
         });
-    let span = thread.meter.begin(&desk.scope, answered);
+    let started_by = thread.stored.inputs.first_trace_of(&thread.starters());
+    let span = thread.meter.begin(&desk.scope, started_by, answered);
     let end = span
         .enters(async {
             match take_turn(desk, thread, commands).await {
@@ -498,11 +499,7 @@ where
     if let Some(open) = &thread.stored.facts.run {
         return Ok(open.id.clone());
     }
-    let inputs = if thread.resumes_after_its_client() {
-        thread.stored.inputs.delivered_about_a_call()
-    } else {
-        thread.stored.inputs.delivered()
-    };
+    let inputs = thread.starters();
     let write = match inputs.first() {
         Some(first) => WriteId(format!("run:{}", first.0)),
         None if thread.continuation_is_due() => {

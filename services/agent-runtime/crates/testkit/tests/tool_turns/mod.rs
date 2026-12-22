@@ -656,6 +656,18 @@ impl<'r> ToolTurns<'r> {
             })
     }
 
+    pub fn resolve_under(
+        &self,
+        request: agent_runtime::ResolveToolConfirmationRequest,
+        caller: &tetral_observability::HeldSpan,
+    ) -> Call<agent_runtime::ResolveToolConfirmationResponse> {
+        use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
+        let caller = caller.clone();
+        self.harness.served(request, move |commands, request| {
+            caller.enters(async move { commands.resolve_tool_confirmation(request).await })
+        })
+    }
+
     pub fn command_ended(
         &mut self,
         task: &str,
