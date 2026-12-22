@@ -56,3 +56,9 @@ export const MoonshotKimiK31ProRules: ProviderRules = {
   structuredOutputStrategy: "unsupported",
   providerSpecificErrorRules: [],
 };
+
+export const MoonshotKimiK32FlashRules: ProviderRules = {
+  ...MoonshotKimiK31ProRules,
+  modelId: "kimi-k3.2-flash",
+  supportedMedia: modelMediaSupport("moonshotai", "kimi-k3.2-flash"),
+};
