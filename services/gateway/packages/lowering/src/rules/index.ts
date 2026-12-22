@@ -1,7 +1,7 @@
 import { AnthropicFable52Rules, AnthropicHaiku55Rules, AnthropicOpus55Rules, AnthropicSonnet55Rules } from "./anthropic.js";
 import { DeepSeekFlashRules } from "./deepseek.js";
 import { MinimaxM4Rules } from "./minimax.js";
-import { MoonshotKimiK31ProRules } from "./moonshotai.js";
+import { MoonshotKimiK31ProRules, MoonshotKimiK32FlashRules } from "./moonshotai.js";
 import { OpenAIGPT62AstraRules, OpenAIGPT62SolRules, OpenAIGPT6LunaRules } from "./openai.js";
 import { StepFunStep5Rules } from "./stepfun.js";
 import { ZaiGLM54Rules } from "./zai.js";
@@ -16,6 +16,7 @@ export const GatewayProviderRules = [
   AnthropicHaiku55Rules,
   DeepSeekFlashRules,
   MoonshotKimiK31ProRules,
+  MoonshotKimiK32FlashRules,
   ZaiGLM54Rules,
   StepFunStep5Rules,
   MinimaxM4Rules,

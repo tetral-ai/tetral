@@ -30,6 +30,7 @@ var modelLineup = []string{
 	"anthropic/claude-haiku-5-5",
 	"deepseek/deepseek-flash",
 	"moonshotai/kimi-k3.1-pro",
+	"moonshotai/kimi-k3.2-flash",
 	"zai/glm-5.4",
 	"stepfun/step-5",
 	"minimax/minimax-m4",

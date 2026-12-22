@@ -80,7 +80,7 @@ names the problem and never a value.
 
 The part `provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
 (`ProviderGatewayService.StreamProviderRequest`), lowers a Tetral-internal
-request into the native API of a **closed twelve-model catalog**, streams the
+request into the native API of a **closed model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
 provider failures into a bounded taxonomy. It resolves the request's credential
 by `request_kind` alone — never by inspecting messages or tools — decrypts it in
@@ -92,7 +92,7 @@ one durable write is sanctioned — provider OAuth rotation write-back through t
 credential update path. It never chooses or replaces a model; it uses exactly the
 `ModelRef` the runtime supplied.
 
-The twelve catalog models, their provider model IDs, hosting, limits and default
+The catalog models, their provider model IDs, hosting, limits and default
 efforts are the entries of `packages/provider-gateway/src/providers/catalog.ts`,
 in the lineup's order. Any other model — including other models of the same
 providers and every model that left the lineup — fails closed with
@@ -119,6 +119,8 @@ documentation:
 | DeepSeek | release date 2026-10-17 | https://api-docs.deepseek.com/updates |
 | Moonshot AI | ID `k3.1-pro`, context 1,048,576, image input; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images | https://www.kimi.com/code/docs/en/kimi-code/models.html, https://platform.moonshot.ai/docs/models |
 | Moonshot AI | release date October 23, 2026 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
+| Moonshot AI | ID `k3.2-flash`, served on the coding plan, context 1,048,576, image input, thinking always on with default effort high; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images; read on 2026-12-22 | https://www.kimi.com/code/docs/en/kimi-code/models.html |
+| Moonshot AI | release date of K3.2 Flash 2026-12-21 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
 | Z.ai | ID `glm-5.4`, 1M context, 128K output, text/image/video/file input: images under 5 MB each and at most 6000×6000 px, files such as PDF up to 50; no image count or PDF page count stated, so the defaults of 100 images and 100 pages; reasoning effort low/high/max with default max | https://docs.z.ai/guides/llm/glm-5.4, https://docs.z.ai/api-reference/llm/chat-completion, https://docs.z.ai/guides/overview/migrate-to-glm-new |
 | Z.ai | release date 2026-11-23 | https://z.ai/blog/glm-5.4 |
 | StepFun | ID `step-5`, 1M context, 64K output, image input (up to 60 images per request), no PDF input; reasoning effort low/medium/high/xhigh/max; JSON Schema structured output | https://platform.stepfun.com/docs (Step 5 model and API docs) |
@@ -601,7 +603,7 @@ it preserves the stated invariants and passes the named suites.
   output schema of a review goes to the OpenAI family with every property of
   each object required and no other property allowed, the form that the
   Responses API's strict JSON schema format accepts, and to every other family
-  as the request carries it. The twelve-model set is closed.
+  as the request carries it. The model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.
@@ -611,7 +613,7 @@ it preserves the stated invariants and passes the named suites.
 - **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`,
   `routeEffectiveGatewayModelLimits` and `describeGatewayModelLimits` (the
   answer of `DescribeModelLimits`) in
-  `packages/provider-gateway/src/providers/catalog.ts` — the twelve
+  `packages/provider-gateway/src/providers/catalog.ts` — the
   `(provider_id, model_id)` pairs, each with supply mode, `platformHosted` flag,
   base URL, per-model output/context limits, image count, optional pixel rule
   and PDF page limit. `finish` carries the
