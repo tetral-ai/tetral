@@ -523,6 +523,7 @@ test("a Session told with scripts is answered with execute and wait alone: a scr
   for (const ended of [
     [called("c2", "wait", { cell_id: "7" }), resulted("c2", "Script completed\nWall time 0.1 seconds\nOutput:\n")],
     [said("Script with cell ID 7 is no longer running.\nThe script was stopped because the turn ended.")],
+    [said("Script with cell ID 7 completed\nWall time 0.1 seconds\nOutput:\n")],
   ]) {
     const over = await decided(model, Array.from({ length: 80 }, (_, at) => running(2 * at + 1, ...ended)));
     expect([over.violations, about(over.decisions)]).toEqual([[], []]);
