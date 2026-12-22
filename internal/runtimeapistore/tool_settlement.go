@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -344,7 +343,10 @@ func applyScriptResultStateTx(
 	if !closed {
 		return status.Error(codes.FailedPrecondition, "script result does not fit its script")
 	}
-	return appendScriptCallListTx(ctx, tx, scope, executionID, result, runtimecontrol.ScriptStatusFailed, runtimecontrol.ScriptStatusTerminated)
+	if first := firstText(result); !strings.HasPrefix(first, runtimecontrol.ScriptStatusFailed+"\n") && !strings.HasPrefix(first, runtimecontrol.ScriptStatusTerminated+"\n") {
+		return nil
+	}
+	return appendScriptCallListTx(ctx, tx, scope, executionID, result)
 }
 
 func appendScriptDriveSync(scope *agentcontrollerv1.RuntimeScope, driveSync *runtimecontrol.ScriptDriveSync, result *runtimecontrol.ToolResult) error {
@@ -359,14 +361,14 @@ func appendScriptDriveSync(scope *agentcontrollerv1.RuntimeScope, driveSync *run
 	return nil
 }
 
-func appendScriptCallListTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string, result *runtimecontrol.ToolResult, statuses ...string) error {
-	first := ""
-	if len(result.Items) > 0 && result.Items[0].Media == nil {
-		first = result.Items[0].Text
+func firstText(result *runtimecontrol.ToolResult) string {
+	if len(result.Items) == 0 || result.Items[0].Media != nil {
+		return ""
 	}
-	if !slices.ContainsFunc(statuses, func(status string) bool { return strings.HasPrefix(first, status+"\n") }) {
-		return nil
-	}
+	return result.Items[0].Text
+}
+
+func appendScriptCallListTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string, result *runtimecontrol.ToolResult) error {
 	callList, err := runtimecontrol.ScriptCallListOfTx(ctx, tx, scope, executionID)
 	if err != nil || callList == "" {
 		return err

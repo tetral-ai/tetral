@@ -73,7 +73,7 @@ func (s *steeredScripts) hostCalls(want string) {
 func (s *steeredScripts) settlements(want string) {
 	s.c.t.Helper()
 	controller := s.v.controller
-	got := fmt.Sprintf("%d ends told, %d scripts stopped", len(s.c.scriptEndsTold(s.session)), controller.countOf("SettleLostScript"))
+	got := fmt.Sprintf("%d ends told by %d writes, %d scripts stopped", len(s.c.scriptEndsTold(s.session)), controller.countOf("SettleScriptCompletion"), controller.countOf("SettleLostScript"))
 	if got != want {
 		s.c.t.Fatalf("over the turn the Session stores %s; want %s", got, want)
 	}
@@ -108,6 +108,8 @@ func endOfCell(cell, how string, parts ...string) []string {
 	}
 	return lines
 }
+
+const completedScript = "Script completed\nWall time N seconds\nOutput:\n"
 
 func runningCell(cell string) string {
 	return "Script running with cell ID " + cell + "\nWall time N seconds\nOutput:\n"
@@ -165,7 +167,11 @@ func TestAScriptThatAMessageMadeYieldGoesOnAfterAReplyInTextAloneAndItsEndIsRead
 			c.awaitIdleStops(v.key, s.session, "end_turn")
 			c.inOneRun(s.session, 2)
 			s.hostCalls("1 observations, 1 yields, 0 ends")
-			s.settlements("1 ends told, 0 scripts stopped")
+			writes := 1
+			if when == "the answer to the write of its end is lost" {
+				writes = 2
+			}
+			s.settlements(fmt.Sprintf("1 ends told by %d writes, 0 scripts stopped", writes))
 			s.expects("later", "go on", false, textReply("Later."))
 			s.says("go on")
 			linesAre(t, "the next turn", s.asked("later"), append(want, "assistant: Done.", "user: go on"))
@@ -318,9 +324,9 @@ func TestTwoScriptsThatTheRuntimeWatchesAreBothReadByOneRequestOnceBothEndedThou
 				p.shows("/short/1.png")
 				p.endsStored(1)
 				short, long := endOfCell(p.shortCell, "completed", "short ends"), endOfCell(p.longCell, "completed", "long said", "long ends")
-				yields := 2
+				observations, yields := 3, 2
 				if message {
-					yields = 3
+					observations, yields = 4, 3
 					p.expects("reads the message", "and now", false, textReply("One is left."))
 					p.says("and now")
 					linesAre(t, "the request that the message asked for", afterTheReply(p.asked("reads the message"), "Both still run."), append(slices.Clone(short), "user: and now"))
@@ -335,8 +341,8 @@ func TestTwoScriptsThatTheRuntimeWatchesAreBothReadByOneRequestOnceBothEndedThou
 					linesAre(t, "the one request after both ends", afterTheReply(history, "Both still run."), append(slices.Clone(short), long...))
 				}
 				p.c.awaitIdleStops(p.v.key, p.session, "end_turn")
-				p.hostCalls(fmt.Sprintf("%d observations, %d yields, 0 ends", p.toHost.countOf("Wait"), yields))
-				p.settlements("2 ends told, 0 scripts stopped")
+				p.hostCalls(fmt.Sprintf("%d observations, %d yields, 0 ends", observations, yields))
+				p.settlements("2 ends told by 2 writes, 0 scripts stopped")
 				p.laptop.wasSentNoOtherTool()
 			})
 		}
@@ -379,7 +385,7 @@ func TestScriptsThatTheRuntimeWatchesAreStoppedByAnInterruptAHandoverAndTheLossO
 			slices.Sort(got)
 			slices.Sort(want)
 			linesAre(t, "the next turn", got, want)
-			p.settlements(fmt.Sprintf("0 ends told, %d scripts stopped", stopped))
+			p.settlements(fmt.Sprintf("0 ends told by 0 writes, %d scripts stopped", stopped))
 		})
 	}
 }
@@ -443,7 +449,7 @@ func TestAScriptWhoseCallWaitsForTheClientIsKeptOverItsTimersWhileTheEndOfAnothe
 				if !slices.Equal(got[:len(shortEnd)], shortEnd) || strings.Count(told, "is no longer running") != 1 || !strings.Contains(told, "Script with cell ID "+p.longCell+" is no longer running.") {
 					t.Fatalf("after the loss the next turn reads\n%s\nwant the end of the short script and the stop of the long one alone", told)
 				}
-				p.settlements("1 ends told, 0 scripts stopped")
+				p.settlements("1 ends told by 1 writes, 0 scripts stopped")
 				return
 			}
 			p.expects("reads the short", "short ends", false, textReply("One is left."))
@@ -454,7 +460,7 @@ func TestAScriptWhoseCallWaitsForTheClientIsKeptOverItsTimersWhileTheEndOfAnothe
 			p.laptop.ends(run, 0, "built\n", "")
 			linesAre(t, "the request after the long script's end", afterTheReply(p.asked("reads the long"), "One is left."), endOfCell(p.longCell, "completed", "long asks", "long ends"))
 			c.awaitIdleStops(v.key, session, "requires_action", "end_turn")
-			p.settlements("2 ends told, 0 scripts stopped")
+			p.settlements("2 ends told by 2 writes, 0 scripts stopped")
 			p.laptop.wasSentNoOtherTool()
 		})
 	}
@@ -557,6 +563,52 @@ text("ends\n");`, "COMPUTER", s.computer)
 	}
 }
 
+func TestTheImagesOfAWatchedScriptShareOneAllowanceAndItsLastWordsAreReadHoweverItsOutputIsSpread(t *testing.T) {
+	t.Parallel()
+	const missing, shown = "[image not found]", "image(shown);"
+	drawn := picture(t, 40)
+	pictured := fmt.Sprintf("image image/png sha256:%x", sha256.Sum256(drawn))
+	nowhere := func(count int) string {
+		return fmt.Sprintf(`for (let i = 0; i < %d; i++) image({type: "image", attachment_ref: i %% 2 ? "r".repeat(129) : "att_never"});`, count)
+	}
+	crowded := append(slices.Repeat([]string{missing}, 31), pictured, "finished", "[31000 image(s) omitted: output limit reached]")
+	for _, spread := range []struct {
+		name, before, after string
+		read                []string
+	}{
+		{"on both sides of a yield", nowhere(31), shown + nowhere(31_000) + `text("finished");`, crowded},
+		{"after its last yield", "", nowhere(31) + shown + nowhere(31_000) + `text("finished");`, crowded},
+		{"with an image named by a zero byte", `text("a"); text("b"); image({type: "image", attachment_ref: "att\u0000none"});`, shown + `text("finished");`, []string{"ab", missing, pictured, "finished"}},
+	} {
+		for _, ends := range []string{"by itself", "in a wait of the model"} {
+			t.Run(spread.name+", read "+ends, func(t *testing.T) {
+				besideOtherTests(t)
+				s := scriptsToSteer(t, "always_allow")
+				first := s.steeredOnce(strings.ReplaceAll(look("/1.png")+spread.before+` yield_control(); const shown = `+look("/2.png")+spread.after, "COMPUTER", s.computer))
+				s.laptop.views(first, drawn, nil)
+				last := s.laptop.nextTool(30 * time.Second)
+				s.watched(2)
+				if ends == "in a wait of the model" {
+					s.expects("observes", "and now", false, calls(callOf("wait", map[string]any{"cell_id": "1", "yield_time_ms": 60000})))
+					s.says("and now")
+					s.watched(3)
+				}
+				s.expects("reads the end", "finished", false, textReply("Done."))
+				s.laptop.views(last, drawn, nil)
+				history := afterTheReply(s.asked("reads the end"), "It still runs.")
+				want, told := endOfCell("1", "completed", spread.read...), 1
+				if ends == "in a wait of the model" {
+					history, want, told = history[len(history)-1:], []string{strings.ReplaceAll(resultLine("wait", append([]string{completedScript}, spread.read...)...), `"`+pictured+`"`, pictured)}, 0
+				}
+				linesAre(t, "the request after the end", history, want)
+				s.c.awaitIdleStops(s.v.key, s.session, "end_turn")
+				s.settlements(fmt.Sprintf("%d ends told by %d writes, 0 scripts stopped", told, told))
+				s.v.answers(s.session, "and later")
+			})
+		}
+	}
+}
+
 func TestTheDriveSyncOfAWatchedScriptIsCutAtTheFirstEntryThatDoesNotFitHoweverItsCallsAreSpread(t *testing.T) {
 	t.Parallel()
 	for _, ends := range []string{"by itself", "in a wait of the model"} {
@@ -586,16 +638,22 @@ func TestTheDriveSyncOfAWatchedScriptIsCutAtTheFirstEntryThatDoesNotFitHoweverIt
 				}
 				s.expects("reads the end", "ends", false, textReply("Done."))
 				s.laptop.views(call, picture(t, 40), reported(notSynced(60, "c")))
-				whole := strings.Join(s.asked("reads the end"), "\n")
-				got := fmt.Sprintf("%d of the first report, %d of the second, %d of the third, %d more", strings.Count(whole, "/drives/work/a"), strings.Count(whole, "/drives/work/b"),
-					strings.Count(whole, "/drives/work/c"), strings.Count(whole, "... and 2 more"))
-				want := "60 of the first report, 0 of the second, 0 of the third, 1 more"
+				told, more := most, "\n... and 2 more"
 				if second == 500 {
-					want = "60 of the first report, 1 of the second, 1 of the third, 0 more"
+					told, more = append(slices.Clone(most), notSynced(500, "b"), notSynced(60, "c")), ""
 				}
-				if got != want || !strings.Contains(whole, "saved 3 written and 0 deleted files") {
-					t.Fatalf("the model reads %s; want %s\n%.600s", got, want, whole)
+				block := "Drive sync of this script's tool calls: saved 3 written and 0 deleted files to the drives\nNot synced to the drives:"
+				for _, entry := range told {
+					path, _ := entry.(map[string]any)["path"].(string)
+					block += "\n[" + s.computer + "] " + path + ": still uploading; it is saved when its upload ends, and a later drive sync report tells you if the drive rejects it"
 				}
+				block += more
+				history := afterTheReply(s.asked("reads the end"), "It still runs.")
+				want := endOfCell("1", "completed", "ends", block)
+				if ends == "in a wait of the model" {
+					history, want = history[len(history)-1:], []string{resultLine("wait", completedScript, "ends", block)}
+				}
+				linesAre(t, "the request after the end", history, want)
 			})
 		}
 	}
@@ -612,18 +670,17 @@ func TestAWaitOfTheModelTakesWhatTheRuntimeKeptOfAWatchedScriptOnceAndDecidesWhe
 			s.laptop.views(first, picture(t, 40), nil)
 			s.watched(2)
 			s.laptop.nextTool(30 * time.Second)
-			wait, status := map[string]any{"cell_id": "1", "yield_time_ms": 1000}, runningCell("1")
+			wait, status, made, stopped := map[string]any{"cell_id": "1", "yield_time_ms": 1000}, runningCell("1"), []string(nil), 1
 			if terminates {
-				wait, status = map[string]any{"cell_id": "1", "terminate": true}, "Script terminated\nWall time N seconds\nOutput:\n"
+				wait, status, stopped = map[string]any{"cell_id": "1", "terminate": true}, "Script terminated\nWall time N seconds\nOutput:\n", 0
+				made = []string{scriptCallsHeading + fmt.Sprintf("1. view_image {\"computer_id\":%[1]q,\"path\":\"/1.png\"}: completed\n[image/png omitted]\n2. view_image {\"computer_id\":%[1]q,\"path\":\"/2.png\"}: failed\n", s.computer) +
+					"Tool execution outcome is unknown because its script ended: the call may have run; check effects before retrying."}
 			}
 			s.expects("observes", "and now", false, calls(callOf("wait", wait)))
 			s.expects("answers again", "kept", false, textReply("So it is."))
 			s.says("and now")
 			history := s.asked("answers again")
-			result := history[len(history)-1]
-			if !strings.HasPrefix(result, strings.TrimSuffix(resultLine("wait", status, "kept"), " ")) {
-				t.Fatalf("the wait of the model ended with\n%s\nwant what the Runtime had kept, after %q", result, status)
-			}
+			linesAre(t, "the wait of the model", history[len(history)-1:], []string{resultLine("wait", append([]string{status, "kept"}, made...)...)})
 			s.c.awaitIdleStops(s.v.key, s.session, "end_turn")
 			s.expects("later", "go on", false, textReply("Later."))
 			s.says("go on")
@@ -640,9 +697,7 @@ func TestAWaitOfTheModelTakesWhatTheRuntimeKeptOfAWatchedScriptOnceAndDecidesWhe
 					t.Fatalf("the script host was asked for %d observations; want 2 by the Runtime and 1 by the model", waits)
 				}
 			}
-			if told := s.c.scriptEndsTold(s.session); told != nil {
-				t.Fatalf("the Session stores the ends %q; want none, the model observed the script last", told)
-			}
+			s.settlements(fmt.Sprintf("0 ends told by 0 writes, %d scripts stopped", stopped))
 		})
 	}
 }
@@ -746,7 +801,7 @@ func TestTheEndOfAWatchedScriptIsReadWholeByTheRequestThatFollowsThoughItFillsTh
 				v.provider.release("reads the end")
 			}
 			c.awaitIdleStops(v.key, s.session, "end_turn", "end_turn")
-			s.settlements("1 ends told, 0 scripts stopped")
+			s.settlements("1 ends told by 1 writes, 0 scripts stopped")
 			v.answers(s.session, "and later")
 		})
 	}

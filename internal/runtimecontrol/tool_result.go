@@ -125,8 +125,8 @@ func declaredResult(outputJSON string, isError bool, mediaFields []string) (Tool
 			part := value.(map[string]any)
 			if part["type"] == "media" {
 				attachmentID, _ := part["attachmentRef"].(string)
-				mediaType, _ := part["mimeType"].(string)
-				if !RuntimeAlreadyCanonicalIdentifier(attachmentID) {
+				mediaType, typed := part["mimeType"].(string)
+				if !RuntimeAlreadyCanonicalIdentifier(attachmentID) || !typed && strings.ContainsRune(attachmentID, 0) {
 					result.Items = append(result.Items, ResultItem{Text: ImageNotFoundText})
 					continue
 				}

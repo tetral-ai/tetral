@@ -584,9 +584,13 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   its text, 32 images, and one report of its drive sync with at most 100
   entries of a list in 65,536 bytes; the count of what was cut goes on past
   that, one warning and one mark tell it, and `[<n> image(s) omitted: output
-  limit reached]` counts the images. An image reference longer than the 128
-  bytes of an identifier is dropped when it arrives and is read as
-  `[image not found]`. What is kept is in memory only: it is lost with the
+  limit reached]` counts the images. The 32 images are one allowance for all
+  that is told at once: an end, or a `wait` of the model that takes over a
+  watched script, holds the images that were kept and then those the script
+  gave last, until there are 32. A script that the Runtime did not observe
+  since the model last did has no bound on its images. An image reference
+  longer than the 128 bytes of an identifier is dropped when it arrives and is
+  read as `[image not found]`. What is kept is in memory only: it is lost with the
   Runtime, and the notice of the lost script lists its calls.
 
 | A result begins | When |

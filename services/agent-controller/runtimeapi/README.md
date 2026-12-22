@@ -490,6 +490,12 @@ changes provider-context eligibility while retaining the original audit events.
   one internal `runtime_notification` event and one `session_messages` row
   under the key `script_completed:<execution ID>` with the output's texts and
   resolved images, and the receipt, and answers `committed` with that entry.
+  The texts are fitted to the 524,288 bytes of a stored result as those of
+  `SettleToolResult` are; an end whose texts that are kept whole pass that
+  bound alone is refused with `InvalidArgument` and stores nothing, and the
+  Runtime, which tells at most 32 images, sends none. The list of the script's
+  calls closes an end that is marked as an error or says `failed` or
+  `terminated`.
   The receipt has the operation `settle_tool_result` and the source kind
   `settle_script_completion`, keyed by the execution ID, so it stands apart
   from the receipt of a Tool Use. `AppendRuntimeNotification` refuses a key
@@ -736,8 +742,9 @@ inputs of the open run).
   `wait`, with or without `script_state`)
   declares a picture as `{type:"media", attachmentRef}` alone: the settlement
   takes the media type and the size from the Session's stored attachment
-  (`ResolveResultMediaTx`), and writes a reference that is no identifier or
-  names no stored picture of this Session as the text `[image not found]`. A call that an
+  (`ResolveResultMediaTx`), and writes a reference that is no identifier, holds
+  a zero byte or names no stored picture of this Session as the text
+  `[image not found]`. A call that an
   interrupt, the turn's end or an archive closes
   holds an error result whose text says either that the call took no effect or
   that it may have run. The settlement answer returns the stored result, and the

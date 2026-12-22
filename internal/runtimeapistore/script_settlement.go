@@ -242,11 +242,10 @@ func writeScriptCompletionTx(
 	if err := appendScriptDriveSync(scope, completion.driveSync, &result); err != nil {
 		return nil, err
 	}
-	if err := appendScriptCallListTx(ctx, tx, scope, script.ExecutionID, &result,
-		runtimecontrol.ScriptCellStatus(script.CellID, runtimecontrol.ScriptStatusFailed),
-		runtimecontrol.ScriptCellStatus(script.CellID, runtimecontrol.ScriptStatusTerminated),
-	); err != nil {
-		return nil, err
+	if scriptEndedBadly(script.CellID, &result) {
+		if err := appendScriptCallListTx(ctx, tx, scope, script.ExecutionID, &result); err != nil {
+			return nil, err
+		}
 	}
 	runtimecontrol.FitStatedResultText(&result, completion.cut)
 	var text strings.Builder
@@ -254,6 +253,9 @@ func writeScriptCompletionTx(
 		if item.Media == nil {
 			text.WriteString(item.Text)
 		}
+	}
+	if text.Len() > runtimecontrol.RuntimeToolOutputJSONMaxBytes {
+		return nil, status.Error(codes.InvalidArgument, "script completion is larger than a stored result")
 	}
 	key := scriptCompletedNoticeKeyPrefix + script.ExecutionID
 	if _, err := appendNoticeEntryTx(ctx, tx, scope, key, text.String(), runtimecontrol.ResultParts(result), now); err != nil {
@@ -266,6 +268,12 @@ func writeScriptCompletionTx(
 		return nil, err
 	}
 	return scriptCompletionEntryTx(ctx, tx, scope, script.ExecutionID)
+}
+
+func scriptEndedBadly(cellID string, result *runtimecontrol.ToolResult) bool {
+	line, _, _ := strings.Cut(firstText(result), "\n")
+	return result.IsError || line == runtimecontrol.ScriptCellStatus(cellID, runtimecontrol.ScriptStatusFailed) ||
+		line == runtimecontrol.ScriptCellStatus(cellID, runtimecontrol.ScriptStatusTerminated)
 }
 
 func scriptCompletionEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) (*agentcontrollerv1.LoadedEntry, error) {

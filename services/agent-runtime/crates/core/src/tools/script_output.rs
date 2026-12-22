@@ -81,11 +81,10 @@ impl BufferedOutput {
         for item in items {
             match item {
                 OutputItem::Text(text) => self.add_text(&text),
-                OutputItem::Image(_) if self.images == MOST_IMAGES => {
-                    self.images_left_out = self.images_left_out.saturating_add(1);
-                }
                 OutputItem::Image(reference) => {
-                    self.images += 1;
+                    if !self.takes_an_image() {
+                        continue;
+                    }
                     let image = Piece::Image(reference);
                     if self.tail.is_empty() {
                         self.head.push(image);
@@ -96,6 +95,15 @@ impl BufferedOutput {
             }
         }
         self.shorten_the_tail();
+    }
+
+    fn takes_an_image(&mut self) -> bool {
+        if self.images == MOST_IMAGES {
+            self.images_left_out = self.images_left_out.saturating_add(1);
+            return false;
+        }
+        self.images += 1;
+        true
     }
 
     fn add_text(&mut self, text: &str) {
@@ -141,7 +149,11 @@ impl BufferedOutput {
         });
     }
 
-    pub fn ended_with(self, last: Vec<OutputItem>) -> Output {
+    pub fn ended_with(mut self, mut last: Vec<OutputItem>) -> Output {
+        last.retain(|item| match item {
+            OutputItem::Text(_) => true,
+            OutputItem::Image(_) => self.takes_an_image(),
+        });
         let retained = u64::try_from(self.head_bytes + self.tail_bytes).unwrap_or(u64::MAX);
         let lost = self.written.saturating_sub(retained);
         let mut pieces = self.head;

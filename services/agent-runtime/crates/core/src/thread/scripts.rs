@@ -204,7 +204,7 @@ struct Script {
     observation: ObservationEpoch,
     steered_observation: Option<ObservationEpoch>,
     observing_since: Option<Instant>,
-    buffered: BufferedOutput,
+    watched_output: Option<BufferedOutput>,
     drive_sync: DriveSyncAccumulator,
 }
 
@@ -872,7 +872,7 @@ where
         observation: ObservationEpoch(1),
         steered_observation: None,
         observing_since: None,
-        buffered: BufferedOutput::default(),
+        watched_output: None,
         drive_sync: DriveSyncAccumulator::default(),
     });
     let calls = desk.calls.clone();
@@ -1118,7 +1118,10 @@ where
     let Some(script) = thread.scripts.script(&reported.execution) else {
         return Ok(());
     };
-    let output = std::mem::take(&mut script.buffered).ended_with(items);
+    let output = match script.watched_output.take() {
+        Some(kept) => kept.ended_with(items),
+        None => Output::whole(items),
+    };
     let stated = rendered(&status, wall, output, error.as_deref(), reported.budget);
     let mut result = ScriptResult {
         call,
@@ -1198,6 +1201,9 @@ where
     let wait = WaitId(desk.calls.fresh_token());
     let sent = now();
     script.observing_since.get_or_insert(sent);
+    script
+        .watched_output
+        .get_or_insert_with(BufferedOutput::default);
     script.phase = Phase::Observing {
         wait: wait.clone(),
         steer_yield: SteerYield::Armed,
@@ -1269,10 +1275,14 @@ where
     let Some(script) = thread.scripts.script(&seen.execution) else {
         return Ok(());
     };
+    let Some(mut kept) = script.watched_output.take() else {
+        panic!("the output of a script that the Runtime observes is kept");
+    };
     let error = match &seen.end {
         CellEnd::Yielded => {
             let was_asked_to_yield = script.was_asked_to_yield();
-            script.buffered.add(seen.items);
+            kept.add(seen.items);
+            script.watched_output = Some(kept);
             script.phase = Phase::Yielded { by_steer: true };
             if is_watched_further && !was_asked_to_yield {
                 watch(desk, &mut thread.scripts, &seen.execution);
@@ -1286,8 +1296,13 @@ where
         .observing_since
         .map_or(Duration::ZERO, |since| now().duration_since(since));
     let status = Status::of(&seen.end, &script.cell).in_its_cell(&script.cell);
-    let output: Output = std::mem::take(&mut script.buffered).ended_with(seen.items);
-    let stated = rendered(&status, wall, output, error.as_deref(), seen.budget);
+    let stated = rendered(
+        &status,
+        wall,
+        kept.ended_with(seen.items),
+        error.as_deref(),
+        seen.budget,
+    );
     let completion = ScriptCompletion {
         execution: seen.execution.clone(),
         items: stated.items,

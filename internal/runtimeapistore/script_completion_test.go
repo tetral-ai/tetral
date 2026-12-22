@@ -394,23 +394,145 @@ func TestAnEndAndACloseoutOfTheSameScriptLeaveOnlyWhatTheFirstOfThemStored(t *te
 	interrupted.told(request)
 }
 
-func TestAScriptThatFailsUnwatchedTellsItsCallsAndEndsTheOneThatIsOpen(t *testing.T) {
+func TestAScriptThatEndsBadlyUnwatchedTellsItsCallsOnceHoweverItsEndSaysSo(t *testing.T) {
 	t.Parallel()
-	s := closingScriptOf(newEngineBench(t), "completion_failed")
-	open := s.commandAtItsMachine()
-	s.yields()
-	request := s.completion(itemsOf("Script with cell ID 1 failed\nWall time 2.0 seconds\nOutput:\n", "Script error:\nError: broken"))
-	request.IsError = true
-	entry := s.told(request)
+	bench := newEngineBench(t)
 	unknown := scriptCallUnknownBy[runtimecontrol.ScriptCauseEnded]
-	want := []string{"Script with cell ID 1 failed\nWall time 2.0 seconds\nOutput:\n", "Script error:\nError: broken",
-		scriptCallsHeading + "\n1. exec_command " + s.commandInput() + ": failed\n" + unknown}
-	if got := partsOf(t, entry); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the stored end reads %q; want %q", got, want)
+	const rest = "\nWall time 2.0 seconds\nOutput:\n"
+	for name, end := range map[string]struct {
+		output  string
+		read    []string
+		isError bool
+		lists   int
+	}{
+		"failed":                        {output: itemsOf("Script with cell ID 1 failed"+rest, "Script error:\nbroken"), isError: true, lists: 1},
+		"failed_in_a_line_of_its_own":   {output: itemsOf("Script with cell ID 1 failed", "Script error:\nbroken"), isError: true, lists: 1},
+		"failed_by_its_flag":            {output: itemsOf(cellCompletedStatus, "Script error:\nbroken"), isError: true, lists: 1},
+		"failed_by_its_flag_unnamed":    {output: `[{"type":"media","attachmentRef":""},{"type":"text","text":"broken"}]`, read: []string{runtimecontrol.ImageNotFoundText, "broken"}, isError: true, lists: 1},
+		"failed_by_its_status":          {output: itemsOf("Script with cell ID 1 failed", "Script error:\nbroken"), lists: 1},
+		"terminated":                    {output: itemsOf("Script with cell ID 1 terminated"+rest, "half"), lists: 1},
+		"terminated_in_its_own_line":    {output: itemsOf("Script with cell ID 1 terminated", "half"), lists: 1},
+		"completed":                     {output: itemsOf(cellCompletedStatus, "done")},
+		"completed_and_tells_a_failure": {output: itemsOf(cellCompletedStatus, "Script with cell ID 1 failed")},
+		"completed_like_a_failure":      {output: itemsOf("Script with cell ID 1 failed over to another"+rest, "done")},
+		"completed_like_another_cell":   {output: itemsOf("Script with cell ID 10 failed"+rest, "done")},
+	} {
+		s := closingScriptOf(bench, "completion_"+name)
+		open := s.commandAtItsMachine()
+		s.yields()
+		request := s.completion(end.output)
+		request.IsError = end.isError
+		want := end.read
+		if want == nil {
+			var items []struct{ Text string }
+			if err := json.Unmarshal([]byte(end.output), &items); err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range items {
+				want = append(want, item.Text)
+			}
+		}
+		for range end.lists {
+			want = append(want, scriptCallsHeading+"\n1. exec_command "+s.commandInput()+": failed\n"+unknown)
+		}
+		if got := partsOf(t, s.told(request)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: the stored end reads %q; want %q", name, got, want)
+		}
+		if got, want := s.after(open), (scriptCallAfter{Call: "cancelled allow", Result: `{"is_error":true,"output":"` + unknown + `"}`,
+			Events: []string{"agent.tool_result error " + unknown}, Cancels: 1}); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: the open call of the script ended as %+v; want %+v", name, got, want)
+		}
 	}
-	if got, want := s.after(open), (scriptCallAfter{Call: "cancelled allow", Result: `{"is_error":true,"output":"` + unknown + `"}`,
-		Events: []string{"agent.tool_result error " + unknown}, Cancels: 1}); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the open call of the script ended as %+v; want %+v", got, want)
+}
+
+func (s *closingScript) textsOfTheResult(call string) []string {
+	s.t.Helper()
+	var stored struct {
+		Output []struct{ Type, Text, AttachmentRef, MimeType string }
+	}
+	_, part := s.storedResult(call)
+	if err := json.Unmarshal([]byte(part), &stored); err != nil {
+		s.t.Fatalf("the stored result: %v", err)
+	}
+	texts := make([]string, len(stored.Output))
+	for i, item := range stored.Output {
+		texts[i] = item.Text
+		if item.Type == "media" {
+			texts[i] = item.MimeType + " " + item.AttachmentRef
+		}
+	}
+	return texts
+}
+
+func (s *closingScript) endsInItsExecute(output string, more func(*agentcontrollerv1.SettleToolResultRequest)) []string {
+	s.t.Helper()
+	s.reportsItsProcess()
+	request := &agentcontrollerv1.SettleToolResultRequest{Scope: s.scope,
+		Settlement:  &agentcontrollerv1.RuntimeToolSettlement{ToolUseEventId: s.execute, OutputJson: &output},
+		ScriptState: &agentcontrollerv1.ScriptResultState{ScriptExecutionId: s.execution, State: &agentcontrollerv1.ScriptResultState_Ended{Ended: &agentcontrollerv1.ScriptEnded{}}}}
+	if more != nil {
+		more(request)
+	}
+	settled, err := s.store.SettleToolResult(s.caller, request)
+	if err != nil || settled.GetCommitted() == nil {
+		s.t.Fatalf("the result of the execute answered %v, %v; want it settled", settled, err)
+	}
+	return s.textsOfTheResult(s.execute)
+}
+
+func TestAnImageThatAScriptNamesByAnyTextIsToldInItsPlaceByBothWritesThatStoreIt(t *testing.T) {
+	t.Parallel()
+	inItsPlace := func(status string) (string, []string) {
+		items := []map[string]string{{"type": "text", "text": status}}
+		want := []string{status}
+		for _, name := range []string{
+			"\x00", "att\x00none", "\x00att_picture", "att_picture\x00", strings.Repeat("\x00", 128), "", " ", "\r\n", "'; --", `\u0000`, "\uFFFD", "\u202e", strings.Repeat("x", 129),
+		} {
+			items = append(items, map[string]string{"type": "media", "attachmentRef": name}, map[string]string{"type": "text", "text": "after " + strconv.Quote(name)})
+			want = append(want, runtimecontrol.ImageNotFoundText, "after "+strconv.Quote(name))
+		}
+		items = append(items, map[string]string{"type": "media", "attachmentRef": "att_picture"}, map[string]string{"type": "text", "text": "a\x00b"})
+		encoded, err := json.Marshal(items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded), append(want, "image/png att_picture", "a\x00b")
+	}
+	watched := closingScriptOf(newEngineBench(t), "names_watched")
+	watched.yields()
+	watched.keepsAnAttachment("att_picture", "image/png")
+	output, want := inItsPlace(cellCompletedStatus)
+	if got := partsOf(t, watched.told(watched.completion(output))); !reflect.DeepEqual(got, want) {
+		t.Errorf("the end the Runtime watched is stored as %q; want %q", got, want)
+	}
+	if got := watched.end(); !reflect.DeepEqual(got, watched.toldOnce()) || watched.script() != "ended notice none" {
+		t.Errorf("the end left %+v and the script %q; want it stored once", got, watched.script())
+	}
+	waited := closingScriptOf(newEngineBench(t), "names_waited")
+	waited.keepsAnAttachment("att_picture", "image/png")
+	output, want = inItsPlace("Script completed\nWall time 2.0 seconds\nOutput:\n")
+	if got := waited.endsInItsExecute(output, nil); !reflect.DeepEqual(got, want) {
+		t.Errorf("the result of the execute is stored as %q; want %q", got, want)
+	}
+}
+
+func TestAnEndWhoseImagesThatAreNotThereFillAStoredResultIsRefusedWholeAndTheScriptCanStillEnd(t *testing.T) {
+	t.Parallel()
+	s := closingScriptOf(newEngineBench(t), "completion_images")
+	s.yields()
+	before := s.end()
+	images := func(count int) *agentcontrollerv1.SettleScriptCompletionRequest {
+		return s.completion(`[{"type":"text","text":` + strconv.Quote(cellCompletedStatus) + `}` + strings.Repeat(`,{"type":"media","attachmentRef":""}`, count) + `,{"type":"text","text":"finished"}]`)
+	}
+	most := (runtimecontrol.RuntimeToolOutputJSONMaxBytes - len(cellCompletedStatus) - len("finished")) / len(runtimecontrol.ImageNotFoundText)
+	if answered, err := s.tells(images(most + 100)); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("an end of more text than a stored result holds answered %v, %v; want an invalid argument", answered.GetCommitted().GetEntry().GetContentBytes(), err)
+	}
+	if got := s.end(); !reflect.DeepEqual(got, before) || s.script() != "running notice none" {
+		t.Fatalf("the refused end left %+v and the script %q; want nothing changed", got, s.script())
+	}
+	if got := partsOf(t, s.told(images(most))); len(got) != most+2 || got[len(got)-1] != "finished" {
+		t.Fatalf("an end that fits is stored in %d parts and closes with %q; want %d parts and its last text", len(got), got[len(got)-1], most+2)
 	}
 }
 
@@ -473,25 +595,8 @@ func TestTheBytesThatAScriptsOutputLostAreCountedPastTwoGigabytesByBothWritesTha
 		fits("the end the Runtime watched", partsOf(t, watched.told(request)))
 
 		waited := closingScriptOf(bench, "cut_waited_"+name)
-		waited.reportsItsProcess()
-		settled, err := waited.store.SettleToolResult(waited.caller, &agentcontrollerv1.SettleToolResultRequest{Scope: waited.scope,
-			Settlement:      &agentcontrollerv1.RuntimeToolSettlement{ToolUseEventId: waited.execute, OutputJson: &output},
-			ScriptState:     &agentcontrollerv1.ScriptResultState{ScriptExecutionId: waited.execution, State: &agentcontrollerv1.ScriptResultState_Ended{Ended: &agentcontrollerv1.ScriptEnded{}}},
-			ScriptDriveSync: &agentcontrollerv1.ScriptDriveSync{Rejected: entries}, ScriptOutputCut: cut()})
-		if err != nil || settled.GetCommitted() == nil {
-			t.Fatalf("%s: the result of the execute answered %v, %v; want it settled", name, settled, err)
-		}
-		var stored struct {
-			Output []struct{ Text string }
-		}
-		_, part := waited.storedResult(waited.execute)
-		if err := json.Unmarshal([]byte(part), &stored); err != nil {
-			t.Fatalf("%s: the stored result: %v", name, err)
-		}
-		texts := make([]string, len(stored.Output))
-		for i, item := range stored.Output {
-			texts[i] = item.Text
-		}
-		fits("the result of its execute", texts)
+		fits("the result of its execute", waited.endsInItsExecute(output, func(request *agentcontrollerv1.SettleToolResultRequest) {
+			request.ScriptDriveSync, request.ScriptOutputCut = &agentcontrollerv1.ScriptDriveSync{Rejected: entries}, cut()
+		}))
 	}
 }
