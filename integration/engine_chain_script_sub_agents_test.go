@@ -273,8 +273,24 @@ text(said.join("\n"));`
 	v.provider.expect(providerExpectation{ID: "ends more", Thread: "main", Contains: "waited refused", Held: true, Answer: textReply("Done more.")})
 	v.provider.expect(providerExpectation{ID: "notes more", Thread: "main", Contains: "Done more.", Answer: textReply("Noted more.")})
 	answers = toTheRuntime.holdEvery("AcceptAgentMail", answersOf("big"))
+	refusalIsStored, anyTime := make(chan struct{}), make(chan struct{})
+	close(anyTime)
+	v.controller.passesWhenOpened("ListChildThreads", func([]byte) <-chan struct{} {
+		for _, opened := range v.controller.callsOf("CreateSubagentThread") {
+			var child agentcontrollerv1.CreateSubagentThreadRequest
+			if proto.Unmarshal(opened.request, &child) == nil && child.GetTaskName() == "refused" {
+				return refusalIsStored
+			}
+		}
+		return anyTime
+	})
 	c.sendMessage(v.key, session, "open more")
 	bigAsked := v.provider.reached("works big", "finished", 60*time.Second).asked(t)
+	c.eventually("the mail that the Runtime refused is stored as undeliverable", 60*time.Second, func() (bool, string) {
+		inbox := fmt.Sprint(statuses(c.inbox(session)))
+		return strings.Contains(inbox, "agent_mail dead_lettered"), inbox
+	})
+	close(refusalIsStored)
 	endedMore := v.provider.reached("ends more", "arrived", 150*time.Second).asked(t)
 	answers.release()
 	c.awaitMailsTakenByTheMainThread(session, 3)
