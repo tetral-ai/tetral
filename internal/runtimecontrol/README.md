@@ -600,8 +600,8 @@ call's row and the record, and applies these rules at the database clock:
   admitted, under the lock that a terminal report also takes, and then the
   machine is sent nothing, also when its connection has ended; and when the CLI
   answers a sent `tool.stdin` with `result_unavailable`, because the command
-  ended in between. A read gets the result. Input gets it as an error
-  `stdin_closed` that says the input was not delivered and names the error the
+  ended in between. A read gets the result. Input gets it with the error
+  `stdin_closed`, which says the input was not delivered, beside the error the
   command itself ended with, if any. Any other reply of the CLI stands, also
   when it comes after the terminal report: the command may have taken the
   input. The command's notification is kept: it retires the number the model

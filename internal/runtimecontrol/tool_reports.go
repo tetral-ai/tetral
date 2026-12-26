@@ -223,40 +223,15 @@ func endedCommandReplyTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID,
 	if dbconnect.IsNoRows(err) {
 		return "", false, nil
 	}
-	if err == nil && chars != "" {
-		result, err = resultWithInputNotDelivered(result)
-	}
 	if err != nil {
 		return "", false, err
 	}
-	reply, err := MarshalDataJSON(stdinReply{Settlement: "reply", Result: json.RawMessage(result), ReportedAt: now.UTC().Format(time.RFC3339Nano)})
-	return reply, err == nil, err
-}
-
-func resultWithInputNotDelivered(result string) (string, error) {
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(result), &envelope); err != nil {
-		return "", err
+	reply := stdinReply{Settlement: "reply", Result: json.RawMessage(result), ReportedAt: now.UTC().Format(time.RFC3339Nano)}
+	if chars != "" {
+		reply.Error = &stdinReplyError{string(protocol.ControlStdinClosed), MessageInputNotDelivered}
 	}
-	var ended struct {
-		Error map[string]any `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(result), &ended); err != nil {
-		return "", err
-	}
-	message := MessageInputNotDelivered
-	if ended.Error != nil {
-		message += " " + toolErrorLine(ended.Error)
-	}
-	closed, err := MarshalDataJSON(struct {
-		Kind    string `json:"kind"`
-		Message string `json:"message"`
-	}{string(protocol.ControlStdinClosed), message})
-	if err != nil {
-		return "", err
-	}
-	envelope["status"], envelope["error"] = json.RawMessage(`"error"`), json.RawMessage(closed)
-	return MarshalDataJSON(envelope)
+	record, err := MarshalDataJSON(reply)
+	return record, err == nil, err
 }
 
 func insertToolReportTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, f reportFields, body string, now time.Time) error {
