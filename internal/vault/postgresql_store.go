@@ -1238,7 +1238,11 @@ func applyCredentialAuthPatch(currentSecret CredentialAuth, currentPublic Creden
 			named = ""
 		}
 		if _, ok := rawAuth["endpoint_id"]; ok && named != currentPublic.EndpointID {
-			return CredentialAuth{}, CredentialAuthPublic{}, &ValidationError{Message: "auth.endpoint_id is immutable"}
+			message := "auth.endpoint_id is immutable"
+			if currentPublic.EndpointID == "" {
+				message += " and this credential has none: leave it out to change only the token"
+			}
+			return CredentialAuth{}, CredentialAuthPublic{}, &ValidationError{Message: message}
 		}
 		if patch.Token != "" {
 			nextSecret.Token = patch.Token

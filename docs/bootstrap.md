@@ -296,7 +296,10 @@ model names, never a key:
   changing the rule's workspace or metadata, or changing the endpoint's
   `base_url` stops the key: its next model request ends the turn with
   `session.error` `credential_unavailable` and nothing is sent. Putting the
-  rule and address back as they were makes it usable again.
+  rule and address back as they were makes it usable again. A Kimi Session with
+  no effort of its own runs at the effort of its address, which the Engine knows
+  only for Kimi's own: from an address of yours it can take another key of the
+  same address and model name, but none of the new ones.
 - Turning endpoints on, setting `TETRAL_PROVIDER_ENDPOINTS_FILE` where it was
   unset, or changing the path it names takes one restart (`systemctl restart
   tetral.target`): a reload reads the path each process started with. A file of
@@ -405,8 +408,10 @@ on a server over SSH when started by hand ([CI](testing.md#ci)).
 | An OpenAI key bound to an endpoint of yours was refused by the Gateway of v0.1.0-alpha.6 before it was sent. It now works, so the Sessions that use it send their conversation to that address | review the OpenAI endpoints and their `allow` rules; take out those you do not want used |
 | A new Kimi or GLM key with no `auth.endpoint_id` goes to the standard API, where it is billed apart from a coding plan | register the coding address for those who bring keys of a plan |
 | Kimi and GLM keys stored before stay at the coding address, also after a rotation | nothing; a Session moves with a change of its credential |
+| Such a key is no longer rotated by a request that repeats the provider's ID, `{"auth":{"endpoint_id":"moonshotai","token":"…"}}` or the same with `zai`. v0.1.0-alpha.6 took it; now the ID names the standard API, so it is refused with `400` "auth.endpoint_id is immutable and this credential has none: leave it out to change only the token". The old token stays in use at the coding address | before the upgrade, have clients rotate with the token alone, `{"auth":{"token":"…"}}`, which every release takes for every key. A key stored after the upgrade also takes its provider's ID |
+| A Session on a key of an endpoint of yours, created before the upgrade with a Kimi model, cannot change to another key: no record says under which model name it was asked, and so at which effort | put the new key's token into the credential it has, or create a new Session |
 | A new Kimi key with no `auth.endpoint_id` cannot pay for Kimi K3.2 Flash, which the standard API does not offer: such a Session is refused with `403` | register an address that offers it, and have the key name it |
-| Answers of `/v1` have new fields: `model.effort` and `model_effort_source` of an Agent, `effort` and `default_effort` of a model. Requests of before are taken as they were | update a client that refuses fields it does not know |
+| Answers of `/v1` have new fields: `model.effort` and `model_effort_source` of an Agent, `effort` and `default_effort` of a model, and `auth.endpoint_id` of a new Kimi or GLM key. Requests of before are taken as they were, but for the rotation and the Kimi keys above | update a client that refuses fields it does not know |
 | The Approval Reviewer's requests carry `TETRAL_RUNTIME_APPROVAL_REVIEWER_EFFORT` in cases where it was left out: `max` on an OpenAI model, and `low`, `high` or `max` on a Kimi model. `none` is no longer sent to GPT-6.2 Astra or Sol, which do not take it | nothing with the default, GPT-6 Luna at `low`; else check the level you set |
 
 Back on v0.1.0-alpha.6, that release serves what it can serve as it was asked

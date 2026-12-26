@@ -15514,7 +15514,7 @@
           },
           "endpoint_id": {
             "type": "string",
-            "description": "The operator's endpoint the key is bound to; absent for a key of the provider's own endpoint."
+            "description": "The endpoint the key is bound to: one the operator configured, or the provider's ID for a key of `moonshotai` or `zai` bound to the provider's standard API. Absent for any other key: that of another provider's own endpoint, and one of `moonshotai` or `zai` stored by a release that bound no key to the standard API, which stays at the provider's coding endpoint."
           },
           "compatible_models": {
             "type": "array",
@@ -15555,7 +15555,7 @@
           "endpoint_id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{0,63}$",
-            "description": "The endpoint the key is sent to: the provider's own, named by the provider's ID, or one the operator configured. Omitted means the provider's own. A key on an operator's endpoint is bound when it is stored, to the endpoint and to the rule of the endpoint that the credential's workspace and metadata meet; no endpoint this credential may be bound to fails 400 invalid_request_error."
+            "description": "The endpoint the key is sent to: the provider's standard API, named by the provider's ID, or one the operator configured. Omitted means the provider's standard API. A key of `moonshotai` or `zai` is bound to that API too, and its answers show the provider's ID here; those of another provider's key show no endpoint. A key on an operator's endpoint is bound when it is stored, to the endpoint and to the rule of the endpoint that the credential's workspace and metadata meet; no endpoint this credential may be bound to fails 400 invalid_request_error."
           }
         },
         "required": [
@@ -15592,7 +15592,7 @@
           "endpoint_id": {
             "type": "string",
             "minLength": 1,
-            "description": "Accepted only when equal to the stored value: a key's endpoint never changes. A rotated key keeps it."
+            "description": "A key's endpoint never changes, and a rotated key keeps it, so a rotation needs only `token`. Accepted only when equal to the `endpoint_id` the credential's answers show, or, for a provider other than `moonshotai` and `zai`, when it is the provider's ID and they show none; anything else answers 400 and changes nothing. That includes the provider's ID on a key of `moonshotai` or `zai` whose answers show none, which an earlier release stored and took this form for: the ID now names the standard API, and that key stays at the coding endpoint."
           }
         }
       },
@@ -17660,7 +17660,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/SessionProviderSelector"
             },
-            "description": "Engine only. Replaces the credential of each provider it names, which must be one the Session already has a credential for; a provider it leaves out keeps its credential. The new credential is one of a vault in the Session's `vault_ids`, and the credentials the Session ends up with are all checked again: one that is archived, revoked or no longer admitted by its endpoint answers 403. Naming the current credential changes nothing. A change answers 409 while the Session has unfinished work: a running or waiting thread, an input not yet taken, a command in the background that will report its end, or a context summary in the background. Everything the request changes takes effect together or not at all, no model request is sent by the change itself, and each effort stays as it is."
+            "description": "Engine only. Replaces the credential of each provider it names, which must be one the Session already has a credential for; a provider it leaves out keeps its credential. The new credential is one of a vault in the Session's `vault_ids`, and the credentials the Session ends up with are all checked again: one that is archived, revoked or no longer admitted by its endpoint answers 403. Naming the current credential changes nothing. A change answers 409 while the Session has unfinished work: a running or waiting thread, an input not yet taken, a command in the background that will report its end, or a context summary in the background. Each effort stays as it is: where the endpoint alone decides it (`model_effort_source` `provider`), only a credential of the address and model names the Session was created with is taken, and any other answers 400. Everything the request changes takes effect together or not at all, and no model request is sent by the change itself."
           },
           "agent": {
             "$ref": "#/components/schemas/SessionAgentUpdate"
@@ -18038,7 +18038,7 @@
             "items": {
               "$ref": "#/components/schemas/ModelEndpoint"
             },
-            "description": "With `include=endpoints`: the endpoints a provider API key may name for this model. A key that names none uses the one marked default."
+            "description": "With `include=endpoints`: the endpoints a provider API key may name for this model. A key stored without naming one is bound to the one marked default."
           },
           "effort": {
             "$ref": "#/components/schemas/ModelEffort"
@@ -22071,7 +22071,7 @@
           },
           "default": {
             "type": "boolean",
-            "description": "The endpoint of a key that names none."
+            "description": "The endpoint a key is bound to when it is stored without naming one."
           },
           "default_effort": {
             "$ref": "#/components/schemas/EngineAgentModelEffort",

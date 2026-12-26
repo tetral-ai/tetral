@@ -105,7 +105,7 @@ All public endpoints require an admitted credential.
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
 | Vaults + Credentials | Live create/list/get/update/archive/delete |
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
-| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400`. `include=endpoints` adds to each row `endpoints`, the values a provider API key may give `auth.endpoint_id` for the model: the provider's own, its ID being the provider's and `default` true, the one a key that names none uses, each with the `default_effort` of the model there. A model the provider's standard API does not serve (Kimi K3.2 Flash) lists none, and an operator's endpoints are never listed. `effort` gives the levels the model takes, its `default`, and in `default_policy` whether the Engine or the endpoint decides that default |
+| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400`. `include=endpoints` adds to each row `endpoints`, the values a provider API key may give `auth.endpoint_id` for the model: the provider's own, its ID being the provider's and `default` true, the one a key stored without naming one is bound to, each with the `default_effort` of the model there. A model the provider's standard API does not serve (Kimi K3.2 Flash) lists none, and an operator's endpoints are never listed. `effort` gives the levels the model takes, its `default`, and in `default_policy` whether the Engine or the endpoint decides that default |
 | API keys | Owned by the `auth` service |
 
 ### Session computers
@@ -334,12 +334,14 @@ create to the one rule that the credential's workspace and metadata meet, or
 answers `400 invalid_request_error` "auth.endpoint_id names no endpoint this
 credential may be bound to", the same for an unknown, refused or ambiguous
 endpoint, and no provider is called. The endpoint never changes (`400`
-"auth.endpoint_id is immutable"); a rotation keeps it. A metadata update of
-the credential, or of a Session that uses it, that drops or changes a pair of
-the rule is `403 permission_error`. `include=compatible_models` on a
-credential's read or list adds `auth.compatible_models` to each provider API
-key: the lineup's models it serves now, none once it is archived or revoked or
-its rule or address changed.
+"auth.endpoint_id is immutable"), and a rotation keeps it: `{"auth":{"token":"…"}}`
+rotates every key. A Kimi or GLM key that shows no endpoint refuses its
+provider's ID as well, which would name another address than the key has. A
+metadata update of the credential, or of a Session that uses it, that drops or
+changes a pair of the rule is `403 permission_error`.
+`include=compatible_models` on a credential's read or list adds
+`auth.compatible_models` to each provider API key: the lineup's models it serves
+now, none once it is archived or revoked or its rule or address changed.
 
 A Session holds one `session_provider_auth` row for each entry. Admission reads
 no platform key and never calls a provider to test a credential; the Gateway
@@ -362,7 +364,7 @@ update: a refusal changes none of them. After a lost answer, read the Session.
 | `null`, `{}`, a removed entry, a provider for which the Session has no credential, so also a Session on platform keys | `400 invalid_request_error` |
 | an unknown credential | `404 not_found_error` |
 | of the credentials the Session would then have, the kept ones included, one is outside its `vault_ids`, archived, revoked, for another provider or bound to an endpoint that does not admit the Session, its metadata after the update and each of its models | `403 permission_error`; two credentials revoked at once are replaced in one update |
-| a model of the Session would lose its effort at the new endpoint | `400 invalid_request_error` |
+| a model of the Session would lose its effort at the new endpoint. An effort that only the endpoint knows (`model_effort_source` `provider`) is kept only by a credential of the address and the model name there that the Session was created with, however the operator has edited the endpoints since | `400 invalid_request_error` |
 | the Session has unfinished work | `409 invalid_request_error` at once; nothing is queued, interrupted or retried |
 
 Unfinished work is all that can still lead to a model request without a new
@@ -404,9 +406,11 @@ changes of credentials leave the levels of a Session as they are.
 says where the level comes from: `explicit`, `default`, or, on a Session and its
 threads, `provider` when the address of a key decides it and the Engine does not
 state it; `model.effort` is then absent, as it is on an Agent whose default the
-address of the key will decide. A Session created before efforts were stored on a coding address
-of Kimi reads that way until its credential is changed to another address; it
-then keeps the level of the address it leaves. The Approval Reviewer has its
+address of the key will decide. A Session of a Kimi model created before efforts
+were stored reads that way. On a key with no endpoint it was at the coding
+address, whose level it keeps when its credential is changed to another address;
+on a key of an operator's endpoint there is no record of the model name it was
+asked under, and its credential cannot be changed. The Approval Reviewer has its
 own effort.
 
 The public `model` field takes the `provider/model` form (a shorthand string or
