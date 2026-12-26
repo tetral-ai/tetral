@@ -13556,6 +13556,7 @@
           "name",
           "description",
           "model",
+          "model_effort_source",
           "system",
           "tools",
           "mcp_servers",
@@ -13595,6 +13596,14 @@
           },
           "model": {
             "$ref": "#/components/schemas/EngineAgentModelConfig"
+          },
+          "model_effort_source": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "default"
+            ],
+            "description": "Where the effort in `model` comes from. `explicit`: the version names it. `default`: the default of the model. A default with `model.effort` absent depends on the endpoint of the credential (`default_policy` `endpoint` of `/v1/models`), and a Session shows it."
           },
           "system": {
             "anyOf": [
@@ -14175,6 +14184,9 @@
               },
               {
                 "$ref": "#/components/schemas/SessionCreateAgentReference"
+              },
+              {
+                "$ref": "#/components/schemas/SessionCreateAgentWithOverrides"
               }
             ]
           },
@@ -16009,6 +16021,7 @@
           "name",
           "description",
           "model",
+          "model_effort_source",
           "system",
           "tools",
           "mcp_servers",
@@ -16043,6 +16056,15 @@
           },
           "model": {
             "$ref": "#/components/schemas/EngineAgentModelConfig"
+          },
+          "model_effort_source": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "default",
+              "provider"
+            ],
+            "description": "Where the effort in `model` comes from. `explicit`: a request named it. `default`: the default of the model, or of the model at the endpoint of the credential the Session was created with. `provider`: Engine sends none and the endpoint decides, and `model.effort` is absent."
           },
           "system": {
             "anyOf": [
@@ -16649,6 +16671,7 @@
               "name",
               "description",
               "model",
+              "model_effort_source",
               "system",
               "tools",
               "mcp_servers"
@@ -16682,6 +16705,15 @@
               },
               "model": {
                 "$ref": "#/components/schemas/EngineAgentModelConfig"
+              },
+              "model_effort_source": {
+                "type": "string",
+                "enum": [
+                  "explicit",
+                  "default",
+                  "provider"
+                ],
+                "description": "Where the effort in `model` comes from. `explicit`: a request named it. `default`: the default of the model, or of the model at the endpoint of the credential the Session was created with. `provider`: Engine sends none and the endpoint decides, and `model.effort` is absent."
               },
               "system": {
                 "anyOf": [
@@ -16721,6 +16753,7 @@
           "name",
           "description",
           "model",
+          "model_effort_source",
           "system",
           "tools",
           "mcp_servers"
@@ -16747,6 +16780,15 @@
           },
           "model": {
             "$ref": "#/components/schemas/EngineAgentModelConfig"
+          },
+          "model_effort_source": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "default",
+              "provider"
+            ],
+            "description": "Where the effort in `model` comes from. `explicit`: a request named it. `default`: the default of the model, or of the model at the endpoint of the credential the Session was created with. `provider`: Engine sends none and the endpoint decides, and `model.effort` is absent."
           },
           "system": {
             "anyOf": [
@@ -17612,6 +17654,14 @@
             },
             "description": "Patch: a null value deletes its key; null clears all. The merged result holds at most 16 pairs, keys 1-64 and values up to 512 characters."
           },
+          "providers": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SessionProviderSelector"
+            },
+            "description": "Engine only. Replaces the credential of each provider it names, which must be one the Session already has a credential for; a provider it leaves out keeps its credential. The new credential is one of a vault in the Session's `vault_ids`, and the credentials the Session ends up with are all checked again: one that is archived, revoked or no longer admitted by its endpoint answers 403. Naming the current credential changes nothing. A change answers 409 while the Session has unfinished work: a running or waiting thread, an input not yet taken, a command in the background that will report its end, or a context summary in the background. Everything the request changes takes effect together or not at all, no model request is sent by the change itself, and each effort stays as it is."
+          },
           "agent": {
             "$ref": "#/components/schemas/SessionAgentUpdate"
           }
@@ -17923,7 +17973,8 @@
           "lifecycle",
           "deprecated_at",
           "retires_at",
-          "line"
+          "line",
+          "effort"
         ],
         "properties": {
           "id": {
@@ -17988,6 +18039,47 @@
               "$ref": "#/components/schemas/ModelEndpoint"
             },
             "description": "With `include=endpoints`: the endpoints a provider API key may name for this model. A key that names none uses the one marked default."
+          },
+          "effort": {
+            "$ref": "#/components/schemas/ModelEffort"
+          }
+        }
+      },
+      "ModelEffort": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "levels",
+          "default",
+          "default_policy"
+        ],
+        "properties": {
+          "levels": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/EngineAgentModelEffort"
+            },
+            "description": "The efforts the model takes, from the least to the most."
+          },
+          "default": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineAgentModelEffort"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effort of a request that names none; null when the endpoint decides."
+          },
+          "default_policy": {
+            "type": "string",
+            "enum": [
+              "engine",
+              "endpoint"
+            ],
+            "description": "`engine`: `default` holds at every endpoint. `endpoint`: the default is that of the endpoint of the credential, `default_effort` of `endpoints`."
           }
         }
       },
@@ -19020,11 +19112,35 @@
           "id": {
             "$ref": "#/components/schemas/EngineResponseModelID"
           },
+          "effort": {
+            "$ref": "#/components/schemas/EngineAgentModelEffort"
+          },
           "context_window_tokens": {
             "type": "integer",
             "format": "int64",
             "minimum": 32000,
             "description": "The limit the Agent version sets on the model's context window, in tokens. Absent when the version sets none."
+          }
+        }
+      },
+      "EngineAgentModelEffort": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "description": "How much a model reasons before and between its answers. `/v1/models` lists the levels of each model.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
           }
         }
       },
@@ -19038,6 +19154,9 @@
           "id": {
             "$ref": "#/components/schemas/EngineAgentModelID"
           },
+          "effort": {
+            "$ref": "#/components/schemas/EngineAgentModelEffortParams"
+          },
           "context_window_tokens": {
             "type": "integer",
             "format": "int64",
@@ -19045,6 +19164,25 @@
             "description": "A limit on the model's context window, in tokens: at least 32000 and at most the model's own context window; any other value answers 400. When omitted, an OpenAI model is limited to 258000 tokens and every other model with a context window of 1000000 tokens or more to 400000. A Session keeps the value of the Agent version it was created with."
           }
         }
+      },
+      "EngineAgentModelEffortParams": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "$ref": "#/components/schemas/EngineAgentModelEffort"
+          }
+        ],
+        "description": "One of the levels `/v1/models` lists for the model; any other level answers 400. When omitted, the model runs at its default; an update of an Agent that names the current model again keeps the effort of the current version, and one that names another model starts from the default of that model."
       },
       "EngineAgentModelID": {
         "type": "string",
@@ -19682,6 +19820,7 @@
           "name",
           "description",
           "model",
+          "model_effort_source",
           "system",
           "tools",
           "mcp_servers"
@@ -19717,6 +19856,15 @@
           },
           "model": {
             "$ref": "#/components/schemas/EngineAgentModelConfig"
+          },
+          "model_effort_source": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "default",
+              "provider"
+            ],
+            "description": "Where the effort in `model` comes from. `explicit`: a request named it. `default`: the default of the model, or of the model at the endpoint of the credential the Session was created with. `provider`: Engine sends none and the endpoint decides, and `model.effort` is absent."
           },
           "system": {
             "anyOf": [
@@ -21128,6 +21276,37 @@
           "id"
         ]
       },
+      "SessionCreateAgentWithOverrides": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "An Agent version with settings of this Session alone; no Agent version is created.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "agent_with_overrides"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Absent: the agent's current version."
+          },
+          "model": {
+            "$ref": "#/components/schemas/EngineAgentModelParams",
+            "description": "The model of the pinned version with the effort of this Session. Another model, or another `context_window_tokens` than the version's, answers 400. With no `effort` the Session runs at the default of the model, not at the effort of the version. A thread that runs as the Session's own agent takes this effort; a listed Agent keeps that of its version."
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
       "SessionDriveAccessUpdateRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -21879,7 +22058,8 @@
         "required": [
           "id",
           "label",
-          "default"
+          "default",
+          "default_effort"
         ],
         "properties": {
           "id": {
@@ -21892,6 +22072,10 @@
           "default": {
             "type": "boolean",
             "description": "The endpoint of a key that names none."
+          },
+          "default_effort": {
+            "$ref": "#/components/schemas/EngineAgentModelEffort",
+            "description": "The effort the model runs at on this endpoint when none is named."
           }
         }
       }

@@ -95,10 +95,12 @@ func (s *Service) CreateCredential(ctx context.Context, ws workspace.ID, vaultID
 	if err := s.validateLiveVault(ctx, ws, vaultID); err != nil {
 		return nil, err
 	}
-	if request.Auth.EndpointID == request.Auth.ProviderID {
+	if request.Auth.Type == credentialAuthTypeProviderAPIKey && (request.Auth.EndpointID == "" || request.Auth.EndpointID == request.Auth.ProviderID) {
 		request.Auth.EndpointID = ""
-	}
-	if endpoint := request.Auth.EndpointID; endpoint != "" {
+		if standard, ok := providerendpoint.Standard(request.Auth.ProviderID, string(ws)); ok {
+			request.Auth.EndpointID, request.Auth.EndpointBinding = standard.EndpointID, &standard
+		}
+	} else if endpoint := request.Auth.EndpointID; endpoint != "" {
 		binding, ok := s.endpoints.Endpoints().Bind(endpoint, request.Auth.ProviderID, string(ws), request.Metadata)
 		if !ok {
 			return nil, &ValidationError{Message: "auth.endpoint_id names no endpoint this credential may be bound to"}

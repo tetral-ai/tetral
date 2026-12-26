@@ -76,7 +76,7 @@ func TestModelsListServesTheWholeLineupInItsOrderOnOnePage(t *testing.T) {
 		t.Fatalf("the default page holds %d models and next_page %v; want all %d and null", len(page.Data), page.NextPage, len(modelLineup))
 	}
 	lines := map[string]any{"anthropic/claude-opus-5-5": "opus", "anthropic/claude-fable-5-2": "fable", "anthropic/claude-sonnet-5-5": "sonnet", "anthropic/claude-haiku-5-5": "haiku"}
-	fields := []string{"created_at", "deprecated_at", "display_name", "id", "lifecycle", "line", "max_input_tokens", "max_tokens", "retires_at", "type"}
+	fields := []string{"created_at", "deprecated_at", "display_name", "effort", "id", "lifecycle", "line", "max_input_tokens", "max_tokens", "retires_at", "type"}
 	for i, id := range modelLineup {
 		model := page.Data[i]
 		names := make([]string, 0, len(model))

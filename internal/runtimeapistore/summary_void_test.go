@@ -257,3 +257,74 @@ func TestABackgroundRequestIsRecordedOnceAndItsFailureIsCountedOnceWhenItIsSentA
 		t.Fatalf("the failed request is stored as %q beside %d errors of the Session; want it failed, not counted, and no error", requests[len(requests)-1], h.eventsOf("session.error"))
 	}
 }
+
+func TestASummaryInTheBackgroundIsOpenFromTheRequestItStartsBesideToItsEnd(t *testing.T) {
+	t.Parallel()
+	bench := newEngineBench(t)
+	h := bench.threadOf("open_summary")
+	h.startRun(h.say("build it"))
+	open := func() bool {
+		t.Helper()
+		var found bool
+		if err := bench.admin.QueryRowContext(h.ctx, `SELECT EXISTS (SELECT 1 FROM session_threads thread
+			JOIN session_runtime_bindings binding ON binding.session_id = thread.session_id AND binding.binding_id = thread.background_summary_binding_id
+			WHERE thread.id = $1)`, h.thread).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	asks := func(name string, beside *bool) {
+		t.Helper()
+		request := h.summaryIdentity("turn_" + name)
+		started, err := h.store.WriteEvent(h.caller, &agentcontrollerv1.WriteEventRequest{Scope: h.scope, RuntimeWriteId: request + ":start", ModelRequestId: request,
+			EventType: "span.model_request_start", PayloadJson: `{"type":"span.model_request_start"}`, ContextThroughMessageSequence: &h.through, RequestKind: "agent_provider_request",
+			BackgroundSummaryOpen: beside})
+		if err != nil || started.GetCommitted() == nil {
+			t.Fatalf("the start of %s: %v, %v", name, started, err)
+		}
+		ended, err := h.store.WriteRequestEnd(h.caller, h.summaryEnd(request))
+		if err != nil || ended.GetCommitted() == nil {
+			t.Fatalf("the end of %s: %v, %v", name, ended, err)
+		}
+	}
+	starts, none := new(true), new(false)
+	for _, step := range []struct {
+		name string
+		does func()
+		open bool
+	}{
+		{"a request beside no summary", func() { asks("1", none) }, false},
+		{"a request that a summary starts beside", func() { asks("2", starts) }, true},
+		{"a request while it runs", func() { asks("3", nil) }, true},
+		{"a failed try that is not its last", func() {
+			record := h.backgroundRecord("try")
+			record.Failed, record.ErrorKind = true, new("provider_error")
+			if _, err := h.store.RecordModelRequestSpans(h.caller, record); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"its last failed try", func() { h.failsInTheBackground("last") }, false},
+		{"another start", func() { asks("5", starts) }, true},
+		{"its summary stored", func() { h.stores("whole", 1, 1) }, false},
+		{"a third start", func() { asks("6", starts) }, true},
+		{"its thread leaving", func() {
+			answer, err := h.store.VoidSummary(h.caller, &agentcontrollerv1.VoidSummaryRequest{Scope: h.scope, ModelRequestId: h.summaryIdentity("never"), Reason: "unfinished"})
+			if err != nil || answer.GetVoided() == nil {
+				t.Fatalf("the end of an unfinished summary was answered %v, %v", answer, err)
+			}
+		}, false},
+		{"a fourth start", func() { asks("7", starts) }, true},
+		{"its thread loaded again", func() {
+			if _, err := h.store.LoadContext(h.caller, &agentcontrollerv1.LoadContextRequest{Scope: h.scope}); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"a fifth start", func() { asks("8", starts) }, true},
+		{"its Session bound again", func() { h.isHeldAgain() }, false},
+	} {
+		step.does()
+		if got := open(); got != step.open {
+			t.Fatalf("after %s a summary is open: %v; want %v", step.name, got, step.open)
+		}
+	}
+}

@@ -42,23 +42,31 @@ func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 }
 
 type modelInfoResponse struct {
-	ID             string                  `json:"id"`
-	Type           string                  `json:"type"`
-	DisplayName    string                  `json:"display_name"`
-	CreatedAt      string                  `json:"created_at"`
-	MaxTokens      int                     `json:"max_tokens"`
-	MaxInputTokens *int                    `json:"max_input_tokens"`
-	Lifecycle      string                  `json:"lifecycle"`
-	DeprecatedAt   *string                 `json:"deprecated_at"`
-	RetiresAt      *string                 `json:"retires_at"`
-	Line           *string                 `json:"line"`
-	Endpoints      []modelEndpointResponse `json:"endpoints,omitempty"`
+	ID             string                   `json:"id"`
+	Type           string                   `json:"type"`
+	DisplayName    string                   `json:"display_name"`
+	CreatedAt      string                   `json:"created_at"`
+	MaxTokens      int                      `json:"max_tokens"`
+	MaxInputTokens *int                     `json:"max_input_tokens"`
+	Lifecycle      string                   `json:"lifecycle"`
+	DeprecatedAt   *string                  `json:"deprecated_at"`
+	RetiresAt      *string                  `json:"retires_at"`
+	Line           *string                  `json:"line"`
+	Effort         modelEffortResponse      `json:"effort"`
+	Endpoints      *[]modelEndpointResponse `json:"endpoints,omitempty"`
+}
+
+type modelEffortResponse struct {
+	Levels        []agent.Effort `json:"levels"`
+	Default       *agent.Effort  `json:"default"`
+	DefaultPolicy string         `json:"default_policy"`
 }
 
 type modelEndpointResponse struct {
-	ID      string `json:"id"`
-	Label   string `json:"label"`
-	Default bool   `json:"default"`
+	ID            string        `json:"id"`
+	Label         string        `json:"label"`
+	Default       bool          `json:"default"`
+	DefaultEffort *agent.Effort `json:"default_effort"`
 }
 
 type modelListPage struct {
@@ -103,9 +111,11 @@ func listModels(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range catalog[start:end] {
 		row := modelResponse(entry)
 		if endpoints {
+			listed := []modelEndpointResponse{}
 			for _, endpoint := range agent.PublicEndpoints(entry.ID) {
-				row.Endpoints = append(row.Endpoints, modelEndpointResponse{ID: endpoint.ID, Label: endpoint.Label, Default: endpoint.Default})
+				listed = append(listed, modelEndpointResponse{ID: endpoint.ID, Label: endpoint.Label, Default: endpoint.Default, DefaultEffort: endpoint.DefaultEffort})
 			}
+			row.Endpoints = &listed
 		}
 		page.Data = append(page.Data, row)
 	}
@@ -146,9 +156,21 @@ func modelResponse(entry modelCatalogEntry) modelInfoResponse {
 		MaxTokens:      entry.MaxTokens,
 		MaxInputTokens: &maxInputTokens,
 		Lifecycle:      "active",
+		Effort:         modelEffort(entry.ID),
 	}
 	if entry.Line != "" {
 		response.Line = &entry.Line
+	}
+	return response
+}
+
+func modelEffort(modelID string) modelEffortResponse {
+	response := modelEffortResponse{Levels: []agent.Effort{}, DefaultPolicy: "endpoint"}
+	for _, level := range agent.EffortLevels(modelID) {
+		response.Levels = append(response.Levels, agent.Effort{Type: level})
+	}
+	if level, ok := agent.EngineDefaultEffort(modelID); ok {
+		response.Default, response.DefaultPolicy = &agent.Effort{Type: level}, "engine"
 	}
 	return response
 }

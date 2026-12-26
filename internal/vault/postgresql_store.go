@@ -15,6 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/endpointurl"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/quota"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -1233,7 +1234,7 @@ func applyCredentialAuthPatch(currentSecret CredentialAuth, currentPublic Creden
 			return CredentialAuth{}, CredentialAuthPublic{}, &ValidationError{Message: "auth.access_mode is immutable"}
 		}
 		named := patch.EndpointID
-		if named == currentPublic.ProviderID {
+		if _, separate := providerendpoint.Standard(currentPublic.ProviderID, ""); named == currentPublic.ProviderID && !separate {
 			named = ""
 		}
 		if _, ok := rawAuth["endpoint_id"]; ok && named != currentPublic.EndpointID {

@@ -246,10 +246,9 @@ fn encoded(
         }]
     };
     let no_asks: &[Arc<str>] = &[];
-    let (kind, variant, system, tools, answer_schema, asks) = match request.instructions {
+    let (kind, system, tools, answer_schema, asks) = match request.instructions {
         Instructions::OfAThread(prompt) => (
             gateway::ProviderRequestKind::AgentProviderRequest,
-            String::new(),
             segments(&prompt.segments),
             prompt.tools.iter().map(tool).collect(),
             None,
@@ -257,7 +256,6 @@ fn encoded(
         ),
         Instructions::OfAReview(review) => (
             gateway::ProviderRequestKind::ApprovalReviewer,
-            review.effort.to_owned(),
             policy(&review),
             review.command.into_iter().map(tool).collect(),
             Some(review.answer_schema.to_owned()),
@@ -265,7 +263,6 @@ fn encoded(
         ),
         Instructions::OfASummary(summary) => (
             gateway::ProviderRequestKind::CompactionSummary,
-            String::new(),
             segments(summary.segments),
             summary.tools.iter().map(tool).collect(),
             None,
@@ -273,7 +270,6 @@ fn encoded(
         ),
         Instructions::OfAReviewSummary(summary) => (
             gateway::ProviderRequestKind::ApprovalReviewerCompaction,
-            summary.review.effort.to_owned(),
             policy(&summary.review),
             summary.review.command.into_iter().map(tool).collect(),
             None,
@@ -303,7 +299,7 @@ fn encoded(
         model: Some(gateway::ModelRef {
             provider_id: provider.to_owned(),
             model_id: model.to_owned(),
-            variant,
+            variant: request.effort.unwrap_or_default().to_owned(),
         }),
         system,
         context: request

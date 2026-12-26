@@ -9,13 +9,13 @@ use tetral_runtime_core::compaction::state::Attempt;
 use tetral_runtime_core::ids::{ContextSequence, EventId, RunId, RuntimeInputId};
 use tetral_runtime_core::ports::context_port::InterruptCommit;
 use tetral_runtime_core::ports::turn_port::{
-    BlockWrite, BlockWritten, ChildRoute, Compacted, CompactionCommit, CompactionCommitted,
-    CompletedBlock, CompletionMail, ErrorType, IdleWritten, OwnResult, Permission, ReasoningBlock,
-    RequestEnd, RequestEnded, RequestErrorKind, RequestKind, RequestOutcome, RequestStart,
-    RequestStarted, Route, RunStart, RunStarted, SpansRecord, SpansRecorded, SummaryStore,
-    SummaryStored, SummaryVoid, SummaryVoided, Terminated, Termination, TerminationCause,
-    ToolDeclaration, ToolResultWrite, Tries, TurnError, TurnStop, Unfinished, Usage, VoidReason,
-    WriteAnswer, WriteResult,
+    BackgroundAtStart, BlockWrite, BlockWritten, ChildRoute, Compacted, CompactionCommit,
+    CompactionCommitted, CompletedBlock, CompletionMail, ErrorType, IdleWritten, OwnResult,
+    Permission, ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind, RequestKind,
+    RequestOutcome, RequestStart, RequestStarted, Route, RunStart, RunStarted, SpansRecord,
+    SpansRecorded, SummaryStore, SummaryStored, SummaryVoid, SummaryVoided, Terminated,
+    Termination, TerminationCause, ToolDeclaration, ToolResultWrite, Tries, TurnError, TurnStop,
+    Unfinished, Usage, VoidReason, WriteAnswer, WriteResult,
 };
 use tetral_runtime_core::ports::{ContextPort, TurnPort};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
@@ -490,6 +490,11 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
         .to_owned();
         request.context_through_message_sequence = Some(start.through.0);
         request.counted_input_ids = start.counted.into_iter().map(|input| input.0).collect();
+        request.background_summary_open = match start.background {
+            BackgroundAtStart::Starts => Some(true),
+            BackgroundAtStart::Runs => None,
+            BackgroundAtStart::None => Some(false),
+        };
         mapped(self.write_event(owner, request).await?, |answer| {
             Ok(RequestStarted {
                 event: without_sequence(answer)?,
@@ -960,6 +965,7 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                 VoidReason::EntryChanged => "entry_changed",
                 VoidReason::SwapFailed => "swap_failed",
                 VoidReason::KeptPartTooLarge => "kept_part_too_large",
+                VoidReason::Unfinished => "unfinished",
             }
             .to_owned(),
             turn_error: void

@@ -856,8 +856,8 @@ func assertAgentResponseShape(t *testing.T, body []byte) {
 			t.Errorf("Agent response missing top-level key %q; body=%s", k, body)
 		}
 	}
-	if string(got["model"]) != `{"id":"anthropic/claude-opus-5-5"}` {
-		t.Errorf("Agent response model = %s; want the object of its id alone", got["model"])
+	if string(got["model"]) != `{"id":"anthropic/claude-opus-5-5","effort":{"type":"medium"}}` {
+		t.Errorf("Agent response model = %s; want its id and the default effort of its model", got["model"])
 	}
 	var tools []json.RawMessage
 	if err := json.Unmarshal(got["tools"], &tools); err != nil || len(tools) != 1 {

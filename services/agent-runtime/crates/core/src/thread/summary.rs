@@ -33,10 +33,10 @@ use crate::ports::model_port::{
     SummaryInstructions, SupplyLimits,
 };
 use crate::ports::turn_port::{
-    CompactionCommit, CompactionCommitted, ErrorType, PromptSwap, RequestEnd, RequestErrorKind,
-    RequestKind, RequestOutcome, RequestStart, SpansRecord, SpansRecorded, SummaryStore,
-    SummaryStored, SummaryVoid, SummaryVoided, SyncSummary, TerminationCause, Tries, TurnEnding,
-    TurnError, TurnStop, Usage, VoidReason,
+    BackgroundAtStart, CompactionCommit, CompactionCommitted, ErrorType, PromptSwap, RequestEnd,
+    RequestErrorKind, RequestKind, RequestOutcome, RequestStart, SpansRecord, SpansRecorded,
+    SummaryStore, SummaryStored, SummaryVoid, SummaryVoided, SyncSummary, TerminationCause, Tries,
+    TurnEnding, TurnError, TurnStop, Usage, VoidReason,
 };
 use crate::ports::{
     ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
@@ -88,7 +88,8 @@ impl Holdings for SummaryHoldings {
 pub(super) type ThreadSummary = Summary<SummaryHoldings>;
 
 pub(super) struct Running {
-    _task: Scope,
+    task: Scope,
+    base: ModelRequestId,
 }
 
 pub(super) enum Report {
@@ -1244,6 +1245,7 @@ where
         kind: RequestKind::OfASummary,
         through: through_sequence,
         counted: counted.to_vec(),
+        background: BackgroundAtStart::None,
     };
     let started = through(
         thread,
@@ -1350,6 +1352,7 @@ where
 {
     let counted = thread.stored.inputs.claimed_by(run);
     let model = thread.config.model.clone();
+    let effort = thread.config.effort.clone();
     let role = thread.stored.facts.role;
     let mut shrinking = Shrinking::default();
     if due_by_rejection(thread, run) {
@@ -1387,6 +1390,7 @@ where
             request: &id,
             start_event: &opened.event,
             model: &model,
+            effort: effort.as_deref(),
             role,
             instructions: Instructions::OfASummary(SummaryInstructions {
                 segments: &prompt.segments,
@@ -1658,6 +1662,7 @@ struct BackgroundWork<B, M> {
     scope: ThreadScope,
     owner: Spawner,
     model_id: String,
+    effort: Option<Arc<str>>,
     role: ThreadRole,
     prompt: FrozenPrompt,
     history: Vec<Arc<ContextEntry>>,
@@ -1694,6 +1699,7 @@ where
         scope: desk.scope.clone(),
         owner: task.spawner(),
         model_id: thread.config.model.clone(),
+        effort: thread.config.effort.clone(),
         role: thread.stored.facts.role,
         prompt: frozen(thread),
         history: history.to_vec(),
@@ -1707,7 +1713,26 @@ where
     };
     drop(task.spawn(in_current_span(work.summarized())));
     thread.reports = Some(reports);
-    happened(thread, Happened::BackgroundStarted(Running { _task: task }))
+    happened(
+        thread,
+        Happened::BackgroundStarted(Running {
+            task,
+            base: base.clone(),
+        }),
+    )
+}
+
+pub(super) fn beside_a_start(
+    thread: &Resident,
+    background: Option<Background>,
+) -> BackgroundAtStart {
+    if background == Some(Background::Starts) {
+        BackgroundAtStart::Starts
+    } else if kind(thread) == Some(SummaryKind::BackgroundRunning) {
+        BackgroundAtStart::Runs
+    } else {
+        BackgroundAtStart::None
+    }
 }
 
 impl<B: TurnPort, M: ModelPort> BackgroundWork<B, M> {
@@ -1725,6 +1750,7 @@ impl<B: TurnPort, M: ModelPort> BackgroundWork<B, M> {
                 request: &id,
                 start_event: &start_event,
                 model: &self.model_id,
+                effort: self.effort.as_deref(),
                 role: self.role,
                 instructions: Instructions::OfASummary(SummaryInstructions {
                     segments: &self.prompt.segments,
@@ -1894,7 +1920,21 @@ where
     };
     match summary.leaving(leave) {
         Parting::Nothing => {}
-        Parting::Stop(running) => drop(running),
+        Parting::Stop(running) => {
+            let Running { task, base } = running;
+            drop(task);
+            if leave == Leave::ScopeCloses {
+                let void = SummaryVoid {
+                    request: base,
+                    reason: VoidReason::Unfinished,
+                    ending: None,
+                };
+                let _ = desk
+                    .calls
+                    .void_summary(&desk.owner, &desk.scope, &void, Tries::Once)
+                    .await;
+            }
+        }
         Parting::OnceMore(Owed::Store(store)) => {
             let _ = desk
                 .calls

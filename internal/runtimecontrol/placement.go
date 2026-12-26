@@ -121,11 +121,12 @@ func bindSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID
 		Address:           process.Address,
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO session_runtime_bindings (workspace_id, session_id, binding_id, binding_generation, runtime_id, runtime_process_id, config_generation, bound_at, updated_at)
-		SELECT $1, $2, $3, $4, $5, $6, session.config_generation, $7, $7
+		`INSERT INTO session_runtime_bindings (workspace_id, session_id, binding_id, binding_generation, runtime_id, runtime_process_id, config_generation, sends_model_efforts, bound_at, updated_at)
+		SELECT $1, $2, $3, $4, $5, $6, session.config_generation, session.needs_model_efforts, $7, $7
 		  FROM sessions session WHERE session.workspace_id = $1 AND session.id = $2
 		ON CONFLICT (workspace_id, session_id) DO UPDATE SET
 			config_generation = EXCLUDED.config_generation,
+			sends_model_efforts = EXCLUDED.sends_model_efforts,
 			config_call_id = NULL,
 			binding_id = EXCLUDED.binding_id,
 			binding_generation = EXCLUDED.binding_generation,

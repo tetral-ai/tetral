@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -71,6 +72,71 @@ func TestADatabaseOfVersionOneKeepsItsKeysAndHistoryAndTakesAKeyOfAnyProviderOfT
 		if insert(provider) == nil {
 			t.Fatalf("version two stored a key of %q", provider)
 		}
+	}
+}
+
+func TestADatabaseOfVersionTwoKeepsItsSessionsAndBindingsAndAfterVersionThreeBindsASessionThatNeedsItsEffortsOnlyToAProgramThatSendsThem(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := newEmptyPostgreSQLDatabase(t)
+	if err := migrateSchema(ctx, db, postgresqlMigrationRegistry()[:2], false); err != nil {
+		t.Fatalf("version two: %v", err)
+	}
+	run := func(statement string) error {
+		_, err := db.ExecContext(ctx, statement)
+		return err
+	}
+	const session = `INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, created_at, updated_at) VALUES ('w', '%s', 'agent', 'idle', '{}', 'a', 'v', 1, now(), now())`
+	const binding = `INSERT INTO session_runtime_bindings (workspace_id, session_id, binding_id, binding_generation, runtime_id, runtime_process_id, config_generation, bound_at, updated_at) VALUES ('w', '%s', 'b_%[1]s', 1, 'r', 'p', 1, now(), now())`
+	for _, statement := range []string{
+		`INSERT INTO workspaces (id, name, created_at) VALUES ('w', 'w', now())`,
+		`INSERT INTO agents (workspace_id, id, name, created_at, updated_at) VALUES ('w', 'a', 'agent', now(), now())`,
+		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, created_at) VALUES ('w', 'v', 'a', 1, '{}', now())`,
+		`INSERT INTO runtime_identities (runtime_id) VALUES ('r')`,
+		`INSERT INTO runtime_processes (runtime_id, runtime_process_id, registration_order, registration_receipt, address, capacity) VALUES ('r', 'p', 1, 'receipt', 'address', 4)`,
+		fmt.Sprintf(session, "before"), fmt.Sprintf(binding, "before"),
+	} {
+		if err := run(statement); err != nil {
+			t.Fatalf("%s on version two: %v", statement, err)
+		}
+	}
+	if err := MigrateSchema(ctx, db); err != nil {
+		t.Fatalf("version three: %v", err)
+	}
+	flags := func(session string) string {
+		var flags string
+		if err := db.QueryRowContext(ctx, `SELECT concat_ws(' ', COALESCE(s.model_efforts_json, 'no record'), s.needs_model_efforts, b.binding_id, b.sends_model_efforts)
+			FROM sessions s LEFT JOIN session_runtime_bindings b ON b.workspace_id = s.workspace_id AND b.session_id = s.id WHERE s.id = $1`, session).Scan(&flags); err != nil {
+			t.Fatal(err)
+		}
+		return flags
+	}
+	if got := flags("before"); got != "no record f b_before f" {
+		t.Fatalf("after version three the bound Session of version two reads %q", got)
+	}
+
+	if run(`UPDATE sessions SET needs_model_efforts = true WHERE id = 'before'`) == nil {
+		t.Fatal("a Session without a record of its efforts is stored as one that needs them")
+	}
+	if err := run(`UPDATE sessions SET model_efforts_json = '{}', needs_model_efforts = true WHERE id = 'before'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := flags("before"); got != "{} t b_before t" {
+		t.Fatalf("a bound Session that begins to need its efforts reads %q; want its binding to follow it", got)
+	}
+	for _, statement := range []string{fmt.Sprintf(session, "after"), `DELETE FROM session_runtime_bindings`} {
+		if err := run(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if run(fmt.Sprintf(binding, "before")) == nil {
+		t.Fatal("a program that names no efforts bound a Session that needs them")
+	}
+	if err := run(fmt.Sprintf(binding, "after")); err != nil {
+		t.Fatalf("a program that names no efforts cannot bind a Session that needs none: %v", err)
+	}
+	if err := run(strings.Replace(strings.Replace(fmt.Sprintf(binding, "before"), "updated_at)", "updated_at, sends_model_efforts)", 1), "now(), now())", "now(), now(), true)", 1)); err != nil {
+		t.Fatalf("a program that sends efforts cannot bind the Session that needs them: %v", err)
 	}
 }
 

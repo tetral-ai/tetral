@@ -288,7 +288,7 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 				Scope: request.GetScope(), ModelRequestID: request.GetModelRequestId(), RequestKind: requestStart.RequestKind,
 				ContextThroughMessageSequence: requestStart.ContextThroughMessageSequence,
 				StartEventID:                  eventID, StartSequence: streamPosition,
-				CountedInputIDs: requestStart.CountedInputIDs, Now: now,
+				CountedInputIDs: requestStart.CountedInputIDs, BackgroundSummaryOpen: request.BackgroundSummaryOpen, Now: now,
 			}); err != nil {
 				return err
 			}

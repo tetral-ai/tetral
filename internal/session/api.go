@@ -25,6 +25,7 @@ type VaultReferenceValidator interface {
 type AgentReference struct {
 	ID      string
 	Version *int
+	Model   *agent.ModelSelection
 }
 
 type CreateRequest struct {
@@ -55,6 +56,7 @@ type UpdateRequest struct {
 	MetadataPresent bool
 	ToolsPatch      *agent.RawArray
 	MCPServersPatch *agent.RawArray
+	Providers       ProviderSelectors
 }
 
 type DeleteResponse struct {
@@ -97,16 +99,17 @@ type SessionStats struct {
 }
 
 type SessionAgentResponse struct {
-	ID          string            `json:"id"`
-	Type        string            `json:"type"`
-	Version     int               `json:"version"`
-	Name        string            `json:"name"`
-	Model       agent.ModelConfig `json:"model"`
-	System      *string           `json:"system"`
-	Description *string           `json:"description"`
-	Tools       agent.RawArray    `json:"tools"`
-	MCPServers  agent.RawArray    `json:"mcp_servers"`
-	Multiagent  json.RawMessage   `json:"multiagent"`
+	ID           string            `json:"id"`
+	Type         string            `json:"type"`
+	Version      int               `json:"version"`
+	Name         string            `json:"name"`
+	Model        agent.ModelConfig `json:"model"`
+	EffortSource string            `json:"model_effort_source"`
+	System       *string           `json:"system"`
+	Description  *string           `json:"description"`
+	Tools        agent.RawArray    `json:"tools"`
+	MCPServers   agent.RawArray    `json:"mcp_servers"`
+	Multiagent   json.RawMessage   `json:"multiagent"`
 }
 
 func (value SessionAgentResponse) MarshalJSON() ([]byte, error) {
@@ -124,15 +127,16 @@ func (value SessionAgentResponse) MarshalJSON() ([]byte, error) {
 }
 
 type PredefinedAgentDefinition struct {
-	Type        string            `json:"type"`
-	ID          string            `json:"id"`
-	Version     int               `json:"version"`
-	Name        string            `json:"name"`
-	Description *string           `json:"description"`
-	Model       agent.ModelConfig `json:"model"`
-	System      *string           `json:"system"`
-	Tools       agent.RawArray    `json:"tools"`
-	MCPServers  agent.RawArray    `json:"mcp_servers"`
+	Type         string            `json:"type"`
+	ID           string            `json:"id"`
+	Version      int               `json:"version"`
+	Name         string            `json:"name"`
+	Description  *string           `json:"description"`
+	Model        agent.ModelConfig `json:"model"`
+	EffortSource string            `json:"model_effort_source"`
+	System       *string           `json:"system"`
+	Tools        agent.RawArray    `json:"tools"`
+	MCPServers   agent.RawArray    `json:"mcp_servers"`
 }
 
 type ThreadResponse struct {
@@ -157,15 +161,16 @@ type ThreadUsage struct {
 }
 
 type ThreadAgentResponse struct {
-	ID          string                 `json:"id"`
-	Type        string                 `json:"type"`
-	Version     int                    `json:"version"`
-	Name        string                 `json:"name"`
-	Model       ThreadAgentModelConfig `json:"model"`
-	System      *string                `json:"system"`
-	Description *string                `json:"description"`
-	Tools       agent.RawArray         `json:"tools"`
-	MCPServers  agent.RawArray         `json:"mcp_servers"`
+	ID           string            `json:"id"`
+	Type         string            `json:"type"`
+	Version      int               `json:"version"`
+	Name         string            `json:"name"`
+	Model        agent.ModelConfig `json:"model"`
+	EffortSource string            `json:"model_effort_source"`
+	System       *string           `json:"system"`
+	Description  *string           `json:"description"`
+	Tools        agent.RawArray    `json:"tools"`
+	MCPServers   agent.RawArray    `json:"mcp_servers"`
 }
 
 func (value ThreadAgentResponse) MarshalJSON() ([]byte, error) {
@@ -175,22 +180,18 @@ func (value ThreadAgentResponse) MarshalJSON() ([]byte, error) {
 	}
 	if value.Type == threadagent.TypeInline {
 		return json.Marshal(struct {
-			Type        string                 `json:"type"`
-			Name        string                 `json:"name"`
-			Model       ThreadAgentModelConfig `json:"model"`
-			System      *string                `json:"system"`
-			Description *string                `json:"description"`
-			Tools       agent.RawArray         `json:"tools"`
-			MCPServers  agent.RawArray         `json:"mcp_servers"`
-		}{value.Type, value.Name, value.Model, value.System, value.Description, tools, value.MCPServers})
+			Type         string            `json:"type"`
+			Name         string            `json:"name"`
+			Model        agent.ModelConfig `json:"model"`
+			EffortSource string            `json:"model_effort_source"`
+			System       *string           `json:"system"`
+			Description  *string           `json:"description"`
+			Tools        agent.RawArray    `json:"tools"`
+			MCPServers   agent.RawArray    `json:"mcp_servers"`
+		}{value.Type, value.Name, value.Model, value.EffortSource, value.System, value.Description, tools, value.MCPServers})
 	}
 	type response ThreadAgentResponse
 	projected := response(value)
 	projected.Tools = tools
 	return json.Marshal(projected)
-}
-
-type ThreadAgentModelConfig struct {
-	ID                  string `json:"id"`
-	ContextWindowTokens *int64 `json:"context_window_tokens,omitempty"`
 }

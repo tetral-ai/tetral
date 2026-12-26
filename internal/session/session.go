@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -70,6 +71,8 @@ type Session struct {
 	AgentVersion         int
 	VaultIDs             []string
 	ReviewerInstructions *string
+	Efforts              *agent.SessionEfforts
+	NeedsEfforts         bool
 	Usage                Usage
 	RunningSince         *time.Time
 	ActiveSecondsTotal   float64

@@ -53,6 +53,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     let toolsets = SessionConfig {
         generation: ConfigGeneration(1),
         model: "anthropic/claude-sonnet-5-5".to_owned(),
+        effort: None,
         context_window_tokens: None,
         system: Some("Operate.".to_owned()),
         drives: vec![],
@@ -127,6 +128,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     let listed = SessionConfig {
         generation: ConfigGeneration(1),
         model: "anthropic/claude-opus-5-5".to_owned(),
+        effort: Some("max".into()),
         context_window_tokens: Some(TokenCount(200_000)),
         system: Some("Lead the team.".to_owned()),
         drives: vec![],
@@ -136,6 +138,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 name: "scout".to_owned(),
                 description: Some("Finds the code.".to_owned()),
                 model: "anthropic/claude-haiku-5-5".to_owned(),
+                effort: Some("high".into()),
                 context_window_tokens: Some(TokenCount(64_000)),
                 system: Some("Search.".to_owned()),
                 tool_policy: Box::new(ToolPolicy {
@@ -162,6 +165,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 name: "fixer".to_owned(),
                 description: None,
                 model: "openai/gpt-6.2-astra".to_owned(),
+                effort: None,
                 context_window_tokens: None,
                 system: None,
                 tool_policy: Box::default(),
@@ -183,6 +187,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     let large_number = SessionConfig {
         generation: ConfigGeneration(1),
         model: "anthropic/claude-opus-5-5".to_owned(),
+        effort: None,
         context_window_tokens: None,
         system: Some("Bound it.".to_owned()),
         drives: vec![],
@@ -201,6 +206,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
             name: "gauge".to_owned(),
             description: None,
             model: "anthropic/claude-haiku-5-5".to_owned(),
+            effort: None,
             context_window_tokens: None,
             system: Some("Gauge.".to_owned()),
             tool_policy: Box::new(ToolPolicy {

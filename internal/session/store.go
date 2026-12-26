@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -41,6 +42,9 @@ type Transaction interface {
 	GetProviderCredentialForAdmission(ctx context.Context, credentialID string, boundVaultIDs []string) (*ProviderCredentialForAdmission, error)
 	ListSessionBoundCredentials(ctx context.Context, sessionID string) ([]string, error)
 	InsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error
+	ListSelectedCredentials(ctx context.Context, sessionID string) (map[string]SelectedCredential, error)
+	ReplaceSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error
+	HasUnfinishedWork(ctx context.Context, sessionID string) (bool, error)
 	ArchiveSession(ctx context.Context, sessionID string, archivedAt time.Time) (*Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 
@@ -131,7 +135,14 @@ type UpdateSession struct {
 	MetadataPatch      map[string]*string
 	MetadataPresent    bool
 	RuntimeAgentConfig *RuntimeAgentConfig
+	Efforts            *agent.SessionEfforts
+	NeedsEfforts       bool
 	UpdatedAt          time.Time
+}
+
+type SelectedCredential struct {
+	ID         string
+	EndpointID string
 }
 
 type SessionProviderAuthAdmission struct {

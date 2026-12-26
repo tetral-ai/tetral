@@ -68,6 +68,7 @@ type agentReferenceHTTPRequest struct {
 	Type    json.RawMessage `json:"type"`
 	ID      json.RawMessage `json:"id"`
 	Version json.RawMessage `json:"version,omitempty"`
+	Model   json.RawMessage `json:"model,omitempty"`
 }
 
 type strictSessionJSONString string
@@ -314,6 +315,16 @@ func (h *SessionHandler) updateSession(w http.ResponseWriter, r *http.Request) {
 				writeError(w, r, err)
 				return
 			}
+		case "providers":
+			providers, _, err := parseSessionProviderSelectors(value)
+			if err == nil && len(providers) == 0 {
+				err = &ValidationError{Message: "providers must name the provider whose credential changes"}
+			}
+			if err != nil {
+				writeError(w, r, err)
+				return
+			}
+			request.Providers = providers
 		default:
 			writeError(w, r, &ValidationError{Message: "field is immutable"})
 			return
@@ -537,8 +548,11 @@ func parseSessionAgentReference(raw json.RawMessage) (session.AgentReference, er
 	if err != nil {
 		return session.AgentReference{}, err
 	}
-	if hasType && agentType != "agent" {
-		return session.AgentReference{}, &ValidationError{Message: "agent.type must be agent"}
+	if hasType && agentType != "agent" && agentType != "agent_with_overrides" {
+		return session.AgentReference{}, &ValidationError{Message: "agent.type must be agent or agent_with_overrides"}
+	}
+	if len(ref.Model) > 0 && agentType != "agent_with_overrides" {
+		return session.AgentReference{}, &ValidationError{Message: "agent.model needs agent.type agent_with_overrides"}
 	}
 	agentID, _, err = parseRequiredSessionJSONString(ref.ID, "agent.id")
 	if err != nil {
@@ -551,7 +565,15 @@ func parseSessionAgentReference(raw json.RawMessage) (session.AgentReference, er
 	if agentID == "" {
 		return session.AgentReference{}, &ValidationError{Message: "agent.id is required"}
 	}
-	return session.AgentReference{ID: agentID, Version: version}, nil
+	reference := session.AgentReference{ID: agentID, Version: version}
+	if len(ref.Model) > 0 {
+		model, err := agent.DecodeModel("agent.model", ref.Model)
+		if err != nil {
+			return session.AgentReference{}, err
+		}
+		reference.Model = &model
+	}
+	return reference, nil
 }
 
 func parseRequiredSessionJSONString(raw json.RawMessage, field string) (string, bool, error) {

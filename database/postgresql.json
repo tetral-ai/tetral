@@ -3608,6 +3608,13 @@
     },
     {
       "table": "session_runtime_bindings",
+      "name": "sends_model_efforts",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "session_runtime_bindings",
       "name": "session_id",
       "type": "text",
       "not_null": true
@@ -4505,6 +4512,12 @@
     },
     {
       "table": "session_threads",
+      "name": "background_summary_binding_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
       "name": "background_summary_failures",
       "type": "integer",
       "not_null": true,
@@ -5108,6 +5121,19 @@
       "type": "text",
       "not_null": true,
       "default": "'{}'::text"
+    },
+    {
+      "table": "sessions",
+      "name": "model_efforts_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "sessions",
+      "name": "needs_model_efforts",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
     },
     {
       "table": "sessions",
@@ -7196,6 +7222,11 @@
     },
     {
       "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_sends_model_efforts_fk",
+      "definition": "FOREIGN KEY (workspace_id, session_id, sends_model_efforts) REFERENCES sessions(workspace_id, id, needs_model_efforts) ON UPDATE CASCADE ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_bindings",
       "name": "session_runtime_bindings_workspace_id_session_id_fkey",
       "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
     },
@@ -7848,6 +7879,16 @@
       "table": "sessions",
       "name": "sessions_lifecycle_state_shape",
       "definition": "CHECK ((lifecycle_state = ANY (ARRAY['admitted'::text, 'active'::text, 'archiving'::text, 'archived'::text, 'deleted'::text])))"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_model_efforts_shape",
+      "definition": "CHECK (((NOT needs_model_efforts) OR (model_efforts_json IS NOT NULL)))"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_needs_model_efforts_key",
+      "definition": "UNIQUE (workspace_id, id, needs_model_efforts)"
     },
     {
       "table": "sessions",

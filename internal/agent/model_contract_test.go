@@ -51,7 +51,7 @@ func TestTheFileListsTheLineupOnlyWhereARequestNamesAModelAndAnAnswerNamesAModel
 	}
 
 	requests, responses := operationsReaching(file, requestModelSchema)
-	if want := []string{"POST /v1/agents", "POST /v1/agents/{agent_id}"}; !slices.Equal(requests, want) {
+	if want := []string{"POST /v1/agents", "POST /v1/agents/{agent_id}", "POST /v1/sessions"}; !slices.Equal(requests, want) {
 		t.Errorf("the requests that name a model of the lineup are %v; want %v", requests, want)
 	}
 	if len(responses) != 0 {
@@ -74,7 +74,8 @@ func TestTheFileListsTheLineupOnlyWhereARequestNamesAModelAndAnAnswerNamesAModel
 	}
 	item := func(id string, line any) any {
 		return map[string]any{"id": id, "type": "model", "display_name": "A model", "created_at": "2027-01-01T00:00:00Z", "max_tokens": json.Number("1000"),
-			"max_input_tokens": json.Number("100000"), "lifecycle": "active", "deprecated_at": nil, "retires_at": nil, "line": line}
+			"max_input_tokens": json.Number("100000"), "lifecycle": "active", "deprecated_at": nil, "retires_at": nil, "line": line,
+			"effort": map[string]any{"levels": []any{map[string]any{"type": "low"}}, "default": nil, "default_policy": "endpoint"}}
 	}
 	if err := models.Validate(item("acme/model-of-a-later-release", "mythos")); err != nil {
 		t.Errorf("a model of /v1/models that a later release adds, in a line it adds: %v; want it read", err)

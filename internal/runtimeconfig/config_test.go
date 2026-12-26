@@ -19,6 +19,7 @@ type builderSession struct {
 	mainAgent string
 	installed string
 	reviewer  string
+	efforts   string
 	drives    [][2]string
 	listed    []listedVersion
 }
@@ -74,12 +75,13 @@ func TestBuildSessionConfigMatchesItsGoldenTextOnEveryBuild(t *testing.T) {
 		},
 		{
 			name: "listed_agents",
-			mainAgent: `{"name":"lead","description":"Leads the team.","model":"anthropic/claude-opus-5-5","context_window_tokens":200000,"system":"Lead the team.","tools":[],"mcp_servers":[],` +
+			mainAgent: `{"name":"lead","description":"Leads the team.","model":"anthropic/claude-opus-5-5@low","context_window_tokens":200000,"system":"Lead the team.","tools":[],"mcp_servers":[],` +
 				`"multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","inline_agents":{"type":"enabled"},"predefined_agents":[{"type":"agent","id":"agent_listed_scout","version":2},{"type":"self"},{"type":"agent","id":"agent_listed_fixer","version":1}]}}}`,
 			installed: `{"tools":[],"mcp_servers":[]}`,
+			efforts:   `{"main":{"level":"max","source":"explicit"},"listed":[{"agent_id":"agent_listed_scout","version":2,"level":"high","source":"explicit"},{"agent_id":"agent_listed_fixer","version":1,"source":"provider"}]}`,
 			listed: []listedVersion{
 				{agentID: "agent_listed_scout", version: 1, config: `{"name":"old-scout","model":"anthropic/claude-haiku-5-5","system":"Outdated.","tools":[]}`},
-				{agentID: "agent_listed_scout", version: 2, config: `{"name":"scout","description":"Finds the code.","model":"anthropic/claude-haiku-5-5","context_window_tokens":64000,"system":"Search.","tools":[{"type":"tetral_agent_toolset"}],"mcp_servers":[{"type":"url","name":"docs","url":"https://docs.example/mcp"}]}`},
+				{agentID: "agent_listed_scout", version: 2, config: `{"name":"scout","description":"Finds the code.","model":"anthropic/claude-haiku-5-5@high","context_window_tokens":64000,"system":"Search.","tools":[{"type":"tetral_agent_toolset"}],"mcp_servers":[{"type":"url","name":"docs","url":"https://docs.example/mcp"}]}`},
 				{agentID: "agent_listed_fixer", version: 1, config: `{"name":"fixer","model":"openai/gpt-6.2-astra","system":null,"description":null,"tools":[],"mcp_servers":[]}`},
 			},
 		},
@@ -126,7 +128,7 @@ func seedBuilderSession(t *testing.T, admin *sql.DB, s builderSession) {
 		}
 	}
 	exec(`UPDATE agent_versions SET config_json=$2 WHERE workspace_id='default' AND id=$1`, "agv_"+sessionID, s.mainAgent)
-	exec(`UPDATE sessions SET installed_tools_json=$2, reviewer_instructions=NULLIF($3,'') WHERE workspace_id='default' AND id=$1`, sessionID, s.installed, s.reviewer)
+	exec(`UPDATE sessions SET installed_tools_json=$2, reviewer_instructions=NULLIF($3,''), model_efforts_json=NULLIF($4,'') WHERE workspace_id='default' AND id=$1`, sessionID, s.installed, s.reviewer, s.efforts)
 	for _, drive := range s.drives {
 		exec(`INSERT INTO drives (workspace_id, drive_id) VALUES ('default', $1) ON CONFLICT DO NOTHING`, drive[0])
 		exec(`INSERT INTO session_drive_bindings (workspace_id, session_id, drive_id, access) VALUES ('default', $1, $2, $3)`, sessionID, drive[0], drive[1])

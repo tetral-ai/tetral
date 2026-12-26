@@ -19,8 +19,8 @@ use tetral_runtime_core::ports::review_port::{
     ClosedOut, Ensured, Opened, ReviewAdmission, ReviewRecord, ReviewerClose, ReviewerEnd,
 };
 use tetral_runtime_core::ports::turn_port::{
-    RequestEnd, RequestErrorKind, RequestKind, RequestOutcome, RequestStart, Unfinished,
-    WriteAnswer,
+    BackgroundAtStart, RequestEnd, RequestErrorKind, RequestKind, RequestOutcome, RequestStart,
+    Unfinished, WriteAnswer,
 };
 use tetral_runtime_core::ports::{MachineToolPort, ModelPort, ReviewPort, TurnPort};
 use tetral_runtime_core::review::answer::{
@@ -690,6 +690,7 @@ fn a_request_of_a_review_starts_under_its_kind_and_one_that_did_not_finish_ends_
                             kind,
                             through: ContextSequence(5),
                             counted: Vec::new(),
+                            background: BackgroundAtStart::None,
                         },
                     )
                     .await
@@ -833,10 +834,10 @@ fn a_request_of_a_review_reaches_the_gateway_as_a_review_with_its_effort_its_one
                         request: &ModelRequestId("mreq_review_1".to_owned()),
                         start_event: &EventId("evt_start".to_owned()),
                         model: "openai/gpt-6-luna",
+                        effort: Some("low"),
                         role: ThreadRole::Reviewer,
                         instructions: Instructions::OfAReview(ReviewInstructions {
                             text: "The policy.\n\nThe guide.",
-                            effort: "low",
                             answer_schema: answer_schema(),
                             command: command.as_ref(),
                         }),

@@ -59,9 +59,6 @@ func TestDecodeCreateAgentAcceptsMinimalBody(t *testing.T) {
 	if request.Name != "demo" || request.Model != "anthropic/claude-opus-5-5" {
 		t.Fatalf("decoded request = %+v", request)
 	}
-	if request.ModelVariant != "" {
-		t.Fatalf("ModelVariant = %q; want empty reserved variant", request.ModelVariant)
-	}
 	if request.System != nil || request.Description != nil {
 		t.Fatalf("omitted nullable strings should be nil: %+v", request)
 	}
@@ -93,24 +90,6 @@ func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
 	}
 	if request.Metadata["team"] != "core" {
 		t.Fatalf("metadata not decoded: %+v", request.Metadata)
-	}
-}
-
-func TestDecodeCreateAgentKeepsTheModelOfAModelObjectAndNoVariant(t *testing.T) {
-	t.Parallel()
-	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"object","model":{"id":"openai/gpt-6.2-astra"}}`))
-	if err != nil {
-		t.Fatalf("DecodeCreateAgentRequest(model object): %v", err)
-	}
-	if request.Model != "openai/gpt-6.2-astra" || request.ModelVariant != "" {
-		t.Fatalf("model = %q with the variant %q; want the canonical provider/model id and no variant", request.Model, request.ModelVariant)
-	}
-	data, err := json.Marshal(request.AgentConfig)
-	if err != nil {
-		t.Fatalf("marshal public config: %v", err)
-	}
-	if strings.Contains(string(data), "model_variant") {
-		t.Fatalf("public AgentConfig JSON leaked model_variant: %s", data)
 	}
 }
 
@@ -190,17 +169,6 @@ func TestDecodeCreateAgentRejectsUnapprovedModelIDs(t *testing.T) {
 				t.Fatalf("error %q must mention model", err.Error())
 			}
 		})
-	}
-}
-
-func TestValidateAndCanonicalizeConfigRejectsInternalModelVariant(t *testing.T) {
-	t.Parallel()
-	_, err := ValidateAndCanonicalizeConfig(AgentConfig{Name: "x", Model: "openai/gpt-6.2-astra", ModelVariant: "fast"})
-	if err == nil {
-		t.Fatal("expected internal model variant to reject")
-	}
-	if !strings.Contains(err.Error(), "variant") {
-		t.Fatalf("error %q must mention variant", err.Error())
 	}
 }
 
@@ -907,9 +875,9 @@ func TestAModelsContextWindowIsAnIntegerFromTheLeastWindowToTheModelsOwn(t *test
 			t.Fatalf("the model %s is stored as %s and read back with the context window %v, %v; want %v", model, stored, again.ContextWindowTokens, err, window)
 		}
 		shown, err := json.Marshal(Agent{ID: "agent_1", Type: "agent", Version: 1, AgentConfig: request.AgentConfig})
-		want := `"model":{"id":"` + request.Model + `"}`
+		want := `"model":{"id":"` + request.Model + `"`
 		if window != nil {
-			want = fmt.Sprintf(`"model":{"id":%q,"context_window_tokens":%d}`, request.Model, *window)
+			want = fmt.Sprintf(`"model":{"id":%q,"context_window_tokens":%d`, request.Model, *window)
 		}
 		if err != nil || !strings.Contains(string(shown), want) || strings.Count(string(shown), "context_window_tokens") != strings.Count(want, "context_window_tokens") {
 			t.Fatalf("the agent of the model %s is shown as %s, %v; want it to hold %s and its context window nowhere else", model, shown, err, want)

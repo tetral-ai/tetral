@@ -1100,6 +1100,7 @@ export interface WriteEventRequest {
   preallocatedEventId?: string | undefined;
   runInputIds: string[];
   countedInputIds: string[];
+  backgroundSummaryOpen?: boolean | undefined;
 }
 
 export interface RuntimeToolDeclaration {
@@ -11860,6 +11861,7 @@ function createBaseWriteEventRequest(): WriteEventRequest {
     preallocatedEventId: undefined,
     runInputIds: [],
     countedInputIds: [],
+    backgroundSummaryOpen: undefined,
   };
 }
 
@@ -11900,6 +11902,9 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
     }
     for (const v of message.countedInputIds) {
       writer.uint32(170).string(v!);
+    }
+    if (message.backgroundSummaryOpen !== undefined) {
+      writer.uint32(176).bool(message.backgroundSummaryOpen);
     }
     return writer;
   },
@@ -12007,6 +12012,14 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
           message.countedInputIds.push(reader.string());
           continue;
         }
+        case 22: {
+          if (tag !== 176) {
+            break;
+          }
+
+          message.backgroundSummaryOpen = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -12074,6 +12087,11 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
         : globalThis.Array.isArray(object?.counted_input_ids)
         ? object.counted_input_ids.map((e: any) => globalThis.String(e))
         : [],
+      backgroundSummaryOpen: isSet(object.backgroundSummaryOpen)
+        ? globalThis.Boolean(object.backgroundSummaryOpen)
+        : isSet(object.background_summary_open)
+        ? globalThis.Boolean(object.background_summary_open)
+        : undefined,
     };
   },
 
@@ -12115,6 +12133,9 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
     if (message.countedInputIds?.length) {
       obj.countedInputIds = message.countedInputIds;
     }
+    if (message.backgroundSummaryOpen !== undefined) {
+      obj.backgroundSummaryOpen = message.backgroundSummaryOpen;
+    }
     return obj;
   },
 
@@ -12142,6 +12163,7 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
     message.preallocatedEventId = object.preallocatedEventId ?? undefined;
     message.runInputIds = object.runInputIds?.map((e) => e) || [];
     message.countedInputIds = object.countedInputIds?.map((e) => e) || [];
+    message.backgroundSummaryOpen = object.backgroundSummaryOpen ?? undefined;
     return message;
   },
 };

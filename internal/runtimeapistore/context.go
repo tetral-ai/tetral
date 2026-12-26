@@ -75,6 +75,10 @@ func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrol
 		if err := closeLoadedThreadScriptsTx(ctx, tx, request.GetScope(), s.now()); err != nil {
 			return err
 		}
+		phase = "background_summary"
+		if err := runtimecontrol.BackgroundSummaryEndedTx(ctx, tx, request.GetScope()); err != nil {
+			return err
+		}
 		phase = "durable_rows"
 		var err error
 		response, contents, err = s.loadThreadRowsTx(ctx, tx, request.GetScope(), request.GetDeveloperMessageBudgetBytes())
