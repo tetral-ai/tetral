@@ -50,9 +50,9 @@ describe("Gateway model catalog", () => {
       "anthropic/claude-sonnet-5-5": ["claude-sonnet-5-5", "anthropic", "anthropic", ["anthropic-api-key"], ["https://api.anthropic.com"], true],
       "anthropic/claude-haiku-5-5": ["claude-haiku-5-5", "anthropic", "anthropic", ["anthropic-api-key"], ["https://api.anthropic.com"], true],
       "deepseek/deepseek-flash": ["deepseek-flash", "deepseek", "openai-compatible", ["deepseek-api-key"], ["https://api.deepseek.com"], true],
-      "moonshotai/kimi-k3.1-pro": ["k3.1-pro", "moonshotai", "anthropic", ["moonshotai-code-api-key"], ["https://api.kimi.com/coding/v1"], false],
+      "moonshotai/kimi-k3.1-pro": ["k3.1-pro", "moonshotai", "anthropic", ["moonshotai-api-key", "moonshotai-code-api-key"], ["https://api.kimi.com/coding/v1"], false],
       "moonshotai/kimi-k3.2-flash": ["k3.2-flash", "moonshotai", "anthropic", ["moonshotai-code-api-key"], ["https://api.kimi.com/coding/v1"], false],
-      "zai/glm-5.4": ["glm-5.4", "zai", "openai-compatible", ["zai-coding-api-key"], ["https://api.z.ai/api/coding/paas/v4"], false],
+      "zai/glm-5.4": ["glm-5.4", "zai", "openai-compatible", ["zai-api-key", "zai-coding-api-key"], ["https://api.z.ai/api/coding/paas/v4"], false],
       "stepfun/step-5": ["step-5", "stepfun", "openai-compatible", ["stepfun-api-key"], ["https://api.stepfun.com/v1"], true],
       "minimax/minimax-m4": ["MiniMax-M4", "minimax", "anthropic", ["minimax-api-key"], ["https://api.minimax.cn/anthropic/v1"], true],
     });

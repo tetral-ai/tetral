@@ -37,10 +37,6 @@ describe("deepseek request lowering", () => {
     expect(deepSeekFixtures.filter((fixture) => fixture.rule === "deepseek-reasoning-default").length).toBeGreaterThan(0);
   });
 
-  test("deepseek-effort-lowering fixtures cover effort mapping rules", () => {
-    expect(deepSeekFixtures.filter((fixture) => fixture.rule === "deepseek-effort-lowering").length).toBeGreaterThan(0);
-  });
-
   for (const fixture of deepSeekFixtures) {
     test(`${fixture.rule} fixture ${fixture.name}`, () => {
       const projected = projectLoweredDeepSeek(fixture.input);

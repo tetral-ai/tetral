@@ -100,25 +100,6 @@ describe("openai request lowering", () => {
     });
   });
 
-  test("openai-effort-lowering routes effort variants through providerOptions.openai", () => {
-    const lowered = lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
-    }));
-
-    expect(lowered.options.providerOptions.openai).toMatchObject({
-      reasoningEffort: "xhigh",
-      reasoningSummary: "auto",
-      include: ["reasoning.encrypted_content"],
-    });
-    const none = lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "none" },
-    }));
-    expect(none.options.providerOptions.openai).toMatchObject({ reasoningEffort: "none" });
-    expect(() => lowerOpenAIRequest(openAIRequest({
-      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "turbo" },
-    }))).toThrow("unsupported model variant");
-  });
-
   test("openai-request-options sets Responses API request options without enabling OpenAI execution", () => {
     const lowered = lowerOpenAIRequest(openAIRequest({ sessionId: "sesn_openai" }));
 

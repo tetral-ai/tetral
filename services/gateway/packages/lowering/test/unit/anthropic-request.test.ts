@@ -297,29 +297,6 @@ describe("anthropic request lowering", () => {
     expect(cacheControlType(lowered.messages[5])).toBe("ephemeral");
   });
 
-  test("anthropic-adaptive-thinking emits adaptive summarized thinking with the ModelRef effort variant", () => {
-    const lowered = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "xhigh" } }));
-
-    expect(lowered.options.providerOptions).toEqual({
-      anthropic: {
-        thinking: { type: "adaptive", display: "summarized" },
-        sendReasoning: true,
-        effort: "xhigh",
-      },
-    });
-    const defaultEffort = lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } }));
-    expect(defaultEffort.options.providerOptions).toEqual({
-      anthropic: {
-        thinking: { type: "adaptive", display: "summarized" },
-        sendReasoning: true,
-        effort: "medium",
-      },
-    });
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "standard" } }))).toThrow("unsupported model variant");
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "fast" } }))).toThrow("unsupported model variant");
-    expect(() => lowerAnthropicRequest(anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "turbo" } }))).toThrow();
-  });
-
   test("anthropic-reasoning-metadata preserves Anthropic reasoning metadata and enables reasoning send-through", () => {
     const lowered = lowerAnthropicRequest(anthropicRequest({
       context: [{

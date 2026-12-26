@@ -286,44 +286,37 @@ describe("Gateway protocol bounds", () => {
 		}
 	});
 
-	test("a request names an effort only when it is a reviewer thread's, and no longer than an identifier", () => {
+	test("a request of any kind may name an effort, no longer than an identifier", () => {
 		const refusal = {
 			ok: false,
 			message: "invalid internal request",
 			code: "unsupported_model_variant",
 			member: "model.variant",
 		} as const;
-		const named = (requestKind: ProviderRequestKind, variant: string) =>
-			validateProviderRequest(
-				validProviderRequest({
-					requestKind,
-					model: { providerId: "openai", modelId: "gpt-6-luna", variant },
-					outputSchemaJson:
-						requestKind ===
-						ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER
-							? approvalReviewerOutputSchemaJson
-							: undefined,
-				}),
-			);
-		for (const requestKind of [
-			ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
-			ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION,
-		]) {
-			expect(named(requestKind, "low")).toEqual({ ok: true });
-			expect(named(requestKind, "an effort that no model lists")).toEqual({
-				ok: true,
-			});
-			expect(named(requestKind, "e".repeat(128))).toEqual({ ok: true });
-			expect(named(requestKind, "e".repeat(129))).toEqual(refusal);
-			expect(named(requestKind, "é".repeat(64))).toEqual({ ok: true });
-			expect(named(requestKind, `${"é".repeat(64)}e`)).toEqual(refusal);
-		}
 		for (const requestKind of [
 			ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST,
 			ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY,
+			ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+			ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION,
 		]) {
-			expect(named(requestKind, "")).toEqual({ ok: true });
-			expect(named(requestKind, "low")).toEqual(refusal);
+			const named = (variant: string) =>
+				validateProviderRequest(
+					validProviderRequest({
+						requestKind,
+						model: { providerId: "openai", modelId: "gpt-6-luna", variant },
+						outputSchemaJson:
+							requestKind ===
+							ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER
+								? approvalReviewerOutputSchemaJson
+								: undefined,
+					}),
+				);
+			for (const variant of ["", "low", "e".repeat(128), "é".repeat(64)]) {
+				expect(named(variant)).toEqual({ ok: true });
+			}
+			for (const variant of ["e".repeat(129), `${"é".repeat(64)}e`]) {
+				expect(named(variant)).toEqual(refusal);
+			}
 		}
 	});
 

@@ -114,16 +114,6 @@ describe("moonshotai Kimi request lowering", () => {
     });
   });
 
-  test("kimi-beta-effort-absence sends no beta, effort, or thinking fields", () => {
-    const lowered = lowerKimiRequest(kimiRequest({
-      model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "max" },
-    }));
-
-    expect(lowered.options.headers).toEqual({});
-    expect(lowered.options.providerOptions.anthropic).not.toHaveProperty("effort");
-    expect(lowered.options.providerOptions.anthropic).not.toHaveProperty("thinking");
-  });
-
   test("kimi-sampling-defaults freezes K3 sampling to provider defaults", () => {
     const lowered = lowerKimiRequest(kimiRequest());
 

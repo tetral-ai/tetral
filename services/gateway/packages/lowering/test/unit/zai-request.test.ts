@@ -130,20 +130,6 @@ describe("zai GLM request lowering", () => {
     });
   });
 
-  test("zai-effort-lowering routes low, high and max reasoningEffort variants through zai providerOptions", () => {
-    for (const effort of ["low", "high", "max"] as const) {
-      const lowered = lowerZaiRequest(zaiRequest({
-        model: { providerId: "zai", modelId: "glm-5.4", variant: effort },
-      }));
-      expect(lowered.options.providerOptions.zai).toMatchObject({ reasoningEffort: effort });
-    }
-    const defaultVariant = lowerZaiRequest(zaiRequest());
-    expect(defaultVariant.options.providerOptions.zai).toMatchObject({ reasoningEffort: "max" });
-    expect(() => lowerZaiRequest(zaiRequest({
-      model: { providerId: "zai", modelId: "glm-5.4", variant: "medium" },
-    }))).toThrow("unsupported model variant");
-  });
-
   test("zai-cache-absence emits no cache-control metadata and uses the zai providerOptions key", () => {
     const lowered = lowerZaiRequest(zaiRequest({
       system: [

@@ -5,7 +5,7 @@ import {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { reviewerThreadRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { normalizeProviderError } from "@tetral/gateway-lowering/src/errors.js";
-import { lookupGatewayModel } from "./catalog.js";
+import { GatewayStandardRoutes, lookupGatewayModel } from "./catalog.js";
 import { decryptAES256GCM } from "./crypto.js";
 import { endpointRoute } from "./endpoints.js";
 import type { EndpointBinding, EndpointRoute, ProviderEndpoints } from "./endpoints.js";
@@ -389,7 +389,10 @@ export class ProviderCredentialResolver {
     if (binding !== undefined && endpoint === undefined) {
       return credentialUnavailable("the endpoint the key is bound to does not admit this request");
     }
-    const supplyMode = apiKeySupplyMode(entry.supplyProviderId);
+    const standard = GatewayStandardRoutes[entry.providerId];
+    const supplyMode = standard !== undefined && standard.baseURL === endpoint?.baseURL
+      ? standard.supplyMode
+      : apiKeySupplyMode(entry.supplyProviderId);
     if (supplyMode === undefined) {
       return credentialUnavailable();
     }

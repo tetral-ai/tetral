@@ -6,13 +6,15 @@ export const MoonshotKimiRuleIds = [
   "kimi-content-media-lowering",
   "kimi-cache-placement",
   "kimi-tool-streaming",
-  "kimi-beta-effort-absence",
+  "kimi-effort-lowering",
   "kimi-sampling-defaults",
   "kimi-schema-lowering",
   "kimi-error-mapping",
   "kimi-terminal-cache-usage",
   "kimi-output-cap",
 ] as const;
+
+export const MoonshotKimiEfforts = ["low", "high", "max"] as const;
 
 export const MoonshotKimiK31ProRules: ProviderRules = {
   ruleIds: MoonshotKimiRuleIds,
@@ -35,7 +37,12 @@ export const MoonshotKimiK31ProRules: ProviderRules = {
     lastNonSystemMessages: 2,
   },
   supportedMedia: modelMediaSupport("moonshotai", "kimi-k3.1-pro"),
-  effort: undefined,
+  effort: {
+    allowed: MoonshotKimiEfforts,
+    noEffortVariants: [""],
+    providerKey: "anthropic",
+    providerOptionKey: "effort",
+  },
   requestOptions: undefined,
   toolOptions: undefined,
   providerOptions: {
@@ -61,4 +68,52 @@ export const MoonshotKimiK32FlashRules: ProviderRules = {
   ...MoonshotKimiK31ProRules,
   modelId: "kimi-k3.2-flash",
   supportedMedia: modelMediaSupport("moonshotai", "kimi-k3.2-flash"),
+};
+
+export const MoonshotKimiChatRuleIds = [
+  "kimi-chat-media-lowering",
+  "kimi-chat-reasoning-remap",
+  "kimi-chat-effort-lowering",
+  "kimi-chat-cache-absence",
+  "kimi-chat-sampling-defaults",
+  "kimi-chat-schema-lowering",
+  "kimi-chat-error-mapping",
+  "kimi-chat-output-cap",
+] as const;
+
+export const MoonshotKimiK31ProChatRules: ProviderRules = {
+  ruleIds: MoonshotKimiChatRuleIds,
+  providerId: "moonshotai",
+  modelId: "kimi-k3.1-pro",
+  providerFamily: "openai-compatible",
+  reasoning: {
+    strategy: "provider-options",
+    providerKey: "moonshotai",
+    fieldName: "reasoning_content",
+    ensureAssistantReasoning: true,
+  },
+  scrubToolCallIds: false,
+  cacheControl: undefined,
+  supportedMedia: modelMediaSupport("moonshotai", "kimi-k3.1-pro"),
+  effort: {
+    allowed: MoonshotKimiEfforts,
+    noEffortVariants: [""],
+    providerKey: "moonshotai",
+    providerOptionKey: "reasoningEffort",
+  },
+  requestOptions: undefined,
+  toolOptions: undefined,
+  providerOptions: {},
+  dynamicProviderOptions: undefined,
+  headers: {},
+  sampling: {
+    temperature: undefined,
+    topP: undefined,
+    topK: undefined,
+  },
+  maxOutputTokens: "clamp",
+  maxOutputTokensField: "max_completion_tokens",
+  schemaStrategy: "moonshot",
+  structuredOutputStrategy: "unsupported",
+  providerSpecificErrorRules: [],
 };
