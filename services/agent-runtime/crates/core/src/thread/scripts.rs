@@ -63,7 +63,7 @@ use crate::tools::script_catalog::{
     CUSTOM, Catalog, Listing, NOT_AVAILABLE, SourceListing, path_of, searched, searched_namespace,
 };
 use crate::tools::script_drive_sync::DriveSyncAccumulator;
-use crate::tools::script_output::{BufferedOutput, Output, received};
+use crate::tools::script_output::{BufferedOutput, received};
 use crate::tools::script_result::{Status, failed_with, not_running, not_started, rendered};
 
 const COMPONENT: &str = "agent-runtime";
@@ -1118,10 +1118,11 @@ where
     let Some(script) = thread.scripts.script(&reported.execution) else {
         return Ok(());
     };
-    let output = match script.watched_output.take() {
-        Some(kept) => kept.ended_with(items),
-        None => Output::whole(items),
-    };
+    let output = script
+        .watched_output
+        .take()
+        .unwrap_or_default()
+        .ended_with(items);
     let stated = rendered(&status, wall, output, error.as_deref(), reported.budget);
     let mut result = ScriptResult {
         call,
