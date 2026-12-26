@@ -405,6 +405,9 @@ on a server over SSH when started by hand ([CI](testing.md#ci)).
 | An OpenAI key bound to an endpoint of yours was refused by the Gateway of v0.1.0-alpha.6 before it was sent. It now works, so the Sessions that use it send their conversation to that address | review the OpenAI endpoints and their `allow` rules; take out those you do not want used |
 | A new Kimi or GLM key with no `auth.endpoint_id` goes to the standard API, where it is billed apart from a coding plan | register the coding address for those who bring keys of a plan |
 | Kimi and GLM keys stored before stay at the coding address, also after a rotation | nothing; a Session moves with a change of its credential |
+| A new Kimi key with no `auth.endpoint_id` cannot pay for Kimi K3.2 Flash, which the standard API does not offer: such a Session is refused with `403` | register an address that offers it, and have the key name it |
+| Answers of `/v1` have new fields: `model.effort` and `model_effort_source` of an Agent, `effort` and `default_effort` of a model. Requests of before are taken as they were | update a client that refuses fields it does not know |
+| The Approval Reviewer's requests carry `TETRAL_RUNTIME_APPROVAL_REVIEWER_EFFORT` in cases where it was left out: `max` on an OpenAI model, and `low`, `high` or `max` on a Kimi model. `none` is no longer sent to GPT-6.2 Astra or Sol, which do not take it | nothing with the default, GPT-6 Luna at `low`; else check the level you set |
 
 Back on v0.1.0-alpha.6, that release serves what it can serve as it was asked
 and sends nothing for the rest:
