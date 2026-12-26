@@ -601,16 +601,23 @@ func (c *engineChain) awaitNotificationsTaken(session string, count int) {
 	})
 }
 
-func (r *runningCommand) hasCleanedUpBefore(control toolInstruction) {
+func (r *runningCommand) answersAfterItsEnd(control toolInstruction, result, fault map[string]any) {
 	r.m.c.t.Helper()
-	report := controlReply(r.m.machine.ConnectionID, r.started, control, nil,
-		map[string]any{"code": "result_unavailable", "message": "the task's output is no longer kept"})
+	report := controlReply(r.m.machine.ConnectionID, r.started, control, result, fault)
 	answer, err := r.m.machine.CLI.Post(r.m.ctx, "/v1/client/tool-status", report)
 	if err == nil {
 		_, err = answer.Acknowledgement()
 	}
 	if err != nil {
-		r.m.c.t.Fatalf("the machine's answer that it keeps nothing of the command = %d %s: %v", answer.Status, answer.Body, err)
+		r.m.c.t.Fatalf("the machine's answer to an input of a command that had ended = %d %s: %v", answer.Status, answer.Body, err)
+	}
+}
+
+func (r *runningCommand) endsAs(ended map[string]any) {
+	r.m.c.t.Helper()
+	r.sends("a command that ended", r.started.report(r.m.machine.ConnectionID, "terminal", 2, ended))
+	if err := r.reaction.End(); err != nil {
+		r.m.c.t.Fatal(err)
 	}
 }
 
@@ -621,20 +628,20 @@ func TestALookAtACommandThatHasEndedGivesItsStoredResultAndInputToItIsToldAsNotD
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
-	names := []string{"build", "serve", "test", "lint"}
+	names := []string{"build", "serve", "test", "lint", "load"}
 	var starts []providerReplyEvent
 	for _, name := range names {
 		starts = append(starts, callOf("exec_command", map[string]any{"cmd": name, "computer_id": computers[0]}))
 	}
 	look := func(number int) map[string]any { return map[string]any{"session_id": number, "chars": ""} }
 	input := func(number int) map[string]any { return map[string]any{"session_id": number, "chars": "more\n"} }
-	asks := []map[string]any{look(1000), input(1001), look(1002), input(1003)}
+	asks := []map[string]any{look(1000), input(1001), look(1002), input(1003), input(1004)}
 	var calls []providerReplyEvent
 	for _, ask := range asks {
 		calls = append(calls, callOf("write_stdin", ask))
 	}
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "start them", Answer: providerAnswer{Kind: "reply", Events: starts}})
-	v.provider.expect(providerExpectation{ID: "asks", Contains: "session ID 1003", Held: true, Answer: providerAnswer{Kind: "reply", Events: calls}})
+	v.provider.expect(providerExpectation{ID: "asks", Contains: "session ID 1004", Held: true, Answer: providerAnswer{Kind: "reply", Events: calls}})
 	c.sendMessage(v.key, session, "start them")
 	sent := laptop.nextTools(len(names), 30*time.Second)
 	var commands []*runningCommand
@@ -644,75 +651,108 @@ func TestALookAtACommandThatHasEndedGivesItsStoredResultAndInputToItIsToldAsNotD
 		c.awaitResults(v.key, session, i+1)
 		commands = append(commands, command)
 	}
-	build, serve, test, lint := commands[0], commands[1], commands[2], commands[3]
+	build, serve, test, lint, load := commands[0], commands[1], commands[2], commands[3], commands[4]
 	v.provider.reached("asks", "arrived", 30*time.Second)
 
+	const lost = "the result could not be retained"
+	failedAs := func(command *runningCommand, kind, message string) map[string]any {
+		failed := commandEnded(command.started.payload["task_id"], 0, "", "")
+		failed["status"], failed["error"] = "error", map[string]any{"kind": kind, "message": message}
+		return failed
+	}
 	built := commandEnded(build.started.payload["task_id"], 0, "build is done\n", "")
 	built["drive_sync"] = map[string]any{"committed": 1, "deleted": 0, "rejected": []any{}, "not_synced": []any{}}
-	build.sends("a command that saved a file and ended", build.started.report(laptop.machine.ConnectionID, "terminal", 2, built))
-	if err := build.reaction.End(); err != nil {
-		t.Fatal(err)
-	}
-	serve.ends(2, 0, "serve is done\n")
+	build.endsAs(built)
+	serve.endsAs(failedAs(serve, "resource_exhausted", lost))
 	c.awaitNotificationsTaken(session, 2)
-	v.provider.expect(providerExpectation{ID: "told", Contains: "lint is done", Answer: textReply("Told.")})
+	v.provider.expect(providerExpectation{ID: "told", Contains: "load is done", Answer: textReply("Told.")})
 	v.provider.release("asks")
-	sent = laptop.nextTools(2, 30*time.Second)
+	sent = laptop.nextTools(3, 30*time.Second)
 	toTest := theOne(t, sent, "a read of test, which still ran", inputTo(test))
 	toLint := theOne(t, sent, "input to lint, which still ran", inputTo(lint))
+	toLoad := theOne(t, sent, "input to load, which still ran", inputTo(load))
 	test.ends(2, 0, "test is done\n")
 	lint.ends(2, 0, "lint is done\n")
-	c.awaitNotificationsTaken(session, 4)
-	test.hasCleanedUpBefore(toTest)
-	lint.hasCleanedUpBefore(toLint)
-	told := timeless(v.provider.reached("told", "finished", 30*time.Second).asked(t).history)
+	load.ends(2, 0, "load is done\n")
+	c.awaitNotificationsTaken(session, 5)
+	took := commandState("stdin", "success", load.started.payload["task_id"], 0, "load took it\n", map[string]any{"written_bytes": 5})
+	load.answersAfterItsEnd(toLoad, took, nil)
+	load.answersAfterItsEnd(toLoad, took, nil)
+	gone := map[string]any{"code": "result_unavailable", "message": "the task's output is no longer kept"}
+	lint.answersAfterItsEnd(toLint, nil, gone)
+	test.answersAfterItsEnd(toTest, nil, gone)
+	told := v.provider.reached("told", "finished", 30*time.Second).asked(t)
 	c.awaitIdle(v.key, session, 1)
 
 	saved := "Drive sync on computer " + computers[0] + ": saved 1 written and 0 deleted files to the drives"
-	ended := func(name string) string {
-		return "Wall time: N seconds\nProcess exited with code 0\nStdout:\n" + name + " is done\n"
+	ended := func(line, stdout string) string {
+		return "Wall time: N seconds\nProcess exited with code 0\n" + line + "Stdout:\n" + stdout
 	}
-	notDelivered := func(name string) string {
-		return "Wall time: N seconds\nProcess exited with code 0\n" +
-			"Error stdin_closed: The process had already ended, so the input was not delivered.\nStdout:\n" + name + " is done\n"
+	const notDelivered = "The process had already ended, so the input was not delivered."
+	for i, want := range []string{
+		quoted(ended("", "build is done\n") + "\n" + saved),
+		"failed " + quoted(ended("Error stdin_closed: "+notDelivered+" Error resource_exhausted: "+lost+"\n", "")),
+		quoted(ended("", "test is done\n")),
+		"failed " + quoted(ended("Error stdin_closed: "+notDelivered+"\n", "lint is done\n")),
+		quoted(ended("", "load took it\n")),
+	} {
+		if got := timeless(told.results["write_stdin "+quoted(asks[i])]); !reflect.DeepEqual(got, []string{want}) {
+			t.Errorf("the model was told of its write_stdin %v to %s\n%s\nwant once\n%s", asks[i], names[i], strings.Join(got, "\n"), want)
+		}
 	}
-	noticeOf := func(number int, name string) string {
-		return fmt.Sprintf("user: Process with session ID %d has ended.\n%s", number, ended(name))
+	noticeOf := func(number int, text string) string {
+		return fmt.Sprintf("user: Process with session ID %d has ended.\n%s", number, text)
 	}
-	if got, want := told[len(told)-8:], []string{
-		"user: result of write_stdin " + quoted(ended("build")+"\n"+saved),
-		"user: result of write_stdin failed " + quoted(notDelivered("serve")),
-		"user: result of write_stdin " + quoted(ended("test")),
-		"user: result of write_stdin failed " + quoted(notDelivered("lint")),
-		noticeOf(1000, "build") + "\n" + saved,
-		noticeOf(1001, "serve"),
-		noticeOf(1002, "test"),
-		noticeOf(1003, "lint"),
+	if got, want := timeless(told.history)[len(told.history)-5:], []string{
+		noticeOf(1000, ended("", "build is done\n")+"\n"+saved),
+		noticeOf(1001, ended("Error resource_exhausted: "+lost+"\n", "")),
+		noticeOf(1002, ended("", "test is done\n")),
+		noticeOf(1003, ended("", "lint is done\n")),
+		noticeOf(1004, ended("", "load is done\n")),
 	}; !reflect.DeepEqual(got, want) {
-		t.Errorf("the model was told of the ended commands\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("the model was told of the ends of the commands\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	laptop.wasSentNoOtherTool()
 
-	v.provider.expect(providerExpectation{ID: "starts one more", Contains: "one more", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
-		callOf("exec_command", map[string]any{"cmd": "pack", "computer_id": computers[0]}),
-	}}})
-	v.provider.expect(providerExpectation{ID: "looks", Contains: "pack runs", Held: true, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("write_stdin", look(1004))}}})
-	c.sendMessage(v.key, session, "one more")
-	pack := laptop.plays(enginetest.CaseRanThenEnded, laptop.nextTool(30*time.Second))
-	pack.keepsRunning("pack runs\n")
-	v.provider.reached("looks", "arrived", 30*time.Second)
-	pack.ends(2, 0, "pack is done\n")
-	laptop.losesItsLease()
-	v.provider.expect(providerExpectation{ID: "told once more", Contains: "pack is done", Answer: textReply("Packed.")})
-	v.provider.release("looks")
-	told = timeless(v.provider.reached("told once more", "finished", 30*time.Second).asked(t).history)
-	if got, want := told[len(told)-2:], []string{
-		"user: result of write_stdin " + quoted(ended("pack")),
-		noticeOf(1004, "pack"),
+	runs := func(name string) *runningCommand {
+		v.provider.expect(providerExpectation{ID: "starts " + name, Contains: "run " + name, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+			callOf("exec_command", map[string]any{"cmd": name, "computer_id": computers[0]}),
+		}}})
+		c.sendMessage(v.key, session, "run "+name)
+		command := laptop.plays(enginetest.CaseRanThenEnded, laptop.nextTool(30*time.Second))
+		command.keepsRunning(name + " runs\n")
+		return command
+	}
+	script := map[string]any{"code": `const told = await tools.write_stdin({session_id: 1005, chars: "more\n"}); text(told.error.kind + "|" + told.error.message + "|" + told.exit_code);`}
+	v.provider.expect(providerExpectation{ID: "feeds pack", Contains: "pack runs", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", script)}}})
+	pack := runs("pack")
+	toPack := laptop.nextTool(30 * time.Second)
+	if !inputTo(pack)(toPack) {
+		t.Fatalf("the script's input to pack went to the machine as %s %v", toPack.kind, toPack.payload)
+	}
+	v.provider.expect(providerExpectation{ID: "told of pack", Contains: "stdin_closed|", Answer: textReply("Packed.")})
+	pack.endsAs(failedAs(pack, "timeout", "command timed out"))
+	pack.answersAfterItsEnd(toPack, nil, gone)
+	told = v.provider.reached("told of pack", "finished", 30*time.Second).asked(t)
+	if got, want := withoutScriptTimes(told.results["execute "+quoted(script)]), []string{
+		quoted("Script completed\nWall time N seconds\nOutput:\n") + " + " + quoted("stdin_closed|"+notDelivered+" Error timeout: command timed out|0"),
 	}; !reflect.DeepEqual(got, want) {
-		t.Errorf("after the machine went away the model was told of the command that had ended\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("the script read of its input to a command that had failed %q; want %q", got, want)
 	}
 	c.awaitIdle(v.key, session, 2)
+
+	v.provider.expect(providerExpectation{ID: "looks at ship", Contains: "ship runs", Held: true, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("write_stdin", look(1006))}}})
+	ship := runs("ship")
+	v.provider.reached("looks at ship", "arrived", 30*time.Second)
+	ship.ends(2, 0, "ship is done\n")
+	laptop.losesItsLease()
+	v.provider.expect(providerExpectation{ID: "told of ship", Contains: "ship is done", Answer: textReply("Shipped.")})
+	v.provider.release("looks at ship")
+	told = v.provider.reached("told of ship", "finished", 30*time.Second).asked(t)
+	if got, want := timeless(told.results["write_stdin "+quoted(look(1006))]), []string{quoted(ended("", "ship is done\n"))}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after the machine went away the model was told of the command that had ended %q; want %q", got, want)
+	}
+	c.awaitIdle(v.key, session, 3)
 }
 
 func TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotification(t *testing.T) {

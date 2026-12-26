@@ -238,10 +238,20 @@ func resultWithInputNotDelivered(result string) (string, error) {
 	if err := json.Unmarshal([]byte(result), &envelope); err != nil {
 		return "", err
 	}
+	var ended struct {
+		Error map[string]any `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(result), &ended); err != nil {
+		return "", err
+	}
+	message := MessageInputNotDelivered
+	if ended.Error != nil {
+		message += " " + toolErrorLine(ended.Error)
+	}
 	closed, err := MarshalDataJSON(struct {
 		Kind    string `json:"kind"`
 		Message string `json:"message"`
-	}{string(protocol.ControlStdinClosed), MessageInputNotDelivered})
+	}{string(protocol.ControlStdinClosed), message})
 	if err != nil {
 		return "", err
 	}

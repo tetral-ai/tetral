@@ -128,6 +128,7 @@ type askedModel struct {
 	model   string
 	system  []string
 	history []string
+	results map[string][]string
 	tools   []string
 }
 
@@ -188,18 +189,18 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 	if err := json.Unmarshal([]byte(a.Body), &body); err != nil {
 		t.Fatalf("the request of expectation %s is no JSON the Messages route takes: %v", a.Expectation, err)
 	}
-	asked := askedModel{model: body.Model}
+	asked := askedModel{model: body.Model, results: map[string][]string{}}
 	for _, segment := range body.System {
 		asked.system = append(asked.system, segment.Text)
 	}
 	for _, tool := range body.Tools {
 		asked.tools = append(asked.tools, tool.Name)
 	}
-	called := map[string]string{}
+	called, calls := map[string]string{}, map[string]string{}
 	for _, message := range body.Messages {
 		for _, block := range message.Content {
 			if block.Type == "tool_use" {
-				called[block.ID] = block.Name
+				called[block.ID], calls[block.ID] = block.Name, fmt.Sprintf("%s %s", block.Name, block.Input)
 				asked.history = append(asked.history, fmt.Sprintf("%s: calls %s %s", message.Role, block.Name, block.Input))
 				continue
 			}
@@ -209,6 +210,7 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 					failed = " failed"
 				}
 				asked.history = append(asked.history, fmt.Sprintf("%s: result of %s%s %s", message.Role, called[block.ToolUseID], failed, resultContent(block.Content)))
+				asked.results[calls[block.ToolUseID]] = append(asked.results[calls[block.ToolUseID]], strings.TrimSpace(failed+" "+resultContent(block.Content)))
 				continue
 			}
 			if block.Type == "text" {
