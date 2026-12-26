@@ -17,11 +17,15 @@ export const OpenAIRuleIds = [
   "openai-output-cap",
 ] as const;
 
-export const OpenAIEffortTiers = ["none", "low", "medium", "high", "xhigh"] as const;
+export const OpenAIEffortTiers = ["low", "medium", "high", "xhigh", "max"] as const;
 
 export const OpenAIDefaultEffort = "medium" as const;
 
-function openAIRules(modelId: string, structuredOutputStrategy: ProviderRules["structuredOutputStrategy"]): ProviderRules {
+function openAIRules(
+  modelId: string,
+  structuredOutputStrategy: ProviderRules["structuredOutputStrategy"],
+  efforts: readonly string[] = OpenAIEffortTiers,
+): ProviderRules {
   return {
     ruleIds: OpenAIRuleIds,
     providerId: "openai",
@@ -40,7 +44,7 @@ function openAIRules(modelId: string, structuredOutputStrategy: ProviderRules["s
     cacheControl: undefined,
     supportedMedia: modelMediaSupport("openai", modelId),
     effort: {
-      allowed: OpenAIEffortTiers,
+      allowed: efforts,
       noEffortVariants: [""],
       providerKey: "openai",
       providerOptionKey: "reasoningEffort",
@@ -90,4 +94,4 @@ export const OpenAIGPT62AstraRules: ProviderRules = openAIRules("gpt-6.2-astra",
 
 export const OpenAIGPT62SolRules: ProviderRules = openAIRules("gpt-6.2-sol", "unsupported");
 
-export const OpenAIGPT6LunaRules: ProviderRules = openAIRules("gpt-6-luna", "native_json_schema");
+export const OpenAIGPT6LunaRules: ProviderRules = openAIRules("gpt-6-luna", "native_json_schema", ["none", ...OpenAIEffortTiers]);

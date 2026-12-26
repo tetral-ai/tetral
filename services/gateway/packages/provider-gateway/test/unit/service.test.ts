@@ -213,7 +213,7 @@ describe("ProviderGatewayServiceShell", () => {
     expect(pool.selectCalls).toBe(0);
   });
 
-  test("a reviewer thread's request leaves the Gateway with the effort that it names or, when its model does not list that effort, with the model's default, and another thread's request that names one never leaves", async () => {
+  test("a reviewer thread's request leaves the Gateway with the effort that it names or, when its model does not list that effort, with the model's default, and another thread's request leaves with exactly the effort it names or not at all", async () => {
     const providers = scriptedProviders();
     const logs: unknown[] = [];
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
@@ -242,20 +242,26 @@ describe("ProviderGatewayServiceShell", () => {
     expect(await leavesWith(asks(review, "anthropic", "claude-opus-5-5", "low"))).toBe("low");
     expect(await leavesWith(asks(review, "anthropic", "claude-opus-5-5", "none"))).toBe("medium");
     expect(await leavesWith(asks(review, "openai", "gpt-6-luna", "low"))).toBe("low");
-    expect(await leavesWith(asks(review, "openai", "gpt-6-luna", "max"))).toBe("medium");
+    expect(await leavesWith(asks(review, "openai", "gpt-6-luna", "minimal"))).toBe("medium");
     expect(await leavesWith(asks(summaryOfAReview, "openai", "gpt-6-luna", "low"))).toBe("low");
-    expect(await leavesWith(asks(summaryOfAReview, "openai", "gpt-6-luna", "max"))).toBe("medium");
+    expect(await leavesWith(asks(summaryOfAReview, "openai", "gpt-6-luna", "minimal"))).toBe("medium");
     expect(await leavesWith(asks(summaryOfAReview, "anthropic", "claude-opus-5-5", "high"))).toBe("high");
     expect(await leavesWith(asks(summaryOfAReview, "anthropic", "claude-opus-5-5", "none"))).toBe("medium");
     expect(await leavesWith(asks(main, "openai", "gpt-6-luna", ""))).toBe("medium");
     expect(await leavesWith(asks(main, "anthropic", "claude-opus-5-5", ""))).toBe("medium");
+    expect(await leavesWith(asks(main, "openai", "gpt-6-luna", "low"))).toBe("low");
+    expect(await leavesWith(asks(summary, "openai", "gpt-6-luna", "max"))).toBe("max");
 
     const left = providers.sent.length;
     logs.length = 0;
+    for (const request of [asks(main, "openai", "gpt-6-luna", "minimal"), asks(summary, "anthropic", "claude-opus-5-5", "none")]) {
+      const events = await collectEvents(service.streamProviderRequest(request, metadata())).catch(() => []);
+      expect(events.filter((event) => event.type === ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH)).toEqual([]);
+    }
+    expect(providers.sent).toHaveLength(left);
+    logs.length = 0;
     const refused = [
-      asks(main, "openai", "gpt-6-luna", "low"),
-      asks(summary, "openai", "gpt-6-luna", "low"),
-      asks(main, "anthropic", "claude-opus-5-5", "low"),
+      asks(main, "openai", "gpt-6-luna", "e".repeat(129)),
       asks(review, "openai", "gpt-6-luna", "e".repeat(129)),
       asks(summaryOfAReview, "openai", "gpt-6-luna", "e".repeat(129)),
     ];
@@ -1561,38 +1567,6 @@ describe("ProviderGatewayServiceShell", () => {
     const recovered = await collectEvents(service.streamProviderRequest(request, metadata()));
     expect(attempts).toEqual(["pfk_billing", "pfk_restored"]);
     expect(recovered.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
-  });
-
-  test("current-stage non-empty ModelRef.variant is rejected at the Gateway boundary", async () => {
-    let credentialResolveCalls = 0;
-    let streamCalls = 0;
-    const service = createService(new RecordingAuthenticator(), true, {
-      verify: () => {
-        throw new Error("binding token verification must not run for invalid current-stage variant");
-      },
-    }, {
-      credentialResolver: {
-        resolve: async () => {
-          credentialResolveCalls += 1;
-          throw new Error("credential resolution must not run for invalid current-stage variant");
-        },
-        recordPlatformFailure: () => undefined,
-      } as unknown as ProviderCredentialResolver,
-      providerStreamer: {
-        stream: async function* () {
-          streamCalls += 1;
-          throw new Error("provider stream must not start for invalid current-stage variant");
-        },
-      },
-    });
-    const request = validProviderRequest({
-      model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "xhigh" },
-    });
-
-    await expectGrpcCode(collectEvents(service.streamProviderRequest(request, metadata())), status.INVALID_ARGUMENT);
-
-    expect(credentialResolveCalls).toBe(0);
-    expect(streamCalls).toBe(0);
   });
 
   test("session OpenAI 401 with an unknown body code is a resumable typed credential rejection", async () => {

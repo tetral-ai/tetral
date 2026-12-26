@@ -26,9 +26,9 @@ use crate::ports::review_port::{
 };
 use crate::ports::reviewer_port::{Recorded, ReviewInput, ReviewerPort, Staged, StagedReview};
 use crate::ports::turn_port::{
-    BlockWrite, CompletedBlock, Permission, ReasoningBlock, RequestEnd, RequestErrorKind,
-    RequestKind, RequestOutcome, RequestStart, Route, ToolDeclaration, Unfinished, WriteAnswer,
-    WriteResult,
+    BackgroundAtStart, BlockWrite, CompletedBlock, Permission, ReasoningBlock, RequestEnd,
+    RequestErrorKind, RequestKind, RequestOutcome, RequestStart, Route, ToolDeclaration,
+    Unfinished, WriteAnswer, WriteResult,
 };
 use crate::ports::{MachineToolPort, ModelPort, ReviewPort, TurnPort};
 use crate::retry_policies::{
@@ -768,6 +768,7 @@ where
             kind: RequestKind::OfAReview,
             through,
             counted: Vec::new(),
+            background: BackgroundAtStart::None,
         };
         let start = self.calls.start_request(owner, reviewer, start);
         let (started, cut) = stored(watch, &mut None::<()>, held, start).await?;
@@ -781,10 +782,10 @@ where
             request: &id,
             start_event: &started.event,
             model: &self.settings.model,
+            effort: Some(&self.settings.effort),
             role: ThreadRole::Reviewer,
             instructions: Instructions::OfAReview(ReviewInstructions {
                 text: instructions,
-                effort: &self.settings.effort,
                 answer_schema: answer_schema(),
                 command: command.map(|command| &command.spec),
             }),

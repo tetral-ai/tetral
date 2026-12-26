@@ -20,6 +20,7 @@ pub const SUMMARY_REQUEST: &str = "compaction_summary";
 const BACKGROUND: &str = "background";
 const SYNC: &str = "sync";
 const COMPACTION: &str = "compaction";
+const UNFINISHED: &str = "unfinished";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SummaryState {
@@ -51,6 +52,7 @@ pub struct StoredSummaries {
     rows: Vec<SummaryRow>,
     spans: Vec<SpansRow>,
     background_failures: i32,
+    pub background_open: bool,
     latest_path: Option<&'static str>,
     latest_run: Option<String>,
     latest_counted: Vec<String>,
@@ -194,6 +196,7 @@ impl StoredThread {
         let _ = match held.method {
             "StoreSummary" => {
                 let asked = held.request::<agent_controller::StoreSummaryRequest>();
+                self.summaries.background_open = false;
                 let outcome = match self.summaries.stored() {
                     Some(row) if row.request == asked.model_request_id => {
                         store_summary_response::Outcome::Duplicate(
@@ -321,6 +324,17 @@ impl StoredThread {
             }
             "VoidSummary" => {
                 let asked = held.request::<agent_controller::VoidSummaryRequest>();
+                if asked.reason == UNFINISHED {
+                    self.summaries.background_open = false;
+                    held.answer(&agent_controller::VoidSummaryResponse {
+                        outcome: Some(void_summary_response::Outcome::Voided(
+                            agent_controller::VoidSummaryVoided {
+                                background_summary_failures: self.summaries.background_failures,
+                            },
+                        )),
+                    });
+                    return;
+                }
                 let Some(row) = self.summaries.row(&asked.model_request_id) else {
                     panic!("a void names a summary that the thread stored");
                 };
@@ -356,6 +370,9 @@ impl StoredThread {
             }
             "RecordModelRequestSpans" => {
                 let asked = held.request::<agent_controller::RecordModelRequestSpansRequest>();
+                if asked.attempt_failed {
+                    self.summaries.background_open = false;
+                }
                 let recorded = self
                     .summaries
                     .spans

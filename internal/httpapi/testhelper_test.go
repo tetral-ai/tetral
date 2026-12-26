@@ -218,7 +218,7 @@ func fakeThreadResponse() session.ThreadResponse {
 			Type:    "agent",
 			Version: 1,
 			Name:    "router agent",
-			Model:   session.ThreadAgentModelConfig{ID: "anthropic/claude-opus-5-5"},
+			Model:   agentpkg.ModelConfig{ID: "anthropic/claude-opus-5-5"},
 		},
 		Status:    session.StatusIdle,
 		CreatedAt: now,

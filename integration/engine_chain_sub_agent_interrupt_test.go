@@ -262,6 +262,7 @@ func TestAnInterruptOfTheSessionReachesAChildWhoseInterruptByItsParentIsStillOnI
 	c.sendMessage(v.key, session, "start it")
 	v.provider.reached("opened", "finished", 60*time.Second)
 	v.provider.reached("works", "arrived", 60*time.Second)
+	rested := c.rests(v.key, session)
 	worker := c.childrenByName(v.key, session, "worker")["worker"]
 	mainThread := c.mainThread(session)
 	given := toRuntime.hold("Interrupt", beforeTheCall, func(request []byte) bool {
@@ -295,7 +296,7 @@ func TestAnInterruptOfTheSessionReachesAChildWhoseInterruptByItsParentIsStillOnI
 	if !arrived.Disconnected {
 		t.Fatal("the child's request was answered in full; want it cut by the interrupts")
 	}
-	c.awaitIdle(v.key, session, 1)
+	c.awaitIdle(v.key, session, rested+1)
 	if stopped, want := withoutUpdateTimes(c.rowsOfTheThread(session, mainThread)+"\n"+c.rowsOfTheThread(session, worker)),
 		"idle no run interrupted=false\nmessages committed\nmessages committed\ninterrupt_control committed\nidle no run interrupted=false\nagent_mail committed\ninterrupt_control committed\ninterrupt_control committed"; stopped != want {
 		t.Errorf("after both interrupts the main thread and the child are stored\n%s\nwant both idle with no run and their inputs committed\n%s", stopped, want)
@@ -313,6 +314,7 @@ func TestAnInterruptOfAChildWhoseAdmissionReachesAgentControllerAfterTheSessions
 	c.sendMessage(v.key, session, "start it")
 	v.provider.reached("opened", "finished", 60*time.Second)
 	v.provider.reached("works", "arrived", 60*time.Second)
+	rested := c.rests(v.key, session)
 	mainThread := c.mainThread(session)
 	admission := v.controller.hold("AdmitChildInterrupt", beforeTheCall, nil)
 	t.Cleanup(admission.release)
@@ -336,7 +338,7 @@ func TestAnInterruptOfAChildWhoseAdmissionReachesAgentControllerAfterTheSessions
 		_, ended, _ := v.controller.stateOf(admission)
 		return ended && (arrived.Finished || arrived.Disconnected), ""
 	})
-	c.awaitIdle(v.key, session, 1)
+	c.awaitIdle(v.key, session, rested+1)
 	var call string
 	var results []string
 	for _, event := range c.sessionEvents(v.key, session) {

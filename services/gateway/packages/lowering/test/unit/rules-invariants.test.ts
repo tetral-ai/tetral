@@ -33,8 +33,8 @@ describe("provider lowering rule invariants", () => {
     }
   });
 
-  test("the OpenAI records differ only in model and structured output", () => {
-    const shape = ({ modelId: _modelId, structuredOutputStrategy: _strategy, supportedMedia: _media, ...rest }: (typeof openAIRules)[number]) => rest;
+  test("the OpenAI records differ only in model, effort and structured output", () => {
+    const shape = ({ modelId: _modelId, structuredOutputStrategy: _strategy, supportedMedia: _media, effort: _effort, ...rest }: (typeof openAIRules)[number]) => rest;
     for (const rules of openAIRules) {
       expect(shape(rules)).toEqual(shape(OpenAIGPT62AstraRules));
     }

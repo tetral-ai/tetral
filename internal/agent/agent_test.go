@@ -137,7 +137,7 @@ func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
 	}
 }
 
-func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
+func TestAgentConfigUnmarshalReadsNoEffortFromAStoredModelVariant(t *testing.T) {
 	t.Parallel()
 	var cfg AgentConfig
 	err := json.Unmarshal([]byte(`{
@@ -156,8 +156,8 @@ func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
 	if cfg.Model != "openai/gpt-6.2-astra" {
 		t.Fatalf("Model = %q; want canonical model id", cfg.Model)
 	}
-	if cfg.ModelVariant != "" {
-		t.Fatalf("ModelVariant = %q; want old stored model_variant ignored", cfg.ModelVariant)
+	if cfg.Effort != "" {
+		t.Fatalf("Effort = %q; want old stored model_variant ignored", cfg.Effort)
 	}
 }
 

@@ -984,6 +984,8 @@ pub struct WriteEventRequest {
     pub run_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(string, repeated, tag="21")]
     pub counted_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(bool, optional, tag="22")]
+    pub background_summary_open: ::core::option::Option<bool>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RuntimeToolDeclaration {

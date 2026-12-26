@@ -67,7 +67,7 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 		decodeSessionIntegrationJSON(t, recorder, &created)
 		return created.ID
 	}
-	reviewer := create(`{"name":"reviewer","model":{"id":"anthropic/claude-haiku-5-5","context_window_tokens":64000},"system":"You review."}`)
+	reviewer := create(`{"name":"reviewer","model":{"id":"anthropic/claude-haiku-5-5","effort":"low","context_window_tokens":64000},"system":"You review."}`)
 	lead := create(`{"name":"lead","model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":200000},"system":"You lead.","multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","predefined_agents":[{"type":"agent","id":"` + reviewer + `","version":1}]}}}`)
 	created := env.request(http.MethodPost, "/v1/sessions", env.createBody(lead, env.vaultID))
 	assertHTTPStatus(t, created, http.StatusOK)
@@ -83,7 +83,7 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 			} `json:"multiagent"`
 		} `json:"agent"`
 	}
-	const ofTheLead, ofTheReviewer = `{"id":"anthropic/claude-opus-5-5","context_window_tokens":200000}`, `{"id":"anthropic/claude-haiku-5-5","context_window_tokens":64000}`
+	const ofTheLead, ofTheReviewer = `{"id":"anthropic/claude-opus-5-5","context_window_tokens":200000,"effort":{"type":"medium"}}`, `{"id":"anthropic/claude-haiku-5-5","context_window_tokens":64000,"effort":{"type":"low"}}`
 	if err := json.Unmarshal(created.Body.Bytes(), &shown); err != nil || string(shown.Agent.Model) != ofTheLead ||
 		len(shown.Agent.Multiagent.Subagents.PredefinedAgents) != 1 || string(shown.Agent.Multiagent.Subagents.PredefinedAgents[0].Model) != ofTheReviewer {
 		t.Fatalf("the Session shows its agent as %s, %v; want the model %s and the one listed agent's model %s", created.Body.Bytes(), err, ofTheLead, ofTheReviewer)
@@ -178,9 +178,9 @@ func TestAThreadThatRunsAsAnEarlierVersionOfTheSessionsAgentIsListedAsThatVersio
 		got = append(got, threadAsListed(t, raw))
 	}
 	want := []listedThread{
-		{mainThread, "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true, `{"id":"anthropic/claude-opus-5-5"}`},
-		{"thr_earlier", "idle", "agent", lead.ID, 1, "worker", "You dig.", "null", true, true, `{"id":"anthropic/claude-haiku-5-5"}`},
-		{"thr_copy", "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true, `{"id":"anthropic/claude-opus-5-5"}`},
+		{mainThread, "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true, `{"id":"anthropic/claude-opus-5-5","effort":{"type":"medium"}}`},
+		{"thr_earlier", "idle", "agent", lead.ID, 1, "worker", "You dig.", "null", true, true, `{"id":"anthropic/claude-haiku-5-5","effort":{"type":"medium"}}`},
+		{"thr_copy", "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true, `{"id":"anthropic/claude-opus-5-5","effort":{"type":"medium"}}`},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the threads are listed as\n%+v\nwant the thread of the earlier version as that version and the copy as the Session's version\n%+v", got, want)

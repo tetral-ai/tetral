@@ -1942,6 +1942,9 @@ impl StoredThread {
                         self.run_interrupted = false;
                     }
                     "span.model_request_start" => {
+                        if let Some(open) = asked.background_summary_open {
+                            self.summaries.background_open = open;
+                        }
                         if asked.request_kind == SUMMARY_REQUEST {
                             self.opened_summary(
                                 &asked.model_request_id,

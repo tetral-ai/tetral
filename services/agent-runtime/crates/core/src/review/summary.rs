@@ -18,9 +18,9 @@ use crate::ports::model_port::{
     Instructions, ModelLimits, ModelRequest, ReviewInstructions, ReviewSummaryInstructions,
 };
 use crate::ports::turn_port::{
-    CompactionCommit, CompactionCommitted, RequestEnd, RequestErrorKind, RequestKind,
-    RequestOutcome, RequestStart, SummaryVoid, SummaryVoided, SyncSummary, Tries, Unfinished,
-    VoidReason, WriteAnswer, WriteResult,
+    BackgroundAtStart, CompactionCommit, CompactionCommitted, RequestEnd, RequestErrorKind,
+    RequestKind, RequestOutcome, RequestStart, SummaryVoid, SummaryVoided, SyncSummary, Tries,
+    Unfinished, VoidReason, WriteAnswer, WriteResult,
 };
 use crate::ports::{ModelPort, TurnPort};
 use crate::retry_policies::{FailedSettlements, wait_before_a_review_is_settled_again};
@@ -343,6 +343,7 @@ impl<B: TurnPort, M: ModelPort> Summarizer<B, M> {
                 kind: RequestKind::OfASummary,
                 through,
                 counted: Vec::new(),
+                background: BackgroundAtStart::None,
             };
             let started = until_known(&signal, || {
                 let start = start.clone();
@@ -364,7 +365,6 @@ impl<B: TurnPort, M: ModelPort> Summarizer<B, M> {
             };
             let review = ReviewInstructions {
                 text: &compacting.instructions,
-                effort: &self.settings.effort,
                 answer_schema: answer_schema(),
                 command: match draft.tools {
                     ToolsSent::All => Some(&compacting.command),
@@ -376,6 +376,7 @@ impl<B: TurnPort, M: ModelPort> Summarizer<B, M> {
                 request: &id,
                 start_event: &started.event,
                 model: &model,
+                effort: Some(&self.settings.effort),
                 role: ThreadRole::Reviewer,
                 instructions: Instructions::OfAReviewSummary(ReviewSummaryInstructions {
                     review,

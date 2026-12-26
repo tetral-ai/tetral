@@ -922,6 +922,16 @@ where
         request: id.clone(),
         through: through_sequence,
         counted: Vec::new(),
+        background: summary::beside_a_start(
+            thread,
+            match readiness {
+                Readiness::Ready {
+                    background,
+                    window: Some(_),
+                } => Some(background),
+                _ => None,
+            },
+        ),
     };
     let started = through(
         thread,
@@ -976,6 +986,7 @@ where
             request: &id,
             start_event: &started.event,
             model: &judged_under.model,
+            effort: judged_under.effort.as_deref(),
             role,
             instructions: Instructions::OfAThread(&prompt),
             history: &history,

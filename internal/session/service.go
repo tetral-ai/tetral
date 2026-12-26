@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -91,8 +90,14 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 	if err != nil {
 		return nil, err
 	}
-	models, err := s.sessionModels(ctx, ws, resolvedAgent)
+	if resolvedAgent, err = overrideModel(resolvedAgent, request.Agent.Model); err != nil {
+		return nil, err
+	}
+	definitions, err := s.definitionsOf(ctx, ws, resolvedAgent)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireOfferedModels(definitions); err != nil {
 		return nil, err
 	}
 	if len(request.VaultIDs) > 0 {
@@ -100,7 +105,7 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 			return nil, err
 		}
 	}
-	providerSelectors, err := validateProviderSelectors(models, request.Providers, request.VaultIDs)
+	providerSelectors, err := validateProviderSelectors(definitions, request.Providers, request.VaultIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +146,16 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		if err != nil {
 			return err
 		}
+		admissions := make([]SessionProviderAuthAdmission, 0, len(providerSelectors))
+		addresses := map[string]address{}
+		for _, selector := range providerSelectors {
+			admission, admitted, err := s.admitProviderCredential(ctx, tx, stored, selector, now)
+			if err != nil {
+				return err
+			}
+			admissions, addresses[selector.ProviderID] = append(admissions, admission), admitted
+		}
+		stored.Efforts, stored.NeedsEfforts = resolveEfforts(definitions, addresses)
 		if err := tx.CreateSession(ctx, stored); err != nil {
 			return err
 		}
@@ -154,8 +169,8 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 		}); err != nil {
 			return err
 		}
-		for _, selector := range providerSelectors {
-			if err := s.insertSessionProviderAuth(ctx, tx, stored, selector, now); err != nil {
+		for _, admission := range admissions {
+			if err := tx.InsertSessionProviderAuth(ctx, admission); err != nil {
 				return err
 			}
 		}
@@ -255,8 +270,13 @@ func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string,
 		if err := validateMetadataPatch(metadataBase, request.MetadataPatch); err != nil {
 			return err
 		}
-		if request.MetadataPresent || request.MetadataPatch != nil {
-			if err := s.endpointsAdmitMetadata(ctx, tx, current, patchedMetadata(metadataBase, request.MetadataPatch)); err != nil {
+		metadata := patchedMetadata(metadataBase, request.MetadataPatch)
+		replacement, err := s.replaceProviders(ctx, tx, ws, current, metadata, request.Providers)
+		if err != nil {
+			return err
+		}
+		if replacement == nil && (request.MetadataPresent || request.MetadataPatch != nil) {
+			if err := s.endpointsAdmitMetadata(ctx, tx, current, metadata); err != nil {
 				return err
 			}
 		}
@@ -264,9 +284,17 @@ func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string,
 		if err != nil {
 			return err
 		}
-		if !updateRequestChangesSession(current, request, runtimeAgentConfig) {
+		if replacement == nil && !updateRequestChangesSession(current, request, runtimeAgentConfig) {
 			updated = current
 			return nil
+		}
+		if replacement == nil {
+			replacement = &providerReplacement{}
+		}
+		for _, admission := range replacement.admissions {
+			if err := tx.ReplaceSessionProviderAuth(ctx, admission); err != nil {
+				return err
+			}
 		}
 		updated, err = tx.UpdateSession(ctx, sessionID, UpdateSession{
 			Title:              request.Title,
@@ -274,12 +302,14 @@ func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string,
 			MetadataPatch:      request.MetadataPatch,
 			MetadataPresent:    request.MetadataPresent,
 			RuntimeAgentConfig: runtimeAgentConfig,
+			Efforts:            replacement.efforts,
+			NeedsEfforts:       replacement.needsEfforts,
 			UpdatedAt:          s.clock().UTC(),
 		})
 		return err
 	}
 	var err error
-	if request.ToolsPatch != nil || request.MCPServersPatch != nil {
+	if request.ToolsPatch != nil || request.MCPServersPatch != nil || request.Providers != nil {
 		err = s.store.WithRuntimeMutationTx(ctx, ws, sessionID, update)
 	} else {
 		err = s.store.WithWorkspaceTx(ctx, ws, update)
@@ -388,43 +418,6 @@ func overlayAgentRuntimeConfig(snapshot *agent.Agent, override *RuntimeAgentConf
 	return &overlaid
 }
 
-type sessionModel struct {
-	ID       string
-	Provider string
-}
-
-func (s *Service) sessionModels(ctx context.Context, ws workspace.ID, resolved *agent.Agent) ([]sessionModel, error) {
-	modelIDs, err := s.modelIDsOf(ctx, ws, resolved)
-	if err != nil {
-		return nil, err
-	}
-	models := make([]sessionModel, 0, len(modelIDs))
-	for _, modelID := range modelIDs {
-		if !agent.IsSupportedModel(modelID) {
-			return nil, &ValidationError{Message: agent.UnsupportedModelMessage()}
-		}
-		models = append(models, sessionModel{ID: modelID, Provider: agent.ModelProvider(modelID)})
-	}
-	return models, nil
-}
-
-func (s *Service) modelIDsOf(ctx context.Context, ws workspace.ID, resolved *agent.Agent) ([]string, error) {
-	modelIDs := []string{resolved.Model}
-	if resolved.Multiagent != nil && resolved.Multiagent.Subagents != nil {
-		for _, listed := range resolved.Multiagent.Subagents.PredefinedAgents {
-			if listed.Self {
-				continue
-			}
-			version, err := s.agents.GetVersion(ctx, ws, listed.ID, listed.Version)
-			if err != nil {
-				return nil, err
-			}
-			modelIDs = append(modelIDs, version.Model)
-		}
-	}
-	return modelIDs, nil
-}
-
 func (s *Service) ModelOutOfTheLineup(ctx context.Context, ws workspace.ID, sessionID string) (string, error) {
 	stored, err := s.store.Get(ctx, ws, sessionID)
 	var missing *NotFoundError
@@ -438,53 +431,39 @@ func (s *Service) ModelOutOfTheLineup(ctx context.Context, ws workspace.ID, sess
 	if err != nil {
 		return "", err
 	}
-	modelIDs, err := s.modelIDsOf(ctx, ws, resolved)
+	definitions, err := s.definitionsOf(ctx, ws, resolved)
 	if err != nil {
 		return "", err
 	}
-	for _, modelID := range modelIDs {
-		if !agent.IsSupportedModel(modelID) {
-			return modelID, nil
+	for _, each := range definitions {
+		if !agent.IsSupportedModel(each.config.Model) {
+			return each.config.Model, nil
 		}
 	}
 	return "", nil
 }
 
-func validateProviderSelectors(models []sessionModel, providers ProviderSelectors, vaultIDs []string) ([]ProviderCredentialSelectorForAdmission, error) {
+func validateProviderSelectors(definitions []definition, providers ProviderSelectors, vaultIDs []string) ([]ProviderCredentialSelectorForAdmission, error) {
 	if len(providers) > 0 && len(vaultIDs) == 0 {
 		return nil, &ValidationError{Message: "providers requires at least one vault_id"}
 	}
-	used := map[string]struct{}{}
-	for _, model := range models {
-		used[model.Provider] = struct{}{}
-	}
-	providerIDs := make([]string, 0, len(providers))
-	for providerID := range providers {
-		providerIDs = append(providerIDs, providerID)
-	}
-	slices.Sort(providerIDs)
-	selectors := make([]ProviderCredentialSelectorForAdmission, 0, len(providerIDs))
-	for _, providerID := range providerIDs {
-		if _, ok := used[providerID]; !ok {
+	selectors := make([]ProviderCredentialSelectorForAdmission, 0, len(providers))
+	for _, providerID := range sortedKeys(providers) {
+		models := modelsOfProvider(definitions, providerID)
+		if len(models) == 0 {
 			return nil, &ValidationError{Message: fmt.Sprintf("providers.%s: the Session uses no model of provider %s", providerID, providerID)}
 		}
 		selector := providers[providerID]
 		if selector.CredentialID == "" {
 			return nil, &ValidationError{Message: fmt.Sprintf("providers.%s.credential_id is required", providerID)}
 		}
-		var modelIDs []string
-		for _, model := range models {
-			if model.Provider == providerID {
-				modelIDs = append(modelIDs, model.ID)
-			}
-		}
-		selectors = append(selectors, ProviderCredentialSelectorForAdmission{ProviderID: providerID, CredentialID: selector.CredentialID, Models: modelIDs})
+		selectors = append(selectors, ProviderCredentialSelectorForAdmission{ProviderID: providerID, CredentialID: selector.CredentialID, Models: models})
 	}
-	for _, model := range models {
-		if _, ok := providers[model.Provider]; ok || agent.IsPlatformHostedProvider(model.Provider) {
+	for _, each := range definitions {
+		if _, ok := providers[each.provider()]; ok || agent.IsPlatformHostedProvider(each.provider()) {
 			continue
 		}
-		return nil, &ValidationError{Message: fmt.Sprintf("model %s needs a credential of provider %s: name one in providers", model.ID, model.Provider)}
+		return nil, &ValidationError{Message: fmt.Sprintf("model %s needs a credential of provider %s: name one in providers", each.config.Model, each.provider())}
 	}
 	return selectors, nil
 }
@@ -493,46 +472,6 @@ type ProviderCredentialSelectorForAdmission struct {
 	ProviderID   string
 	CredentialID string
 	Models       []string
-}
-
-func (s *Service) insertSessionProviderAuth(ctx context.Context, tx Transaction, stored *Session, selector ProviderCredentialSelectorForAdmission, now time.Time) error {
-	sessionID, boundVaultIDs := stored.ID, stored.VaultIDs
-	credential, err := tx.GetProviderCredentialForAdmission(ctx, selector.CredentialID, boundVaultIDs)
-	if err != nil {
-		return err
-	}
-	if credential.EndpointID != "" {
-		binding, err := s.vaults.EndpointBinding(ctx, stored.WorkspaceID, credential.ID)
-		if err != nil {
-			return err
-		}
-		if binding == nil || !s.endpoints.Endpoints().Admits(*binding, credential.ProviderID, string(stored.WorkspaceID), selector.Models, stored.Metadata) {
-			return endpointRefusal()
-		}
-	}
-	if credential.Archived {
-		return providerCredentialInaccessibleError()
-	}
-	if credential.Revoked {
-		return providerCredentialInaccessibleError()
-	}
-	if credential.AuthType != "provider_api_key" && credential.AuthType != "provider_oauth" {
-		return providerCredentialInaccessibleError()
-	}
-	if credential.ProviderID != selector.ProviderID {
-		return providerCredentialInaccessibleError()
-	}
-	if !stringSliceContains(boundVaultIDs, credential.VaultID) {
-		return providerCredentialInaccessibleError()
-	}
-	return tx.InsertSessionProviderAuth(ctx, SessionProviderAuthAdmission{
-		SessionID:    sessionID,
-		ProviderID:   selector.ProviderID,
-		VaultID:      credential.VaultID,
-		CredentialID: credential.ID,
-		AccessMode:   credential.AccessMode,
-		UpdatedAt:    now,
-	})
 }
 
 func endpointRefusal() error {
@@ -558,15 +497,6 @@ func (s *Service) endpointsAdmitMetadata(ctx context.Context, tx Transaction, cu
 
 func providerCredentialInaccessibleError() *PermissionError {
 	return &PermissionError{Message: "provider credential is inaccessible"}
-}
-
-func stringSliceContains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Service) Archive(ctx context.Context, ws workspace.ID, sessionID string) (*Response, error) {
@@ -654,7 +584,7 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 		return nil, err
 	}
 	multiagent, err := resolvedAgent.MultiagentResponse(func(listed agent.PredefinedAgent) (any, error) {
-		return s.predefinedAgentDefinition(ctx, ws, listed)
+		return s.predefinedAgentDefinition(ctx, ws, listed, stored)
 	})
 	if err != nil {
 		return nil, err
@@ -670,7 +600,7 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 		Title:                stored.Title,
 		Status:               stored.Status,
 		ArchivedAt:           stored.ArchivedAt,
-		Agent:                sessionAgentResponse(resolvedAgent, multiagent),
+		Agent:                sessionAgentResponse(resolvedAgent, stored.Efforts.OfMain(resolvedAgent.AgentConfig), multiagent),
 		Computers:            computerObjects(stored.Computers),
 		Drives:               driveBindings(stored.Drives),
 		VaultIDs:             cloneVaultIDs(stored.VaultIDs),
@@ -706,43 +636,46 @@ func nonNegativeSeconds(duration time.Duration) float64 {
 	return duration.Seconds()
 }
 
-func sessionAgentResponse(snapshot *agent.Agent, multiagent json.RawMessage) *SessionAgentResponse {
+func sessionAgentResponse(snapshot *agent.Agent, effort agent.EffectiveEffort, multiagent json.RawMessage) *SessionAgentResponse {
 	if snapshot == nil {
 		return nil
 	}
 	return &SessionAgentResponse{
-		ID:          snapshot.ID,
-		Type:        snapshot.Type,
-		Version:     snapshot.Version,
-		Name:        snapshot.Name,
-		Model:       agent.ModelConfig{ID: snapshot.Model, ContextWindowTokens: cloneTokenCount(snapshot.ContextWindowTokens)},
-		System:      cloneStringPointer(snapshot.System),
-		Description: cloneStringPointer(snapshot.Description),
-		Tools:       cloneRawArray(snapshot.Tools),
-		MCPServers:  cloneRawArray(snapshot.MCPServers),
-		Multiagent:  multiagent,
+		ID:           snapshot.ID,
+		Type:         snapshot.Type,
+		Version:      snapshot.Version,
+		Name:         snapshot.Name,
+		Model:        agent.ConfiguredModel(snapshot.AgentConfig, effort),
+		EffortSource: effort.Source,
+		System:       cloneStringPointer(snapshot.System),
+		Description:  cloneStringPointer(snapshot.Description),
+		Tools:        cloneRawArray(snapshot.Tools),
+		MCPServers:   cloneRawArray(snapshot.MCPServers),
+		Multiagent:   multiagent,
 	}
 }
 
-func (s *Service) predefinedAgentDefinition(ctx context.Context, ws workspace.ID, listed agent.PredefinedAgent) (PredefinedAgentDefinition, error) {
+func (s *Service) predefinedAgentDefinition(ctx context.Context, ws workspace.ID, listed agent.PredefinedAgent, sess *Session) (PredefinedAgentDefinition, error) {
 	version, err := s.agents.GetVersion(ctx, ws, listed.ID, listed.Version)
 	if err != nil {
 		return PredefinedAgentDefinition{}, err
 	}
+	effort := sess.effortOf(listed.ID, listed.Version, version.AgentConfig)
 	tools, err := agent.ProjectToolsetsForResponse(version.Tools)
 	if err != nil {
 		return PredefinedAgentDefinition{}, err
 	}
 	return PredefinedAgentDefinition{
-		Type:        "agent",
-		ID:          version.ID,
-		Version:     version.Version,
-		Name:        version.Name,
-		Description: cloneStringPointer(version.Description),
-		Model:       agent.ModelConfig{ID: version.Model, ContextWindowTokens: cloneTokenCount(version.ContextWindowTokens)},
-		System:      cloneStringPointer(version.System),
-		Tools:       tools,
-		MCPServers:  cloneRawArray(version.MCPServers),
+		Type:         "agent",
+		ID:           version.ID,
+		Version:      version.Version,
+		Name:         version.Name,
+		Description:  cloneStringPointer(version.Description),
+		Model:        agent.ConfiguredModel(version.AgentConfig, effort),
+		EffortSource: effort.Source,
+		System:       cloneStringPointer(version.System),
+		Tools:        tools,
+		MCPServers:   cloneRawArray(version.MCPServers),
 	}, nil
 }
 
@@ -760,7 +693,7 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 	}
 	responses := make([]*ThreadResponse, 0, len(threads))
 	for _, thread := range threads {
-		threadAgent, err := s.threadAgent(ctx, ws, thread, agentSnapshot, sess.RuntimeAgentConfig)
+		threadAgent, err := s.threadAgent(ctx, ws, thread, agentSnapshot, sess)
 		if err != nil {
 			return nil, err
 		}
@@ -773,19 +706,20 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 	return responses, nil
 }
 
-func (s *Service) threadAgent(ctx context.Context, ws workspace.ID, thread *Thread, main *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) (ThreadAgentResponse, error) {
+func (s *Service) threadAgent(ctx context.Context, ws workspace.ID, thread *Thread, main *agent.Agent, sess *Session) (ThreadAgentResponse, error) {
 	stored := thread.Agent
+	own := threadAgentResponse(main, sess.Efforts.OfMain(main.AgentConfig), sess.RuntimeAgentConfig)
 	if stored == nil || stored.IsVersion(main.ID, main.Version) {
-		return threadAgentResponse(main, runtimeAgentConfig), nil
+		return own, nil
 	}
 	if stored.Type == threadagent.TypeAgent {
 		listed, err := s.agents.GetVersion(ctx, ws, stored.ID, stored.Version)
 		if err != nil {
 			return ThreadAgentResponse{}, err
 		}
-		return threadAgentResponse(listed, nil), nil
+		return threadAgentResponse(listed, sess.effortOf(stored.ID, stored.Version, listed.AgentConfig), nil), nil
 	}
-	inline := threadAgentResponse(main, runtimeAgentConfig)
+	inline := own
 	inline.Type, inline.ID, inline.Version = threadagent.TypeInline, "", 0
 	inline.Name = stored.Name
 	inline.Description = cloneStringPointer(stored.Description)
@@ -820,19 +754,19 @@ func assembleThreadResponse(thread *Thread, threadAgent ThreadAgentResponse) (*T
 	}, nil
 }
 
-func threadAgentResponse(agentSnapshot *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) ThreadAgentResponse {
-	model := ThreadAgentModelConfig{ID: agentSnapshot.Model, ContextWindowTokens: cloneTokenCount(agentSnapshot.ContextWindowTokens)}
+func threadAgentResponse(agentSnapshot *agent.Agent, effort agent.EffectiveEffort, runtimeAgentConfig *RuntimeAgentConfig) ThreadAgentResponse {
 	effectiveConfig := effectiveRuntimeAgentConfig(agentSnapshot, runtimeAgentConfig)
 	return ThreadAgentResponse{
-		ID:          agentSnapshot.ID,
-		Type:        "agent",
-		Version:     agentSnapshot.Version,
-		Name:        agentSnapshot.Name,
-		Model:       model,
-		System:      cloneStringPointer(agentSnapshot.System),
-		Description: cloneStringPointer(agentSnapshot.Description),
-		Tools:       cloneRawArray(agent.RawArray(effectiveConfig.Tools)),
-		MCPServers:  cloneRawArray(agent.RawArray(effectiveConfig.MCPServers)),
+		ID:           agentSnapshot.ID,
+		Type:         "agent",
+		Version:      agentSnapshot.Version,
+		Name:         agentSnapshot.Name,
+		Model:        agent.ConfiguredModel(agentSnapshot.AgentConfig, effort),
+		EffortSource: effort.Source,
+		System:       cloneStringPointer(agentSnapshot.System),
+		Description:  cloneStringPointer(agentSnapshot.Description),
+		Tools:        cloneRawArray(agent.RawArray(effectiveConfig.Tools)),
+		MCPServers:   cloneRawArray(agent.RawArray(effectiveConfig.MCPServers)),
 	}
 }
 
@@ -840,14 +774,6 @@ func cloneRawArray(values agent.RawArray) agent.RawArray {
 	cloned := make(agent.RawArray, len(values))
 	copy(cloned, values)
 	return cloned
-}
-
-func cloneTokenCount(value *int64) *int64 {
-	if value == nil {
-		return nil
-	}
-	cloned := *value
-	return &cloned
 }
 
 func cloneStringPointer(value *string) *string {

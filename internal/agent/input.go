@@ -71,13 +71,13 @@ func DecodeCreateAgentRequest(body []byte) (CreateAgentRequest, error) {
 	if !ok {
 		return CreateAgentRequest{}, &ValidationError{Message: "model is required"}
 	}
-	model, err := decodePublicModelField("model", modelRaw)
+	model, err := DecodeModel("model", modelRaw)
 	if err != nil {
 		return CreateAgentRequest{}, err
 	}
-	config.Model = model.id
-	config.ModelVariant = model.variant
-	config.ContextWindowTokens = model.contextWindowTokens
+	config.Model = model.ID
+	config.Effort = model.Effort
+	config.ContextWindowTokens = model.ContextWindowTokens
 
 	var multiagent multiagentRequest
 	if rawValue, ok := raw["multiagent"]; ok {
@@ -208,7 +208,7 @@ func (patch AgentPatch) Prevalidate() error {
 		}
 	}
 	if rawValue, ok := patch.raw["model"]; ok {
-		if _, err := decodePublicModelField("model", rawValue); err != nil {
+		if _, err := DecodeModel("model", rawValue); err != nil {
 			return err
 		}
 	}
@@ -261,13 +261,15 @@ func (patch AgentPatch) Materialize(current AgentConfig) (AgentConfig, error) {
 		out.Name = value
 	}
 	if rawValue, ok := patch.raw["model"]; ok {
-		model, err := decodePublicModelField("model", rawValue)
+		model, err := DecodeModel("model", rawValue)
 		if err != nil {
 			return AgentConfig{}, err
 		}
-		out.Model = model.id
-		out.ModelVariant = model.variant
-		out.ContextWindowTokens = model.contextWindowTokens
+		if model.ID != out.Model || model.Effort != "" && model.Effort != out.VersionEffort().Level {
+			out.Effort = model.Effort
+		}
+		out.Model = model.ID
+		out.ContextWindowTokens = model.ContextWindowTokens
 	}
 	if rawValue, ok := patch.raw["system"]; ok {
 		value, err := decodeNullablePatchString("system", rawValue)
@@ -316,12 +318,16 @@ func (patch AgentPatch) Materialize(current AgentConfig) (AgentConfig, error) {
 
 func ValidateAndCanonicalizeConfig(config AgentConfig) (AgentConfig, error) {
 	config = config.Normalize()
-	model, variant, err := canonicalizeModelRef(config.Model, config.ModelVariant, "model")
+	model, err := canonicalizeModelRef(config.Model, "model")
 	if err != nil {
 		return AgentConfig{}, err
 	}
 	config.Model = model
-	config.ModelVariant = variant
+	if config.Effort != "" {
+		if err := validateEffort(model, config.Effort, "model.effort"); err != nil {
+			return AgentConfig{}, err
+		}
+	}
 	if config.ContextWindowTokens != nil {
 		if err := validateContextWindowTokens(model, *config.ContextWindowTokens, "model.context_window_tokens"); err != nil {
 			return AgentConfig{}, err
@@ -357,61 +363,66 @@ func decodeRequiredStringField(field string, raw json.RawMessage) (string, error
 	return value, nil
 }
 
-type publicModel struct {
-	id                  string
-	variant             string
-	contextWindowTokens *int64
+type ModelSelection struct {
+	ID                  string
+	Effort              string
+	ContextWindowTokens *int64
 }
 
-func decodePublicModelField(path string, raw json.RawMessage) (publicModel, error) {
+func DecodeModel(path string, raw json.RawMessage) (ModelSelection, error) {
 	if string(raw) == "null" {
-		return publicModel{}, &ValidationError{Message: path + " is required and cannot be null"}
+		return ModelSelection{}, &ValidationError{Message: path + " is required and cannot be null"}
 	}
 	var modelID string
 	if err := json.Unmarshal(raw, &modelID); err == nil {
 		if modelID == "" {
-			return publicModel{}, &ValidationError{Message: path + " is required and cannot be empty"}
+			return ModelSelection{}, &ValidationError{Message: path + " is required and cannot be empty"}
 		}
-		id, variant, err := canonicalizeModelRef(modelID, "", path)
+		id, err := canonicalizeModelRef(modelID, path)
 		if err != nil {
-			return publicModel{}, err
+			return ModelSelection{}, err
 		}
-		return publicModel{id: id, variant: variant}, nil
+		return ModelSelection{ID: id}, nil
 	}
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
-		return publicModel{}, &ValidationError{Message: path + " must be a string or object"}
+		return ModelSelection{}, &ValidationError{Message: path + " must be a string or object"}
 	}
 	if object == nil {
-		return publicModel{}, &ValidationError{Message: path + " must be a string or object"}
+		return ModelSelection{}, &ValidationError{Message: path + " must be a string or object"}
 	}
 	for key := range object {
-		if key != "id" && key != "context_window_tokens" {
-			return publicModel{}, &ValidationError{Message: path + "." + key + " is an unknown field"}
+		if key != "id" && key != "effort" && key != "context_window_tokens" {
+			return ModelSelection{}, &ValidationError{Message: path + "." + key + " is an unknown field"}
 		}
 	}
 	idRaw, ok := object["id"]
 	if !ok {
-		return publicModel{}, &ValidationError{Message: path + ".id is required"}
+		return ModelSelection{}, &ValidationError{Message: path + ".id is required"}
 	}
 	modelID, err := decodeRequiredStringField(path+".id", idRaw)
 	if err != nil {
-		return publicModel{}, err
+		return ModelSelection{}, err
 	}
-	id, variant, err := canonicalizeModelRef(modelID, "", path)
+	id, err := canonicalizeModelRef(modelID, path)
 	if err != nil {
-		return publicModel{}, err
+		return ModelSelection{}, err
 	}
-	model := publicModel{id: id, variant: variant}
+	model := ModelSelection{ID: id}
+	if effortRaw, ok := object["effort"]; ok {
+		if model.Effort, err = decodeEffort(id, path+".effort", effortRaw); err != nil {
+			return ModelSelection{}, err
+		}
+	}
 	if windowRaw, ok := object["context_window_tokens"]; ok {
 		window, err := decodeContextWindowTokens(path+".context_window_tokens", windowRaw)
 		if err != nil {
-			return publicModel{}, err
+			return ModelSelection{}, err
 		}
 		if err := validateContextWindowTokens(id, window, path+".context_window_tokens"); err != nil {
-			return publicModel{}, err
+			return ModelSelection{}, err
 		}
-		model.contextWindowTokens = &window
+		model.ContextWindowTokens = &window
 	}
 	return model, nil
 }
@@ -435,19 +446,15 @@ func validateContextWindowTokens(modelID string, value int64, path string) error
 	return nil
 }
 
-func canonicalizeModelRef(modelID string, variant string, path string) (string, string, error) {
+func canonicalizeModelRef(modelID string, path string) (string, error) {
 	modelID = strings.TrimSpace(modelID)
-	variant = strings.TrimSpace(variant)
 	if modelID == "" {
-		return "", "", &ValidationError{Message: path + " is required and cannot be empty"}
-	}
-	if variant != "" {
-		return "", "", &ValidationError{Message: path + ".variant is not supported in this stage"}
+		return "", &ValidationError{Message: path + " is required and cannot be empty"}
 	}
 	if !IsSupportedModel(modelID) {
-		return "", "", &ValidationError{Message: UnsupportedModelMessage()}
+		return "", &ValidationError{Message: UnsupportedModelMessage()}
 	}
-	return modelID, variant, nil
+	return modelID, nil
 }
 
 func decodeNullableCreateString(field string, raw json.RawMessage) (*string, error) {

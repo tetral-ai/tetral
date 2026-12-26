@@ -5,13 +5,13 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { jsonSchema, Output } from "ai";
 import { ProviderRequestLoweringError, providerErrorEvent } from "@tetral/gateway-lowering/src/errors.js";
 import { lowerProviderRequest, remapOpenAICompatibleMessageMetadataForSDK } from "@tetral/gateway-lowering/src/request.js";
-import { lookupGatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
+import { lookupGatewayProviderRules, lookupGatewayStandardRouteRules } from "@tetral/gateway-lowering/src/rules/index.js";
 import { streamLanguageModel } from "./model-stream.js";
 import type { ProviderModelStreamResources } from "./model-stream.js";
 import { ProviderStreamRaiser } from "@tetral/gateway-lowering/src/stream.js";
 import { NormalizedProviderEventType } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
-import { lookupGatewayModel, routeEffectiveGatewayModelLimits } from "./catalog.js";
+import { GatewayStandardRoutes, lookupGatewayModel, routeEffectiveGatewayModelLimits } from "./catalog.js";
 import { createOpenAIOAuthFetch, OpenAICodexResponsesEndpoint, OpenAIOAuthDummyAPIKey } from "./openai-oauth.js";
 import { openAIOAuthCredentialRefreshDue } from "./openai-oauth-refresh.js";
 import { classifyProviderFailure, ProviderKeyFailureError } from "./pool.js";
@@ -68,7 +68,7 @@ export interface OpenAIProvider {
   readonly responses: (modelId: Parameters<AIOpenAIProvider["responses"]>[0]) => unknown;
 }
 export type OpenAIProviderFactory = (settings: OpenAIProviderSettings) => OpenAIProvider;
-export type OpenAICompatibleProviderSettings = Pick<AIOpenAICompatibleProviderSettings, "apiKey" | "baseURL" | "fetch" | "headers" | "includeUsage" | "name" | "supportsStructuredOutputs">;
+export type OpenAICompatibleProviderSettings = Pick<AIOpenAICompatibleProviderSettings, "apiKey" | "baseURL" | "fetch" | "headers" | "includeUsage" | "name" | "supportsStructuredOutputs" | "transformRequestBody">;
 export type OpenAICompatibleProviderFactory = (settings: OpenAICompatibleProviderSettings) => (modelId: string) => unknown;
 
 export interface GatewayModelWarning {
@@ -171,7 +171,9 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       });
       return;
     }
-    const rules = lookupGatewayProviderRules(entry.providerId, entry.modelId);
+    const rules = onStandardRoute(entry, input.credential)
+      ? lookupGatewayStandardRouteRules(entry.providerId, entry.modelId)
+      : lookupGatewayProviderRules(entry.providerId, entry.modelId);
     if (rules === undefined) {
       yield providerErrorEvent({
         code: "provider_unavailable",
@@ -194,7 +196,9 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
         yield* this.streamOpenAICompatible(input, routed, rules);
         return;
       case "moonshotai":
-        yield* this.streamAnthropicFamily(input, routed, rules);
+        yield* rules.providerFamily === "anthropic"
+          ? this.streamAnthropicFamily(input, routed, rules)
+          : this.streamOpenAICompatible(input, routed, rules);
         return;
       case "zai":
         yield* this.streamOpenAICompatible(input, routed, rules);
@@ -300,7 +304,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
   ): AsyncGenerator<NormalizedProviderEvent> {
     const credential = input.credential;
     if (isProviderAPIKeyCredential(credential, "openai")) {
-      yield* this.streamOpenAIResponses(input, entry, rules, credential, officialOpenAIProviderFetch(input, ["https://api.openai.com"], this.fetch, this.providerFetchTimeouts));
+      yield* this.streamOpenAIResponses(input, entry, rules, credential, openAIProviderFetch(input, [openAISdkBaseURL(entry.baseURLs[0] ?? "")], this.fetch, this.providerFetchTimeouts));
       return;
     }
     if (isOpenAIOAuthCredential(credential) && entry.supplyModes.includes("openai-chatgpt-oauth")) {
@@ -338,7 +342,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
         rules,
         oauthCredential,
         createOpenAIOAuthFetch({
-          fetchImpl: officialOpenAIProviderFetch(input, ["https://api.openai.com", OpenAICodexResponsesEndpoint], this.fetch, this.providerFetchTimeouts),
+          fetchImpl: openAIProviderFetch(input, ["https://api.openai.com", OpenAICodexResponsesEndpoint], this.fetch, this.providerFetchTimeouts),
           accessToken: oauthCredential.accessToken,
           accountId: oauthCredential.accountId,
         }),
@@ -367,10 +371,9 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       modelOutputTokenLimit: entry.modelOutputTokenLimit,
       resolvedMedia: input.resolvedMedia,
     });
-    const baseURL = openAISdkBaseURL(entry.baseURLs[0]);
     const provider = this.openAIProviderFactory({
       apiKey: overrides.apiKey ?? credentialAPIKey(credential),
-      ...(baseURL !== undefined ? { baseURL } : {}),
+      baseURL: openAISdkBaseURL(entry.baseURLs[0] ?? ""),
       fetch: fetchImpl,
     });
     const callShape = openAIResponsesCallShape(lowered, credential.authType === "provider_oauth");
@@ -443,6 +446,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
       includeUsage: true,
       name: entry.providerId,
       supportsStructuredOutputs: rules.structuredOutputStrategy === "native_json_schema",
+      ...(rules.maxOutputTokensField === undefined ? {} : { transformRequestBody: withOutputLimitField(rules.maxOutputTokensField) }),
       fetch: providerFetch({
         fetchImpl: this.fetch,
         allowedBaseURLs: entry.baseURLs,
@@ -504,6 +508,14 @@ type ResolvedProviderAPIKeyCredential = ResolvedProviderCredential & {
 
 type ResolvedOpenAIOAuthCredential = ResolvedSessionOAuthCredential;
 
+function withOutputLimitField(field: string): (body: Record<string, unknown>) => Record<string, unknown> {
+  return ({ max_tokens: limit, ...body }) => ({ ...body, [field]: limit });
+}
+
+function onStandardRoute(entry: GatewayModelCatalogEntry, credential: ProviderRequestStreamInput["credential"]): boolean {
+  return credential !== undefined && credential.supplyMode === GatewayStandardRoutes[entry.providerId]?.supplyMode;
+}
+
 function endpointEntry(entry: GatewayModelCatalogEntry, credential: ProviderRequestStreamInput["credential"]): GatewayModelCatalogEntry {
   if (credential?.source !== "session" || credential.authType !== "provider_api_key" || credential.endpoint === undefined) {
     return entry;
@@ -538,14 +550,11 @@ function anthropicSdkBaseURL(baseURL: string | undefined): string | undefined {
   return baseURL.endsWith("/v1") ? baseURL : `${baseURL.replace(/\/+$/, "")}/v1`;
 }
 
-function openAISdkBaseURL(baseURL: string | undefined): string | undefined {
-  if (baseURL === undefined || baseURL.length === 0) {
-    return undefined;
-  }
+function openAISdkBaseURL(baseURL: string): string {
   return baseURL.endsWith("/v1") ? baseURL : `${baseURL.replace(/\/+$/, "")}/v1`;
 }
 
-function officialOpenAIProviderFetch(
+function openAIProviderFetch(
   input: ProviderRequestStreamInput,
   allowedBaseURLs: readonly string[],
   fetchImpl: FetchFunction | undefined,

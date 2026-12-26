@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/dbnotify"
@@ -343,11 +344,16 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if err != nil {
 		return err
 	}
+	effortsJSON, err := encodeEfforts(sess.Efforts)
+	if err != nil {
+		return err
+	}
 	if _, err := t.tx.Exec(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, title, metadata_json, status, lifecycle_state, archived_at,
-			config_generation, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, reviewer_instructions, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+			config_generation, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, reviewer_instructions, created_at, updated_at,
+			model_efforts_json, needs_model_efforts
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		string(t.workspaceID),
 		sess.ID,
 		sess.Type,
@@ -365,6 +371,8 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		nullablePointerString(sess.ReviewerInstructions),
 		sess.CreatedAt,
 		sess.UpdatedAt,
+		effortsJSON,
+		sess.NeedsEfforts,
 	); err != nil {
 		return mapPostgreSQLSessionError(err)
 	}
@@ -693,6 +701,15 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		}
 		installedToolsJSON = encodedRuntimeAgentConfig
 	}
+	efforts, needsEfforts := current.Efforts, current.NeedsEfforts
+	if update.Efforts != nil {
+		efforts, needsEfforts = update.Efforts, update.NeedsEfforts
+		runtimeConfigChanged = true
+	}
+	effortsJSON, err := encodeEfforts(efforts)
+	if err != nil {
+		return nil, err
+	}
 	updatedAt := update.UpdatedAt
 	if updatedAt.IsZero() {
 		updatedAt = storage.Now()
@@ -702,7 +719,9 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		    SET title = $1,
 		        metadata_json = $2,
 		        installed_tools_json = COALESCE($3, installed_tools_json),
-		        updated_at = $4
+		        updated_at = $4,
+		        model_efforts_json = $7,
+		        needs_model_efforts = $8
 		  WHERE workspace_id = $5 AND id = $6`,
 		nullablePointerString(title),
 		string(metadataJSON),
@@ -710,6 +729,8 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		updatedAt,
 		string(t.workspaceID),
 		sessionID,
+		effortsJSON,
+		needsEfforts,
 	)
 	if err != nil {
 		return nil, err
@@ -791,6 +812,56 @@ func (t *postgresqlTransaction) InsertSessionProviderAuth(ctx context.Context, s
 		updatedAt,
 	)
 	return err
+}
+
+func (t *postgresqlTransaction) ReplaceSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error {
+	result, err := t.tx.Exec(ctx,
+		`UPDATE session_provider_auth
+		    SET vault_id = $4, credential_id = $5, access_mode = $6, updated_at = $7
+		  WHERE workspace_id = $1 AND session_id = $2 AND provider_id = $3`,
+		string(t.workspaceID), selector.SessionID, selector.ProviderID,
+		selector.VaultID, selector.CredentialID, selector.AccessMode, selector.UpdatedAt,
+	)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err == nil && affected != 1 {
+		err = errors.New("session: the provider credential to replace is missing")
+	}
+	return err
+}
+
+func (t *postgresqlTransaction) ListSelectedCredentials(ctx context.Context, sessionID string) (map[string]SelectedCredential, error) {
+	rows, err := t.tx.QueryRows(ctx,
+		`SELECT spa.provider_id, spa.credential_id, COALESCE(c.auth_public_json::jsonb->>'endpoint_id', '')
+		   FROM session_provider_auth spa
+		   JOIN credentials c ON c.workspace_id = spa.workspace_id AND c.vault_id = spa.vault_id AND c.id = spa.credential_id
+		  WHERE spa.workspace_id = $1 AND spa.session_id = $2`,
+		string(t.workspaceID), sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	selected := map[string]SelectedCredential{}
+	for rows.Next() {
+		var providerID string
+		var credential SelectedCredential
+		if err := rows.Scan(&providerID, &credential.ID, &credential.EndpointID); err != nil {
+			return nil, err
+		}
+		selected[providerID] = credential
+	}
+	return selected, rows.Err()
+}
+
+func (t *postgresqlTransaction) HasUnfinishedWork(ctx context.Context, sessionID string) (bool, error) {
+	tx, err := t.rawDBTx()
+	if err != nil {
+		return false, err
+	}
+	return runtimecontrol.SessionHasUnfinishedWorkTx(ctx, tx, string(t.workspaceID), sessionID)
 }
 
 func (t *postgresqlTransaction) ListSessionBoundCredentials(ctx context.Context, sessionID string) ([]string, error) {
@@ -1405,6 +1476,7 @@ func sessionSelectSQL(alias string) string {
 	%[1]s.lifecycle_state, %[1]s.archived_at,
 	%[1]s.config_generation, %[1]s.installed_tools_json,
 	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.vault_ids_json, %[1]s.reviewer_instructions, %[1]s.usage_json,
+	%[1]s.model_efforts_json, %[1]s.needs_model_efforts,
 	srs.running_since, COALESCE(srs.active_seconds_total, 0), main_thread.closed_at,
 	%[1]s.created_at, %[1]s.updated_at
 	FROM sessions %[1]s
@@ -1504,6 +1576,8 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		vaultIDsJSON      string
 		reviewerText      nullableString
 		usageJSON         string
+		effortsJSON       nullableString
+		needsEfforts      bool
 		runningSince      sql.NullTime
 		activeSeconds     float64
 		terminatedAt      sql.NullTime
@@ -1513,7 +1587,7 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &typeValue, &title, &metadataJSON, &status, &lifecycleState, &archivedAt,
 		&configGeneration, &runtimeConfigJSON,
-		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &reviewerText, &usageJSON,
+		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &reviewerText, &usageJSON, &effortsJSON, &needsEfforts,
 		&runningSince, &activeSeconds, &terminatedAt, &createdAt, &updatedAt,
 	)
 	if dbconnect.IsNoRows(err) {
@@ -1539,6 +1613,10 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		return nil, err
 	}
 	runtimeAgentConfig, err := decodeRuntimeAgentConfig(runtimeConfigJSON)
+	if err != nil {
+		return nil, err
+	}
+	efforts, err := agent.DecodeSessionEfforts(effortsJSON.String)
 	if err != nil {
 		return nil, err
 	}
@@ -1594,6 +1672,8 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		AgentVersion:         agentVersion,
 		VaultIDs:             vaultIDs,
 		ReviewerInstructions: reviewerInstructions,
+		Efforts:              efforts,
+		NeedsEfforts:         needsEfforts,
 		Usage:                usage,
 		RunningSince:         runningSincePtr,
 		ActiveSecondsTotal:   activeSeconds,
@@ -1780,6 +1860,14 @@ func decodeRuntimeAgentConfig(raw string) (*RuntimeAgentConfig, error) {
 	}
 	normalized := normalizeRuntimeAgentConfig(config)
 	return &normalized, nil
+}
+
+func encodeEfforts(efforts *agent.SessionEfforts) (any, error) {
+	if efforts == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(efforts)
+	return string(encoded), err
 }
 
 func nullableEmptyString(value string) any {

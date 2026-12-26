@@ -105,7 +105,7 @@ All public endpoints require an admitted credential.
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
 | Vaults + Credentials | Live create/list/get/update/archive/delete |
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
-| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400`. `include=endpoints` adds to each row `endpoints`, the values a provider API key may give `auth.endpoint_id` for the model: today the provider's own, its ID being the provider's and `default` true, the one a key that names none uses. An operator's endpoints are never listed |
+| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400`. `include=endpoints` adds to each row `endpoints`, the values a provider API key may give `auth.endpoint_id` for the model: the provider's own, its ID being the provider's and `default` true, the one a key stored without naming one is bound to, each with the `default_effort` of the model there. A model the provider's standard API does not serve (Kimi K3.2 Flash) lists none, and an operator's endpoints are never listed. `effort` gives the levels the model takes, its `default`, and in `default_policy` whether the Engine or the endpoint decides that default |
 | API keys | Owned by the `auth` service |
 
 ### Session computers
@@ -306,7 +306,8 @@ archive voids the inputs the Session has not started
 | --- | --- |
 | `agent` version | canonicalized and pinned to an immutable version at create |
 | `vault_ids` | create-time-only; must be supplied explicitly (empty list allowed); any update payload carrying it is `400 "field is immutable"` |
-| `providers` (credential selector) | create-time-only; any update payload carrying it — an entry, `{}`, anything — is `400`; only an omitted field passes. Fixes the session's model-supply route for life; changing it means a new session. Credential *repair* (rotating the same `credential_id` through the Vault update path) is unaffected. Omitted or `{}` means platform-hosted provider access for every model (no credential row). |
+| `agent.model.effort` | create-time-only: inherited from the pinned version, or given in `agent_with_overrides`; no update of a Session or a thread takes it ([Effort](#effort)) |
+| `providers` (credential selector) | chosen at create; an update may replace the credential of a provider that has one, while nothing of the Session is unfinished ([Changing a credential](#changing-a-credential)). At create, omitted or `{}` means platform-hosted provider access for every model (no credential row). |
 | `reviewer_instructions` | create-time-only and optional: 1 to 65,536 bytes holding more than white space, else `400 invalid_request_error` "reviewer_instructions must hold 1 to 65536 bytes and more than white space"; stored in `sessions.reviewer_instructions` and shown on the Session object (`null` when not given); any update payload carrying it is `400 "field is immutable"`. The Session's Approval Reviewer judges by this text in place of the built-in policy (`services/agent-runtime/crates/core/README.md`) |
 | `title`, `metadata`, runtime-visible `agent.tools` / `agent.mcp_servers` | mutable only when the session locks `idle` |
 
@@ -322,18 +323,25 @@ provider. Admission checks it at create:
 | a credential bound to an operator's endpoint: its rule and address are configured as when the key was stored, the rule's workspace is the Session's, the Session's metadata holds every pair of the rule, and the endpoint maps every model the Session may use of that provider | `403 permission_error` "the endpoint of the provider credential does not admit this Session"; nothing is created |
 
 A provider API key names its endpoint with `auth.endpoint_id`: omitted, or the
-provider's ID, is the provider's own and shows none. An operator's endpoint
+provider's ID, is the provider's standard API. A new Kimi or GLM key is bound to
+that address and shows the provider's ID as its endpoint; a key of another
+provider shows none. A Kimi or GLM key stored before keys were bound this way
+shows none either and stays at the provider's coding address, through a
+rotation too; a new key for a coding address needs an endpoint the operator
+registered. An operator's endpoint
 ([handbook](../../../docs/bootstrap.md#provider-endpoints)) binds the key at
 create to the one rule that the credential's workspace and metadata meet, or
 answers `400 invalid_request_error` "auth.endpoint_id names no endpoint this
 credential may be bound to", the same for an unknown, refused or ambiguous
 endpoint, and no provider is called. The endpoint never changes (`400`
-"auth.endpoint_id is immutable"); a rotation keeps it. A metadata update of
-the credential, or of a Session that uses it, that drops or changes a pair of
-the rule is `403 permission_error`. `include=compatible_models` on a
-credential's read or list adds `auth.compatible_models` to each provider API
-key: the lineup's models it serves now, none once it is archived or revoked or
-its rule or address changed.
+"auth.endpoint_id is immutable"), and a rotation keeps it: `{"auth":{"token":"…"}}`
+rotates every key. A Kimi or GLM key that shows no endpoint refuses its
+provider's ID as well, which would name another address than the key has. A
+metadata update of the credential, or of a Session that uses it, that drops or
+changes a pair of the rule is `403 permission_error`.
+`include=compatible_models` on a credential's read or list adds
+`auth.compatible_models` to each provider API key: the lineup's models it serves
+now, none once it is archived or revoked or its rule or address changed.
 
 A Session holds one `session_provider_auth` row for each entry. Admission reads
 no platform key and never calls a provider to test a credential; the Gateway
@@ -341,8 +349,77 @@ chooses the key of each model request by the provider of its model
 (`services/gateway/README.md`). Credential material never reaches a Session's
 computers.
 
+#### Changing a credential
+
+`POST /v1/sessions/{id}` with
+`{"providers":{"deepseek":{"credential_id":"<another credential>"}}}` replaces
+the credential of the providers it names and keeps the others. It applies to
+every thread of the Session, a sub-agent spawned later included, starts no
+model request, and keeps the Agent version, the effort, the history, the
+computers and the Drives. It is one transaction with the other fields of the
+update: a refusal changes none of them. After a lost answer, read the Session.
+
+| Refusal | Answer |
+| --- | --- |
+| `null`, `{}`, a removed entry, a provider for which the Session has no credential, so also a Session on platform keys | `400 invalid_request_error` |
+| an unknown credential | `404 not_found_error` |
+| of the credentials the Session would then have, the kept ones included, one is outside its `vault_ids`, archived, revoked, for another provider or bound to an endpoint that does not admit the Session, its metadata after the update and each of its models | `403 permission_error`; two credentials revoked at once are replaced in one update |
+| a model of the Session would lose its effort at the new endpoint. An effort that only the endpoint knows (`model_effort_source` `provider`) is kept only by a credential of the address and the model name there that the Session was created with, however the operator has edited the endpoints since | `400 invalid_request_error` |
+| the Session has unfinished work | `409 invalid_request_error` at once; nothing is queued, interrupted or retried |
+
+Unfinished work is all that can still lead to a model request without a new
+message, in any thread:
+
+| Still open | Ends when |
+| --- | --- |
+| a turn that runs, is rescheduled or recovers, an input not yet taken, a sub-agent's work or its answer on the way | the turn or the input settles |
+| an approval or a custom tool result that is awaited | it is answered, or the turn is interrupted, and the turn settles |
+| a command that runs on in the background, since its end starts a turn | the command ends and that turn settles; an interrupt leaves a command that runs on. A command runs at most 30 minutes from its start, so a refusal for it can last that long |
+| a summary the Runtime asks for in the background, while the Session shows `idle` | the summary is stored or fails, its thread leaves the Runtime's memory, or the Runtime is lost |
+
+The parked notice of a closed sub-agent does not count: it is read only once
+the sub-agent is reopened, and then with the new credential. Rotating a key
+under the same `credential_id` needs none of this and never waits.
+
+#### Effort
+
+`model.effort` is a level of the model, `"high"` or `{"type":"high"}`; answers
+give the object. `GET /v1/models` lists each model's levels; any other level is
+`400 invalid_request_error`, before anything is stored.
+
+| Where | Omitted |
+| --- | --- |
+| Agent create | the model's default |
+| Agent update | the same model keeps the stored level; another model starts at its default |
+| Session create, no `model` in `agent_with_overrides` | the level of the pinned version |
+| Session create, `model` in `agent_with_overrides` | the model's default, not the version's level |
+
+`{"agent":{"type":"agent_with_overrides","id":"<agent>","version":1,"model":{"id":"deepseek/deepseek-flash","effort":"max"}}}`
+starts a Session at a level of its own with no new Agent version. `model.id`
+must be that of the pinned version, also when a later version has another, and
+only the effort may differ. The main thread, inline sub-agents and copies of
+the Session's Agent run at the Session's level, a listed Agent at that of its
+own version, an earlier version of the same Agent included. Later versions and
+changes of credentials leave the levels of a Session as they are.
+
+`model_effort_source` beside the `model` of an Agent, a Session and a thread
+says where the level comes from: `explicit`, `default`, or, on a Session and its
+threads, `provider` when the address of a key decides it and the Engine does not
+state it; `model.effort` is then absent, as it is on an Agent whose default the
+address of the key will decide. A Session of a Kimi model created before efforts
+were stored reads that way. On a key with no endpoint it was at the coding
+address, whose level it keeps when its credential is changed to another address;
+on a key of an operator's endpoint there is no record of the model name it was
+asked under, and its credential cannot be changed. A newer Session that reads
+`provider` asks its model only while the endpoint has the address and the model
+name of the creation: once the operator gives the model another name there, its
+next model request, also one after a tool result, ends the turn with
+`credential_unavailable` and nothing is sent. It goes on with its history when
+the name is back or with a credential whose endpoint still has it. The Approval
+Reviewer has its own effort.
+
 The public `model` field takes the `provider/model` form (a shorthand string or
-`{ id }`); providerless IDs are rejected at admission. The engine is the
+`{ id }`, the object also with `effort` and `context_window_tokens`); providerless IDs are rejected at admission. The engine is the
 sole model gatekeeper — Agent create and update, and Session create for the
 pinned Agent version and each listed Agent, reject any ID outside the lineup
 `agent.SupportedModelIDs()` with `400 invalid_request_error` and the message

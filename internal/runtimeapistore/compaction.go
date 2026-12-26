@@ -25,6 +25,7 @@ const (
 	voidReasonEntryChanged     = "entry_changed"
 	voidReasonSwapFailed       = "swap_failed"
 	voidReasonKeptPartTooLarge = "kept_part_too_large"
+	voidReasonUnfinished       = "unfinished"
 
 	threadContextCompactedEvent = "agent.thread_context_compacted"
 )
@@ -312,6 +313,9 @@ func (s *PostgreSQLStore) StoreSummary(ctx context.Context, request *agentcontro
 			response = &agentcontrollerv1.StoreSummaryResponse{Outcome: &agentcontrollerv1.StoreSummaryResponse_Duplicate{Duplicate: &agentcontrollerv1.StoreSummaryDuplicate{}}}
 			return nil
 		}
+		if err := runtimecontrol.BackgroundSummaryEndedTx(ctx, tx, scope); err != nil {
+			return err
+		}
 		held, err := threadHoldsStoredSummaryTx(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -523,7 +527,7 @@ func (s *PostgreSQLStore) VoidSummary(ctx context.Context, request *agentcontrol
 			return err
 		}
 		switch request.GetReason() {
-		case voidReasonEntryChanged, voidReasonSwapFailed, voidReasonKeptPartTooLarge:
+		case voidReasonEntryChanged, voidReasonSwapFailed, voidReasonKeptPartTooLarge, voidReasonUnfinished:
 		default:
 			return status.Error(codes.InvalidArgument, "the reason of the void is invalid")
 		}
@@ -544,6 +548,15 @@ func (s *PostgreSQLStore) VoidSummary(ctx context.Context, request *agentcontrol
 		thread, err := runtimecontrol.LockThreadRowTx(ctx, tx, scope)
 		if err != nil {
 			return err
+		}
+		if request.GetReason() == voidReasonUnfinished {
+			if turnError != nil {
+				return status.Error(codes.InvalidArgument, "the end of an unfinished background summary ends no turn")
+			}
+			response = &agentcontrollerv1.VoidSummaryResponse{Outcome: &agentcontrollerv1.VoidSummaryResponse_Voided{Voided: &agentcontrollerv1.VoidSummaryVoided{
+				BackgroundSummaryFailures: int32(thread.BackgroundSummaryFailures),
+			}}}
+			return runtimecontrol.BackgroundSummaryEndedTx(ctx, tx, scope)
 		}
 		summary, err := lockSummaryOfThreadTx(ctx, tx, scope, request.GetModelRequestId())
 		if err != nil {
@@ -648,6 +661,11 @@ func (s *PostgreSQLStore) RecordModelRequestSpans(ctx context.Context, request *
 		}
 		if thread.Role == "approval_reviewer" {
 			return status.Error(codes.FailedPrecondition, "a reviewer thread has no background summary request")
+		}
+		if request.GetAttemptFailed() {
+			if err := runtimecontrol.BackgroundSummaryEndedTx(ctx, tx, scope); err != nil {
+				return err
+			}
 		}
 		var existingThreadID, existingKind, existingStartEventID string
 		var failureCounted bool

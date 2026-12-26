@@ -100,6 +100,29 @@ value means.
   Session may use, and each such model's provider has an entry or is
   platform-hosted (`validateProviderSelectors`, `service.go`). Each entry
   becomes one `session_provider_auth` row.
+- A creation resolves the effort of the main Agent and of each listed version at
+  the address its credential goes to and stores them in `model_efforts_json`
+  (`resolveEfforts`, `model_settings.go`). Where the Engine knows no level for the
+  address, the record holds the model, the address and the model name there
+  instead, and the Gateway sends such a request only while both are the same. Reads,
+  the Runtime's configuration and changes of credentials take the record, never
+  the versions again. A Session without one was created before the column and
+  reads by its versions.
+- `needs_model_efforts` is true when a level of the record is one a release
+  without efforts would leave out. The Session's binding repeats it in
+  `sends_model_efforts` under a foreign key, so a release that writes no such
+  column cannot bind the Session: its inputs stay queued, no model is asked, and
+  the release that knows efforts delivers them once it runs again.
+- A change of `providers` (`replaceProviders`, `model_settings.go`) runs under the
+  runtime mutation lock. It asks `runtimecontrol.SessionHasUnfinishedWorkTx` in
+  the statement order that makes a started run wait for the change or the change
+  see the run, and admits the whole resulting selection by the rules of a
+  creation. A level goes along; one the address decides stays with the recorded
+  address and model name (`keptEffort`), else the whole update is refused. What
+  the operator's endpoints say now is never taken for what they said at the
+  creation. A Session without a record is known to have been at the coding
+  address only when its key names no endpoint. An update without `providers`
+  checks none of this.
 - Deleting a Session, under its row lock, cancels its Runtime inputs
   (`runtimecontrol.VoidSessionInputsTx`) in the transaction that marks it
   deleted (`DeleteSession`, `postgresql_store.go`).
@@ -168,6 +191,7 @@ machines in the same transaction.
 | --- | --- |
 | Request and response types | `api.go`, `session.go` |
 | Operations | `service.go` |
+| Efforts of a creation and changes of credentials | `model_settings.go` |
 | Metadata checks | `validation.go` |
 | Store interface and PostgreSQL statements | `store.go`, `postgresql_store.go` |
 | Computers of a creation and of the add route | `computers.go`, `postgresql_computer_store.go` |

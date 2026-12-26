@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -35,23 +34,23 @@ const (
 // catalogWire is written apart from the catalog the Engine reads, so a model
 // asked under another name or at another address is caught.
 type modelWire struct {
-	named, url, platformKey string
+	named, url, platformKey, effort, offered string
 }
 
 var catalogWire = map[string]modelWire{
-	"openai/gpt-6.2-astra":        {"gpt-6.2-astra", "https://api.openai.com/v1/responses", openaiPlatformKey},
-	"openai/gpt-6.2-sol":          {"gpt-6.2-sol", "https://api.openai.com/v1/responses", openaiPlatformKey},
-	"openai/gpt-6-luna":           {"gpt-6-luna", "https://api.openai.com/v1/responses", openaiPlatformKey},
-	"anthropic/claude-opus-5-5":   {"claude-opus-5-5", anthropicMessagesURL, anthropicPlatformKey},
-	"anthropic/claude-fable-5-2":  {"claude-fable-5-2", anthropicMessagesURL, anthropicPlatformKey},
-	"anthropic/claude-sonnet-5-5": {"claude-sonnet-5-5", anthropicMessagesURL, anthropicPlatformKey},
-	"anthropic/claude-haiku-5-5":  {"claude-haiku-5-5", anthropicMessagesURL, anthropicPlatformKey},
-	"deepseek/deepseek-flash":     {"deepseek-flash", "https://api.deepseek.com/chat/completions", deepseekPlatformKey},
-	"moonshotai/kimi-k3.1-pro":    {"k3.1-pro", "https://api.kimi.com/coding/v1/messages", ""},
-	"moonshotai/kimi-k3.2-flash":  {"k3.2-flash", "https://api.kimi.com/coding/v1/messages", ""},
-	"zai/glm-5.4":                 {"glm-5.4", "https://api.z.ai/api/coding/paas/v4/chat/completions", ""},
-	"stepfun/step-5":              {"step-5", "https://api.stepfun.com/v1/chat/completions", stepfunPlatformKey},
-	"minimax/minimax-m4":          {"MiniMax-M4", "https://api.minimax.cn/anthropic/v1/messages", minimaxPlatformKey},
+	"openai/gpt-6.2-astra":        {"gpt-6.2-astra", "https://api.openai.com/v1/responses", openaiPlatformKey, "medium", "low medium high xhigh max, engine medium, at openai medium"},
+	"openai/gpt-6.2-sol":          {"gpt-6.2-sol", "https://api.openai.com/v1/responses", openaiPlatformKey, "medium", "low medium high xhigh max, engine medium, at openai medium"},
+	"openai/gpt-6-luna":           {"gpt-6-luna", "https://api.openai.com/v1/responses", openaiPlatformKey, "medium", "none low medium high xhigh max, engine medium, at openai medium"},
+	"anthropic/claude-opus-5-5":   {"claude-opus-5-5", anthropicMessagesURL, anthropicPlatformKey, "medium", "low medium high xhigh max, engine medium, at anthropic medium"},
+	"anthropic/claude-fable-5-2":  {"claude-fable-5-2", anthropicMessagesURL, anthropicPlatformKey, "high", "low medium high xhigh max, engine high, at anthropic high"},
+	"anthropic/claude-sonnet-5-5": {"claude-sonnet-5-5", anthropicMessagesURL, anthropicPlatformKey, "high", "low medium high xhigh max, engine high, at anthropic high"},
+	"anthropic/claude-haiku-5-5":  {"claude-haiku-5-5", anthropicMessagesURL, anthropicPlatformKey, "medium", "low medium high xhigh max, engine medium, at anthropic medium"},
+	"deepseek/deepseek-flash":     {"deepseek-flash", "https://api.deepseek.com/chat/completions", deepseekPlatformKey, "high", "low high max, engine high, at deepseek high"},
+	"moonshotai/kimi-k3.1-pro":    {"kimi-k3.1-pro", officialKimi, "", "max", "low high max, endpoint unstated, at moonshotai max"},
+	"moonshotai/kimi-k3.2-flash":  {"k3.2-flash", codingKimi, "", "high", "low high max, endpoint unstated"},
+	"zai/glm-5.4":                 {"glm-5.4", officialGLM, "", "max", "low high max, engine max, at zai max"},
+	"stepfun/step-5":              {"step-5", "https://api.stepfun.com/v1/chat/completions", stepfunPlatformKey, "max", "low medium high xhigh max, engine max, at stepfun max"},
+	"minimax/minimax-m4":          {"MiniMax-M4", "https://api.minimax.cn/anthropic/v1/messages", minimaxPlatformKey, "max", "low medium high xhigh max, engine max, at minimax max"},
 }
 
 func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheDeveloperMayUse(t *testing.T) {
@@ -63,13 +62,17 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 	c.addProviderKey("stepfun", "pfk_stepfun", stepfunPlatformKey)
 	c.addProviderKey("minimax", "pfk_minimax", minimaxPlatformKey)
 	key := c.createWorkspace("first")
+	c.registers(map[string]providerEndpoint{"kimi-code": {"moonshotai", "https://api.kimi.com/coding/v1", map[string]string{kimiFlash: "k3.2-flash"}, []endpointRule{{c.workspaceNamed("first"), nil}}}})
 	c.start()
 
 	var listed []string
-	for query := (url.Values{"limit": {"100"}}); ; {
+	offered := map[string]string{}
+	for query := (url.Values{"limit": {"100"}, "include": {"endpoints"}}); ; {
 		page := objectOf(t, "list the models", c.call(http.MethodGet, "/v1/models?"+query.Encode(), apiKey(key), nil), http.StatusOK)
 		for _, model := range page["data"].([]any) {
-			listed = append(listed, model.(map[string]any)["id"].(string))
+			id := model.(map[string]any)["id"].(string)
+			listed = append(listed, id)
+			offered[id] = effortsOffered(model.(map[string]any))
 		}
 		next, _ := page["next_page"].(string)
 		if next == "" {
@@ -93,15 +96,25 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 		t.Fatalf("the catalog lists %v with no row of catalogWire, and catalogWire states %v that the catalog no longer lists: state what the provider is sent for each model the catalog lists, and only for those", unstated, gone)
 	}
 
+	for model, wire := range catalogWire {
+		if offered[model] != wire.offered {
+			t.Errorf("the catalog offers %s at %q; want %q", model, offered[model], wire.offered)
+		}
+	}
+
 	vault, _ := objectOf(t, "create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}), http.StatusOK)["id"].(string)
 	credentials, agents := map[string]string{}, map[string]string{}
 	asked := 0
 	ownSession := func(model string) string {
 		t.Helper()
 		providerID, _, _ := strings.Cut(model, "/")
-		if credentials[providerID] == "" {
-			credentials[providerID], _ = objectOf(t, "store the key of "+providerID, c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
-				"auth": map[string]any{"type": "provider_api_key", "provider_id": providerID, "access_mode": "user_api_key", "token": "test-" + providerID + "-key-of-the-developer"},
+		endpoint := map[string]string{kimiFlash: "kimi-code"}[model]
+		if endpoint == "" {
+			endpoint = providerID
+		}
+		if credentials[endpoint] == "" {
+			credentials[endpoint], _ = objectOf(t, "store the key of "+endpoint, c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
+				"auth": map[string]any{"type": "provider_api_key", "provider_id": providerID, "access_mode": "user_api_key", "token": "test-" + providerID + "-key-of-the-developer", "endpoint_id": endpoint},
 			}), http.StatusOK)["id"].(string)
 		}
 		if agents[model] == "" {
@@ -109,7 +122,7 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 		}
 		session, _ := objectOf(t, "create the Session of "+model+" on the developer's key", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
 			"agent": agents[model], "vault_ids": []any{vault},
-			"providers": map[string]any{providerID: map[string]any{"credential_id": credentials[providerID]}},
+			"providers": map[string]any{providerID: map[string]any{"credential_id": credentials[endpoint]}},
 		}), http.StatusOK)["id"].(string)
 		return session
 	}
@@ -138,17 +151,17 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 		if got, want := []string{arrival.URL, arrival.Method, arrival.Route, arrival.Credential}, []string{wire.url, http.MethodPost, route, credential}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s was asked as %v; want %v", message, got, want)
 		}
-		if model == "stepfun/step-5" {
-			var body map[string]any
-			if err := json.Unmarshal([]byte(arrival.Body), &body); err != nil || body["reasoning_effort"] != "max" {
-				t.Errorf("the request of %s holds the reasoning effort %v (%v); want max", message, body["reasoning_effort"], err)
-			}
+		if got := wireEffort(t, arrival); got != wire.effort {
+			t.Errorf("the request of %s asks for the effort %q; want %q", message, got, wire.effort)
 		}
 		first := provider.reached(message, "finished", 30*time.Second).Reply
 		lines := []string{"session.thread_created", "user.message " + message, "session.status_running", "span.model_request_start", "agent.thinking"}
 		var told providerArrival
 		if call {
 			told = provider.reached(message+" told", "finished", 30*time.Second)
+			if got := wireEffort(t, told); got != wire.effort {
+				t.Errorf("the request after the call of %s asks for the effort %q; want %q", message, got, wire.effort)
+			}
 			turn := []string{"agent.message " + said, "agent.tool_use exec_command deny", "agent.tool_result error computer_id is required: name one of this session's computers."}
 			if route == "openai-chat" {
 				// The Chat SDK ends a reply's words only when the reply ends.
@@ -194,7 +207,7 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 	for _, edge := range []struct{ model, signature, told string }{
 		{"anthropic/claude-opus-5-5", "absent", ""},
 		{"anthropic/claude-opus-5-5", "empty", " signed with nothing"},
-		{"moonshotai/kimi-k3.1-pro", "absent", " signed with nothing"},
+		{kimiFlash, "absent", " signed with nothing"},
 		{"minimax/minimax-m4", "absent", " signed with nothing"},
 		{"openai/gpt-6.2-astra", "absent", ""},
 	} {
@@ -215,6 +228,26 @@ func TestEachModelOfTheCatalogIsAskedUnderItsOwnNameAtItsProviderWithEachKeyTheD
 	if arrivals := provider.arrivals(); len(arrivals) != asked {
 		t.Fatalf("the providers were asked %d times; want once for each of the %d requests", len(arrivals), asked)
 	}
+}
+
+func effortsOffered(model map[string]any) string {
+	level := func(effort any) string {
+		if stated, ok := effort.(map[string]any); ok {
+			return fmt.Sprint(stated["type"])
+		}
+		return "unstated"
+	}
+	effort := model["effort"].(map[string]any)
+	var levels []string
+	for _, each := range effort["levels"].([]any) {
+		levels = append(levels, level(each))
+	}
+	offered := []string{strings.Join(levels, " "), fmt.Sprint(effort["default_policy"], " ", level(effort["default"]))}
+	for _, endpoint := range model["endpoints"].([]any) {
+		named := endpoint.(map[string]any)
+		offered = append(offered, fmt.Sprint("at ", named["id"], " ", level(named["default_effort"])))
+	}
+	return strings.Join(offered, ", ")
 }
 
 func signatureOnTheWire(reply string) string {

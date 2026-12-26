@@ -124,8 +124,7 @@ export function validateProviderRequest(
 	}
 	if (
 		request.model.variant !== "" &&
-		(!reviewerThreadRequest(request.requestKind) ||
-			invalidBytes(request.model.variant, MaxIdBytes))
+		invalidBytes(request.model.variant, MaxIdBytes)
 	) {
 		return invalidRequest("unsupported_model_variant", "model.variant");
 	}

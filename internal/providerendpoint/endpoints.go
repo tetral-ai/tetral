@@ -292,7 +292,22 @@ func (e Endpoints) Bind(id, providerID, ws string, labels map[string]string) (Bi
 	return Binding{EndpointID: id, WorkspaceID: ws, Metadata: maps.Clone(met[0].Metadata), BaseURL: endpoint.BaseURL}, true
 }
 
+func Standard(providerID, ws string) (Binding, bool) {
+	endpoint, ok := agent.StandardEndpointOf(providerID)
+	if !ok {
+		return Binding{}, false
+	}
+	return Binding{EndpointID: providerID, WorkspaceID: ws, Metadata: map[string]string{}, BaseURL: endpoint.BaseURL}, true
+}
+
 func (e Endpoints) Current(b Binding, providerID string) (Endpoint, bool) {
+	if b.EndpointID == providerID {
+		standard, ok := agent.StandardEndpointOf(providerID)
+		if !ok || standard.BaseURL != b.BaseURL {
+			return Endpoint{}, false
+		}
+		return Endpoint{ProviderID: providerID, BaseURL: standard.BaseURL, Models: standard.Models}, true
+	}
 	endpoint, ok := e[b.EndpointID]
 	if !ok || endpoint.ProviderID != providerID || endpoint.BaseURL != b.BaseURL {
 		return Endpoint{}, false
@@ -305,17 +320,17 @@ func (e Endpoints) Current(b Binding, providerID string) (Endpoint, bool) {
 	return Endpoint{}, false
 }
 
-func (e Endpoints) Admits(b Binding, providerID, ws string, models []string, metadata map[string]string) bool {
+func (e Endpoints) Admit(b Binding, providerID, ws string, models []string, metadata map[string]string) (Endpoint, bool) {
 	endpoint, ok := e.Current(b, providerID)
 	if !ok || ws != b.WorkspaceID || !holds(metadata, b.Metadata) {
-		return false
+		return Endpoint{}, false
 	}
 	for _, model := range models {
 		if _, ok := endpoint.Models[model]; !ok {
-			return false
+			return Endpoint{}, false
 		}
 	}
-	return true
+	return endpoint, true
 }
 
 func (b Binding) Labelled(labels map[string]string) bool { return holds(labels, b.Metadata) }

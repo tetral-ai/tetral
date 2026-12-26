@@ -718,6 +718,7 @@ message WriteEventRequest {
   optional string preallocated_event_id = 19;
   repeated string run_input_ids = 20;
   repeated string counted_input_ids = 21;
+  optional bool background_summary_open = 22;
 }
 
 enum RuntimeToolEventKind {

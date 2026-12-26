@@ -164,6 +164,7 @@ type ModelRequestStart struct {
 	StartEventID                  string
 	StartSequence                 int64
 	CountedInputIDs               []string
+	BackgroundSummaryOpen         *bool
 	Now                           time.Time
 }
 
@@ -249,6 +250,15 @@ func StartModelRequestTx(ctx context.Context, tx *dbconnect.Tx, start ModelReque
 		start.ContextThroughMessageSequence, start.StartEventID, start.StartSequence, runID, start.Now, countedInputIDs,
 	); err != nil {
 		return err
+	}
+	if open := start.BackgroundSummaryOpen; open != nil {
+		binding := ""
+		if *open {
+			binding = scope.GetBinding().GetBindingId()
+		}
+		if err := markBackgroundSummaryTx(ctx, tx, scope, binding); err != nil {
+			return err
+		}
 	}
 	_, err = ResumeRescheduledThreadTx(ctx, tx, scope, start.Now)
 	return err

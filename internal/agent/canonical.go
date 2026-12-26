@@ -33,7 +33,7 @@ func storedAgentConfigFromAgentConfig(cfg AgentConfig) storedAgentConfig {
 	cfg = cfg.Normalize()
 	return storedAgentConfig{
 		Name:        cfg.Name,
-		Model:       cfg.Model,
+		Model:       storedModel(cfg.Model, cfg.Effort),
 		System:      cfg.System,
 		Description: cfg.Description,
 		Tools:       cfg.Tools,

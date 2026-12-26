@@ -117,11 +117,14 @@ documentation:
 | DeepSeek | ID, version DeepSeek-V4.1-Flash-1017, 1M context, 384K output, image input | https://api-docs.deepseek.com/quick_start/pricing |
 | DeepSeek | 600 images per request, 4,096 px a side from 15 images | https://api-docs.deepseek.com/guides/vision |
 | DeepSeek | release date 2026-10-17 | https://api-docs.deepseek.com/updates |
+| Moonshot AI | the standard API: ID `kimi-k3.1-pro` at `https://api.moonshot.cn/v1/chat/completions`, thinking always on, `reasoning_effort` low/high/max with default max, the output limit as `max_completion_tokens`, earlier `reasoning_content` sent back; K3.2 Flash is not offered there; read on 2026-12-26 | https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart, https://platform.kimi.com/docs/guide/kimi-k3-2-flash-quickstart, https://platform.kimi.com/docs/api/chat |
+| Moonshot AI | Kimi Code: effort low/high/max with default high, as `output_config.effort` over Messages; read on 2026-12-26 | https://www.kimi.com/code/docs/en/kimi-code/models.html |
 | Moonshot AI | ID `k3.1-pro`, context 1,048,576, image input; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images | https://www.kimi.com/code/docs/en/kimi-code/models.html, https://platform.moonshot.ai/docs/models |
 | Moonshot AI | release date October 23, 2026 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
 | Moonshot AI | ID `k3.2-flash`, served on the coding plan, context 1,048,576, image input, thinking always on with default effort high; no output cap or image count stated, so the defaults of 131,072 tokens and 100 images; read on 2026-12-22 | https://www.kimi.com/code/docs/en/kimi-code/models.html |
 | Moonshot AI | release date of K3.2 Flash 2026-12-21 | https://www.kimi.com/code/docs/en/kimi-code/whats-new.html |
 | Z.ai | ID `glm-5.4`, 1M context, 128K output, text/image/video/file input: images under 5 MB each and at most 6000×6000 px, files such as PDF up to 50; no image count or PDF page count stated, so the defaults of 100 images and 100 pages; reasoning effort low/high/max with default max | https://docs.z.ai/guides/llm/glm-5.4, https://docs.z.ai/api-reference/llm/chat-completion, https://docs.z.ai/guides/overview/migrate-to-glm-new |
+| Z.ai | the standard API `https://api.z.ai/api/paas/v4`, apart from the coding plan's `https://api.z.ai/api/coding/paas/v4`; read on 2026-12-26 | https://docs.z.ai/api-reference/llm/chat-completion |
 | Z.ai | release date 2026-11-23 | https://z.ai/blog/glm-5.4 |
 | StepFun | ID `step-5`, 1M context, 64K output, image input (up to 60 images per request), no PDF input; reasoning effort low/medium/high/xhigh/max; JSON Schema structured output | https://platform.stepfun.com/docs (Step 5 model and API docs) |
 | StepFun | official API endpoint `https://api.stepfun.com/v1` | https://platform.stepfun.com/docs (Step 5 model and API docs) |
@@ -310,6 +313,19 @@ that binds its own credential (`stepfun-api-key`, `minimax-api-key`) keeps using
 it, and the platform pool serves only Sessions of the provider with no bound
 credential, like the other hosted providers.
 
+A Kimi or GLM key bound to the provider's standard API (`GatewayStandardRoutes`,
+`catalog.ts`) is stored the way a key on an operator's endpoint is, with the
+provider's ID and address in its binding. It is sent only there, under the name
+that API gives the model; Kimi's takes Chat Completions, its coding address
+Messages. A Kimi or GLM key without a binding is one stored before that and goes
+to the coding address, as it always has.
+
+An OpenAI API key goes to `/responses` under the base it is bound to, or under
+`https://api.openai.com/v1` when it is bound to none. `/v1` is added to a
+registered base that does not end in it. The key reaches nothing outside that
+base: a redirect to another path of the host or to another address is refused
+before a second request.
+
 A Session API key bound to an operator's endpoint is stored as `endpoint_token`
 beside its `endpoint_binding`, never as `token`, so a Gateway that knows no
 endpoints finds no key and fails closed. The Gateway reads the endpoint file
@@ -323,6 +339,13 @@ key was stored, the request's workspace is the rule's, the Session's metadata
 holds every pair of the rule, and the endpoint maps the request's model. It
 then sends the request to that `base_url` under the mapped name; otherwise the
 request fails closed with `credential_unavailable` and no provider is called.
+It fails the same way when the request names no effort, so that the endpoint
+decides it, and the address or the mapped name is no longer the one that
+`sessions.model_efforts_json` holds for the model. This is checked with the
+credential of every model request, a compaction, a sub-agent and the request
+after a tool result included, and not for the limits of a model, which ask no
+provider. A Session of an earlier release has no such record and is sent as
+before; nothing is sent for one whose record cannot be read.
 Every other step, the model's rules, limits and lowering, is the catalog
 model's.
 
@@ -597,7 +620,9 @@ it preserves the stated invariants and passes the named suites.
   keep a result's media inside the result; the openai-compatible family gets
   the result's text parts joined with a line feed, and the media of an
   Assistant turn's results in one user message directly after them. Lowering
-  holds no result text of its own. A reviewer thread's request that names an
+  holds no result text of its own. The effort is the variant of the request's
+  model, in the field its provider takes; an empty one sends no effort and
+  leaves it to the address. A reviewer thread's request that names an
   effort its model's rules do not list leaves with the model's default effort
   and no error; any other request with such a variant is a protocol error. The
   output schema of a review goes to the OpenAI family with every property of
@@ -782,8 +807,9 @@ it preserves the stated invariants and passes the named suites.
   spelling, after lowering has removed stateless item identities.
 - **Invariants.** Raw-wire access is confined to the enumerated file-and-purpose
   points — a raw-wire mutation elsewhere is a boundary violation. Provider
-  fetches may target only catalog base URLs plus the OAuth issuer/subscription
-  endpoints (the app-layer allowlist). AI SDK
+  fetches may target only the base URL of the request's own route, or for OpenAI
+  OAuth its issuer and subscription endpoints (the app-layer allowlist). A
+  redirect is checked against the same base and path. AI SDK
   versions are pinned; workspace overrides keep the patched provider utilities
   and their matching provider types consistent across the pinned adapters. Abort
   must deterministically error the stream so the official adapter stream cannot hang.

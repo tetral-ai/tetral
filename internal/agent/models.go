@@ -42,27 +42,53 @@ const MinimumContextWindowTokens int64 = 32_000
 
 var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek", "stepfun", "minimax"}
 
-// A provider's own endpoint takes the provider's ID; a key stored without an
-// endpoint uses it.
 var providerEndpointLabels = map[string]string{
 	"openai":     "OpenAI (api.openai.com)",
 	"anthropic":  "Anthropic (api.anthropic.com)",
 	"deepseek":   "DeepSeek (api.deepseek.com)",
-	"moonshotai": "Kimi (api.kimi.com)",
+	"moonshotai": "Kimi (api.moonshot.cn)",
 	"zai":        "Z.ai (api.z.ai)",
 	"stepfun":    "StepFun (api.stepfun.com)",
 	"minimax":    "MiniMax (api.minimax.cn)",
 }
 
+type StandardEndpoint struct {
+	BaseURL string
+	Models  map[string]string
+}
+
+var standardEndpoints = map[string]StandardEndpoint{
+	"moonshotai": {BaseURL: "https://api.moonshot.cn/v1", Models: map[string]string{"moonshotai/kimi-k3.1-pro": "kimi-k3.1-pro"}},
+	"zai":        {BaseURL: "https://api.z.ai/api/paas/v4", Models: map[string]string{"zai/glm-5.4": "glm-5.4"}},
+}
+
+var addressesOfUnboundKeys = map[string]string{
+	"moonshotai": "https://api.kimi.com/coding/v1",
+	"zai":        "https://api.z.ai/api/coding/paas/v4",
+}
+
+func StandardEndpointOf(providerID string) (StandardEndpoint, bool) {
+	endpoint, ok := standardEndpoints[providerID]
+	return endpoint, ok
+}
+
+func AddressOfUnboundKeys(providerID string) string { return addressesOfUnboundKeys[providerID] }
+
 type PublicEndpoint struct {
-	ID      string
-	Label   string
-	Default bool
+	ID            string
+	Label         string
+	Default       bool
+	DefaultEffort *Effort
 }
 
 func PublicEndpoints(modelID string) []PublicEndpoint {
 	provider := ModelProvider(modelID)
-	return []PublicEndpoint{{ID: provider, Label: providerEndpointLabels[provider], Default: true}}
+	standard, separate := standardEndpoints[provider]
+	if separate && standard.Models[modelID] == "" {
+		return []PublicEndpoint{}
+	}
+	level, _ := DefaultEffortAt(modelID, standard.BaseURL)
+	return []PublicEndpoint{{ID: provider, Label: providerEndpointLabels[provider], Default: true, DefaultEffort: effortObject(level)}}
 }
 
 func Providers() []string {

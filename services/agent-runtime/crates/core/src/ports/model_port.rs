@@ -19,7 +19,6 @@ pub struct ModelLimits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReviewInstructions<'a> {
     pub text: &'a str,
-    pub effort: &'a str,
     pub answer_schema: &'a str,
     pub command: Option<&'a ToolSpec>,
 }
@@ -50,6 +49,7 @@ pub struct ModelRequest<'a> {
     pub request: &'a ModelRequestId,
     pub start_event: &'a EventId,
     pub model: &'a str,
+    pub effort: Option<&'a str>,
     pub role: ThreadRole,
     pub instructions: Instructions<'a>,
     pub history: &'a [Arc<ContextEntry>],

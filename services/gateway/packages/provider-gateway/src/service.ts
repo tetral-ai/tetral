@@ -134,7 +134,7 @@ export class ProviderGatewayServiceShell {
     if (entry === undefined) {
       throw new GrpcStatusError(status.FAILED_PRECONDITION, "provider_unavailable");
     }
-    const credential = await this.resolveCredential(request, new Set(), undefined, undefined);
+    const credential = await this.resolveCredential(request, new Set(), undefined, undefined, true);
     if (!credential.ok) {
       const code = credential.error.code;
       throw new GrpcStatusError(
@@ -697,12 +697,14 @@ export class ProviderGatewayServiceShell {
     attemptedPlatformKeyIds: ReadonlySet<string>,
     lastPlatformProviderError: ProviderErrorInput | undefined,
     lastPlatformFailureAction: ProviderFailureClassification["action"] | undefined,
+    onlyForLimits = false,
   ): Promise<{ readonly ok: true; readonly credential: ResolvedProviderCredential | undefined } | { readonly ok: false; readonly error: ProviderErrorInput; readonly cause?: unknown }> {
     if (this.options.credentialResolver === undefined) {
       return { ok: true, credential: undefined };
     }
     const resolved = await this.options.credentialResolver.resolve(request, {
       excludedPlatformKeyIds: attemptedPlatformKeyIds,
+      onlyForLimits,
     });
     if (resolved.ok) {
       return resolved;

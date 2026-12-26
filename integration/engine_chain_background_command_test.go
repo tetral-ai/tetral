@@ -237,14 +237,23 @@ func (c *engineChain) awaitIdle(key, session string, turns int) {
 	c.t.Helper()
 	c.eventually(fmt.Sprintf("turn %d of the Session rests idle", turns), 30*time.Second, func() (bool, string) {
 		lines := transcript(c.sessionEvents(key, session))
-		rests := 0
-		for _, line := range lines {
-			if line == "session.status_idle end_turn" {
-				rests++
-			}
-		}
-		return rests == turns && lastStatusOf(lines) == "session.status_idle end_turn", fmt.Sprint(lines)
+		return restsIn(lines) == turns && lastStatusOf(lines) == "session.status_idle end_turn", fmt.Sprint(lines)
 	})
+}
+
+func (c *engineChain) rests(key, session string) int {
+	c.t.Helper()
+	return restsIn(transcript(c.sessionEvents(key, session)))
+}
+
+func restsIn(lines []string) int {
+	rests := 0
+	for _, line := range lines {
+		if line == "session.status_idle end_turn" {
+			rests++
+		}
+	}
+	return rests
 }
 
 func lastStatusOf(lines []string) string {

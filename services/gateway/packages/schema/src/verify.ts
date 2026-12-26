@@ -6,9 +6,13 @@ export const PostgreSQLSchemaVersionOneChecksum =
 export const PostgreSQLSchemaVersionTwoChecksum =
 	"10c81a7fe4109962620b9d8a350035afa47e9c075b63ae3d54b6afa10c28899a";
 
+export const PostgreSQLSchemaVersionThreeChecksum =
+	"ae7154c6cdb6ccf1375f102150fa589ba77fed5f2a7c561be187cfc69d6e6070";
+
 const PostgreSQLSchemaRegistry = [
 	PostgreSQLSchemaVersionOneChecksum,
 	PostgreSQLSchemaVersionTwoChecksum,
+	PostgreSQLSchemaVersionThreeChecksum,
 ] as const;
 
 const LaterVersionsAccepted = 1;

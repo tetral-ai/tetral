@@ -193,7 +193,10 @@ API key, which every request carries as `X-Api-Key`.
    where `credential.json` is
    `{"display_name":"zai","auth":{"type":"provider_api_key","provider_id":"zai","access_mode":"user_api_key","token":"…"}}`,
    a file so that the key stays off the command line. The answer shows no
-   secret, then or later.
+   secret, then or later. Such a key goes to the provider's standard API. A key
+   of a coding plan is billed and served at another address: register that
+   address as a [provider endpoint](#provider-endpoints) and name it in the
+   credential's `auth.endpoint_id`.
 3. **A computer.** `POST /v1/instances` with
    `{"name":"build-1","isolation":"sandboxed","credential":{}}` registers a
    machine and answers its `instance` and a `credential` whose
@@ -241,6 +244,14 @@ model names, never a key:
   must carry; a rule with no metadata admits the whole workspace. A file the
   entry or the Gateway refuses stops it at start; a reload of it changes
   nothing.
+- An OpenAI endpoint needs the Responses API: a key bound to the base
+  `https://models.example.test/team/v1` asks
+  `https://models.example.test/team/v1/responses` and nothing outside
+  `/team/v1`. `/v1` is added to a base that does not end in it. Kimi's coding
+  address `https://api.kimi.com/coding/v1` speaks Messages and is the way to
+  Kimi K3.2 Flash, which the standard API does not serve; GLM's is
+  `https://api.z.ai/api/coding/paas/v4`. The effort a developer chose is sent to
+  every endpoint alike.
 - A workspace stores a key there with `auth.endpoint_id`. The credential's
   workspace and metadata must meet exactly one rule: the key is bound to that
   rule and to `base_url`, a rotation keeps both, and the credential's metadata
@@ -285,7 +296,17 @@ model names, never a key:
   changing the rule's workspace or metadata, or changing the endpoint's
   `base_url` stops the key: its next model request ends the turn with
   `session.error` `credential_unavailable` and nothing is sent. Putting the
-  rule and address back as they were makes it usable again.
+  rule and address back as they were makes it usable again. A Kimi Session with
+  no effort of its own runs at the effort of its address, which the Engine knows
+  only for Kimi's own: from an address of yours it can take another key of the
+  same address and model name, but none of the new ones.
+- Changing only the upstream name of a Kimi model at an address of yours stops,
+  in the same way, the Sessions there that have no effort of their own: the
+  Engine cannot tell whether the model of the new name runs at the same effort.
+  New Sessions, those with an effort of their own and those created before
+  efforts were stored are asked under the new name. To let the others go on, keep
+  the old name in the file under a second endpoint ID and have them take a key of
+  it, or put the name back.
 - Turning endpoints on, setting `TETRAL_PROVIDER_ENDPOINTS_FILE` where it was
   unset, or changing the path it names takes one restart (`systemctl restart
   tetral.target`): a reload reads the path each process started with. A file of
@@ -386,6 +407,32 @@ rollback targets: a build of a commit between two of them can pass the check
 without knowing such data, as with keys bound to
 [provider endpoints](#provider-endpoints). The workflow `promote` runs either script
 on a server over SSH when started by hand ([CI](testing.md#ci)).
+
+### Before the upgrade that brings effort levels
+
+| What changes at the upgrade | What to do |
+| --- | --- |
+| An OpenAI key bound to an endpoint of yours was refused by the Gateway of v0.1.0-alpha.6 before it was sent. It now works, so the Sessions that use it send their conversation to that address | review the OpenAI endpoints and their `allow` rules; take out those you do not want used |
+| A new Kimi or GLM key with no `auth.endpoint_id` goes to the standard API, where it is billed apart from a coding plan | register the coding address for those who bring keys of a plan |
+| Kimi and GLM keys stored before stay at the coding address, also after a rotation | nothing; a Session moves with a change of its credential |
+| Such a key is no longer rotated by a request that repeats the provider's ID, `{"auth":{"endpoint_id":"moonshotai","token":"…"}}` or the same with `zai`. v0.1.0-alpha.6 took it; now the ID names the standard API, so it is refused with `400` "auth.endpoint_id is immutable and this credential has none: leave it out to change only the token". The old token stays in use at the coding address | before the upgrade, have clients rotate with the token alone, `{"auth":{"token":"…"}}`, which every release takes for every key. A key stored after the upgrade also takes its provider's ID |
+| A Session on a key of an endpoint of yours, created before the upgrade with a Kimi model, cannot change to another key: no record says under which model name it was asked, and so at which effort | put the new key's token into the credential it has, or create a new Session |
+| A new Kimi key with no `auth.endpoint_id` cannot pay for Kimi K3.2 Flash, which the standard API does not offer: such a Session is refused with `403` | register an address that offers it, and have the key name it |
+| Answers of `/v1` have new fields: `model.effort` and `model_effort_source` of an Agent, `effort` and `default_effort` of a model, and `auth.endpoint_id` of a new Kimi or GLM key. Requests of before are taken as they were, but for the rotation and the Kimi keys above | update a client that refuses fields it does not know |
+| The Approval Reviewer's requests carry `TETRAL_RUNTIME_APPROVAL_REVIEWER_EFFORT` in cases where it was left out: `max` on an OpenAI model, and `low`, `high` or `max` on a Kimi model. `none` is no longer sent to GPT-6.2 Astra or Sol, which do not take it | nothing with the default, GPT-6 Luna at `low`; else check the level you set |
+
+Back on v0.1.0-alpha.6, that release serves what it can serve as it was asked
+and sends nothing for the rest:
+
+| Session | On v0.1.0-alpha.6 |
+| --- | --- |
+| every effort is the Engine's default and each key is one that release knows, also after a change of credentials | runs on, at the same address and effort |
+| an effort of the Session's own, or a key whose address decided it | takes messages and leaves them queued; no model is asked |
+| its Agent, or one it lists, has an explicit effort | refuses messages and new Sessions with `400`, naming the model |
+| an OpenAI key on an endpoint | the turn ends with an error; nothing is sent |
+
+Once the later release is current again, the queued messages are delivered at
+the effort and address the Session has, and refused ones can be sent again.
 
 ### When the units do not all run the current release
 

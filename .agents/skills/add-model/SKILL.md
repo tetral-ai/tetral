@@ -34,6 +34,9 @@ say there which values it does not state.
 - One model stands for each provider in the storm, the refusal journey and the
   release rehearsal. A new provider needs a row there, and so does the
   successor of a model that stood there. Search the tests for the old ID.
+- A developer chooses the effort, so `internal/agent/effort.go` and the model's
+  rules in the Gateway state the same levels and defaults. A provider with two
+  addresses can have a default at each.
 - The checks that run over every model take a row in their tables. A test file
   for one model only repeats them.
 - A provider may answer a wrong model name with another model and no error, as

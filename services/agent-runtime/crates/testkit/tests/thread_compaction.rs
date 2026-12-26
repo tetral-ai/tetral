@@ -160,3 +160,67 @@ fn a_thread_whose_background_summaries_are_turned_off_sends_its_request_near_its
         );
     });
 }
+
+#[test]
+fn a_background_summary_is_told_as_open_until_it_is_stored_or_its_thread_leaves() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut told = Vec::new();
+        for leaves in [false, true] {
+            let mut config = pinned();
+            config["effort"] = "max".into();
+            let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+            a_turn(&mut turns, "rin_1", &"o".repeat(40_000), NEAR).await;
+            let before = turns.stored.summaries.background_open;
+            let delivery = turns.message("rin_2");
+            turns
+                .answered(delivery)
+                .await
+                .expect("the input is accepted");
+            let asked = [turns.until_asked().await, turns.until_asked().await];
+            let efforts = asked.each_ref().map(|held| {
+                held.request()
+                    .model
+                    .expect("a request names its model")
+                    .variant
+            });
+            let [first, second] = asked;
+            let summary_first =
+                first.request().request_kind() == gateway::ProviderRequestKind::CompactionSummary;
+            let (summary, reply) = if summary_first {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            let mut stream = reply.open();
+            stream.send(said("evt_rin_2", "noted"));
+            stream.send(finished_after(NEAR));
+            turns.through("FinishIdle").await;
+            turns.quiet().await;
+            let while_it_runs = turns.stored.summaries.background_open;
+            if leaves {
+                let close = turns.close_request("rin_close");
+                let closed = turns.harness.interrupt(close);
+                turns.answered(closed).await.expect("the close is accepted");
+            } else {
+                summarized(summary, SUMMARY);
+            }
+            turns.quiet().await;
+            told.push((
+                before,
+                efforts,
+                while_it_runs,
+                turns.stored.summaries.background_open,
+            ));
+        }
+        let both = ["max".to_owned(), "max".to_owned()];
+        assert_eq!(
+            told,
+            vec![
+                (false, both.clone(), true, false),
+                (false, both, true, false)
+            ]
+        );
+    });
+}

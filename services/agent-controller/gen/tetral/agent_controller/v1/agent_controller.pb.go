@@ -6740,6 +6740,7 @@ type WriteEventRequest struct {
 	PreallocatedEventId           *string                 `protobuf:"bytes,19,opt,name=preallocated_event_id,json=preallocatedEventId,proto3,oneof" json:"preallocated_event_id,omitempty"`
 	RunInputIds                   []string                `protobuf:"bytes,20,rep,name=run_input_ids,json=runInputIds,proto3" json:"run_input_ids,omitempty"`
 	CountedInputIds               []string                `protobuf:"bytes,21,rep,name=counted_input_ids,json=countedInputIds,proto3" json:"counted_input_ids,omitempty"`
+	BackgroundSummaryOpen         *bool                   `protobuf:"varint,22,opt,name=background_summary_open,json=backgroundSummaryOpen,proto3,oneof" json:"background_summary_open,omitempty"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -6856,6 +6857,13 @@ func (x *WriteEventRequest) GetCountedInputIds() []string {
 		return x.CountedInputIds
 	}
 	return nil
+}
+
+func (x *WriteEventRequest) GetBackgroundSummaryOpen() bool {
+	if x != nil && x.BackgroundSummaryOpen != nil {
+		return *x.BackgroundSummaryOpen
+	}
+	return false
 }
 
 type RuntimeToolDeclaration struct {
@@ -18762,7 +18770,7 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x19ResolveAttachmentResponse\x12L\n" +
 	"\bresolved\x18\x01 \x01(\v2..tetral.agent_controller.v1.ResolvedAttachmentH\x00R\bresolved\x12U\n" +
 	"\vunavailable\x18\x02 \x01(\v21.tetral.agent_controller.v1.AttachmentUnavailableH\x00R\vunavailableB\t\n" +
-	"\aoutcome\"\xb0\a\n" +
+	"\aoutcome\"\x89\b\n" +
 	"\x11WriteEventRequest\x12>\n" +
 	"\x05scope\x18\x01 \x01(\v2(.tetral.agent_controller.v1.RuntimeScopeR\x05scope\x12(\n" +
 	"\x10runtime_write_id\x18\x02 \x01(\tR\x0eruntimeWriteId\x12(\n" +
@@ -18777,9 +18785,11 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x10tool_declaration\x18\x12 \x01(\v22.tetral.agent_controller.v1.RuntimeToolDeclarationR\x0ftoolDeclaration\x127\n" +
 	"\x15preallocated_event_id\x18\x13 \x01(\tH\x01R\x13preallocatedEventId\x88\x01\x01\x12\"\n" +
 	"\rrun_input_ids\x18\x14 \x03(\tR\vrunInputIds\x12*\n" +
-	"\x11counted_input_ids\x18\x15 \x03(\tR\x0fcountedInputIdsB#\n" +
+	"\x11counted_input_ids\x18\x15 \x03(\tR\x0fcountedInputIds\x12;\n" +
+	"\x17background_summary_open\x18\x16 \x01(\bH\x02R\x15backgroundSummaryOpen\x88\x01\x01B#\n" +
 	"!_context_through_message_sequenceB\x18\n" +
-	"\x16_preallocated_event_idJ\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
+	"\x16_preallocated_event_idB\x1a\n" +
+	"\x18_background_summary_openJ\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
 	"J\x04\b\v\x10\fJ\x04\b\f\x10\rJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11J\x04\b\x11\x10\x12R\x0fsession_visibleR\x1amcp_materialization_handleR\x15sandbox_result_digestR\x0ftool_settlementR\x19consumed_file_attachmentsR\x1ecanonical_execution_input_json\"\xa2\x06\n" +
 	"\x16RuntimeToolDeclaration\x12O\n" +
 	"\n" +

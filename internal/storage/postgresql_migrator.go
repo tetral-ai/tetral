@@ -112,6 +112,7 @@ func postgresqlMigrationRegistry() []postgresqlMigration {
 	return []postgresqlMigration{
 		{version: 1, checksum: schemaidentity.PostgreSQLSchemaVersionOneChecksum, steps: postgresqlBaselineSteps()},
 		{version: 2, checksum: schemaidentity.PostgreSQLSchemaVersionTwoChecksum, steps: postgresqlVersionTwoSteps()},
+		{version: 3, checksum: schemaidentity.PostgreSQLSchemaVersionThreeChecksum, steps: postgresqlVersionThreeSteps()},
 	}
 }
 

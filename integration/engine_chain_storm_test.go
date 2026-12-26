@@ -40,8 +40,8 @@ var stormProviders = []stormProvider{
 	{"anthropic", anthropicModel, "claude-opus-5-5", "https://api.anthropic.com/v1/messages"},
 	{"openai", "openai/gpt-6.2-astra", "gpt-6.2-astra", "https://api.openai.com/v1/responses"},
 	{"deepseek", "deepseek/deepseek-flash", "deepseek-flash", "https://api.deepseek.com/chat/completions"},
-	{"moonshotai", "moonshotai/kimi-k3.1-pro", "k3.1-pro", "https://api.kimi.com/coding/v1/messages"},
-	{"zai", "zai/glm-5.4", "glm-5.4", "https://api.z.ai/api/coding/paas/v4/chat/completions"},
+	{"moonshotai", "moonshotai/kimi-k3.1-pro", "kimi-k3.1-pro", "https://api.moonshot.cn/v1/chat/completions"},
+	{"zai", "zai/glm-5.4", "glm-5.4", "https://api.z.ai/api/paas/v4/chat/completions"},
 	{"stepfun", "stepfun/step-5", "step-5", "https://api.stepfun.com/v1/chat/completions"},
 	{"minimax", "minimax/minimax-m4", "MiniMax-M4", "https://api.minimax.cn/anthropic/v1/messages"},
 }
@@ -718,6 +718,11 @@ func (s *storm) rests() (bool, string) {
 		}
 		if left := s.leftOf(session); left != "" {
 			return false, fmt.Sprintf("%s: %s", session.marker, left)
+		}
+	}
+	for _, session := range s.sessions {
+		if s.c.holdsAChangeOfCredentials(session.id) {
+			return false, session.marker + " rests and may still not change its credentials"
 		}
 	}
 	return true, ""
@@ -2455,6 +2460,9 @@ func aCompactionStormOf(t *testing.T, seed uint64) {
 	counts := map[string]int{"sidecar_during_compaction": s.sidecar}
 	for _, x := range sessions {
 		c.awaitRest(v.key, x.id)
+		c.eventually("the Session "+x.name+" may change its credentials", 30*time.Second, func() (bool, string) {
+			return !c.holdsAChangeOfCredentials(x.id), ""
+		})
 		for _, line := range transcript(c.sessionEvents(v.key, x.id)) {
 			if strings.HasPrefix(line, "session.error") {
 				counts["session.error"]++

@@ -24,7 +24,7 @@ func TestAThreadAnswerShowsOnlyThePublicUsageAndNoStats(t *testing.T) {
 		ID: "agent_test", Type: "agent", Version: 1,
 		AgentConfig: agent.AgentConfig{Name: "Agent", Model: "anthropic/claude-opus-5-5"},
 		CreatedAt:   createdAt, UpdatedAt: createdAt,
-	}, nil))
+	}, agent.EffectiveEffort{Level: "medium", Source: agent.EffortDefault}, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ export interface ProviderRules {
   readonly headers: Readonly<Record<string, string>>;
   readonly sampling: ProviderSamplingRules;
   readonly maxOutputTokens: "clamp" | "omit";
+  readonly maxOutputTokensField?: "max_completion_tokens";
   readonly schemaStrategy: "passthrough" | "openai-codex" | "moonshot";
   readonly structuredOutputStrategy: "native_json_schema" | "json_object" | "unsupported";
   readonly providerSpecificErrorRules: readonly string[];

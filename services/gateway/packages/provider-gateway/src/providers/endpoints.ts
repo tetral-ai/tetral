@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
-import { GatewayModelCatalog, lookupGatewayModel } from "./catalog.js";
+import { GatewayModelCatalog, GatewayStandardRoutes, lookupGatewayModel } from "./catalog.js";
 
 export const ProviderEndpointsSetting = "TETRAL_PROVIDER_ENDPOINTS_FILE";
 
@@ -164,6 +164,13 @@ export function endpointRoute(
   const bound = stringRecord(binding.metadata);
   if (typeof binding.endpoint_id !== "string" || bound === undefined || binding.workspace_id !== request.workspaceId) {
     return undefined;
+  }
+  if (binding.endpoint_id === request.providerId) {
+    const standard = GatewayStandardRoutes[request.providerId];
+    const apiModelId = standard?.models[`${request.providerId}/${request.modelId}`];
+    return standard === undefined || apiModelId === undefined || standard.baseURL !== binding.base_url || Object.keys(bound).length > 0
+      ? undefined
+      : { baseURL: standard.baseURL, apiModelId };
   }
   const endpoint = endpoints.get(binding.endpoint_id);
   if (

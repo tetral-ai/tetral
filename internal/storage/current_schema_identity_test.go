@@ -15,6 +15,7 @@ func TestCurrentSchemaIdentity(t *testing.T) {
 	}{
 		{1, postgresqlBaselineSteps(), schemaidentity.PostgreSQLSchemaVersionOneChecksum},
 		{2, postgresqlVersionTwoSteps(), schemaidentity.PostgreSQLSchemaVersionTwoChecksum},
+		{3, postgresqlVersionThreeSteps(), schemaidentity.PostgreSQLSchemaVersionThreeChecksum},
 	} {
 		if actual := checksumPostgreSQLSchemaSteps(version.steps); actual != version.pinned {
 			t.Errorf("schema version %d checksum: %s", version.number, actual)

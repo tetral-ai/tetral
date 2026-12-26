@@ -49,6 +49,14 @@ pub struct RequestStart {
     pub kind: RequestKind,
     pub through: ContextSequence,
     pub counted: Vec<RuntimeInputId>,
+    pub background: BackgroundAtStart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackgroundAtStart {
+    Starts,
+    Runs,
+    None,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -340,6 +348,7 @@ pub enum VoidReason {
     EntryChanged,
     SwapFailed,
     KeptPartTooLarge,
+    Unfinished,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

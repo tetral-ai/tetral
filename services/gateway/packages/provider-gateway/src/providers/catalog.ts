@@ -3,7 +3,9 @@ export type GatewaySupplyMode =
   | "openai-api-key"
   | "openai-chatgpt-oauth"
   | "deepseek-api-key"
+  | "moonshotai-api-key"
   | "moonshotai-code-api-key"
+  | "zai-api-key"
   | "zai-coding-api-key"
   | "stepfun-api-key"
   | "minimax-api-key";
@@ -165,7 +167,7 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     apiModelId: "k3.1-pro",
     supplyProviderId: "moonshotai",
     providerFamily: "anthropic",
-    supplyModes: ["moonshotai-code-api-key"],
+    supplyModes: ["moonshotai-api-key", "moonshotai-code-api-key"],
     baseURLs: ["https://api.kimi.com/coding/v1"],
     platformHosted: false,
     modelContextWindowTokens: 1_048_576,
@@ -193,7 +195,7 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     apiModelId: "glm-5.4",
     supplyProviderId: "zai",
     providerFamily: "openai-compatible",
-    supplyModes: ["zai-coding-api-key"],
+    supplyModes: ["zai-api-key", "zai-coding-api-key"],
     baseURLs: ["https://api.z.ai/api/coding/paas/v4"],
     platformHosted: false,
     modelContextWindowTokens: 1_000_000,
@@ -231,6 +233,17 @@ export const GatewayModelCatalog: readonly GatewayModelCatalogEntry[] = [
     pdfPageLimit: 0,
   },
 ];
+
+export interface GatewayStandardRoute {
+  readonly baseURL: string;
+  readonly supplyMode: Extract<GatewaySupplyMode, "moonshotai-api-key" | "zai-api-key">;
+  readonly models: Readonly<Record<string, string>>;
+}
+
+export const GatewayStandardRoutes: Readonly<Partial<Record<string, GatewayStandardRoute>>> = {
+  moonshotai: { baseURL: "https://api.moonshot.cn/v1", supplyMode: "moonshotai-api-key", models: { "moonshotai/kimi-k3.1-pro": "kimi-k3.1-pro" } },
+  zai: { baseURL: "https://api.z.ai/api/paas/v4", supplyMode: "zai-api-key", models: { "zai/glm-5.4": "glm-5.4" } },
+};
 
 export function lookupGatewayModel(providerId: string, modelId: string): GatewayModelCatalogEntry | undefined {
   return GatewayModelCatalog.find((entry) => entry.providerId === providerId && entry.modelId === modelId);

@@ -149,6 +149,21 @@ describe("provider golden fixture provenance", () => {
 		"stepfun/step-5": "max",
 		"minimax/minimax-m4": "max",
 	};
+	const publicEfforts: Readonly<Record<string, readonly string[]>> = {
+		"openai/gpt-6.2-astra": ["low", "medium", "high", "xhigh", "max"],
+		"openai/gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
+		"openai/gpt-6-luna": ["none", "low", "medium", "high", "xhigh", "max"],
+		"anthropic/claude-opus-5-5": ["low", "medium", "high", "xhigh", "max"],
+		"anthropic/claude-fable-5-2": ["low", "medium", "high", "xhigh", "max"],
+		"anthropic/claude-sonnet-5-5": ["low", "medium", "high", "xhigh", "max"],
+		"anthropic/claude-haiku-5-5": ["low", "medium", "high", "xhigh", "max"],
+		"deepseek/deepseek-flash": ["low", "high", "max"],
+		"moonshotai/kimi-k3.1-pro": ["low", "high", "max"],
+		"moonshotai/kimi-k3.2-flash": ["low", "high", "max"],
+		"zai/glm-5.4": ["low", "high", "max"],
+		"stepfun/step-5": ["low", "medium", "high", "xhigh", "max"],
+		"minimax/minimax-m4": ["low", "medium", "high", "xhigh", "max"],
+	};
 	const reviewStrategy: Readonly<Record<string, "unsupported" | "native_json_schema" | "json_object">> = {
 		"openai/gpt-6.2-astra": "unsupported",
 		"openai/gpt-6.2-sol": "unsupported",
@@ -165,7 +180,7 @@ describe("provider golden fixture provenance", () => {
 		"minimax/minimax-m4": "unsupported",
 	};
 	const reviewerEfforts: Readonly<Record<string, readonly string[]>> = {
-		openai: ["none", "low", "medium", "high", "xhigh"],
+		openai: ["none", "low", "medium", "high", "xhigh", "max"],
 		anthropic: ["low", "medium", "high", "xhigh", "max"],
 		deepseek: ["low", "medium", "high", "max"],
 		stepfun: ["low", "medium", "high", "xhigh", "max"],
@@ -191,6 +206,7 @@ describe("provider golden fixture provenance", () => {
 		const lineup = GatewayModelCatalog.map((entry) => `${entry.providerId}/${entry.modelId}`);
 		expect(lineup).toEqual(Object.keys(lineupDefaultEffort));
 		expect(lineup).toEqual(Object.keys(reviewStrategy));
+		expect(lineup).toEqual(Object.keys(publicEfforts));
 	});
 
 	for (const entry of GatewayModelCatalog) {
@@ -200,12 +216,13 @@ describe("provider golden fixture provenance", () => {
 			const mock = createMockAnthropicServer(await readFile(replay.fixture, "utf8"));
 			const registry = new ProviderClientRegistry({ fetch: mock.fetch });
 			try {
-				await collectEvents(
+				const turn = (variant: string, requestKind = ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST) => collectEvents(
 					registry.stream({
 						request: validProviderRequest({
 							requestId: "req_lineup_model",
 							modelRequestId: "mreq_lineup_model",
-							model: { providerId: entry.providerId, modelId: entry.modelId, variant: "" },
+							requestKind,
+							model: { providerId: entry.providerId, modelId: entry.modelId, variant },
 							system: [
 								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "stable one", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
 								{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT, text: "stable two", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_SESSION },
@@ -231,10 +248,20 @@ describe("provider golden fixture provenance", () => {
 						credential: replay.credential(),
 					}),
 				);
+				await turn("");
 				expect(mock.requests).toHaveLength(1);
 				const { body, headers } = mock.requests[0]!;
 				expect(body.model).toBe(entry.apiModelId);
 				expect(capturedEffort(body, entry.providerFamily)).toBe(lineupDefaultEffort[lineupModelId]);
+				for (const requestKind of [ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST, ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY]) {
+					for (const effort of publicEfforts[lineupModelId]!) {
+						await turn(effort, requestKind);
+						const named = mock.requests.at(-1)!.body;
+						expect(capturedEffort(named, entry.providerFamily), effort).toBe(effort);
+						expect(withoutEffort(named, entry.providerFamily), effort).toEqual(withoutEffort(body, entry.providerFamily));
+					}
+				}
+				expect(mock.requests).toHaveLength(1 + 2 * publicEfforts[lineupModelId]!.length);
 				for (const sampling of ["temperature", "top_p", "top_k"]) {
 					expect(body).not.toHaveProperty(sampling);
 				}
@@ -441,6 +468,70 @@ describe("provider golden fixture provenance", () => {
 			}
 		}
 	});
+});
+
+describe("standard endpoints of the providers whose unbound keys go to a coding endpoint", () => {
+	const history = [
+		{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "read it" } }] },
+		{
+			role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
+			content: [
+				{ reasoning: { text: "a thought of the coding route", metadataJson: JSON.stringify({ anthropic: { signature: "sig_1" } }) } },
+				{ toolCall: { modelToolCallId: "tool_read:0", name: "Read", inputJson: JSON.stringify({ path: "/a" }) } },
+				{ toolResult: { modelToolCallId: "tool_read:0", isError: false, text: "the text", parts: [] } },
+			],
+		},
+		{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "go on" } }] },
+	];
+	const routes = [
+		{ providerId: "moonshotai", modelId: "kimi-k3.1-pro", supplyMode: "moonshotai-api-key", baseURL: "https://api.moonshot.cn/v1", limitField: "max_completion_tokens", unnamed: undefined },
+		{ providerId: "zai", modelId: "glm-5.4", supplyMode: "zai-api-key", baseURL: "https://api.z.ai/api/paas/v4", limitField: "max_tokens", unnamed: "max" },
+	] as const;
+	for (const route of routes) {
+		test(`${route.providerId}/${route.modelId} is asked over Chat Completions with its history and each of its efforts`, async () => {
+			const replay = createMockAnthropicServer(await readFile(ZaiFixtureUrl, "utf8"));
+			const urls: string[] = [];
+			const fetch: FetchFunction = Object.assign(async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]) => {
+				urls.push(new Request(input, init).url);
+				return replay.fetch(input, init);
+			}, { preconnect: () => {} });
+			const registry = new ProviderClientRegistry({ fetch });
+			try {
+				for (const variant of ["", "low", "high", "max"]) {
+					const events = await collectEvents(registry.stream({
+						request: validProviderRequest({
+							model: { providerId: route.providerId, modelId: route.modelId, variant },
+							context: history,
+							limits: { maxOutputTokens: 4_096, timeoutMs: 60_000 },
+						}),
+						credential: {
+							...sessionZaiCredential(),
+							providerId: route.providerId,
+							supplyMode: route.supplyMode,
+							endpoint: { baseURL: route.baseURL, apiModelId: route.modelId },
+						} as ResolvedProviderCredential,
+					}));
+					expect(events.at(-1)?.type).toBe(NormalizedProviderEventType.Finish);
+					const { body } = replay.requests.at(-1)!;
+					expect(body.model).toBe(route.modelId);
+					expect(body.reasoning_effort).toBe(variant === "" ? route.unnamed : variant);
+					expect(body[route.limitField]).toBe(4_096);
+					expect(Object.keys(body).filter((key) => key === "max_tokens" || key === "max_completion_tokens")).toEqual([route.limitField]);
+					const messages = body.messages as readonly Record<string, unknown>[];
+					expect(messages.filter((message) => message.role === "assistant")).toEqual([{
+						role: "assistant",
+						content: "",
+						reasoning_content: "a thought of the coding route",
+						tool_calls: [{ id: "tool_read:0", type: "function", function: { name: "Read", arguments: JSON.stringify({ path: "/a" }) } }],
+					}]);
+					expect(messages.filter((message) => message.role === "tool")).toEqual([{ role: "tool", tool_call_id: "tool_read:0", content: "the text" }]);
+				}
+				expect(new Set(urls)).toEqual(new Set([`${route.baseURL}/chat/completions`]));
+			} finally {
+				await replay.close();
+			}
+		});
+	}
 });
 
 describe("multi-Tool captured provider wire composition", () => {

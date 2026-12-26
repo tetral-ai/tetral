@@ -11,6 +11,7 @@ use crate::ids::{ConfigGeneration, DriveId, TokenCount};
 pub struct SessionConfig {
     pub generation: ConfigGeneration,
     pub model: String,
+    pub effort: Option<Arc<str>>,
     pub context_window_tokens: Option<TokenCount>,
     pub system: Option<String>,
     pub drives: Vec<DriveAccess>,
@@ -168,6 +169,7 @@ pub enum ListedAgent {
         name: String,
         description: Option<String>,
         model: String,
+        effort: Option<Arc<str>>,
         context_window_tokens: Option<TokenCount>,
         system: Option<String>,
         tool_policy: Box<ToolPolicy>,
@@ -189,6 +191,7 @@ pub struct ConfigParseFailure {
 struct Wire {
     generation: i64,
     model: String,
+    effort: Option<String>,
     context_window_tokens: Option<i64>,
     system: Option<String>,
     drives: Vec<WireDrive>,
@@ -212,6 +215,7 @@ struct WireAgent {
     main: Option<bool>,
     description: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     #[serde(rename = "contextWindowTokens")]
     context_window_tokens: Option<i64>,
     system: Option<String>,
@@ -276,6 +280,7 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
                 name: agent.name,
                 description: agent.description,
                 model,
+                effort: agent.effort.map(Arc::from),
                 context_window_tokens: agent.context_window_tokens.map(TokenCount),
                 system: agent.system,
                 tool_policy: Box::new(
@@ -295,6 +300,7 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
     Ok(SessionConfig {
         generation: ConfigGeneration(wire.generation),
         model: wire.model,
+        effort: wire.effort.map(Arc::from),
         context_window_tokens: wire.context_window_tokens.map(TokenCount),
         system: wire.system,
         drives,
