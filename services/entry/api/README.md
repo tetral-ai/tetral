@@ -410,8 +410,13 @@ address of the key will decide. A Session of a Kimi model created before efforts
 were stored reads that way. On a key with no endpoint it was at the coding
 address, whose level it keeps when its credential is changed to another address;
 on a key of an operator's endpoint there is no record of the model name it was
-asked under, and its credential cannot be changed. The Approval Reviewer has its
-own effort.
+asked under, and its credential cannot be changed. A newer Session that reads
+`provider` asks its model only while the endpoint has the address and the model
+name of the creation: once the operator gives the model another name there, its
+next model request, also one after a tool result, ends the turn with
+`credential_unavailable` and nothing is sent. It goes on with its history when
+the name is back or with a credential whose endpoint still has it. The Approval
+Reviewer has its own effort.
 
 The public `model` field takes the `provider/model` form (a shorthand string or
 `{ id }`, the object also with `effort` and `context_window_tokens`); providerless IDs are rejected at admission. The engine is the

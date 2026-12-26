@@ -103,7 +103,8 @@ value means.
 - A creation resolves the effort of the main Agent and of each listed version at
   the address its credential goes to and stores them in `model_efforts_json`
   (`resolveEfforts`, `model_settings.go`). Where the Engine knows no level for the
-  address, the record holds the address and the model name there instead. Reads,
+  address, the record holds the model, the address and the model name there
+  instead, and the Gateway sends such a request only while both are the same. Reads,
   the Runtime's configuration and changes of credentials take the record, never
   the versions again. A Session without one was created before the column and
   reads by its versions.

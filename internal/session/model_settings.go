@@ -92,7 +92,7 @@ func addressOfUnboundKeys(providerID string) address {
 }
 
 func (a address) routeOf(modelID string) agent.Route {
-	return agent.Route{BaseURL: a.baseURL, UpstreamModel: a.models[modelID]}
+	return agent.Route{Model: modelID, BaseURL: a.baseURL, UpstreamModel: a.models[modelID]}
 }
 
 func resolveEfforts(definitions []definition, addresses map[string]address) (*agent.SessionEfforts, bool) {

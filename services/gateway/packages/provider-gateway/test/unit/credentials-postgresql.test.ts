@@ -26,7 +26,7 @@ test.skipIf(databaseURL === undefined)("one connection reads a workspace's crede
       auth_type text, provider_id text, access_mode text, encrypted_auth bytea,
       archived_at text, revoked_at text
     )`);
-    await admin.unsafe(`CREATE TABLE sessions (workspace_id text NOT NULL, id text NOT NULL, metadata_json text NOT NULL)`);
+    await admin.unsafe(`CREATE TABLE sessions (workspace_id text NOT NULL, id text NOT NULL, metadata_json text NOT NULL, model_efforts_json text)`);
     for (const table of ["session_provider_auth", "credentials", "sessions"]) {
       await admin.unsafe(`ALTER TABLE ${table} OWNER TO ${role}`);
     }

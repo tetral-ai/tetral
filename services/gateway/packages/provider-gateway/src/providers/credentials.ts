@@ -56,6 +56,11 @@ export interface SessionProviderAuthRow {
   readonly archived: boolean;
   readonly revoked: boolean;
   readonly sessionMetadata?: Readonly<Record<string, string>> | undefined;
+  readonly effortRoutes?: readonly EffortRoute[] | undefined;
+}
+
+export interface EffortRoute extends EndpointRoute {
+  readonly model: string;
 }
 
 export type ProviderCredentialResolverResult =
@@ -138,6 +143,12 @@ interface SessionProviderAuthSQLRow {
   readonly archived_at?: string | null | undefined;
   readonly revoked_at?: string | null | undefined;
   readonly session_metadata?: string | null | undefined;
+  readonly session_efforts?: string | null | undefined;
+}
+
+interface RecordedEffort {
+  readonly level?: string;
+  readonly route?: { readonly model?: string; readonly base_url?: string; readonly upstream_model?: string } | null;
 }
 
 interface PlatformProviderKeySQLRow {
@@ -179,7 +190,8 @@ export class SQLGatewayCredentialStore implements GatewayCredentialStore {
             c.encrypted_auth,
             c.archived_at,
             c.revoked_at,
-            s.metadata_json AS session_metadata
+            s.metadata_json AS session_metadata,
+            s.model_efforts_json AS session_efforts
           FROM session_provider_auth spa
           LEFT JOIN credentials c
             ON c.workspace_id = spa.workspace_id
@@ -280,7 +292,7 @@ export class ProviderCredentialResolver {
 
   async resolve(
     request: Pick<ProviderRequest, "workspaceId" | "sessionId" | "requestKind" | "model">,
-    options: { readonly excludedPlatformKeyIds?: ReadonlySet<string> | undefined } = {},
+    options: { readonly excludedPlatformKeyIds?: ReadonlySet<string> | undefined; readonly onlyForLimits?: boolean | undefined } = {},
   ): Promise<ProviderCredentialResolverResult> {
     const model = request.model;
     const entry = model === undefined ? undefined : lookupGatewayModel(model.providerId, model.modelId);
@@ -305,7 +317,8 @@ export class ProviderCredentialResolver {
     if (row === undefined) {
       return await this.resolvePlatform(entry, options);
     }
-    return await this.resolveSession(row, entry, request.workspaceId);
+    const effortLeftToEndpoint = options.onlyForLimits !== true && model?.variant === "";
+    return await this.resolveSession(row, entry, request.workspaceId, effortLeftToEndpoint);
   }
 
   recordPlatformFailure(keyId: string, classification: ProviderFailureClassification): void {
@@ -341,7 +354,7 @@ export class ProviderCredentialResolver {
     };
   }
 
-  private async resolveSession(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry, workspaceId: string): Promise<ProviderCredentialResolverResult> {
+  private async resolveSession(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry, workspaceId: string, effortLeftToEndpoint: boolean): Promise<ProviderCredentialResolverResult> {
     if (
       row.providerId !== entry.providerId ||
       row.credentialAuthType === undefined ||
@@ -369,12 +382,12 @@ export class ProviderCredentialResolver {
       return credentialUnavailable();
     }
     if (row.credentialAuthType === "provider_api_key") {
-      return this.resolveSessionAPIKey(row, entry, auth, workspaceId);
+      return this.resolveSessionAPIKey(row, entry, auth, workspaceId, effortLeftToEndpoint);
     }
     return this.resolveSessionOAuth(row, entry, auth);
   }
 
-  private resolveSessionAPIKey(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry, auth: SessionCredentialAuth, workspaceId: string): ProviderCredentialResolverResult {
+  private resolveSessionAPIKey(row: SessionProviderAuthRow, entry: GatewayModelCatalogEntry, auth: SessionCredentialAuth, workspaceId: string, effortLeftToEndpoint: boolean): ProviderCredentialResolverResult {
     const binding = auth.endpoint_binding;
     const apiKey = binding === undefined ? auth.token : auth.endpoint_token;
     if (typeof apiKey !== "string" || apiKey.length === 0) {
@@ -388,6 +401,9 @@ export class ProviderCredentialResolver {
     });
     if (binding !== undefined && endpoint === undefined) {
       return credentialUnavailable("the endpoint the key is bound to does not admit this request");
+    }
+    if (effortLeftToEndpoint && !keepsEffort(row.effortRoutes ?? [], `${entry.providerId}/${entry.modelId}`, endpoint)) {
+      return credentialUnavailable("the key now asks the model at another address or under another name than those that decide the Session's effort");
     }
     const standard = GatewayStandardRoutes[entry.providerId];
     const supplyMode = standard !== undefined && standard.baseURL === endpoint?.baseURL
@@ -461,6 +477,7 @@ function sessionProviderAuthRowFromSQL(row: SessionProviderAuthSQLRow): SessionP
     archived: row.archived_at !== undefined && row.archived_at !== null && row.archived_at !== "",
     revoked: row.revoked_at !== undefined && row.revoked_at !== null && row.revoked_at !== "",
     sessionMetadata: sessionMetadata(row.session_metadata),
+    effortRoutes: effortRoutes(row.session_efforts),
   };
 }
 
@@ -473,6 +490,26 @@ function sessionMetadata(json: string | null | undefined): Readonly<Record<strin
     throw new Error("session metadata is not an object of strings");
   }
   return parsed as Readonly<Record<string, string>>;
+}
+
+function effortRoutes(json: string | null | undefined): readonly EffortRoute[] {
+  if (json === undefined || json === null) {
+    return [];
+  }
+  const { main, listed = [] } = JSON.parse(json) as { readonly main: RecordedEffort; readonly listed?: readonly RecordedEffort[] };
+  return [main, ...listed].flatMap(({ level, route }) => {
+    if (route === undefined && nonEmptyString(level)) {
+      return [];
+    }
+    if (!nonEmptyString(route?.model) || !nonEmptyString(route.base_url) || typeof route.upstream_model !== "string") {
+      throw new Error("a recorded effort of the session holds neither a level nor an address");
+    }
+    return [{ model: route.model, baseURL: route.base_url, apiModelId: route.upstream_model }];
+  });
+}
+
+function keepsEffort(routes: readonly EffortRoute[], model: string, endpoint: EndpointRoute | undefined): boolean {
+  return routes.every((route) => route.model !== model || (route.baseURL === endpoint?.baseURL && route.apiModelId === endpoint.apiModelId));
 }
 
 function platformProviderKeyRowFromSQL(row: PlatformProviderKeySQLRow): EncryptedPlatformProviderKeyRow {

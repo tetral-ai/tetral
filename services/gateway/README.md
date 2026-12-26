@@ -339,6 +339,13 @@ key was stored, the request's workspace is the rule's, the Session's metadata
 holds every pair of the rule, and the endpoint maps the request's model. It
 then sends the request to that `base_url` under the mapped name; otherwise the
 request fails closed with `credential_unavailable` and no provider is called.
+It fails the same way when the request names no effort, so that the endpoint
+decides it, and the address or the mapped name is no longer the one that
+`sessions.model_efforts_json` holds for the model. This is checked with the
+credential of every model request, a compaction, a sub-agent and the request
+after a tool result included, and not for the limits of a model, which ask no
+provider. A Session of an earlier release has no such record and is sent as
+before; nothing is sent for one whose record cannot be read.
 Every other step, the model's rules, limits and lowering, is the catalog
 model's.
 

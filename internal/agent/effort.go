@@ -82,6 +82,7 @@ type EffectiveEffort struct {
 }
 
 type Route struct {
+	Model         string `json:"model"`
 	BaseURL       string `json:"base_url"`
 	UpstreamModel string `json:"upstream_model"`
 }

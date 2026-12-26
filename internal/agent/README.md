@@ -42,9 +42,10 @@ reuses its model, tool and multiagent rules for a Session's copy of an Agent.
   and refuses every new Session and message of it, in place of running it at the
   default. No answer shows the `@` form.
 - `SessionEfforts` is a Session's own record: the level and its source for the
-  main Agent and for each listed version, or the address and the model name there
-  that a level left to the provider was created with. `LeftOutByEarlierReleases`
-  says which levels a release without efforts would not send.
+  main Agent and for each listed version, or the model, the address and the model
+  name there that a level left to the provider was created with, which the Gateway
+  reads too. `LeftOutByEarlierReleases` says which levels a release without
+  efforts would not send.
 
 ## Where each concern lives
 

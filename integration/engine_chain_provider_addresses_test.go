@@ -103,12 +103,20 @@ func (k *keysOfAVault) turn(session, message string) providerArrival {
 func (k *keysOfAVault) turnFails(session, message, told string) {
 	k.c.t.Helper()
 	k.c.sendMessage(k.key, session, message)
-	k.c.eventually("the turn "+message+" ends with an error", 60*time.Second, func() (bool, string) {
+	k.awaitFailed(session, message, told)
+}
+
+func (k *keysOfAVault) awaitFailed(session, message, told string) {
+	k.c.t.Helper()
+	var since []string
+	k.c.eventually("the turn "+message+" ends", 60*time.Second, func() (bool, string) {
 		lines := transcript(k.c.sessionEvents(k.key, session))
-		at := slices.Index(lines, "user.message "+message)
-		return at >= 0 && slices.ContainsFunc(lines[at:], func(line string) bool { return strings.HasPrefix(line, told) }) &&
-			strings.HasPrefix(lines[len(lines)-1], "session.status_idle"), strings.Join(lines, "\n")
+		since = lines[max(slices.Index(lines, "user.message "+message), 0):]
+		return since[0] == "user.message "+message && strings.HasPrefix(since[len(since)-1], "session.status_idle"), strings.Join(lines, "\n")
 	})
+	if !slices.ContainsFunc(since, func(line string) bool { return strings.HasPrefix(line, told) }) {
+		k.c.t.Errorf("the turn %q ended without %q:\n%s", message, told, strings.Join(since, "\n"))
+	}
 }
 
 func (k *keysOfAVault) sent(message, want string) {
@@ -362,13 +370,14 @@ func TestAKimiSessionWhoseEffortItsEndpointDecidesTakesOnlyKeysOfTheAddressAndMo
 	}
 	chosen := serves(one, "k3.1-pro", "k3.2-flash")
 	edits := []struct {
-		name     string
-		endpoint providerEndpoint
+		name       string
+		endpoint   providerEndpoint
+		keepsMains bool
 	}{
-		{"another address", serves(two, "k3.1-pro", "k3.2-flash")},
-		{"another name of the model", serves(one, "k3.1-pro-other", "k3.2-flash")},
-		{"another name of the model of a helper", serves(one, "k3.1-pro", "k3.2-flash-other")},
-		{"the coding address", serves(coding, "k3.1-pro", "k3.2-flash")},
+		{"another address", serves(two, "k3.1-pro", "k3.2-flash"), false},
+		{"another name of the model", serves(one, "k3.1-pro-other", "k3.2-flash"), false},
+		{"another name of the model of a helper", serves(one, "k3.1-pro", "k3.2-flash-other"), true},
+		{"the coding address", serves(coding, "k3.1-pro", "k3.2-flash"), false},
 	}
 	endpoints := map[string]providerEndpoint{"chosen": chosen}
 	for n, edit := range edits {
@@ -403,6 +412,7 @@ func TestAKimiSessionWhoseEffortItsEndpointDecidesTakesOnlyKeysOfTheAddressAndMo
 	}
 	k.switchRefused(http.StatusForbidden, "to the standard address, which serves no helper", session, "moonshotai", "standard")
 
+	said := 4
 	for _, edit := range edits {
 		registered.becomes("chosen", edit.endpoint)
 		k.stores("since "+edit.name, "moonshotai", "chosen")
@@ -410,16 +420,29 @@ func TestAKimiSessionWhoseEffortItsEndpointDecidesTakesOnlyKeysOfTheAddressAndMo
 		for _, name := range []string{edit.name, "since " + edit.name} {
 			k.switchRefused(http.StatusBadRequest, "with its endpoint edited to "+edit.name, session, "moonshotai", name)
 		}
-		if asked := len(provider.arrivals()) - before; asked != 0 {
-			t.Errorf("the refused switches asked %d models; want none", asked)
+		while, want := "while its endpoint has "+edit.name, 0
+		if edit.keepsMains {
+			k.turn(session, while)
+			k.sent(while, atOne(second))
+			want, said = 1, said+2
+		} else {
+			k.turnFails(session, while, keyNotAdmitted)
+			said++
+		}
+		if asked := len(provider.arrivals()) - before; asked != want {
+			t.Errorf("with its endpoint edited to %s, two refused switches and a turn asked %d models; want %d", edit.name, asked, want)
+		}
+		if got := k.effortOf(session); got != unstated {
+			t.Errorf("with its endpoint edited to %s the Session shows %s; want %s", edit.name, got, unstated)
 		}
 		registered.becomes("chosen", chosen)
 		k.turn(session, "with its endpoint back from "+edit.name)
 		k.sent("with its endpoint back from "+edit.name, atOne(second))
+		said += 2
 	}
 	k.switches(session, "moonshotai", "first")
-	if got, want := len(historyOf(t, k.turn(session, "back on the first key"))), 2*(len(edits)+2)+1; got != want {
-		t.Errorf("the last turn holds %d texts of the conversation; want %d", got, want)
+	if got := len(historyOf(t, k.turn(session, "back on the first key"))); got != said+1 {
+		t.Errorf("the last turn holds %d texts of the conversation; want %d", got, said+1)
 	}
 	k.sent("back on the first key", atOne(first))
 
@@ -452,6 +475,95 @@ func TestAKimiSessionWhoseEffortItsEndpointDecidesTakesOnlyKeysOfTheAddressAndMo
 	}
 	k.turn(earlier["kept"], "on the standard key at last")
 	k.sent("on the standard key at last", officialKimi+" "+standard+" kimi-k3.1-pro high")
+}
+
+func TestASessionWhoseEffortItsEndpointDecidesAsksNoModelOfAnotherNameWithAToolResultASummaryOrAHelperOfAnEarlierVersion(t *testing.T) {
+	besideOtherTests(t)
+	const original, renamed = "k3.1-pro", "k3.1-pro-other"
+	var registered *registeredAddresses
+	serves := func(c *engineChain, pro string) providerEndpoint {
+		return providerEndpoint{"moonshotai", "https://one.endpoints.test/v1", map[string]string{kimiPro: pro}, []endpointRule{{c.workspaceNamed("first"), nil}}}
+	}
+	v := newRelayedConversationPreparedBy(t, func(c *engineChain) {
+		registered = c.registers(map[string]providerEndpoint{"chosen": serves(c, original), "as-before": serves(c, original)})
+	}, 6)
+	c, provider := v.c, v.provider
+	provider.receivers(map[string]string{"one": "https://one.endpoints.test"})
+	mail := v.holdTheAnswersOfSubAgents()
+	k := c.keysIn(provider, v.key)
+	first, second := k.stores("first", "moonshotai", "chosen"), k.stores("second", "moonshotai", "as-before")
+	on := map[string]string{"moonshotai": "first"}
+	at := func(token, name, level string) string {
+		return "https://one.endpoints.test/v1/messages " + token + " " + name + " " + level
+	}
+	lead := c.createAgentOf(v.key, "unstated", kimiPro)
+	unstated := map[string]any{"type": "agent", "id": lead, "version": 1}
+	objectOf(t, "state an effort in the second version", c.call(http.MethodPost, "/v1/agents/"+lead, apiKey(v.key), map[string]any{
+		"version": 1, "name": "stated", "model": atLevel(kimiPro, "low"), "multiagent": subAgents("enabled", unstated)}), http.StatusOK)
+	narrow := c.createAgentAs(v.key, map[string]any{"name": "narrow", "model": modelOf(kimiPro, 32_000)})
+
+	calling, long, led, earlier := k.session(unstated, on, nil), k.session(narrow, on, nil), k.session(lead, on, nil), k.session(unstated, on, nil)
+	c.isOfAnEarlierRelease(earlier)
+	k.turn(calling, "calling opens")
+	provider.expect(providerExpectation{ID: "long opens", Route: "anthropic-messages", Contains: "long opens", Answer: reportedReply("answered long opens", 31_000)})
+	c.sendMessage(v.key, long, "long opens")
+	c.awaitAnsweredLast(v.key, long, "answered long opens")
+	provider.expect(providerExpectation{ID: "calls", Contains: "asks for the date", Held: true, Answer: calls(callOf("exec_command", map[string]any{"cmd": "date"}))})
+	c.sendMessage(v.key, calling, "asks for the date")
+	provider.reached("calls", "arrived", 30*time.Second)
+
+	registered.becomes("chosen", serves(c, renamed))
+	before := len(provider.arrivals())
+	provider.release("calls")
+	k.awaitFailed(calling, "asks for the date", keyNotAdmitted)
+	k.turnFails(long, "long goes on", keyNotAdmitted)
+	if got, want := c.summaryRequestsOf(long), []string{"failed provider_error"}; !slices.Equal(got, want) {
+		t.Errorf("the turn that needed a summary stored the summary requests %q; want %q", got, want)
+	}
+	for _, arrival := range provider.arrivals()[before:] {
+		t.Errorf("a tool result or a summary was sent as %s; want neither sent", sentTo(t, arrival))
+	}
+
+	before = len(provider.arrivals())
+	main := func(id, contains string, held bool, answer providerAnswer) {
+		t.Helper()
+		provider.expect(providerExpectation{ID: id, Thread: "main", Contains: contains, Held: held, Answer: answer})
+	}
+	main("led asks", "led asks its helper", false, calls(spawn("helper", map[string]any{"agent": "unstated"})))
+	main("led goes on", "do the part of helper", true, textReply("It is asked."))
+	main("led is told", "Sub-agent helper failed: its model request failed", false, textReply("It could not start."))
+	c.sendMessage(v.key, led, "led asks its helper")
+	provider.reached("led goes on", "arrived", 30*time.Second)
+	mail.release()
+	c.awaitMailsTakenByTheMainThread(led, 1)
+	provider.release("led goes on")
+	c.awaitAnsweredLast(v.key, led, "It could not start.")
+	var sent []string
+	for _, arrival := range provider.arrivals()[before:] {
+		sent = append(sent, sentTo(t, arrival))
+	}
+	if want := slices.Repeat([]string{at(first, renamed, "low")}, 3); !slices.Equal(sent, want) {
+		t.Errorf("a Session at a stated effort and its helper at none were sent as\n%s\nwant only the three requests of the first\n%s", strings.Join(sent, "\n"), want[0])
+	}
+
+	for name, session := range map[string]string{"of an earlier release": earlier, "begun under the other name": k.session(unstated, on, nil)} {
+		k.turn(session, name)
+		k.sent(name, at(first, renamed, ""))
+	}
+	k.switches(calling, "moonshotai", "second")
+	goesOn := k.turn(calling, "at an endpoint that kept the name")
+	k.sent("at an endpoint that kept the name", at(second, original, ""))
+	if got := historyOf(t, goesOn); len(got) != 4 || !strings.Contains(goesOn.Body, "computer_id is required") {
+		t.Errorf("after the refused turn the Session goes on with the texts %q and, of the tool, %t; want all four and the tool's result", got, strings.Contains(goesOn.Body, "computer_id is required"))
+	}
+
+	registered.becomes("chosen", serves(c, original))
+	provider.expect(providerExpectation{ID: "summary", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nKeep the opening.")})
+	k.turn(long, "long is summarized")
+	k.sent("long is summarized", at(first, original, ""))
+	if got := sentTo(t, provider.reached("summary", "finished", 30*time.Second)); got != at(first, original, "") {
+		t.Errorf("the summary was sent as %s; want %s", got, at(first, original, ""))
+	}
 }
 
 func (k *keysOfAVault) keptFromAnEarlierRelease(name, providerID string) string {

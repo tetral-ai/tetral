@@ -300,6 +300,13 @@ model names, never a key:
   no effort of its own runs at the effort of its address, which the Engine knows
   only for Kimi's own: from an address of yours it can take another key of the
   same address and model name, but none of the new ones.
+- Changing only the upstream name of a Kimi model at an address of yours stops,
+  in the same way, the Sessions there that have no effort of their own: the
+  Engine cannot tell whether the model of the new name runs at the same effort.
+  New Sessions, those with an effort of their own and those created before
+  efforts were stored are asked under the new name. To let the others go on, keep
+  the old name in the file under a second endpoint ID and have them take a key of
+  it, or put the name back.
 - Turning endpoints on, setting `TETRAL_PROVIDER_ENDPOINTS_FILE` where it was
   unset, or changing the path it names takes one restart (`systemctl restart
   tetral.target`): a reload reads the path each process started with. A file of
