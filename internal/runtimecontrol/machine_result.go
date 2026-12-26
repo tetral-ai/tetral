@@ -239,6 +239,9 @@ func commandData(r commandRendering) map[string]any {
 	}
 	toolError, inner := r.ToolError.(map[string]any)
 	switch {
+	case r.Status == "error" && inner && r.ReplyError != nil && toolError["kind"] != r.ReplyError["code"]:
+		message, _ := r.ReplyError["message"].(string)
+		data["error"] = map[string]any{"kind": r.ReplyError["code"], "message": message + " " + toolErrorLine(toolError)}
 	case r.Status == "error" && inner:
 		data["error"] = toolError
 	case r.ReplyError != nil:

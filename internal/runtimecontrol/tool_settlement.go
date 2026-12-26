@@ -28,6 +28,7 @@ const (
 	MessageMachineNotProvided   = "No machine could be provided for the computer."
 	MessageMachineNotStarted    = "The computer's machine could not be started."
 	MessageConnectionEnded      = "The command's machine connection has ended; the command cannot be controlled."
+	MessageInputNotDelivered    = "The process had already ended, so the input was not delivered."
 	MessageCancelledBeforeStart = "Tool execution was cancelled before it started."
 	MessageToolMissing          = "The computer's CLI does not provide this tool."
 	MessagePolicyUnenforceable  = "The computer's CLI cannot enforce this call's sandbox policy."

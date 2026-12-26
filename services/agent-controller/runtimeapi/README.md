@@ -839,10 +839,12 @@ inputs of the open run).
 - **Controls.** `AdmitToolControl` admits a `write_stdin` (route capability
   `machine_control`) for a `task_id` admitted in the Session
   (`InvalidArgument` otherwise). `chars` over 32,768 bytes or a `tool.stdin`
-  over 262,144 bytes is `too_large`. A nonempty write gets the task's next
-  `write_seq`. It is sent on the task's recorded connection while that is
-  still its instance's live connection and the instance is still the
-  computer's current one; otherwise it settles not executed
+  over 262,144 bytes is `too_large`. A control for a command that has ended
+  with a stored result settles at once from that result and is not sent
+  ([how](../../../internal/runtimecontrol/README.md)). A nonempty write gets
+  the task's next `write_seq`. It is sent on the task's recorded connection
+  while that is still its instance's live connection and the instance is still
+  the computer's current one; otherwise it settles not executed
   (`connection_ended`).
 - **Turn-end cancel.** At a turn's normal end the Runtime calls
   `CancelToolCall` for each machine call of the thread still waiting for its

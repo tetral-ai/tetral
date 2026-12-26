@@ -43,7 +43,7 @@
     "qs": "6.16.1",
     "body-parser": "2.4.0",
     "ip-address": "10.7.4",
-    "hono": "4.13.16",
+    "hono": "4.13.26",
     "@hono/node-server": "2.1.6",
     "@ai-sdk/provider": "3.0.12",
     "@ai-sdk/provider-utils": "4.0.33"
