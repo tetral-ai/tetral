@@ -29,18 +29,31 @@ const (
 func wireEffort(t *testing.T, arrival providerArrival) string {
 	t.Helper()
 	var body struct {
-		Chat      string `json:"reasoning_effort"`
+		Chat      *string `json:"reasoning_effort"`
 		Responses struct {
-			Effort string `json:"effort"`
+			Effort *string `json:"effort"`
 		} `json:"reasoning"`
 		Messages struct {
-			Effort string `json:"effort"`
+			Effort *string `json:"effort"`
 		} `json:"output_config"`
 	}
 	if err := json.Unmarshal([]byte(arrival.Body), &body); err != nil {
 		t.Fatalf("read the request of %s: %v", arrival.Expectation, err)
 	}
-	return body.Chat + body.Responses.Effort + body.Messages.Effort
+	stated := map[string]*string{"openai-chat": body.Chat, "openai-responses": body.Responses.Effort, "anthropic-messages": body.Messages.Effort}
+	if _, known := stated[arrival.Route]; !known {
+		t.Fatalf("%s came on the route %q, which states no effort", arrival.Expectation, arrival.Route)
+	}
+	effort := ""
+	if own := stated[arrival.Route]; own != nil {
+		effort = *own
+	}
+	for _, route := range []string{"openai-chat", "openai-responses", "anthropic-messages"} {
+		if misplaced := stated[route]; route != arrival.Route && misplaced != nil {
+			effort += fmt.Sprintf(" (%q in the field of %s)", *misplaced, route)
+		}
+	}
+	return effort
 }
 
 func sentTo(t *testing.T, arrival providerArrival) string {
@@ -99,12 +112,17 @@ func (p *payers) switches(session, provider, name string) {
 
 func (p *payers) mayNotSwitchYet(what, session, provider, name string) {
 	p.c.t.Helper()
-	before := p.selected(session)
+	p.switchRefused(http.StatusConflict, what, session, provider, name)
+}
+
+func (p *payers) switchRefused(status int, what, session, provider, name string) {
+	p.c.t.Helper()
+	before := p.selected(session) + " " + p.effortOf(session)
 	answer := p.c.callMeantToBeRefused(http.MethodPost, "/v1/sessions/"+session, apiKey(p.key), map[string]any{"title": "never kept", "providers": p.choose(map[string]string{provider: name})})
-	if answer.status != http.StatusConflict {
-		p.c.t.Fatalf("%s: the switch of %s to %s was answered %d %s; want 409", what, provider, name, answer.status, answer.body)
+	if answer.status != status {
+		p.c.t.Errorf("%s: the switch of %s to %s was answered %d %s; want %d", what, provider, name, answer.status, answer.body, status)
 	}
-	if after := p.selected(session); after != before {
+	if after := p.selected(session) + " " + p.effortOf(session); after != before {
 		p.c.t.Fatalf("%s: the refused switch changed what the Session shows from %s to %s", what, before, after)
 	}
 }

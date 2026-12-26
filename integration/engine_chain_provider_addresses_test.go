@@ -11,6 +11,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/encryption"
+	"github.com/tetral-ai/tetral/internal/launcher"
+	"github.com/tetral-ai/tetral/internal/vault"
+	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 const (
@@ -330,4 +336,198 @@ func TestAKimiOrGLMSessionKeepsItsLevelBetweenTheStandardAndTheCodingAddressAndF
 		}
 	}
 	k.turn(onFlash, "flash after the refused switch")
+}
+
+func (c *engineChain) isOfAnEarlierRelease(session string) {
+	c.t.Helper()
+	result, err := c.admin.Exec(`UPDATE sessions SET model_efforts_json = NULL, needs_model_efforts = false WHERE id = $1`, session)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if rows, _ := result.RowsAffected(); rows != 1 {
+		c.t.Fatalf("%d Sessions are now as one of an earlier release; want one", rows)
+	}
+}
+
+func TestAKimiSessionWhoseEffortItsEndpointDecidesTakesOnlyKeysOfTheAddressAndModelNamesItWasCreatedWith(t *testing.T) {
+	besideOtherTests(t)
+	c := newEngineChain(t)
+	c.init()
+	provider := c.withModel()
+	key := c.createWorkspace("first")
+	provider.receivers(map[string]string{"one": "https://one.endpoints.test", "two": "https://two.endpoints.test"})
+	const one, two, coding = "https://one.endpoints.test/v1", "https://two.endpoints.test/v1", "https://api.kimi.com/coding/v1"
+	serves := func(base, pro, flash string) providerEndpoint {
+		return providerEndpoint{"moonshotai", base, map[string]string{kimiPro: pro, kimiFlash: flash}, []endpointRule{{c.workspaceNamed("first"), nil}}}
+	}
+	chosen := serves(one, "k3.1-pro", "k3.2-flash")
+	edits := []struct {
+		name     string
+		endpoint providerEndpoint
+	}{
+		{"another address", serves(two, "k3.1-pro", "k3.2-flash")},
+		{"another name of the model", serves(one, "k3.1-pro-other", "k3.2-flash")},
+		{"another name of the model of a helper", serves(one, "k3.1-pro", "k3.2-flash-other")},
+		{"the coding address", serves(coding, "k3.1-pro", "k3.2-flash")},
+	}
+	endpoints := map[string]providerEndpoint{"chosen": chosen}
+	for n, edit := range edits {
+		endpoints[fmt.Sprint("edit-", n)] = edit.endpoint
+	}
+	registered := c.registers(endpoints)
+	c.start()
+	k := c.keysIn(provider, key)
+	first, second := k.stores("first", "moonshotai", "chosen"), k.stores("second", "moonshotai", "chosen")
+	for n, edit := range edits {
+		k.stores(edit.name, "moonshotai", fmt.Sprint("edit-", n))
+	}
+	standard := k.stores("standard", "moonshotai", "")
+	flash := c.createAgentOf(key, "flash", kimiFlash)
+	lead := c.createAgentAs(key, map[string]any{"name": "lead", "model": kimiPro, "multiagent": subAgents("enabled", flash)})
+	alone := c.createAgentOf(key, "alone", kimiPro)
+	const unstated = kimiPro + " <nil> provider v1"
+	on := map[string]string{"moonshotai": "first"}
+	atOne := func(token string) string { return one + "/messages " + token + " k3.1-pro " }
+
+	session := k.session(lead, on, nil)
+	k.turn(session, "opens")
+	k.sent("opens", atOne(first))
+	k.switches(session, "moonshotai", "second")
+	k.turn(session, "on the second key")
+	k.sent("on the second key", atOne(second))
+	if got := k.effortOf(session); got != unstated {
+		t.Errorf("after a change of keys at one address the Session shows %s; want %s", got, unstated)
+	}
+	for _, edit := range edits {
+		k.switchRefused(http.StatusBadRequest, "before any edit", session, "moonshotai", edit.name)
+	}
+	k.switchRefused(http.StatusForbidden, "to the standard address, which serves no helper", session, "moonshotai", "standard")
+
+	for _, edit := range edits {
+		registered.becomes("chosen", edit.endpoint)
+		k.stores("since "+edit.name, "moonshotai", "chosen")
+		before := len(provider.arrivals())
+		for _, name := range []string{edit.name, "since " + edit.name} {
+			k.switchRefused(http.StatusBadRequest, "with its endpoint edited to "+edit.name, session, "moonshotai", name)
+		}
+		if asked := len(provider.arrivals()) - before; asked != 0 {
+			t.Errorf("the refused switches asked %d models; want none", asked)
+		}
+		registered.becomes("chosen", chosen)
+		k.turn(session, "with its endpoint back from "+edit.name)
+		k.sent("with its endpoint back from "+edit.name, atOne(second))
+	}
+	k.switches(session, "moonshotai", "first")
+	if got, want := len(historyOf(t, k.turn(session, "back on the first key"))), 2*(len(edits)+2)+1; got != want {
+		t.Errorf("the last turn holds %d texts of the conversation; want %d", got, want)
+	}
+	k.sent("back on the first key", atOne(first))
+
+	stated := k.session(c.createAgentAs(key, map[string]any{"name": "stated", "model": atLevel(kimiPro, "low")}), on, nil)
+	k.turn(stated, "at a level of its own")
+	k.sent("at a level of its own", atOne(first)+"low")
+	for _, name := range []string{"kept", "kept too"} {
+		k.keptFromAnEarlierRelease(name, "moonshotai")
+	}
+	earlier := map[string]string{}
+	for _, name := range []string{"first", "the coding address", "kept"} {
+		earlier[name] = k.session(alone, map[string]string{"moonshotai": name}, nil)
+		c.isOfAnEarlierRelease(earlier[name])
+	}
+	registered.becomes("chosen", serves(coding, "k3.1-pro", "k3.2-flash"))
+	k.switches(stated, "moonshotai", "another address")
+	k.turn(stated, "at its level elsewhere")
+	k.sent("at its level elsewhere", two+"/messages test-key-another-address k3.1-pro low")
+	for from, to := range map[string][]string{"first": {"standard", "since the coding address"}, "the coding address": {"standard", "since the coding address"}} {
+		for _, name := range to {
+			k.switchRefused(http.StatusBadRequest, "of an earlier release, on the key "+from, earlier[from], "moonshotai", name)
+		}
+	}
+	k.switches(earlier["kept"], "moonshotai", "kept too")
+	k.turn(earlier["kept"], "between two keys of an earlier release")
+	k.sent("between two keys of an earlier release", codingKimi+" test-key-kept-too k3.1-pro ")
+	k.switches(earlier["kept"], "moonshotai", "standard")
+	if got, want := k.effortOf(earlier["kept"]), kimiPro+" high default v1"; got != want {
+		t.Errorf("a Session of an earlier release that leaves the coding address shows %s; want %s", got, want)
+	}
+	k.turn(earlier["kept"], "on the standard key at last")
+	k.sent("on the standard key at last", officialKimi+" "+standard+" kimi-k3.1-pro high")
+}
+
+func (k *keysOfAVault) keptFromAnEarlierRelease(name, providerID string) string {
+	k.c.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	secrets, err := launcher.Home{Dir: k.c.home}.ReadSecrets()
+	if err != nil {
+		k.c.t.Fatal(err)
+	}
+	encryptor, err := encryption.NewAES256GCMEncryptor(secrets.VaultKey)
+	if err != nil {
+		k.c.t.Fatal(err)
+	}
+	opened, err := dbconnect.OpenDSN(ctx, k.c.databaseURL, "", "")
+	if err != nil {
+		k.c.t.Fatal(err)
+	}
+	defer func() { _ = opened.Client.Close() }()
+	token := "test-key-" + strings.ReplaceAll(name, " ", "-")
+	stored, err := vault.NewPostgreSQLCredentialStore(opened.Client, encryptor).Create(ctx, workspace.ID(k.c.workspaceNamed("first")), k.vault,
+		vault.CreateCredentialRequest{Auth: vault.CredentialAuth{Type: "provider_api_key", ProviderID: providerID, AccessMode: "user_api_key", Token: token}})
+	if err != nil {
+		k.c.t.Fatal(err)
+	}
+	k.credential[name] = stored.ID
+	return token
+}
+
+func TestAKimiOrGLMKeyKeepsItsAddressThroughEachFormOfItsRotationAndOneOfAnEarlierReleaseIsNeverMovedByTheNameOfItsProvider(t *testing.T) {
+	besideOtherTests(t)
+	c := newEngineChain(t)
+	c.init()
+	provider := c.withModel()
+	key := c.createWorkspace("first")
+	c.start()
+	k := c.keysIn(provider, key)
+	read := func(name string) any {
+		t.Helper()
+		return objectOf(t, "read the key "+name, c.call(http.MethodGet, "/v1/vaults/"+k.vault+"/credentials/"+k.credential[name], apiKey(key), nil), http.StatusOK)["auth"].(map[string]any)["endpoint_id"]
+	}
+	for _, p := range []struct{ provider, model, standard, coding string }{
+		{"moonshotai", kimiPro, officialKimi + " %s kimi-k3.1-pro max", codingKimi + " %s k3.1-pro high"},
+		{"zai", zaiModel, officialGLM + " %s glm-5.4 max", codingGLM + " %s glm-5.4 max"},
+	} {
+		earlier, omitted, named := p.provider+" of an earlier release", p.provider+" with no endpoint", p.provider+" with its name"
+		token := map[string]string{earlier: k.keptFromAnEarlierRelease(earlier, p.provider), omitted: k.stores(omitted, p.provider, ""), named: k.stores(named, p.provider, p.provider)}
+		agent := c.createAgentOf(key, p.provider, p.model)
+		for _, each := range []struct {
+			name, address string
+			shows         any
+		}{{earlier, p.coding, nil}, {omitted, p.standard, p.provider}, {named, p.standard, p.provider}} {
+			if got := read(each.name); got != each.shows {
+				t.Errorf("the key %s shows the endpoint %v; want %v", each.name, got, each.shows)
+			}
+			session := k.session(agent, map[string]string{p.provider: each.name}, nil)
+			for n, form := range []map[string]any{{"endpoint_id": p.provider}, {}, {"type": "provider_api_key", "endpoint_id": p.provider}} {
+				next := fmt.Sprintf("%s-rotated-%d", token[each.name], n)
+				form["token"] = next
+				_, names := form["endpoint_id"]
+				path, body := "/v1/vaults/"+k.vault+"/credentials/"+k.credential[each.name], map[string]any{"auth": form}
+				if names && each.shows == nil {
+					if got := c.callMeantToBeRefused(http.MethodPost, path, apiKey(key), body); got.status != http.StatusBadRequest || !strings.Contains(string(got.body), "leave it out to change only the token") {
+						t.Errorf("a rotation of the key %s that names %s: %d %s; want 400 that says how to rotate it", each.name, p.provider, got.status, got.body)
+					}
+				} else {
+					objectOf(t, "rotate the key "+each.name, c.call(http.MethodPost, path, apiKey(key), body), http.StatusOK)
+					token[each.name] = next
+				}
+				if got := read(each.name); got != each.shows {
+					t.Errorf("after rotation %d the key %s shows the endpoint %v; want %v", n, each.name, got, each.shows)
+				}
+				message := fmt.Sprintf("%s after rotation %d", each.name, n)
+				k.turn(session, message)
+				k.sent(message, fmt.Sprintf(each.address, token[each.name]))
+			}
+		}
+	}
 }
