@@ -9,6 +9,7 @@ import {
   ProviderContextRole,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { DefaultTurnAdmissionLimits } from "../../src/admission.js";
+import { DefaultProviderStreamLimits } from "../../src/providers/stream-control.js";
 import { ProviderKeyFailureError } from "../../src/providers/pool.js";
 import { ProviderClientRegistry } from "../../src/providers/clients.js";
 import {
@@ -443,7 +444,6 @@ describe("ProviderClientRegistry provider streaming", () => {
     jest.useFakeTimers();
     try {
       const registry = new ProviderClientRegistry({
-        providerFetchTimeouts: { interChunkTimeoutMs: 100 },
         fetch: Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
           const request = new Request(input, init);
           await new Promise<void>((resolve, reject) => {
@@ -477,29 +477,6 @@ describe("ProviderClientRegistry provider streaming", () => {
     } finally {
       jest.useRealTimers();
     }
-  });
-
-  test("provider custom fetch classifies inter-chunk timeouts", async () => {
-    const bodyProviderSettings: AnthropicProviderSettings[] = [];
-    const bodyRegistry = new ProviderClientRegistry({
-      providerFetchTimeouts: { interChunkTimeoutMs: 5 },
-      fetch: Object.assign(async () =>
-        new Response(new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode("partial"));
-          },
-        })), { preconnect: () => {} }) satisfies FetchFunction,
-      anthropicProviderFactory: (settings) => {
-        bodyProviderSettings.push(settings);
-        return () => ({});
-      },
-      streamModel: () => modelStreamResult([finishPart()]),
-    });
-    await collectEvents(bodyRegistry.stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
-    const bodyResponse = await bodyProviderSettings[0]?.fetch?.("https://api.anthropic.com/v1/messages");
-    const interChunkTimeout = await caughtError(bodyResponse?.text());
-
-    expect(interChunkTimeout).toMatchObject({ timeout: true, kind: "inter_chunk" });
   });
 
   test("provider custom fetch reports every raw response-body chunk as transport activity", async () => {
@@ -591,6 +568,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       config: {
         grpcBindAddress: "127.0.0.1:0",
         turnAdmission: DefaultTurnAdmissionLimits,
+        streamLimits: DefaultProviderStreamLimits,
         requestMediaTriggerBytes: 26_214_400,
         requestMediaTargetBytes: 15_728_640,
         roleToken: "tetral-role.test",

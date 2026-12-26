@@ -38,6 +38,7 @@ export interface Expectation {
   readonly listener?: string;
   readonly review?: ReviewMatch;
   readonly held?: boolean;
+  readonly held_body?: boolean;
   readonly answer: Answer;
 }
 
@@ -246,6 +247,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const frames: Uint8Array[] = [];
     let carry = new Uint8Array(0);
     let paused = false;
+    let opened = false;
     const decoder = new TextDecoder();
     return new Response(new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -254,6 +256,14 @@ export async function startFakeProvider(options: { readonly port: number; readon
           controller.enqueue(chunk);
         };
         try {
+          if (entry.expectation.held_body === true && !entry.released) {
+            if (!opened) {
+              opened = true;
+              controller.enqueue(new TextEncoder().encode(": keepalive\n\n"));
+              return;
+            }
+            await new Promise<void>((resolve) => { entry.resume = resolve; });
+          }
           for (;;) {
             if (pauseAfter !== undefined && !paused && sent.count() >= pauseAfter) {
               paused = true;

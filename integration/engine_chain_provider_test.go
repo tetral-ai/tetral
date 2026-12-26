@@ -84,6 +84,7 @@ type providerExpectation struct {
 	Listener   string          `json:"listener,omitempty"`
 	Review     *providerReview `json:"review,omitempty"`
 	Held       bool            `json:"held,omitempty"`
+	HeldBody   bool            `json:"held_body,omitempty"`
 	Answer     providerAnswer  `json:"answer"`
 }
 

@@ -64,6 +64,8 @@ address yet: no Runtime code calls `McpConnectorService`.
 | `TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_TURNS` | provider-gateway | 32 | turns that wait for a slot at once; `0` refuses a turn that finds no free slot |
 | `TETRAL_PROVIDER_GATEWAY_MAX_QUEUED_BYTES` | provider-gateway | 67108864 | encoded request bytes of the waiting turns together |
 | `TETRAL_PROVIDER_GATEWAY_MAX_QUEUE_WAIT_MS` | provider-gateway | 15000 | longest wait for a slot |
+| `TETRAL_PROVIDER_GATEWAY_FIRST_EVENT_TIMEOUT_MS` | provider-gateway | 30000 | how long one try waits for the first event of a reply, for every model; response headers and keepalives are no event |
+| `TETRAL_PROVIDER_GATEWAY_PROGRESS_TIMEOUT_MS` | provider-gateway | 60000 | how long one try goes without text, reasoning or tool input, counted from its dispatch; below the first-event limit, the Gateway does not start |
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES` | provider-gateway | 26214400 | encoded bytes of one request's images and PDFs past which the oldest are replaced by a note |
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES` | provider-gateway | 15728640 | encoded bytes that replacement brings a request down to; under 13981016 or not under the trigger, the Gateway does not start |
 | `TETRAL_NATS_*` | provider-gateway | off | stream previews |
@@ -786,19 +788,25 @@ it preserves the stated invariants and passes the named suites.
   Live assembly gauges and pending complete-frame bytes distinguish ownership
   release from allocator RSS. Frame ownership lasts through callback and any
   required drain. Logging and metric sink failures cannot affect delivery.
-- **Liveness.** First-event and inter-event watchdogs bound transport stalls.
-  Independently, a 60-second semantic-progress watchdog is measured from the
-  last non-empty text/reasoning delta or Tool Call/input delta. Metadata,
-  keepalive traffic, and start/end markers do not re-arm it; expiry uses the
-  existing retryable provider-stream timeout projection.
-- **Watchdog layers.** The normalized-event watchdog
-  (`DefaultProviderChunkTimeoutMs`, `service.ts`) is the budget for the first
-  event and for each gap between events, each clamped to the request's overall
-  deadline, and re-arms on every event. The raw HTTP body has its own
-  inter-chunk watchdog (`providerFetch`, `providers/clients.ts`), which starts
-  only once a response body exists. The overall deadline
-  (`request.limits.timeoutMs`) is set above legitimate long generations, so a
-  healthy long stream ends under the watchdogs rather than at the deadline.
+- **Liveness.** One watchdog (`providers/stream-control.ts`) owns every
+  deadline of a try. The first normalized event has
+  `TETRAL_PROVIDER_GATEWAY_FIRST_EVENT_TIMEOUT_MS`, counted from dispatch;
+  headers, body bytes and keepalives do not end that wait. After it, 30 seconds
+  without an event or a byte of the body end the try. Independently, progress
+  has `TETRAL_PROVIDER_GATEWAY_PROGRESS_TIMEOUT_MS`, counted from dispatch and
+  then from the last non-empty text/reasoning delta or Tool Call/input delta.
+  Metadata, keepalive traffic, and start/end markers do not re-arm it. What is
+  left of the request's overall deadline (`request.limits.timeoutMs`), after
+  the wait for a slot and earlier tries, caps each of them; it is set above
+  legitimate long generations, so a healthy long stream ends under the
+  watchdogs rather than at the deadline.
+- **A deadline that passed.** `gateway_provider_timeout` tells which one in
+  `timeout.kind` (`first_event`, `inter_event`, `semantic_progress`,
+  `overall`), what it allowed in `timeout.budget_ms`, how much of that had
+  passed in `timeout.spent_ms`, and the age of the whole request in
+  `timeout.elapsed_ms`. A provider's own refusal writes no such record. The
+  event has a burst of 32, so that timeouts of several kinds within one window
+  are told apart.
 - **OpenAI wire adjustments.** When `store` is false, the outbound Responses
   body drops its input items' `id` fields (`openAIResponsesWireFetch`,
   `providers/clients.ts`); this is the one transform of a raw body. The OpenAI

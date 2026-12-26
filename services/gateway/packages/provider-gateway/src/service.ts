@@ -25,8 +25,8 @@ import type { GatewayLogger } from "./logger.js";
 import { providerGatewayDeclarations } from "./logger.js";
 import { describeGatewayModelLimits, lookupGatewayModel } from "./providers/catalog.js";
 import type { GatewayModelCatalogEntry } from "./providers/catalog.js";
-import { controlProviderStream } from "./providers/stream-control.js";
-import type { ProviderStreamWatchdogKind } from "./providers/stream-control.js";
+import { DefaultProviderStreamLimits, controlProviderStream } from "./providers/stream-control.js";
+import type { ProviderStreamExpiry } from "./providers/stream-control.js";
 import { classifyProviderFailure, PlatformKeyPoolConstants, ProviderKeyFailureError, providerRejectionCause } from "./providers/pool.js";
 import type { ProviderFailureClassification, ProviderRejectionCause } from "./providers/pool.js";
 import type { ProviderCredentialResolver, ResolvedProviderCredential } from "./providers/credentials.js";
@@ -71,7 +71,7 @@ export class ProviderGatewayServiceShell {
   private readonly frameDeadlines = new WeakMap<ProviderStreamEvent,{deadline:number;request:ProviderRequest;startedAt:number}>();
   providerFrameDeadline(event:ProviderStreamEvent):number|undefined { return this.frameDeadlines.get(event)?.deadline; }
   recordProviderWriteTimeout(event:ProviderStreamEvent):void {
-    const frame=this.frameDeadlines.get(event);if(frame!==undefined)logGatewayProviderTimeout(this.options.logger,frame.request,{kind:"overall_timeout",elapsedMs:performance.now()-frame.startedAt});
+    const frame=this.frameDeadlines.get(event);if(frame!==undefined)logGatewayProviderTimeout(this.options.logger,frame.request,{...overallExpiry(frame.request,frame.deadline),elapsedMs:performance.now()-frame.startedAt});
   }
   private readonly completeFrameTimes = new WeakMap<ProviderStreamEvent, { completedAt: number; encodedBytes: number; release?: () => void; callbackAt?: number }>();
   recordCompleteFrameWriteStarted(event: ProviderStreamEvent): void {
@@ -440,17 +440,17 @@ export class ProviderGatewayServiceShell {
     return {
       firstByteTimeoutMs: providerTimeoutMs(
         this.options.providerStreamTimeouts?.firstByteTimeoutMs,
-        DefaultProviderChunkTimeoutMs,
+        DefaultProviderStreamLimits.firstEventMs,
         overallTimeoutMs,
       ),
       interChunkTimeoutMs: providerTimeoutMs(
         this.options.providerStreamTimeouts?.interChunkTimeoutMs,
-        DefaultProviderChunkTimeoutMs,
+        ProviderInterEventTimeoutMs,
         overallTimeoutMs,
       ),
       semanticProgressTimeoutMs: providerTimeoutMs(
         this.options.providerStreamTimeouts?.semanticProgressTimeoutMs,
-        DefaultProviderSemanticProgressTimeoutMs,
+        DefaultProviderStreamLimits.progressMs,
         overallTimeoutMs,
       ),
     };
@@ -467,6 +467,9 @@ export class ProviderGatewayServiceShell {
     recordGatewayRefusal: (reason: string | Error) => void,
     recordRejectionCause: (cause: ProviderRejectionCause | undefined) => void,
   ): AsyncGenerator<ProviderStreamEvent> {
+    const overallExpired = (lastEventAt?: number, lastEventKind?: string): void => {
+      abortOnTimeout({ ...overallExpiry(request, providerDeadline), ...lastEventObservation(lastEventAt, lastEventKind) });
+    };
     const refusal = (error: ProviderErrorInput, cause?: unknown) => {
       if (error.message !== undefined) recordGatewayRefusal(cause === undefined ? error.message : new Error(error.message.replace(/\.$/, ""), { cause }));
       return providerErrorEvent(error.code === "credential_unavailable" ? { ...error, message: error.code } : error);
@@ -487,7 +490,7 @@ export class ProviderGatewayServiceShell {
       ),
       abortSignal,
       providerDeadline,
-      () => abortOnTimeout({ kind: "overall_timeout" }),
+      overallExpired,
     );
     if (!settledMedia.ok) {
       yield* assembler.accept(refusal(settledMedia.error, settledMedia.cause));
@@ -503,7 +506,7 @@ export class ProviderGatewayServiceShell {
         this.resolveCredential(request, attemptedPlatformKeyIds, lastPlatformProviderError, lastPlatformFailureAction),
         abortSignal,
         providerDeadline,
-        () => abortOnTimeout({ kind: "overall_timeout" }),
+        overallExpired,
       );
       if (!credential.ok) {
         if (lastPlatformProviderError !== undefined && lastPlatformFailureOrigin !== undefined) {
@@ -535,13 +538,13 @@ export class ProviderGatewayServiceShell {
           },
         }), {
           abortSignal,
-          abortOnTimeout: (kind) => abortOnTimeout({
-            kind,
-            ...(lastEventAt === undefined ? {} : {
-              interEventGapMs: performance.now() - lastEventAt,
-              lastEventKind,
-            }),
-          }),
+          abortOnTimeout: (expiry) => {
+            if (expiry.kind === "overall_timeout") {
+              overallExpired(lastEventAt, lastEventKind);
+              return;
+            }
+            abortOnTimeout({ ...expiry, ...lastEventObservation(lastEventAt, lastEventKind) });
+          },
           ...this.providerStreamTimeouts(providerDeadlineRemainingMs(providerDeadline)),
           overallTimeoutMs: providerDeadlineRemainingMs(providerDeadline),
           isSemanticProgress: isProviderSemanticProgress,
@@ -842,10 +845,18 @@ function rejectionCauseOf(error: unknown): ProviderRejectionCause | undefined {
     : undefined;
 }
 
-interface ProviderTimeoutObservation {
-  readonly kind: ProviderStreamWatchdogKind;
+interface ProviderTimeoutObservation extends ProviderStreamExpiry {
   readonly interEventGapMs?: number | undefined;
   readonly lastEventKind?: string | undefined;
+}
+
+function overallExpiry(request: ProviderRequest, deadline: number): ProviderStreamExpiry {
+  const budgetMs = request.limits!.timeoutMs;
+  return { kind: "overall_timeout", budgetMs, spentMs: budgetMs - (deadline - performance.now()) };
+}
+
+function lastEventObservation(at: number | undefined, kind: string | undefined): Pick<ProviderTimeoutObservation, "interEventGapMs" | "lastEventKind"> {
+  return at === undefined ? {} : { interEventGapMs: performance.now() - at, lastEventKind: kind };
 }
 
 function logGatewayProviderTimeout(
@@ -871,6 +882,8 @@ function logGatewayProviderTimeout(
       component: "gateway",
       ...safeRequestIdentity(request),
       "timeout.kind": kind,
+      "timeout.budget_ms": Math.round(timeout.budgetMs),
+      "timeout.spent_ms": Math.round(timeout.spentMs),
       "timeout.elapsed_ms": Math.max(0, Math.round(timeout.elapsedMs)),
       ...(timeout.interEventGapMs === undefined ? {} : {
         "timeout.inter_event_gap_ms": Math.max(0, Math.round(timeout.interEventGapMs)),
@@ -1047,8 +1060,7 @@ class CatalogGatedProviderStreamer implements ProviderRequestStreamer {
   }
 }
 
-const DefaultProviderChunkTimeoutMs = 30_000;
-const DefaultProviderSemanticProgressTimeoutMs = 60_000;
+const ProviderInterEventTimeoutMs = 30_000;
 
 function isProviderSemanticProgress(value: unknown): boolean {
   const event = value as NormalizedProviderEvent;

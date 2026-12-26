@@ -49,7 +49,6 @@ export interface ProviderClientRegistryOptions {
   readonly openAIProviderFactory?: OpenAIProviderFactory | undefined;
   readonly openAICompatibleProviderFactory?: OpenAICompatibleProviderFactory | undefined;
   readonly fetch: FetchFunction;
-  readonly providerFetchTimeouts?: ProviderFetchTimeoutOptions | undefined;
   readonly openAIOAuthCredentialRefreshWriter?: OpenAIOAuthCredentialRefreshWriter | undefined;
   readonly onModelWarnings?: ((event: { readonly providerId: string; readonly modelId: string; readonly warnings: readonly GatewayModelWarning[] }) => void) | undefined;
 }
@@ -99,12 +98,7 @@ export interface GatewayModelStreamResult {
 
 export type GatewayModelStreamFunction = (input: GatewayModelStreamInput) => GatewayModelStreamResult;
 
-export interface ProviderFetchTimeoutOptions {
-  readonly interChunkTimeoutMs?: number | undefined;
-}
-
 let nextModelStreamOperationId = 1;
-const DefaultProviderFetchInterChunkTimeoutMs = 30_000;
 const MaxProviderRedirects = 5;
 
 export class ProviderClientRegistry implements ProviderRequestStreamer {
@@ -114,7 +108,6 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
   private readonly openAIProviderFactory: OpenAIProviderFactory;
   private readonly openAICompatibleProviderFactory: OpenAICompatibleProviderFactory;
   private readonly fetch: FetchFunction;
-  private readonly providerFetchTimeouts: ProviderFetchTimeoutOptions;
   private readonly openAIOAuthCredentialRefreshWriter: OpenAIOAuthCredentialRefreshWriter | undefined;
   private readonly onModelWarnings: ProviderClientRegistryOptions["onModelWarnings"];
 
@@ -147,7 +140,6 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
     this.openAIProviderFactory = options.openAIProviderFactory ?? ((settings) => createOpenAI(settings));
     this.openAICompatibleProviderFactory = options.openAICompatibleProviderFactory ?? ((settings) => createOpenAICompatible(settings));
     this.fetch = options.fetch;
-    this.providerFetchTimeouts = options.providerFetchTimeouts ?? {};
     this.openAIOAuthCredentialRefreshWriter = options.openAIOAuthCredentialRefreshWriter;
     this.onModelWarnings = options.onModelWarnings;
   }
@@ -260,7 +252,6 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
         allowedBaseURLs: entry.baseURLs,
         abortSignal: input.abortSignal,
         overallTimeoutMs: input.request.limits?.timeoutMs,
-        timeouts: this.providerFetchTimeouts,
         onTransportActivity: input.onTransportActivity,
       }),
     };
@@ -304,7 +295,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
   ): AsyncGenerator<NormalizedProviderEvent> {
     const credential = input.credential;
     if (isProviderAPIKeyCredential(credential, "openai")) {
-      yield* this.streamOpenAIResponses(input, entry, rules, credential, openAIProviderFetch(input, [openAISdkBaseURL(entry.baseURLs[0] ?? "")], this.fetch, this.providerFetchTimeouts));
+      yield* this.streamOpenAIResponses(input, entry, rules, credential, openAIProviderFetch(input, [openAISdkBaseURL(entry.baseURLs[0] ?? "")], this.fetch));
       return;
     }
     if (isOpenAIOAuthCredential(credential) && entry.supplyModes.includes("openai-chatgpt-oauth")) {
@@ -342,7 +333,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
         rules,
         oauthCredential,
         createOpenAIOAuthFetch({
-          fetchImpl: openAIProviderFetch(input, ["https://api.openai.com", OpenAICodexResponsesEndpoint], this.fetch, this.providerFetchTimeouts),
+          fetchImpl: openAIProviderFetch(input, ["https://api.openai.com", OpenAICodexResponsesEndpoint], this.fetch),
           accessToken: oauthCredential.accessToken,
           accountId: oauthCredential.accountId,
         }),
@@ -452,7 +443,6 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
         allowedBaseURLs: entry.baseURLs,
         abortSignal: input.abortSignal,
         overallTimeoutMs: input.request.limits?.timeoutMs,
-        timeouts: this.providerFetchTimeouts,
         onTransportActivity: input.onTransportActivity,
       }),
     };
@@ -558,14 +548,12 @@ function openAIProviderFetch(
   input: ProviderRequestStreamInput,
   allowedBaseURLs: readonly string[],
   fetchImpl: FetchFunction | undefined,
-  timeouts: ProviderFetchTimeoutOptions,
 ): FetchFunction {
   return openAIResponsesWireFetch(providerFetch({
     fetchImpl,
     allowedBaseURLs,
     abortSignal: input.abortSignal,
     overallTimeoutMs: input.request.limits?.timeoutMs,
-    timeouts,
     onTransportActivity: input.onTransportActivity,
   }));
 }
@@ -575,7 +563,6 @@ function providerFetch(options: {
   readonly allowedBaseURLs: readonly string[];
   readonly abortSignal?: AbortSignal | undefined;
   readonly overallTimeoutMs?: number | undefined;
-  readonly timeouts: ProviderFetchTimeoutOptions;
   readonly onTransportActivity?: (() => void) | undefined;
 }): FetchFunction {
   const allowedRoots = allowedProviderURLRoots(options.allowedBaseURLs);
@@ -587,7 +574,6 @@ function providerFetch(options: {
       callerSignal: request.signal,
       registrySignal: options.abortSignal,
       overallTimeoutMs: options.overallTimeoutMs,
-      interChunkTimeoutMs: options.timeouts.interChunkTimeoutMs ?? DefaultProviderFetchInterChunkTimeoutMs,
     });
     try {
       for (let redirectCount = 0; redirectCount <= MaxProviderRedirects; redirectCount += 1) {
@@ -762,8 +748,8 @@ function providerRedirectRequest(request: Request, location: string, statusCode:
 class ProviderFetchTimeoutError extends Error {
   readonly timeout = true;
 
-  constructor(readonly kind: "inter_chunk" | "overall") {
-    super(`provider ${kind.replace("_", "-")} timeout`);
+  constructor() {
+    super("provider overall timeout");
     this.name = "ProviderFetchTimeoutError";
   }
 }
@@ -772,51 +758,31 @@ function providerFetchTimers(input: {
   readonly callerSignal: AbortSignal;
   readonly registrySignal?: AbortSignal | undefined;
   readonly overallTimeoutMs?: number | undefined;
-  readonly interChunkTimeoutMs: number;
 }) {
   const overallController = new AbortController();
-  const chunkController = new AbortController();
   let timeoutError: ProviderFetchTimeoutError | undefined;
   let overallTimer: ReturnType<typeof setTimeout> | undefined;
-  let chunkTimer: ReturnType<typeof setTimeout> | undefined;
-  const abortWithTimeout = (kind: ProviderFetchTimeoutError["kind"], controller: AbortController): void => {
-    timeoutError = new ProviderFetchTimeoutError(kind);
-    controller.abort(timeoutError);
-  };
   if (input.overallTimeoutMs !== undefined && input.overallTimeoutMs > 0) {
-    overallTimer = setTimeout(() => abortWithTimeout("overall", overallController), input.overallTimeoutMs);
+    overallTimer = setTimeout(() => {
+      timeoutError = new ProviderFetchTimeoutError();
+      overallController.abort(timeoutError);
+    }, input.overallTimeoutMs);
   }
   const signals = [
     input.callerSignal,
     ...(input.registrySignal !== undefined ? [input.registrySignal] : []),
     overallController.signal,
-    chunkController.signal,
   ];
   const signal = AbortSignal.any(signals);
-  const clearChunk = (): void => {
-    if (chunkTimer !== undefined) {
-      clearTimeout(chunkTimer);
-      chunkTimer = undefined;
-    }
-  };
   const clearAll = (): void => {
-    clearChunk();
     if (overallTimer !== undefined) {
       clearTimeout(overallTimer);
       overallTimer = undefined;
     }
   };
-  const armChunk = (): void => {
-    clearChunk();
-    if (input.interChunkTimeoutMs > 0) {
-      chunkTimer = setTimeout(() => abortWithTimeout("inter_chunk", chunkController), input.interChunkTimeoutMs);
-    }
-  };
   return {
     signal,
     clearAll,
-    armChunk,
-    clearChunk,
     timeoutError: () => timeoutError,
   };
 }
@@ -849,7 +815,7 @@ function wrapProviderResponseBody(
   };
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      bodyController=controller; timers.armChunk(); timers.signal.addEventListener("abort",abort,{once:true});
+      bodyController=controller; timers.signal.addEventListener("abort",abort,{once:true});
       if(timers.signal.aborted)abort();
     },
     async pull(controller) {
@@ -859,7 +825,7 @@ function wrapProviderResponseBody(
           const chunk = await reader.read();
           if(completed)return;
           if (chunk.done) { cleanup(); reader.releaseLock(); controller.close(); return; }
-          timers.armChunk(); onTransportActivity?.();pendingChunk=chunk.value;pendingOffset=0;
+          onTransportActivity?.();pendingChunk=chunk.value;pendingOffset=0;
         }
         if(bytesSinceTask>=ProviderResponseReadYieldBytes||chunksSinceTask>=ProviderResponseReadYieldChunks||performance.now()-lastTaskAt>=ProviderResponseReadYieldMs){
           await new Promise<void>(resolve=>setImmediate(resolve));

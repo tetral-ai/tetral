@@ -12,9 +12,22 @@ class ProviderSemanticProgressError extends Error {
   }
 }
 
+export interface ProviderStreamLimits {
+  readonly firstEventMs: number;
+  readonly progressMs: number;
+}
+
+export const DefaultProviderStreamLimits: ProviderStreamLimits = { firstEventMs: 30_000, progressMs: 60_000 };
+
+export interface ProviderStreamExpiry {
+  readonly kind: ProviderStreamWatchdogKind;
+  readonly budgetMs: number;
+  readonly spentMs: number;
+}
+
 export interface ProviderStreamControlOptions {
   readonly abortSignal?: AbortSignal | undefined;
-  readonly abortOnTimeout?: ((kind: ProviderStreamWatchdogKind) => void) | undefined;
+  readonly abortOnTimeout?: ((expiry: ProviderStreamExpiry) => void) | undefined;
   readonly firstByteTimeoutMs: number;
   readonly interChunkTimeoutMs: number;
   readonly semanticProgressTimeoutMs: number;
@@ -84,7 +97,7 @@ const SystemClock: ProviderStreamClock = {
 
 interface ControlledNextOptions {
   readonly abortSignal?: AbortSignal | undefined;
-  readonly abortOnTimeout?: ((kind: ProviderStreamWatchdogKind) => void) | undefined;
+  readonly abortOnTimeout?: ((expiry: ProviderStreamExpiry) => void) | undefined;
   readonly clock: ProviderStreamClock;
   readonly deadline: ProviderStreamDeadline;
 }
@@ -114,8 +127,8 @@ async function nextControlled<T>(
     const arm = (): void => {
       const timeout = computeTimeout(options.deadline, options.clock);
       timeoutHandle = options.clock.setTimeout(() => {
-        const expired = computeTimeout(options.deadline, options.clock);
-        if (expired.delayMs > 0) {
+        const { delayMs, ...expired } = computeTimeout(options.deadline, options.clock);
+        if (delayMs > 0) {
           arm();
           return;
         }
@@ -124,7 +137,7 @@ async function nextControlled<T>(
             ? new ProviderSemanticProgressError()
             : new ProviderStreamTimeoutError(expired.kind),
         );
-        options.abortOnTimeout?.(expired.kind);
+        options.abortOnTimeout?.(expired);
       }, timeout.delayMs);
     };
     arm();
@@ -151,43 +164,26 @@ async function nextControlled<T>(
   }
 }
 
-interface ComputedTimeout {
+interface ComputedTimeout extends ProviderStreamExpiry {
   readonly delayMs: number;
-  readonly kind: ProviderStreamWatchdogKind;
 }
 
 function computeTimeout(deadline: ProviderStreamDeadline, clock: ProviderStreamClock): ComputedTimeout {
   const now = clock.now();
-  const elapsedMs = Math.max(0, now - deadline.startedAt);
-  const overallRemainingMs = Math.max(0, deadline.overallTimeoutMs - elapsedMs);
-  const lastTransportActivityAt = Math.max(
-    deadline.lastNormalizedEventAt,
-    deadline.transportActivityAt?.() ?? deadline.startedAt,
-  );
-  const chunkRemainingMs = deadline.first
-    ? Math.max(0, deadline.firstByteTimeoutMs - elapsedMs)
-    : Math.max(
-        0,
-        deadline.interChunkTimeoutMs -
-          Math.max(0, now - lastTransportActivityAt),
-      );
-  const semanticRemainingMs = Math.max(
-    0,
-    deadline.semanticProgressTimeoutMs -
-      Math.max(0, now - deadline.lastSemanticProgressAt),
-  );
-  const delayMs = Math.min(chunkRemainingMs, semanticRemainingMs, overallRemainingMs);
-  const kind = overallRemainingMs <= chunkRemainingMs && overallRemainingMs <= semanticRemainingMs
-    ? "overall_timeout"
-    : chunkRemainingMs <= semanticRemainingMs
-      ? deadline.first
-        ? "first_byte_timeout"
-        : "inter_chunk_timeout"
-      : "semantic_progress_timeout";
-  return {
-    delayMs,
-    kind,
+  const limit = (kind: ProviderStreamWatchdogKind, budgetMs: number, since: number): ComputedTimeout => {
+    const spentMs = Math.max(0, now - since);
+    return { kind, budgetMs, spentMs, delayMs: Math.max(0, budgetMs - spentMs) };
   };
+  const overall = limit("overall_timeout", deadline.overallTimeoutMs, deadline.startedAt);
+  const next = deadline.first
+    ? limit("first_byte_timeout", deadline.firstByteTimeoutMs, deadline.startedAt)
+    : limit("inter_chunk_timeout", deadline.interChunkTimeoutMs, Math.max(
+        deadline.lastNormalizedEventAt,
+        deadline.transportActivityAt?.() ?? deadline.startedAt,
+      ));
+  const progress = limit("semantic_progress_timeout", deadline.semanticProgressTimeoutMs, deadline.lastSemanticProgressAt);
+  if (overall.delayMs <= next.delayMs && overall.delayMs <= progress.delayMs) return overall;
+  return next.delayMs <= progress.delayMs ? next : progress;
 }
 
 function abortError(signal: AbortSignal): DOMException {

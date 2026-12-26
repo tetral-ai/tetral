@@ -2,6 +2,7 @@
   "events": {
     "gateway_provider_timeout": {
       "audience": "operators",
+      "burst": 32,
       "errors": {
         "provider_stream_error": {
           "class": "provider_transport_failure",
@@ -29,9 +30,11 @@
         "session.id": "string",
         "stream.last_event.kind": "string",
         "thread.id": "string",
+        "timeout.budget_ms": "integer",
         "timeout.elapsed_ms": "integer",
         "timeout.inter_event_gap_ms": "integer",
         "timeout.kind": "string",
+        "timeout.spent_ms": "integer",
         "workspace.id": "string"
       },
       "level": "ERROR",

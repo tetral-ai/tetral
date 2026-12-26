@@ -73,8 +73,8 @@ A test scripts it through `/_control`:
 
 | Call | What it does |
 | --- | --- |
-| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, and its `answer` |
-| `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
+| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, or `held_body`: its status, its headers and one keepalive comment go out at once and the reply waits, and its `answer` |
+| `POST /_control/expectations/<id>/release` | lets a held request be answered, and a held body or a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
 | `GET /_control/state` | every request that arrived, each with the time it arrived at (`at`, in milliseconds), the expectations no request met, and the violations; with `?without=bodies` each request comes without its `body` and its `headers`; with `?only=count` the answer is `{"arrived": n, "violations": m}`, the number of requests that arrived and the number of violations, and nothing else |
