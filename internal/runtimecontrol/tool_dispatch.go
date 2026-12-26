@@ -613,6 +613,14 @@ func AdmitToolControlTx(ctx context.Context, tx *dbconnect.Tx, c ToolControlAdmi
 	if err != nil {
 		return AdmissionOutcome{}, err
 	}
+	ended, found, err := endedCommandReplyTx(ctx, tx, ws, c.Key.SessionID, c.TaskID, c.Chars)
+	if err != nil {
+		return AdmissionOutcome{}, err
+	}
+	if found {
+		_, err := SettleToolCallTx(ctx, tx, c.Key, ended)
+		return admitted, err
+	}
 	if c.Chars != "" {
 		if err := tx.QueryRow(ctx, `UPDATE session_tool_dispatches SET last_write_seq=last_write_seq+1,updated_at=clock_timestamp()
 			WHERE message_id=$1 RETURNING last_write_seq`, execute.MessageID).Scan(&execute.LastWriteSeq); err != nil {

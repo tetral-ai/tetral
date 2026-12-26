@@ -109,10 +109,10 @@ func SettleMachineCallResultTx(ctx context.Context, tx *dbconnect.Tx, write Mach
 		source.ModelSessionID = announced
 	case call.Kind == ToolKindMachineControl:
 		if err := tx.QueryRow(ctx,
-			`SELECT COALESCE(model_session_id, 0) FROM session_background_tasks
+			`SELECT COALESCE(model_session_id, 0), computer_id FROM session_background_tasks
 			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND task_id = $4`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), call.TaskID,
-		).Scan(&source.ModelSessionID); err != nil && !dbconnect.IsNoRows(err) {
+		).Scan(&source.ModelSessionID, &source.ComputerID); err != nil && !dbconnect.IsNoRows(err) {
 			return MachineCallResult{}, err
 		}
 	}

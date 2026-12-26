@@ -135,6 +135,21 @@ func StoreToolReportTx(ctx context.Context, tx *dbconnect.Tx, report ToolReport,
 	if err != nil {
 		return StoredReport{}, err
 	}
+	if d.Type == DispatchStdin && f.err.Set && f.err.Value.Code == string(protocol.ControlResultUnavailable) {
+		var asked struct {
+			Chars string `json:"chars"`
+		}
+		if err := json.Unmarshal([]byte(d.PayloadJSON), &asked); err != nil {
+			return StoredReport{}, err
+		}
+		ended, found, err := endedCommandReplyTx(ctx, tx, d.WorkspaceID, d.SessionID, d.TaskID, asked.Chars)
+		if err != nil {
+			return StoredReport{}, err
+		}
+		if found {
+			record = ended
+		}
+	}
 	if hasCall && call.ExecutionState == "pending" && record != "" {
 		if stored.Settled, err = SettleToolCallTx(ctx, tx, key, record); err != nil {
 			return StoredReport{}, err
@@ -175,25 +190,63 @@ func settlementOf(f reportFields, d Dispatch, result string, now time.Time) (str
 			ReportedAt string          `json:"reported_at"`
 		}{"report", f.phase, json.RawMessage(result), reportedAt})
 	case d.Type == DispatchStdin:
-		type replyError struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}
-		reply := struct {
-			Settlement string          `json:"settlement"`
-			Result     json.RawMessage `json:"result"`
-			Error      *replyError     `json:"error"`
-			ReportedAt string          `json:"reported_at"`
-		}{Settlement: "reply", Result: json.RawMessage("null"), ReportedAt: reportedAt}
+		reply := stdinReply{Settlement: "reply", Result: json.RawMessage("null"), ReportedAt: reportedAt}
 		if result != "" {
 			reply.Result = json.RawMessage(result)
 		}
 		if f.err.Set {
-			reply.Error = &replyError{f.err.Value.Code, f.err.Value.Message}
+			reply.Error = &stdinReplyError{f.err.Value.Code, f.err.Value.Message}
 		}
 		return MarshalDataJSON(reply)
 	}
 	return "", nil
+}
+
+type stdinReply struct {
+	Settlement string           `json:"settlement"`
+	Result     json.RawMessage  `json:"result"`
+	Error      *stdinReplyError `json:"error"`
+	ReportedAt string           `json:"reported_at"`
+}
+
+type stdinReplyError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func endedCommandReplyTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, taskID, chars string) (string, bool, error) {
+	var result string
+	var now time.Time
+	err := tx.QueryRow(ctx, `SELECT terminal_result_json,clock_timestamp() FROM session_background_tasks
+		WHERE workspace_id=$1 AND session_id=$2 AND task_id=$3 AND status IN ('completed','failed')`,
+		string(ws), sessionID, taskID).Scan(&result, &now)
+	if dbconnect.IsNoRows(err) {
+		return "", false, nil
+	}
+	if err == nil && chars != "" {
+		result, err = resultWithInputNotDelivered(result)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	reply, err := MarshalDataJSON(stdinReply{Settlement: "reply", Result: json.RawMessage(result), ReportedAt: now.UTC().Format(time.RFC3339Nano)})
+	return reply, err == nil, err
+}
+
+func resultWithInputNotDelivered(result string) (string, error) {
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(result), &envelope); err != nil {
+		return "", err
+	}
+	closed, err := MarshalDataJSON(struct {
+		Kind    string `json:"kind"`
+		Message string `json:"message"`
+	}{string(protocol.ControlStdinClosed), MessageInputNotDelivered})
+	if err != nil {
+		return "", err
+	}
+	envelope["status"], envelope["error"] = json.RawMessage(`"error"`), json.RawMessage(closed)
+	return MarshalDataJSON(envelope)
 }
 
 func insertToolReportTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, f reportFields, body string, now time.Time) error {

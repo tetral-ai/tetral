@@ -540,7 +540,7 @@ event of the call commits. Each downstream instruction of a call has a
 | execute `waiting_instance` to ended | `EndRequestWaitersTx`: `internal/computer.Fail` and `Expire` |
 | execute, stdin or cancel `ready` to ended with the call settled "computer offline, result unknown"; `waiting_preparation` to ended; a running background task to `unknown_outcome` with its `task_notification` | `EndConnectionCallsTx`: `hubflow.EndConnection`, under the locks of the Sessions `ConnectionCallSessionsTx` returns |
 | execute `waiting_*` to ended | `CancelToolCallTx`: Agent Controller `CancelToolCall` (turn end), interrupt closeout and termination |
-| none to stdin `ready` | `AdmitToolControlTx`: Agent Controller `AdmitToolControl` |
+| none to stdin `ready`, or the `write_stdin` settled at once from the stored result of a command that has ended | `AdmitToolControlTx`: Agent Controller `AdmitToolControl` |
 | none to cancel `ready`, or ended when its route is gone | `CancelToolCallTx`, also for a stored running report whose call has no result at Agent Controller's interrupt closeout and termination; at most one per task |
 
 An execute record is released to `ready` only when the connection's accepted
@@ -593,6 +593,16 @@ call's row and the record, and applies these rules at the database clock:
 - A control reply moves its record to `reported`; a reply to a `tool.stdin`
   settles its pending `write_stdin` `{"settlement":"reply"}`. A reply to a
   `tool.cancel` reaches no call.
+- A command that has ended with a stored result (`completed` or `failed`)
+  answers its `write_stdin` from that result (`endedCommandReplyTx`), since the
+  CLI keeps nothing of it once its terminal report is acknowledged. It is read
+  twice: when the control is admitted, under the lock that a terminal report
+  also takes, and then the machine is sent nothing, also when its connection
+  has ended; and when the CLI answers a sent `tool.stdin` with
+  `result_unavailable`, because the command ended in between. A read gets the
+  result. Input gets it as an error `stdin_closed` that says the input was not
+  delivered. The command's notification is kept: it retires the number the
+  model knows the command by.
 
 A stored report records its spans in the trace of the call's trace context
 (`RecordToolSpans`). A terminal report with metrics gives the CLI's span
