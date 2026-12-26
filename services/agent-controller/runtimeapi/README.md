@@ -551,7 +551,10 @@ changes provider-context eligibility while retaining the original audit events.
   in a paged receipt, read from the context rows in the answering transaction
   and stored nowhere a second time.
   The reschedule leg increments the thread row's attempt counter and writes rescheduled
-  status only when the ceiling admits. Private `LoadContext` direct facts pair
+  status only when the ceiling admits. A completed end of a request that is no
+  summary sets `provider_attempts` to 0 in the same transaction
+  (`runtimecontrol.EndModelRequestTx`), so each reply of a turn has the whole
+  budget. Private `LoadContext` direct facts pair
   that accepted attempt with the effective deadline from the request-end receipt
   and identify the request's Assistant message sequence; Runtime consumes those
   identities before constructing provider-visible entries. `FinishIdle` writes

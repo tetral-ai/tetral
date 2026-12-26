@@ -515,7 +515,10 @@ interrupt that ends the turn cancels it.
 
 `RescheduleBudgetsFromEnv` reads `TETRAL_PROVIDER_RESCHEDULE_BUDGET` (default
 3) and `TETRAL_COMPACTION_RESCHEDULE_BUDGET` (default 2) for Agent
-Controller. A budget is an
+Controller. The first is the budget of one reply: `EndModelRequestTx` sets
+`provider_attempts` to 0 when it completes a request that is no summary. The
+second counts every summary of a turn. Both counters are also 0 once the turn
+ends. A budget is an
 integer from 0 to 10; an empty value takes the default, and any other value is
 a configuration error that stops the service.
 

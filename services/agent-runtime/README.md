@@ -273,7 +273,14 @@ Invariants a replacement must preserve:
   carries the attempt and Agent Controller-effective deadline through hot or cold recovery;
   Runtime waits only the remaining deadline and re-issues exactly one request
   rebuilt from eligible committed context. The durable attempt seeds the next
-  proposal, so a lost Runtime cannot reset the budget.
+  proposal, so a lost Runtime cannot reset the budget. The budget belongs to
+  one reply: the commit of a completed Request End sets the attempt back to
+  zero, in the thread's row and in memory, and the turn's next request has all
+  its retries and the first delay again. Nothing else within a turn renews it:
+  not a new Model Request ID, a partial reply, a summary of the conversation,
+  a reply of another thread or a new Runtime. A turn of many requests can so be
+  retried more often than the budget of one. A summary has a budget of its own,
+  `compaction_attempts`, which counts over the whole turn.
 - The reviewer model and provider credentials are platform-owned; Gateway injects
   credentials but never chooses or replaces the model.
 - An image or document of a user message goes into every request as a

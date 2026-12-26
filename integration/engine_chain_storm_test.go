@@ -1442,7 +1442,7 @@ const (
 
 func turnsOutOfRetries(events []map[string]any, status string, inALoss func(failed []string) bool) (turns, spanned, provided int, workedAfter bool, problems []string) {
 	rescheduled, afterAFailedRequest, owesItsIdle, answered, ofTheLoss, byTheProvider := 0, false, false, false, false, false
-	var failedOfTheTurn []string
+	var failedOfTheReply []string
 	workedAfter = true
 	for _, event := range events {
 		kind, _ := event["type"].(string)
@@ -1451,23 +1451,27 @@ func turnsOutOfRetries(events []map[string]any, status string, inALoss func(fail
 		case "span.model_request_end":
 			answered = answered || !failed
 			if started, _ := event["model_request_start_id"].(string); failed {
-				failedOfTheTurn = append(failedOfTheTurn, started)
+				failedOfTheReply = append(failedOfTheReply, started)
+			} else {
+				rescheduled, failedOfTheReply = 0, nil
 			}
 		case status + "rescheduled":
-			rescheduled++
+			if rescheduled++; rescheduled == stormReschedules+1 {
+				problems = append(problems, fmt.Sprintf("shows more than %d rescheduled attempts for one reply", stormReschedules))
+			}
 		case "session.error":
 			failure, _ := event["error"].(map[string]any)
 			retry, _ := failure["retry_status"].(map[string]any)
 			said := fmt.Sprintf("%v: %v (%v)", failure["type"], failure["message"], retry["type"])
-			ofTheLoss = retry["type"] == "exhausted" && afterAFailedRequest && inALoss != nil && inALoss(failedOfTheTurn)
+			ofTheLoss = retry["type"] == "exhausted" && afterAFailedRequest && inALoss != nil && inALoss(failedOfTheReply)
 			byTheProvider = retry["type"] == "exhausted" && failure["type"] == "model_request_failed_error" && !ofTheLoss
 			switch {
 			case said != "unknown_error: internal error (exhausted)" && !ofTheLoss && !byTheProvider:
 				problems = append(problems, "shows the error "+said+", which is not that of a turn out of retries")
-			case rescheduled != stormReschedules:
-				problems = append(problems, fmt.Sprintf("shows a turn out of retries after %d rescheduled attempts; want %d", rescheduled, stormReschedules))
 			case !afterAFailedRequest:
 				problems = append(problems, "shows a turn out of retries with no failed request right before its error")
+			case rescheduled != stormReschedules:
+				problems = append(problems, fmt.Sprintf("shows a turn out of retries after %d rescheduled attempts; want %d", rescheduled, stormReschedules))
 			case owesItsIdle:
 				problems = append(problems, "shows two errors of a turn out of retries with no rest between them")
 			}
@@ -1488,7 +1492,7 @@ func turnsOutOfRetries(events []map[string]any, status string, inALoss func(fail
 				workedAfter = true
 			}
 			if outOf || reason["type"] == "end_turn" {
-				rescheduled, failedOfTheTurn = 0, nil
+				rescheduled, failedOfTheReply = 0, nil
 			}
 			owesItsIdle = false
 		}
@@ -2002,6 +2006,22 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		return strings.Contains(problem, "shows a turn out of retries with no failed request right before its error")
 	}) {
 		t.Errorf("with an answered request and its call's result between the failed request and the error the storm's judge reported %q; want that no failed request stands right before the error", problems)
+	}
+	recovered := []map[string]any{{"type": "span.model_request_start"}, {"type": "span.model_request_end", "is_error": true}, {"type": "session.status_rescheduled"},
+		{"type": "span.model_request_start"}, {"type": "span.model_request_end", "is_error": false}, {"type": "agent.tool_result"}}
+	afterAnother := slices.Insert(copied(events), at(events, "span.model_request_start", 0), recovered...)
+	if turns, _, _, _, problems := turnsOutOfRetries(afterAnother, statusOfASession, nil); turns != 1 || len(problems) != 0 {
+		t.Errorf("with a reply that arrived after one rescheduled attempt before the one out of retries the storm's judge counted %d turns out of retries and reported %q; want one and no problem", turns, problems)
+	}
+	if turns, _, _, _, problems := turnsOutOfRetries(afterAnother, statusOfASession, meets(first)); turns != 0 || len(problems) != 0 {
+		t.Errorf("with a loss that spans the failed requests of the reply out of retries, which follows another, the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want none and no problem", turns, problems)
+	}
+	oneTooMany := slices.Concat(slices.Repeat(recovered[:3], stormReschedules+1), recovered[3:5], []map[string]any{{"type": "session.status_idle", "stop_reason": map[string]any{"type": "end_turn"}}})
+	if _, _, _, _, problems := turnsOutOfRetries(oneTooMany, statusOfASession, nil); !slices.Equal(problems, []string{"shows more than 3 rescheduled attempts for one reply"}) {
+		t.Errorf("with a reply that arrived after four rescheduled attempts the storm's judge reported %q; want the one attempt too many", problems)
+	}
+	if _, _, _, _, problems := turnsOutOfRetries(slices.Concat(recovered, recovered, recovered, recovered), statusOfASession, nil); len(problems) != 0 {
+		t.Errorf("with four replies that each arrived after one rescheduled attempt the storm's judge reported %q; want no problem", problems)
 	}
 	spannedTurn := func(logged []map[string]any) []string {
 		turns, spanned, _, _, problems := turnsOutOfRetries(copied(events), statusOfASession, meets(last))
