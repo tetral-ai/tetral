@@ -26,34 +26,52 @@ const (
 	keyOfTheOther = "test-openai-key-of-the-reader"
 )
 
+var effortFields = map[string]string{"openai-chat": "reasoning_effort", "openai-responses": "reasoning.effort", "anthropic-messages": "output_config.effort"}
+
+func effortsStated(body map[string]any) map[string]any {
+	stated := map[string]any{}
+	for name, value := range body {
+		if strings.EqualFold(name, "reasoning_effort") {
+			stated[name] = value
+		}
+		if !strings.EqualFold(name, "reasoning") && !strings.EqualFold(name, "output_config") {
+			continue
+		}
+		fields, isObject := value.(map[string]any)
+		if !isObject {
+			stated[name] = value
+		}
+		for field, value := range fields {
+			if strings.EqualFold(field, "effort") {
+				stated[name+"."+field] = value
+			}
+		}
+	}
+	return stated
+}
+
 func wireEffort(t *testing.T, arrival providerArrival) string {
 	t.Helper()
-	var body struct {
-		Chat      *string `json:"reasoning_effort"`
-		Responses struct {
-			Effort *string `json:"effort"`
-		} `json:"reasoning"`
-		Messages struct {
-			Effort *string `json:"effort"`
-		} `json:"output_config"`
-	}
+	var body map[string]any
 	if err := json.Unmarshal([]byte(arrival.Body), &body); err != nil {
 		t.Fatalf("read the request of %s: %v", arrival.Expectation, err)
 	}
-	stated := map[string]*string{"openai-chat": body.Chat, "openai-responses": body.Responses.Effort, "anthropic-messages": body.Messages.Effort}
-	if _, known := stated[arrival.Route]; !known {
+	own, known := effortFields[arrival.Route]
+	if !known {
 		t.Fatalf("%s came on the route %q, which states no effort", arrival.Expectation, arrival.Route)
 	}
 	effort := ""
-	if own := stated[arrival.Route]; own != nil {
-		effort = *own
-	}
-	for _, route := range []string{"openai-chat", "openai-responses", "anthropic-messages"} {
-		if misplaced := stated[route]; route != arrival.Route && misplaced != nil {
-			effort += fmt.Sprintf(" (%q in the field of %s)", *misplaced, route)
+	var wrong []string
+	for field, value := range effortsStated(body) {
+		if level, isText := value.(string); field == own && isText && level != "" {
+			effort = level
+			continue
 		}
+		stated, _ := json.Marshal(value)
+		wrong = append(wrong, fmt.Sprintf(" (%s is %s)", field, stated))
 	}
-	return effort
+	slices.Sort(wrong)
+	return effort + strings.Join(wrong, "")
 }
 
 func sentTo(t *testing.T, arrival providerArrival) string {
