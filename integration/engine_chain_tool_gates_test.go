@@ -255,6 +255,13 @@ func TestAnInterruptCancelsTheCallThatRunsAndStartsNoCallThatWaitedBehindIt(t *t
 	next := laptop.nextTool(30 * time.Second)
 	laptop.isSent(next, c.toolUses(v.key, session)[2], commandInput("next"))
 	c.awaitAtTheGates(1, 0)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, append(interrupted,
+		"user.message go on",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use exec_command allow",
+		"span.model_request_end is_error=false",
+	)...)
 	laptop.ends(next, 0, "next done\n", "")
 
 	asked := v.provider.reached("done", "finished", 30*time.Second).asked(t)
