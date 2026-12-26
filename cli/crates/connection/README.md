@@ -220,6 +220,53 @@ mailbox submission; the body owner releases the budget on its last reference.
   and its key from the Connection owner (`DriveLink`) and tells it a
   refusal under the connection's rules as `OutboxEvent::Refused`.
 
+## The records of a lost connection
+
+A connection that Engine had granted and that ends for any reason but a stop of
+the App Server is told by these records. Renewals and a stream that is resumed
+on its connection add none, and neither does a retry that is acknowledged in
+time.
+
+| Record | When | What it tells |
+|---|---|---|
+| `connection.lost` | the owner gives the connection up | why (`connection.end`), what its stream was doing (`connection.stream`), the last grant and the latest heartbeat after it |
+| `connection.late_answer` | Engine's answer to a heartbeat of that connection is read afterwards | the heartbeat and `heartbeat.last_answer` |
+| `connection.reconnect_started` | attempts 1, 2, 4, 8 and so on of the way back begin | `reconnect.scheduled_ms`, the wait the backoff or Engine set, and `reconnect.elapsed_ms`, the wait that passed |
+| `connection.recovered` | the next connection's ready is acknowledged | the new `connection.id`, the ready's `message.id`, `connection.lost_id`, the attempts and the time since the loss |
+| `connection.recovery_renewed` | the first heartbeat of that connection is acknowledged | its `heartbeat.seq` and `message.id`, which Entry stores as the connection's latest heartbeat |
+
+How to read `connection.lost`:
+
+- `connection.end` is `lease_expired` for the CLI's own deadline, `disconnect`
+  for an event of Engine that ended the connection, `replaced` when Engine
+  answered a resume with a new connection, `refused`, `stale_connection` or
+  `connection_conflict` for the refusal of a request, and `staging_full` or
+  `report_memory` for a limit of the CLI.
+- The last grant is `message.id` with `lease.seq`, 0 for the ready.
+  `lease.since_send_ms` counts from the first send of that message, from which
+  the grant runs, whatever retry was acknowledged, and
+  `lease.since_confirmed_ms` from the ACK's reading. `lease.overdue_ms` is how
+  long after the CLI's own deadline the owner noticed it, and is absent when the
+  connection ended before its deadline. A large value means that the process or
+  its machine did not run.
+- `heartbeat.challenges` counts the heartbeats of Engine after that grant. With
+  0 there is no other `heartbeat.` field: none reached the owner.
+- `heartbeat.sends` and `heartbeat.answers` count the tries to acknowledge the
+  latest of them and how many ended. `heartbeat.last_answer` is how the last one
+  ended: `refused` with the code in `heartbeat.refusal`, `invalid` (no ACK of
+  this message), `acknowledged_expired` (an ACK whose grant had already passed),
+  `server_error`, `redirect`, `unreadable`, `network` or `timeout`.
+- More sends than answers, `network` and `timeout` leave open whether Engine
+  received the heartbeat. The CLI cannot know; Entry's stored lease does. A
+  `connection.late_answer` settles it when an answer came after all. That there
+  is none says nothing: a process that did not run for longer than a try may
+  take gives the try up on waking, with an answer unread in its socket.
+
+The durations are read on the CLI's monotonic clock, which on Linux goes on
+while the machine is suspended. A failure that lasts adds one record for each
+doubling of its attempts. No record holds a credential, a header, a URL or
+anything of an instruction.
+
 ## Where things are
 
 | File | Holds |
@@ -236,6 +283,7 @@ mailbox submission; the body owner releases the budget on its last reference.
 | `src/ready.rs` | Ready with its startup phases and the kept `lost_changes` entries, the sender check, and the grant of an ACK |
 | `src/lost_changes.rs` | `lost-changes.json` (`KeptLostChanges`): appending on `KeepLostChanges`, an entry of a `request_message_id` and drive already kept counting once, and answering whether the file was saved; adopting at the owner's start, before its first ready, every Session's abandonment marks that still hold the duty to report, then clearing that duty in their sync states once the file is saved; removing on a report's `FinalAcked` and on a ready's ACK, which each open drive sync hears; and the records `lost_changes.not_saved`, after which the list in memory still counts, and `lost_changes.unreadable`, a file unreadable at start, after which the list starts empty |
 | `src/heartbeat.rs` | Which heartbeat events start a send and which ACKs may set the deadline |
+| `src/lease.rs` | What is kept of a connection's last grant and of the heartbeats after it (`Lease`), of the way back from a loss (`Losses`), and the records `connection.lost`, `connection.late_answer`, `connection.reconnect_started`, `connection.recovered` and `connection.recovery_renewed` |
 | `src/staging.rs` | The staging queue and `STAGING_MAX` |
 | `src/ledger.rs` | The replay ledger, its limits and reserve, and when an entry goes |
 | `src/backoff.rs` | The backoff of reconnects and of each message's retries |

@@ -261,6 +261,16 @@ impl RecordValue for Cause {
     }
 }
 
+impl<T: RecordValue> RecordValue for Option<T> {
+    type Value<'a>
+        = Option<T::Value<'a>>
+    where
+        T: 'a;
+    fn record_value(&self) -> Option<T::Value<'_>> {
+        self.as_ref().map(RecordValue::record_value)
+    }
+}
+
 impl<T: RecordEnum> RecordValue for T {
     type Value<'a>
         = &'static str

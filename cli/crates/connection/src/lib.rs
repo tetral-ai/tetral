@@ -8,6 +8,7 @@ mod credential;
 pub mod drive_transfer;
 pub mod heartbeat;
 pub mod http;
+pub mod lease;
 pub mod ledger;
 pub mod lost_changes;
 pub mod outbox;

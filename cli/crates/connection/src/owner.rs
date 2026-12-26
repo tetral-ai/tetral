@@ -32,6 +32,7 @@ use crate::credential::{self, CREDENTIAL_PATH, Renewal};
 use crate::drive_transfer::{DriveLink, HttpDriveTransfer};
 use crate::heartbeat::Heartbeats;
 use crate::http::{Answer, REQUEST_TOTAL, Transport};
+use crate::lease::{End, Grant, Lease, Losses, Outcome, StreamState};
 use crate::ledger::{self, Entry, EntryState, Ledger, Need, Seen};
 use crate::lost_changes::KeptLostChanges;
 use crate::outbox::{Outbox, OutboxConfig, OutboxEvent, OutboxTimes};
@@ -347,7 +348,11 @@ async fn sleep_or_wait(wake: Option<Duration>) {
 }
 
 enum Phase {
-    Waiting { at: Duration, kind: AttemptKind },
+    Waiting {
+        since: Duration,
+        at: Duration,
+        kind: AttemptKind,
+    },
     Connecting(Attempt),
     Held(Box<Held>),
     Blocked,
@@ -371,6 +376,7 @@ struct Held {
     messages: u64,
     heartbeats: Heartbeats,
     heartbeat: Option<Outgoing>,
+    lease: Lease,
     ledger: Ledger,
     routed: HashSet<(String, String)>,
     event_max_bytes: usize,
@@ -417,6 +423,17 @@ struct HeartbeatRequest {
     stream: u64,
 }
 
+impl HeartbeatRequest {
+    fn outcome(&self, connection: &Id, answer: &Answer, now: Duration) -> Outcome {
+        let body = match answer {
+            Answer::Success(body) => body.as_slice(),
+            _ => &[],
+        };
+        let granted = ready::grant(body, connection, &self.message_id, self.first_send, now);
+        Outcome::of(answer, granted)
+    }
+}
+
 struct Pending {
     connection: Id,
     operation: Operation,
@@ -442,6 +459,7 @@ struct Owner {
     backoff: Backoff,
     last_error: Option<ErrorObject>,
     last_held: Option<Id>,
+    losses: Losses,
     held_count: u64,
     last_tag: u64,
     requests: HashMap<u64, Pending>,
@@ -498,6 +516,7 @@ impl Owner {
             backoff: Backoff::new(times.backoff_start, times.backoff_max, random_jitter),
             last_error: None,
             last_held: None,
+            losses: Losses::default(),
             held_count: 0,
             last_tag: 0,
             requests: HashMap::new(),
@@ -770,7 +789,8 @@ impl Owner {
         let now = state::seams::now();
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
         self.phase = match phase {
-            Phase::Waiting { at, kind } if now >= at => {
+            Phase::Waiting { since, at, kind } if now >= at => {
+                self.losses.attempt(since, at, now);
                 let limit = self.times.event_max_bytes;
                 let credential = self.written.clone().unwrap_or(self.credential.clone());
                 Phase::Connecting(self.attempt(kind, now, limit, credential))
@@ -795,7 +815,7 @@ impl Owner {
             .as_ref()
             .is_some_and(|registration| now >= registration.deadline);
         if registration_passed || held.deadline.is_some_and(|deadline| now >= deadline) {
-            return self.end(Phase::Held(held), now);
+            return self.end(Phase::Held(held), End::LeaseExpired, now);
         }
         match &held.stream {
             Stream::Waiting { at } if now >= *at => {
@@ -854,6 +874,7 @@ impl Owner {
                 stream: heartbeat.stream,
             });
             let body = heartbeat.body.clone();
+            held.lease.sent(heartbeat.seq, now);
             self.post(&held.id, HEARTBEAT_PATH, operation, body);
         }
     }
@@ -916,6 +937,7 @@ impl Owner {
 
     fn waiting(&mut self, now: Duration) -> Phase {
         Phase::Waiting {
+            since: now,
             at: now + self.backoff.next_wait(),
             kind: AttemptKind::Fresh {
                 previous: self.last_held.clone(),
@@ -923,12 +945,26 @@ impl Owner {
         }
     }
 
-    fn end(&mut self, phase: Phase, now: Duration) -> Phase {
+    fn end(&mut self, phase: Phase, end: End, now: Duration) -> Phase {
+        self.given_up(&phase, end, now);
         self.release(phase);
         self.waiting(now)
     }
 
-    fn blocked(&mut self, phase: Phase, error: ErrorObject) -> Phase {
+    fn given_up(&mut self, phase: &Phase, end: End, now: Duration) {
+        if let Phase::Held(held) = phase {
+            let stream = match &held.stream {
+                Stream::Live { .. } => StreamState::Live,
+                Stream::Waiting { .. } => StreamState::Waiting,
+                Stream::Resuming(_) => StreamState::Resuming,
+            };
+            self.losses
+                .given_up(&held.lease, &held.id, end, stream, now);
+        }
+    }
+
+    fn blocked(&mut self, phase: Phase, end: End, error: ErrorObject, now: Duration) -> Phase {
+        self.given_up(&phase, end, now);
         self.release(phase);
         self.last_error = Some(error);
         Phase::Blocked
@@ -969,6 +1005,7 @@ impl Owner {
                         Phase::Held(held)
                     }
                     _ => Phase::Waiting {
+                        since: now,
                         at,
                         kind: AttemptKind::Fresh {
                             previous: self.last_held.clone(),
@@ -976,8 +1013,8 @@ impl Owner {
                     },
                 }
             }
-            ErrorCode::StaleConnection => self.end(phase, now),
-            _ => self.blocked(phase, error_object(&error)),
+            ErrorCode::StaleConnection => self.end(phase, End::StaleConnection, now),
+            _ => self.blocked(phase, End::Refused, error_object(&error), now),
         }
     }
 
@@ -1002,9 +1039,9 @@ impl Owner {
 
     fn conflict(&mut self, phase: Phase, error: &ErrorBody, now: Duration) -> Phase {
         if now.saturating_sub(self.started) < self.times.conflict_retry_window {
-            self.end(phase, now)
+            self.end(phase, End::ConnectionConflict, now)
         } else {
-            self.blocked(phase, error_object(error))
+            self.blocked(phase, End::ConnectionConflict, error_object(error), now)
         }
     }
 
@@ -1047,6 +1084,13 @@ impl Owner {
                         Phase::Held(held)
                     }
                     Some((Some((connection, false)), task, limit, credential)) => {
+                        self.losses.given_up(
+                            &held.lease,
+                            &held.id,
+                            End::Replaced,
+                            StreamState::Resuming,
+                            now,
+                        );
                         held.stream = Stream::Waiting { at: now };
                         self.release_held(*held);
                         self.adopt(credential, &connection);
@@ -1094,6 +1138,7 @@ impl Owner {
             messages: 0,
             heartbeats: Heartbeats::default(),
             heartbeat: None,
+            lease: Lease::default(),
             ledger: Ledger::new(self.times.ledger),
             routed: HashSet::new(),
             event_max_bytes: self.times.event_max_bytes,
@@ -1205,7 +1250,7 @@ impl Owner {
                 self.route(&mut held, instruction);
                 Phase::Held(held)
             }
-            Admission::Overflow => self.end(Phase::Held(held), now),
+            Admission::Overflow => self.end(Phase::Held(held), End::StagingFull, now),
         }
     }
 
@@ -1273,7 +1318,7 @@ impl Owner {
             DownstreamPayload::Disconnect(DisconnectPayload::Connection {
                 retryable: true,
                 ..
-            }) => self.end(Phase::Held(held), now),
+            }) => self.end(Phase::Held(held), End::Disconnect, now),
             DownstreamPayload::Disconnect(DisconnectPayload::Connection {
                 retryable: false,
                 code,
@@ -1282,7 +1327,7 @@ impl Owner {
                     code: code_text(code),
                     message: "Engine ended the connection and asked for no new one".to_owned(),
                 };
-                self.blocked(Phase::Held(held), error)
+                self.blocked(Phase::Held(held), End::Disconnect, error, now)
             }
             _ => Phase::Held(held),
         }
@@ -1388,7 +1433,7 @@ impl Owner {
                         "a report that may use the reserved budget did not fit the retained-report budget"
                     )
                 );
-                self.end(Phase::Held(held), now)
+                self.end(Phase::Held(held), End::ReportMemory, now)
             }
         }
     }
@@ -1410,6 +1455,7 @@ impl Owner {
             heartbeat_seq: seq,
         };
         held.heartbeat = None;
+        held.lease.challenged(seq.get(), message_id.clone(), now);
         let Some(body) = ready::checked(&message, &held.id, &message_id) else {
             return;
         };
@@ -1419,6 +1465,7 @@ impl Owner {
             first_send: now,
             stream,
         });
+        held.lease.sent(seq.get(), now);
         self.post(&held.id, HEARTBEAT_PATH, operation, body.clone());
         held.heartbeat = Some(Outgoing {
             stream,
@@ -1458,10 +1505,32 @@ impl Owner {
             return phase;
         };
         state::seams::count("connection.answered");
+        let heartbeat = match &pending.operation {
+            Operation::Heartbeat(heartbeat) => Some((
+                heartbeat,
+                heartbeat.outcome(&pending.connection, &answer, now),
+            )),
+            _ => None,
+        };
         let mut held = match phase {
             Phase::Held(held) if held.id == pending.connection => held,
-            other => return other,
+            other => {
+                if let Some((heartbeat, outcome)) = heartbeat {
+                    self.losses.late_answer(
+                        &pending.connection,
+                        heartbeat.seq,
+                        &heartbeat.message_id,
+                        heartbeat.first_send,
+                        outcome,
+                        now,
+                    );
+                }
+                return other;
+            }
         };
+        if let Some((heartbeat, outcome)) = heartbeat {
+            held.lease.answered(heartbeat.seq, outcome);
+        }
         let switching = matches!(held.renewal, Some(Renewal::Switching { .. }));
         if let Answer::Refused(error) = &answer
             && error.code == ErrorCode::CredentialRevoked
@@ -1486,11 +1555,11 @@ impl Owner {
 
     fn request_refused(&mut self, held: Box<Held>, error: &ErrorBody, now: Duration) -> Phase {
         if matches!(error.code.status(), 401 | 403) {
-            return self.blocked(Phase::Held(held), error_object(error));
+            return self.blocked(Phase::Held(held), End::Refused, error_object(error), now);
         }
         match error.code {
             ErrorCode::ConnectionConflict => self.conflict(Phase::Held(held), error, now),
-            ErrorCode::StaleConnection => self.end(Phase::Held(held), now),
+            ErrorCode::StaleConnection => self.end(Phase::Held(held), End::StaleConnection, now),
             _ => Phase::Held(held),
         }
     }
@@ -1505,7 +1574,7 @@ impl Owner {
         };
         let granted = match answer {
             Answer::Success(body) => {
-                ready::grant(body, &held_ref.id, &ready.message_id, ready.first_send, now)
+                ready::grant(body, &held_ref.id, &ready.message_id, ready.first_send, now).ok()
             }
             _ => None,
         };
@@ -1513,6 +1582,16 @@ impl Owner {
             Some(deadline) => {
                 STARTUP.ready_accepted(ready.first_send);
                 held_ref.deadline = Some(deadline);
+                let grant = Grant {
+                    seq: ready.seq,
+                    message: ready.message_id.clone(),
+                    first_send: ready.first_send,
+                    confirmed: now,
+                    deadline,
+                };
+                self.losses
+                    .online(&mut held_ref.lease, &held_ref.id, &grant.message, now);
+                held_ref.lease.granted(&held_ref.id, grant);
                 state::seams::count("connection.granted");
                 self.last_error = None;
                 let staged = registration.staging.open();
@@ -1550,7 +1629,9 @@ impl Owner {
             stream,
         } = heartbeat;
         let granted = match answer {
-            Answer::Success(body) => ready::grant(body, &held.id, &message_id, first_send, now),
+            Answer::Success(body) => {
+                ready::grant(body, &held.id, &message_id, first_send, now).ok()
+            }
             _ => None,
         };
         let latest = held.heartbeats.is_latest(seq);
@@ -1561,6 +1642,14 @@ impl Owner {
                 }
                 if held.registration.is_none() && held.heartbeats.acknowledge(seq) {
                     held.deadline = Some(deadline);
+                    let grant = Grant {
+                        seq,
+                        message: message_id,
+                        first_send,
+                        confirmed: now,
+                        deadline,
+                    };
+                    held.lease.granted(&held.id, grant);
                     state::seams::count("connection.granted");
                     if matches!(&held.stream, Stream::Live { stream: current, .. } if *current == stream)
                     {
@@ -2245,6 +2334,7 @@ mod tests {
                 messages: 0,
                 heartbeats: Heartbeats::default(),
                 heartbeat: None,
+                lease: Lease::default(),
                 ledger: Ledger::new(ledger::Limits::default()),
                 routed: HashSet::new(),
                 event_max_bytes: crate::stream::TOOL_EVENT_MAX_BYTES,
@@ -2328,7 +2418,7 @@ mod tests {
             ),
             Duration::ZERO,
         );
-        owner.end(phase, Duration::ZERO);
+        owner.end(phase, End::Disconnect, Duration::ZERO);
         assert!(owner.requests.is_empty());
         let (mut fresh, fresh_task) = held(1);
         fresh.id = Id::new("conn_b").unwrap();

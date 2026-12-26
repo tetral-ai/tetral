@@ -33,9 +33,10 @@ registry, trace context and the startup phases.
   boundary, followed by `[TRUNCATED]` when cut. Any other string value
   longer than `STRING_LIMIT_BYTES` is replaced without being copied. A
   control character in any string value becomes a space. A duration field
-  holds only an `Ms`, read by `Startup`; an `Ms` is recorded as a 128-bit
-  integer, which no other `RecordValue` is, so the layer tells it from a
-  plain number.
+  holds only an `Ms`, the time between two readings of the monotonic clock
+  (`Ms::between`); an `Ms` is recorded as a 128-bit integer, which no other
+  `RecordValue` is, so the layer tells it from a plain number. A field given
+  `None` is left out of its record.
 - Every event and metric family is declared in `cli/observability.json`, each
   event with its level and error codes. An event at `ERROR`, or with an
   `error.*` field, declares at least one error, and each error declares

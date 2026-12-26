@@ -12,6 +12,7 @@ use tetral_tests::machine::{
     credential, engine, one_credential_engine, seconds, send, wait_for_received, wait_for_requests,
 };
 use tetral_tests::record::Case;
+use tetral_tests::reference::ReferenceServer;
 use tetral_tests::run::Tetral;
 use tetral_tests::seams::Seams;
 use tetral_tests::socket_directory;
@@ -1446,5 +1447,323 @@ fn a_redirect_is_never_followed() {
     assert_eq!(reached.load(Ordering::SeqCst), 0);
     assert_eq!(machine.status()["last_error"], Value::Null);
     case.observe("three attempts were redirected, each counted as a failed attempt; the redirect target received no request");
+    case.pass();
+}
+
+const LOSS_EVENTS: [&str; 5] = [
+    "connection.lost",
+    "connection.late_answer",
+    "connection.reconnect_started",
+    "connection.recovered",
+    "connection.recovery_renewed",
+];
+
+fn loss_records(root: &Path) -> Vec<Value> {
+    let log = std::fs::read_to_string(root.join("logs/tetral.log")).unwrap_or_default();
+    log.lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|record| LOSS_EVENTS.contains(&record["event"].as_str().unwrap()))
+        .map(|record| {
+            let told = record.as_object().unwrap().iter().filter(|(name, _)| {
+                ["event", "message.id"].contains(&name.as_str())
+                    || ["connection.", "lease.", "heartbeat.", "reconnect."]
+                        .iter()
+                        .any(|part| name.starts_with(part))
+            });
+            Value::Object(
+                told.map(|(name, value)| (name.clone(), value.clone()))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+fn wait_for_loss_records(root: &Path, count: usize) -> Vec<Value> {
+    wait_until(&format!("{count} records of the loss"), || {
+        loss_records(root).len() >= count
+    });
+    let records = loss_records(root);
+    assert_eq!(records.len(), count, "{records:#?}");
+    records
+}
+
+#[test]
+fn a_lost_connection_is_recorded_with_its_last_grant_what_was_seen_of_the_next_heartbeat_and_the_way_back()
+ {
+    let _socket_dir = socket_directory::isolated();
+    let record = tetral_tests::record!();
+    let directory = tempfile::tempdir().unwrap();
+    let online = |case: &mut Case, engine: &ReferenceServer, home: &str| {
+        let machine = Machine::start(
+            case,
+            &directory.path().join(home),
+            &bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY),
+        );
+        machine.wait_for("online");
+        machine
+    };
+    let renewed = |engine: &ReferenceServer, machine: &Machine| {
+        let grants = machine.seams.count("connection.granted");
+        machine.advance(seconds(15.0));
+        engine.advance(seconds(15.0));
+        machine
+            .seams
+            .wait_for_count("connection.granted", grants + 1);
+        machine.settle();
+    };
+    let last_heartbeat = |engine: &ReferenceServer| {
+        let sent = engine.requests("heartbeat").pop().unwrap()["message_id"].clone();
+        let beats = engine.state()["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "heartbeat")
+            .count();
+        (sent, json!(beats))
+    };
+
+    for (name, home, fault, last_answer, refusal) in [
+        (
+            "its answers withheld",
+            "withheld",
+            json!({ "endpoint": "heartbeat", "action": "withhold", "count": 100 }),
+            "timeout",
+            None,
+        ),
+        (
+            "a refusal",
+            "refused",
+            json!({ "endpoint": "heartbeat", "action": "error", "code": "message_conflict" }),
+            "refused",
+            Some("message_conflict"),
+        ),
+        (
+            "an answer for another message",
+            "foreign",
+            json!({ "endpoint": "heartbeat", "action": "wrong_identity", "count": 100 }),
+            "invalid",
+            None,
+        ),
+    ] {
+        let mut case = record.case(&format!("a heartbeat with {name}, up to the deadline"));
+        let engine = one_credential_engine();
+        let machine = online(&mut case, &engine, home);
+        renewed(&engine, &machine);
+        let (granted, granted_seq) = last_heartbeat(&engine);
+        assert_eq!(loss_records(&machine.root), Vec::<Value>::new());
+
+        answer_fault(&engine, fault);
+        machine.advance(seconds(15.0));
+        engine.advance(seconds(15.0));
+        wait_for_requests(&engine, "heartbeat", 2);
+        machine.settle();
+        let (challenged, challenged_seq) = last_heartbeat(&engine);
+        for _ in 0..29 {
+            machine.advance(seconds(1.0));
+        }
+        assert_eq!(machine.state(), "online");
+        assert_eq!(loss_records(&machine.root), Vec::<Value>::new());
+        machine.seams.advance(seconds(3.0));
+        let lost = wait_for_loss_records(&machine.root, 1).remove(0);
+        let sends = engine.requests("heartbeat").len() as u64 - 1;
+        assert_eq!(
+            [
+                "event",
+                "connection.id",
+                "message.id",
+                "connection.end",
+                "connection.stream",
+                "lease.seq",
+                "lease.since_send_ms",
+                "lease.since_confirmed_ms",
+                "lease.overdue_ms",
+                "heartbeat.challenges",
+                "heartbeat.seq",
+                "heartbeat.message_id",
+                "heartbeat.since_received_ms",
+                "heartbeat.last_answer",
+                "heartbeat.refusal",
+            ]
+            .map(|field| lost[field].clone()),
+            [
+                json!("connection.lost"),
+                json!(FIRST_CONNECTION),
+                granted,
+                json!("lease_expired"),
+                json!("live"),
+                granted_seq,
+                json!(47_000),
+                json!(47_000),
+                json!(2_000),
+                json!(1),
+                challenged_seq,
+                challenged,
+                json!(32_000),
+                json!(last_answer),
+                json!(refusal),
+            ],
+            "{lost:#}"
+        );
+        let answered = lost["heartbeat.answers"].as_u64().unwrap();
+        assert_eq!(lost["heartbeat.sends"], sends, "{lost:#}");
+        assert!((1..=sends).contains(&answered), "{lost:#}");
+        case.observe(format!("no record until the deadline, then one: {lost}"));
+        case.pass();
+    }
+    let mut case = record.case(
+        "a grant of a second try, no further heartbeat, a stall over the deadline and the way back",
+    );
+    let engine = one_credential_engine();
+    answer_fault(&engine, json!({ "endpoint": "ready", "action": "drop" }));
+    let machine = Machine::start(
+        &mut case,
+        &directory.path().join("stalled"),
+        &bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY),
+    );
+    wait_for_received(&engine, "ready", 1);
+    machine.seams.wait_for_count("connection.answered", 1);
+    machine.settle();
+    machine.seams.advance(seconds(1.2));
+    machine.wait_for("online");
+    machine.seams.advance(seconds(66.0));
+    let lost = wait_for_loss_records(&machine.root, 1).remove(0);
+    assert_eq!(
+        lost,
+        json!({
+            "event": "connection.lost",
+            "connection.id": FIRST_CONNECTION,
+            "message.id": "c1",
+            "connection.end": "lease_expired",
+            "connection.stream": "live",
+            "lease.seq": 0,
+            "lease.since_send_ms": 67_200,
+            "lease.since_confirmed_ms": 66_000,
+            "lease.overdue_ms": 22_200,
+            "heartbeat.challenges": 0,
+        })
+    );
+    engine.control("events", json!({ "mode": "hold_headers", "count": 8 }));
+    engine.advance(seconds(46.0));
+    machine.seams.advance(seconds(19.0));
+    let started = wait_for_loss_records(&machine.root, 2).remove(1);
+    let scheduled = started["reconnect.scheduled_ms"].as_u64().unwrap();
+    assert!((1_000..=1_200).contains(&scheduled), "{started:#}");
+    assert_eq!(
+        started,
+        json!({
+            "event": "connection.reconnect_started",
+            "connection.id": FIRST_CONNECTION,
+            "reconnect.attempt": 1,
+            "reconnect.scheduled_ms": scheduled,
+            "reconnect.elapsed_ms": 19_000,
+        })
+    );
+    for attempt in 2..=9 {
+        machine.seams.wait_for_count("connection.attempt", attempt);
+        wait_for_requests(&engine, "events", attempt as usize);
+        machine.advance(seconds(10.0));
+        machine.seams.advance(seconds(36.0));
+    }
+    let status = machine.wait_for("online");
+    let connection = status["connection_id"].clone();
+    let records = wait_for_loss_records(&machine.root, 6);
+    let attempts: Vec<&Value> = records[1..5]
+        .iter()
+        .map(|record| &record["reconnect.attempt"])
+        .collect();
+    assert_eq!(attempts, [1, 2, 4, 8]);
+    let recovered = &records[5];
+    let ready = engine.requests("ready").pop().unwrap();
+    assert_eq!(
+        [
+            "event",
+            "connection.id",
+            "message.id",
+            "connection.lost_id",
+            "reconnect.offline_ms",
+            "reconnect.attempts",
+            "reconnect.elapsed_ms",
+        ]
+        .map(|field| recovered[field].clone()),
+        [
+            json!("connection.recovered"),
+            connection.clone(),
+            ready["message_id"].clone(),
+            json!(FIRST_CONNECTION),
+            json!(19_000 + 8 * 46_000),
+            json!(9),
+            json!(36_000),
+        ],
+        "{recovered:#}"
+    );
+    renewed(&engine, &machine);
+    renewed(&engine, &machine);
+    let records = wait_for_loss_records(&machine.root, 7);
+    let first = &engine.received("heartbeat")[0];
+    assert_eq!(
+        records[6],
+        json!({
+            "event": "connection.recovery_renewed",
+            "connection.id": connection,
+            "message.id": first["message_id"],
+            "heartbeat.seq": first["body"]["heartbeat_seq"],
+        })
+    );
+    case.observe("a stall of 22.2 seconds past the deadline, which runs from the first send and not from the second try that was acknowledged, was told as such, as were a wait of 19 seconds instead of about one, attempts 1, 2, 4 and 8 of 9, the new connection and its first renewal; the next renewal added nothing");
+    let log = std::fs::read_to_string(machine.root.join("logs/tetral.log")).unwrap();
+    for secret in [KEY, engine.url.as_str()] {
+        assert!(!log.contains(secret), "the log holds {secret}");
+    }
+    case.pass();
+
+    let mut case = record.case("an answer read once its connection was given up");
+    let engine = one_credential_engine();
+    let machine = online(&mut case, &engine, "late");
+    machine.advance(seconds(15.0));
+    answer_fault(
+        &engine,
+        json!({ "endpoint": "heartbeat", "action": "withhold" }),
+    );
+    engine.advance(seconds(15.0));
+    wait_for_received(&engine, "heartbeat", 1);
+    machine.seams.hold(CONNECTION_MESSAGE);
+    engine.control("answer", json!({ "action": "release" }));
+    machine.seams.wait_until_waiting(CONNECTION_MESSAGE, 1);
+    machine.seams.advance(seconds(50.0));
+    machine.seams.release(CONNECTION_MESSAGE);
+    let records = wait_for_loss_records(&machine.root, 2);
+    let (challenged, challenged_seq) = last_heartbeat(&engine);
+    assert_eq!(
+        records,
+        [
+            json!({
+                "event": "connection.lost",
+                "connection.id": FIRST_CONNECTION,
+                "message.id": "c1",
+                "connection.end": "lease_expired",
+                "connection.stream": "live",
+                "lease.seq": 0,
+                "lease.since_send_ms": 65_000,
+                "lease.since_confirmed_ms": 65_000,
+                "lease.overdue_ms": 20_000,
+                "heartbeat.challenges": 1,
+                "heartbeat.seq": challenged_seq,
+                "heartbeat.message_id": challenged,
+                "heartbeat.since_received_ms": 50_000,
+                "heartbeat.sends": 1,
+                "heartbeat.since_send_ms": 50_000,
+                "heartbeat.answers": 0,
+            }),
+            json!({
+                "event": "connection.late_answer",
+                "connection.id": FIRST_CONNECTION,
+                "message.id": challenged,
+                "heartbeat.seq": challenged_seq,
+                "heartbeat.since_first_send_ms": 50_000,
+                "heartbeat.last_answer": "acknowledged_expired",
+            }),
+        ]
+    );
+    case.observe("the loss told one send and no answer seen; the ACK that Engine had given was then told as one that came too late");
     case.pass();
 }
