@@ -987,7 +987,7 @@ HTTP listener. It
 terminates tool calls of `kind = mcp` on its own gRPC port (`McpConnectorService`,
 defined beside the provider service in
 `proto/tetral/provider_gateway/v1/provider_gateway.proto`), holds the MCP client
-sessions to registered GitHub and Slack server adapters, discovers each server's
+sessions to registered GitHub, Slack and Exa server adapters, discovers each server's
 tools, resolves the per-call MCP credential from the session's vault, executes
 the tool, prepares its whole result (images stored through Agent Controller,
 other binary content replaced by a line of text), and classifies failures into
@@ -1002,8 +1002,8 @@ importing `packages/lowering` or `packages/provider-gateway`
 (`static-boundaries.test.ts`).
 
 The immutable adapter registry (`packages/mcp-connector/src/adapters/registry.ts`)
-admits GitHub at `https://api.githubcopilot.com/mcp/` and Slack at
-`https://mcp.slack.com/mcp`. Endpoint matching removes at most one trailing slash;
+admits GitHub at `https://api.githubcopilot.com/mcp/`, Slack at
+`https://mcp.slack.com/mcp` and Exa at `https://mcp.exa.ai/mcp`. Endpoint matching removes at most one trailing slash;
 it preserves case, authority, query, fragment and path spelling. Adding a server
 requires a registered adapter. Adapters own endpoints and service headers; the
 generic client owns bearer Authorization; the pinned SDK owns MCP protocol and session headers.
@@ -1018,7 +1018,7 @@ listed Agent has is refused with gRPC `INVALID_ARGUMENT` before any credential
 or MCP work. Configured names such as `work-slack`
 are independent of adapter IDs and tool names. One attempt binds that resolved
 endpoint to credential selection, refresh and transport construction. GitHub's
-adapter pins `X-MCP-Toolsets: default,actions`; Slack sends no GitHub header.
+adapter pins `X-MCP-Toolsets: default,actions`; Slack and Exa send no GitHub header.
 Every new transport combines adapter headers with Vault bearer authorization.
 
 `default` is GitHub's supported alias for its baseline issue/PR toolsets, so
@@ -1030,6 +1030,40 @@ log-download information), `get_job_logs` (job or failed-job logs), and
 a run, delete run logs). Tool availability is not scheduling: the connector adds
 no automatic CI retry or deployment policy, and every Actions call flows through
 the same `RunMcpTool` pipeline as any other MCP tool.
+
+An adapter can name the tools it offers (`offeredTools`). Every list read from
+its server, the first one and each later one, keeps only those, so another tool
+is in no manifest and a call that names it is refused with `tool not available`
+before anything is sent. Exa's adapter offers `web_search_exa` and
+`web_fetch_exa`; its paid research (`agent_run`) and anything it adds later stay
+out of reach, also of a toolset that enables every tool.
+
+An Agent searches through Exa only when it names the server and the toolset, and
+its Session holds a Vault with one Exa credential, whose token is the Exa API
+key; the server's `name` is the Agent's own choice:
+
+```json
+{
+  "mcp_servers": [{"type": "url", "name": "web", "url": "https://mcp.exa.ai/mcp"}],
+  "tools": [{
+    "type": "mcp_toolset",
+    "mcp_server_name": "web",
+    "default_config": {"permission_policy": {"type": "always_ask"}}
+  }]
+}
+```
+
+```json
+{"auth": {"type": "static_bearer", "mcp_server_url": "https://mcp.exa.ai/mcp", "token": "<Exa API key>"}}
+```
+
+The first is part of the Agent, the second the credential's body for
+`POST /v1/vaults/<vault_id>/credentials`. With `always_allow` the Agent searches
+without asking its developer, and a tool is turned off by its name in the
+toolset's `configs`. The credential alone gives no Agent a
+tool. The Gateway makes the search, so it needs no computer, and a computer
+without network access does not prevent it: an Agent that must not search is
+given no such toolset.
 
 ### States & lifecycle
 

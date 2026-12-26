@@ -24,6 +24,7 @@ const (
 
 const githubMCPCatalogURL = "https://api.githubcopilot.com/mcp/"
 const slackMCPCatalogURL = "https://mcp.slack.com/mcp"
+const exaMCPCatalogURL = "https://mcp.exa.ai/mcp"
 
 var allowedCreateKeys = map[string]struct{}{
 	"name":        {},
@@ -567,6 +568,8 @@ func mcpCatalogCanonicalURL(canonicalURL string) (string, bool) {
 		return githubMCPCatalogURL, true
 	case slackMCPCatalogURL:
 		return slackMCPCatalogURL, true
+	case exaMCPCatalogURL:
+		return exaMCPCatalogURL, true
 	default:
 		return "", false
 	}

@@ -202,6 +202,7 @@ each on a loopback port the system gives it:
 | --- | --- |
 | `github` | `https://api.githubcopilot.com/mcp/` |
 | `slack` | `https://mcp.slack.com/mcp` |
+| `exa` | `https://mcp.exa.ai/mcp` |
 
 Each answers `initialize` (with the protocol version the client asked for,
 the capability `tools.listChanged`, and `serverInfo.title` when one is set),
@@ -214,7 +215,7 @@ A test drives them under `/_control/mcp`:
 
 | Call | What it does |
 | --- | --- |
-| `GET /_control/mcp/addresses` | `{"https://api.githubcopilot.com/mcp/": "http://127.0.0.1:<port>", "https://mcp.slack.com/mcp": "http://127.0.0.1:<port>"}`, the text of `mcp-addresses` |
+| `GET /_control/mcp/addresses` | `{"https://api.githubcopilot.com/mcp/": "http://127.0.0.1:<port>", "https://mcp.slack.com/mcp": "http://127.0.0.1:<port>", "https://mcp.exa.ai/mcp": "http://127.0.0.1:<port>"}` and the issuers of GitHub and Slack, the text of `mcp-addresses` |
 | `PUT /_control/mcp/<server>/tools` | `{"tools": [...], "server_title": "...", "page_size": n}` sets the tools as they are, in MCP's own shape (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `execution`), the server title, none when left out, and the tools of one `tools/list` page, all when left out. No notification is sent, so a tool added this way stays unseen by a client that holds a list |
 | `POST /_control/mcp/<server>/lists/hold` | `{"cursor": "...", "tell_changed": true|false}` holds the next `tools/list` of that cursor, empty for the first page, until a release; released, it answers the page as it was when asked, first telling on that response's own stream that the tools changed when `tell_changed` is true. Its record shows `answered` false while it is held |
 | `POST /_control/mcp/<server>/lists/fail` | `{"status": n, "times": k}` answers each of the next `k` `tools/list` with that HTTP status of a failure and no JSON-RPC message; `{"code": c, "times": k}` answers them with the JSON-RPC error of that code instead, whose message is `"message": "..."` when one is given. With `"cursor": "..."` only a read of that page takes the failure, empty for the first page. Such a request's record shows the status as `http_status` or the code as `rpc_error`, and a failure no `tools/list` took is unmet at the end |

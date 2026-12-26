@@ -78,5 +78,11 @@ A handler and the file change in the same pull request.
   not that transition. A base it cannot read fails the gate: it never passes
   without a comparison.
 
+The URL of a remote MCP server in an answer (`EngineAgentURLMCPServer.url`) is
+a closed enum, and it grows when Engine registers a server. A new value reaches
+only the readers of an Agent, a Session or a thread whose Agent names that
+server. A reader that refuses values its copy of the file does not list takes
+the new file before such an Agent is created.
+
 The SDK keeps a copy of this file, named by the Engine commit it was taken
 from, and checks its Tetral contract tests against that copy.

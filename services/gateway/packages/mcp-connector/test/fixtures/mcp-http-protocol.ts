@@ -1,7 +1,7 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 
-export type FixtureAdapter = "github" | "slack";
+export type FixtureAdapter = "github" | "slack" | "exa";
 export type FixtureResult = "valid" | "wrong-type" | "missing" | "plain-text" | "tool-error" | "error-malformed" | "jsonrpc-401" | "jsonrpc-403";
 export interface ProtocolCounts { initialize: number; list: number; call: number; effects: number; cancelledCalls: number; notifications: number }
 export interface ProtocolRequest { method: string; session: string; origin: string; protocolVersion?: string; accept: string; contentType: string; cursor?: string; nonce?: string; tool?: string; credentialLabel: string; toolset?: string }

@@ -3,14 +3,15 @@ import { deflateSync } from "node:zlib";
 
 import { AskedURLHeader } from "./asked-url.ts";
 
-export type McpServerName = "github" | "slack";
+export type McpServerName = "github" | "slack" | "exa";
 
 export const McpEndpoints: Readonly<Record<McpServerName, string>> = Object.freeze({
   github: "https://api.githubcopilot.com/mcp/",
   slack: "https://mcp.slack.com/mcp",
+  exa: "https://mcp.exa.ai/mcp",
 });
 
-export const McpIssuers: Readonly<Record<McpServerName, string>> = Object.freeze({
+export const McpIssuers: Readonly<Record<Exclude<McpServerName, "exa">, string>> = Object.freeze({
   github: "https://github.com/login/oauth/access_token",
   slack: "https://slack.com/api/oauth.v2.access",
 });
@@ -110,6 +111,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
   const listeners: Record<McpServerName, Listener> = {
     github: listener("github"),
     slack: listener("slack"),
+    exa: listener("exa"),
   };
 
   const handle = async (at: Listener, request: Request): Promise<Response> => {
@@ -137,7 +139,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       notify();
       return made;
     };
-    if (request.method === "POST" && request.headers.get(AskedURLHeader) === McpIssuers[at.name]) {
+    if (request.method === "POST" && at.name !== "exa" && request.headers.get(AskedURLHeader) === McpIssuers[at.name]) {
       const form = new URLSearchParams(await request.text());
       const refresh = form.get("refresh_token") ?? "";
       const renewal = record("oauth/token", { grant_type: form.get("grant_type"), client_id: form.get("client_id"), refresh_token: refresh }, "");
@@ -308,11 +310,12 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
   };
   listen(listeners.github);
   listen(listeners.slack);
+  listen(listeners.exa);
 
   const control = async (request: Request, path: readonly string[]): Promise<Response> => {
     if (request.method === "GET" && path.length === 1 && path[0] === "addresses") return Response.json(addresses());
     const name = path[0];
-    if (name !== "github" && name !== "slack") return Response.json({ error: "no such fake MCP server" }, { status: 404 });
+    if (name !== "github" && name !== "slack" && name !== "exa") return Response.json({ error: "no such fake MCP server" }, { status: 404 });
     const at = listeners[name];
     const route = path.slice(1);
     if (request.method === "PUT" && route.length === 1 && route[0] === "tools") {
@@ -448,20 +451,21 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
   const addresses = (): Record<string, string> => ({
     [McpEndpoints.github]: addressOf(listeners.github),
     [McpEndpoints.slack]: addressOf(listeners.slack),
+    [McpEndpoints.exa]: addressOf(listeners.exa),
     [McpIssuers.github]: addressOf(listeners.github),
     [McpIssuers.slack]: addressOf(listeners.slack),
   });
 
   return {
     addresses,
-    unmet: () => (["github", "slack"] as const).flatMap((name) => [
+    unmet: () => (["github", "slack", "exa"] as const).flatMap((name) => [
       ...listeners[name].scripted.filter((entry) => entry.record === undefined && entry.script.every !== true).map((entry) => `mcp ${name} ${entry.script.id}`),
       ...listeners[name].listFailures.map((failure) => `mcp ${name} a tools/list to answer with ${failure.code ?? failure.status}`),
       ...listeners[name].handshakeVersions.map((version) => `mcp ${name} an initialize to answer with the version ${version}`),
     ]),
     control,
     close: async () => {
-      for (const at of [listeners.github, listeners.slack]) {
+      for (const at of Object.values(listeners)) {
         for (const entry of at.scripted) entry.release?.();
         for (const release of [...at.waiting.values()]) release();
         for (const release of [...at.heldLists]) release();

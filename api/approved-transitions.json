@@ -19,6 +19,11 @@
       "from_sha256": "562477da76fb2e97f7723fcefe18008d5bba311fa7b2c0adb37abbf204a5f61f",
       "to_sha256": "0f6afc6be6212645224654cc646c12fd00b3245c7a92433d3d25d247d429e10d",
       "reason": "adds the reasoning effort of a model: model.effort in Agent requests and in agent_with_overrides of a Session creation, the levels and defaults of /v1/models, and the required model_effort_source beside the model of every Agent, Session and thread an answer holds; a Session update takes providers to replace credentials it already has; ModelEndpoint gains the required default_effort. A moonshotai or zai key stored with no endpoint_id or with the provider's ID is bound to the standard API and its answers show that ID. Such a key of an earlier release shows none and stays at the coding endpoint: a rotation that repeats the provider's ID, which that release took, answers 400, and one with the token alone is taken as before. The credential of a Session whose effort only its endpoint decides is replaced only by one of the same address and model name, and its turn ends with credential_unavailable while the endpoint has another name for the model; a Session of a Kimi model of an earlier release, which has no record of either, is not stopped that way, and changes its credential only when that names no endpoint"
+    },
+    {
+      "from_sha256": "0f6afc6be6212645224654cc646c12fd00b3245c7a92433d3d25d247d429e10d",
+      "to_sha256": "3b43dd4eda4032f8768631e77c3e6cf5097c30eeecf9490040efe652a41a4377",
+      "reason": "adds https://mcp.exa.ai/mcp to the closed enum of the remote MCP server URL an answer names (EngineAgentURLMCPServer.url, read in Agents, Sessions and their threads); a request already takes any text there and answers 400 to a URL that is not registered. Only an Agent that a client creates or updates with that server brings the value into an answer, so a reader with the older closed enum meets it only in that Agent, its Sessions and their threads, and takes the new file before such an Agent is created"
     }
   ]
 }

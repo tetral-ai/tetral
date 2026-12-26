@@ -15,8 +15,10 @@ import (
 const (
 	remoteMcpGitHub       = "github"
 	remoteMcpSlack        = "slack"
+	remoteMcpExa          = "exa"
 	remoteMcpGitHubURL    = "https://api.githubcopilot.com/mcp/"
 	remoteMcpSlackURL     = "https://mcp.slack.com/mcp"
+	remoteMcpExaURL       = "https://mcp.exa.ai/mcp"
 	remoteMcpGitHubIssuer = "https://github.com/login/oauth/access_token"
 	remoteMcpAddressFile  = "mcp-addresses"
 )
@@ -88,7 +90,7 @@ func (p *fakeProvider) withRemoteMcp() *fakeMcp {
 	if status != http.StatusOK {
 		p.c.t.Fatalf("the fake MCP servers' addresses: %d %s", status, body)
 	}
-	if len(addresses) != 4 || addresses[remoteMcpGitHubURL] == "" || addresses[remoteMcpSlackURL] == "" || addresses[remoteMcpGitHubIssuer] != addresses[remoteMcpGitHubURL] {
+	if len(addresses) != 5 || addresses[remoteMcpGitHubURL] == "" || addresses[remoteMcpSlackURL] == "" || addresses[remoteMcpExaURL] == "" || addresses[remoteMcpGitHubIssuer] != addresses[remoteMcpGitHubURL] {
 		p.c.t.Fatalf("the fake MCP servers' addresses = %v; want one for each catalogue endpoint and its issuer", addresses)
 	}
 	if err := os.WriteFile(filepath.Join(p.c.bin, remoteMcpAddressFile), []byte(body), 0o600); err != nil {
