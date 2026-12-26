@@ -27,7 +27,7 @@ const providers = [
   { id: "anthropic", model: "anthropic/claude-opus-5-5", route: "anthropic-messages", host: "api.anthropic.com" },
   { id: "openai", model: "openai/gpt-6.2-astra", route: "openai-responses", host: "api.openai.com" },
   { id: "deepseek", model: "deepseek/deepseek-flash", route: "openai-chat", host: "api.deepseek.com" },
-  { id: "moonshotai", model: "moonshotai/kimi-k3.1-pro", route: "anthropic-messages", host: "api.kimi.com" },
+  { id: "moonshotai", model: "moonshotai/kimi-k3.1-pro", route: "openai-chat", host: "api.moonshot.cn" },
   { id: "zai", model: "zai/glm-5.4", route: "openai-chat", host: "api.z.ai" },
   { id: "stepfun", model: "stepfun/step-5", route: "openai-chat", host: "api.stepfun.com" },
   { id: "minimax", model: "minimax/minimax-m4", route: "anthropic-messages", host: "api.minimax.cn" },

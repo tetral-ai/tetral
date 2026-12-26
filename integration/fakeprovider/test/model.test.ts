@@ -135,13 +135,17 @@ test("the model reads one history alike from the route of each of the seven prov
       ["anthropic", "claude-opus-5-5", "claude-opus-5-5", "anthropic-api-key", "https://api.anthropic.com/v1/messages"],
       ["openai", "gpt-6.2-astra", "gpt-6.2-astra", "openai-api-key", "https://api.openai.com/v1/responses"],
       ["deepseek", "deepseek-flash", "deepseek-flash", "deepseek-api-key", "https://api.deepseek.com/chat/completions"],
-      ["moonshotai", "kimi-k3.1-pro", "k3.1-pro", "moonshotai-code-api-key", "https://api.kimi.com/coding/v1/messages"],
-      ["zai", "glm-5.4", "glm-5.4", "zai-coding-api-key", "https://api.z.ai/api/coding/paas/v4/chat/completions"],
+      ["moonshotai", "kimi-k3.1-pro", "kimi-k3.1-pro", "moonshotai-api-key", "https://api.moonshot.cn/v1/chat/completions"],
+      ["zai", "glm-5.4", "glm-5.4", "zai-api-key", "https://api.z.ai/api/paas/v4/chat/completions"],
       ["stepfun", "step-5", "step-5", "stepfun-api-key", "https://api.stepfun.com/v1/chat/completions"],
       ["minimax", "minimax-m4", "MiniMax-M4", "minimax-api-key", "https://api.minimax.cn/anthropic/v1/messages"],
     ] as const;
+    const standard: Partial<Record<string, { readonly baseURL: string; readonly apiModelId: string }>> = {
+      "moonshotai-api-key": { baseURL: "https://api.moonshot.cn/v1", apiModelId: "kimi-k3.1-pro" },
+      "zai-api-key": { baseURL: "https://api.z.ai/api/paas/v4", apiModelId: "glm-5.4" },
+    };
     const asks = async (providerId: (typeof providers)[number][0], modelId: string, supplyMode: (typeof providers)[number][3], key: string): Promise<void> => {
-      const credential = { source: "session", authType: "provider_api_key", providerId, supplyMode, vaultId: "vlt_1", credentialId: `cred_${providerId}`, accessMode: "user_api_key", apiKey: key } as const;
+      const credential = { source: "session", authType: "provider_api_key", providerId, supplyMode, vaultId: "vlt_1", credentialId: `cred_${providerId}`, accessMode: "user_api_key", apiKey: key, ...(standard[supplyMode] === undefined ? {} : { endpoint: standard[supplyMode] }) } as const;
       try {
         for await (const _ of registry.stream({ request: validProviderRequest({ model: { providerId, modelId, variant: "" }, context, tools }), credential })) continue;
       } catch {
@@ -163,7 +167,7 @@ test("the model reads one history alike from the route of each of the seven prov
     await tell({ seed: "7", max_tool_rounds: 4, sessions: [{ marker: "wire-session", tools: ["exec_command"], credential: "test-openai-wire-key", url: "https://api.deepseek.com/" }] });
     await asks("openai", "gpt-6.2-astra", "openai-api-key", "test-openai-wire-key");
     await tell({ seed: "7", max_tool_rounds: 4, sessions: [{ marker: "wire-session", tools: ["exec_command"], credential: "test-zai-wire-key", model: "glm-5.2" }] });
-    await asks("zai", "glm-5.4", "zai-coding-api-key", "test-zai-wire-key");
+    await asks("zai", "glm-5.4", "zai-api-key", "test-zai-wire-key");
     expect((await fake.state()).violations).toEqual([
       "a request of wire-session was sent to https://api.openai.com/v1/responses; want an address under https://api.deepseek.com/",
       "a request of wire-session asked the model glm-5.4; want glm-5.2",

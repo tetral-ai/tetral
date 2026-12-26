@@ -230,7 +230,7 @@ func ranCall(session, tool string, input json.RawMessage) string {
 	return session + " " + tool + " " + string(canonical)
 }
 
-var providerRoutes = map[string]string{"anthropic": "anthropic-messages", "moonshotai": "anthropic-messages", "minimax": "anthropic-messages", "openai": "openai-responses", "deepseek": "openai-chat", "zai": "openai-chat", "stepfun": "openai-chat"}
+var providerRoutes = map[string]string{"anthropic": "anthropic-messages", "moonshotai": "openai-chat", "minimax": "anthropic-messages", "openai": "openai-responses", "deepseek": "openai-chat", "zai": "openai-chat", "stepfun": "openai-chat"}
 
 const (
 	expiredImageNote    = "[This image is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]"
