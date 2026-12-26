@@ -291,8 +291,8 @@ request. It tells the fake provider a model once:
 
 A request of an agent that matches no expectation is then answered by the
 model, on any of the three routes of the seven providers: the Messages route of
-Anthropic, Kimi and MiniMax, the Responses route of OpenAI, and the Chat route of
-DeepSeek, ZAI and StepFun. The model reads a request of the Responses or the Chat route
+Anthropic and MiniMax, the Responses route of OpenAI, and the Chat route of
+DeepSeek, Kimi, ZAI and StepFun. The model reads a request of the Responses or the Chat route
 as the Messages request with the same history: one message for each run of
 the same speaker, a call where the history holds one and its result in the
 next user message, so one history is decided alike on every route. It reads
@@ -435,7 +435,7 @@ none of them part of the release, send the seven providers' requests here:
 
 | On the rehearsal machine | What it does |
 | --- | --- |
-| `/etc/hosts` gives `api.anthropic.com`, `api.openai.com`, `api.deepseek.com`, `api.kimi.com`, `api.z.ai`, `api.stepfun.com` and `api.minimax.cn` the free endpoint's address | the catalog's own addresses reach the free endpoint |
+| `/etc/hosts` gives `api.anthropic.com`, `api.openai.com`, `api.deepseek.com`, `api.moonshot.cn`, `api.z.ai`, `api.stepfun.com` and `api.minimax.cn` the free endpoint's address | the catalog's own addresses reach the free endpoint |
 | a `bun` first on the `PATH` of `tetral.env` that runs the real Bun with `NODE_EXTRA_CA_CERTS` set to the rehearsal's test CA | the Gateway trusts the free endpoint's certificate; the launcher hands its processes `PATH` and no such setting, so the release stays as it was built |
 | an egress rule that lets the machine reach no address but the free endpoint's, on port 443 | no request can reach a paid provider |
 

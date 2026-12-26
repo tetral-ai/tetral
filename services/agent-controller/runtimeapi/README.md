@@ -670,7 +670,11 @@ A thread's summary request is a model request of the kind
 `WriteEvent`, which stores the inputs the Runtime counted into the context as
 `counted_input_ids`, and ended with `WriteRequestEnd`), or the thread goes on
 working while it runs (a background request, which no event starts). A
-reviewer thread has no background request.
+reviewer thread has no background request. Since no row shows an open background
+request, the start of each request of a turn says in
+`background_summary_open` that one starts beside it (`true`) or none is open
+(`false`), and leaves the field out while one runs on; the end of each background request clears it
+([runtimecontrol](../../../internal/runtimecontrol/README.md#unfinished-work-session_unfinishedgo)).
 
 - `StoreSummary` stores a background request's summary as the Thread's one
   stored summary, with the request's identity, times and usage, and writes no
@@ -702,7 +706,9 @@ reviewer thread has no background request.
   summary may carry a `turn_error`: it then ends the turn as a failed summary
   request's end does and commits the inputs that request's start counted. It
   answers the Thread's failures, on the void and on its repeat; a swapped
-  summary is `FailedPrecondition`.
+  summary is `FailedPrecondition`. The reason `unfinished` names no stored
+  summary: the Thread leaves the Runtime's memory while a background request is
+  open, and nothing but the note that it is open is cleared.
 - `RecordModelRequestSpans` writes the request row and spans of a background
   request that produced no stored summary, once. With `attempt_failed` it
   adds one to the Thread's `background_summary_failures`; a repeat adds

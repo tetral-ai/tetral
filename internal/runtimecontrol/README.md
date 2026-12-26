@@ -271,6 +271,7 @@ by `internal/sessioneventwrite`.
 | `session_messages`, `session_message_parts` | history entry inserted | `InsertHistoryEntryTx` | Agent Controller |
 | `session_messages`, `session_message_parts` | assistant parts appended | `AppendAssistantMessagePartsTx` | Agent Controller |
 | `session_model_requests` | request started | `StartModelRequestTx` | Agent Controller |
+| `session_threads` | `background_summary_binding_id` set or cleared | `StartModelRequestTx`, `BackgroundSummaryEndedTx` | Agent Controller |
 | `session_model_requests` | request ended | `EndModelRequestTx` | Agent Controller |
 | `session_model_requests` | an ended background summary request written with both of its spans, at the times the Runtime measured | `RecordEndedModelRequestTx` | Agent Controller |
 | `session_model_requests` | a background request's failure marked as counted, once | `MarkModelRequestFailureCountedTx` | Agent Controller |
@@ -416,6 +417,29 @@ which every writer of `cleanup_after` takes from its caller
 (`SessionIdleCleanupFromEnv` in `session_idle.go` parses it for Agent
 Controller). `RefreshSessionStatusTx` refuses a running-to-idle change without one:
 the API's archive, which never makes a running Session idle, passes none.
+
+## Unfinished work (`session_unfinished.go`)
+
+`SessionHasUnfinishedWorkTx` is the one reading of whether anything of a Session
+can still lead to a model request without a new message: a thread that runs, is
+rescheduled, has a run or a recovery or waits for an action; an input `queued`,
+`delivering` or `accepted` of a kind that starts a run; a command `running`,
+since its end starts one; and a summary the Session's current Runtime asks for
+in the background. Threads that ended, and closed sub-agents with those below
+them, count for none of it. A change of credentials reads it. It is one
+statement, so all of it is read from one snapshot, and the start of a run writes
+the Session's row, which that change holds: of the two, one waits and sees the
+other.
+
+A background summary leaves no row until it has ended, so the Runtime says at
+the start of each request of a turn that one starts beside it, that none is open,
+or nothing while the one it told of runs on
+(`WriteEventRequest.background_summary_open`), and
+`session_threads.background_summary_binding_id` keeps the binding that said so.
+It is cleared by the stored summary, by the record of its last failed try, by a
+`VoidSummary` for `unfinished` when its thread leaves the Runtime's memory, and
+by the thread's next load. A lost Runtime needs no clearing: its binding is no
+longer the Session's.
 
 ## Archive (`archive.go`)
 

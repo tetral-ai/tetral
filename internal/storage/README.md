@@ -26,6 +26,7 @@ committed fact.
 | `postgresql_delivery_schema.go` | the indexes of owed work on `session_runtime_inbox`, `session_threads` and `sessions`; the delivery discovery policies and the function `tetral_delivery_due_sessions` |
 | `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, flag-checked retention policies and functions |
 | `postgresql_schema_version_two.go` | version two: the provider `CHECK` of `platform_provider_keys` (see Platform provider keys below) |
+| `postgresql_schema_version_three.go` | version three: a Session's efforts, the flag its binding repeats, and the binding whose Runtime asks for a background summary of a thread (see Efforts and summaries below) |
 | `postgresql_migrator.go` | version checksums, baseline steps, `MigrateSchema` and `VerifySchema` |
 | `postgresql_migration_logging.go` | safe transaction diagnostics |
 | `postgresql_database.go` | `OpenPostgreSQLDatabase` and `OpenPostgreSQLDatabaseFromEnv` |
@@ -99,10 +100,21 @@ also inserts the one row of `agent_controller_incarnation`. It runs on
 self-managed PostgreSQL and on managed providers, with an ordinary account that
 owns the database.
 
+## Efforts and summaries
+
+| Column | Holds |
+| --- | --- |
+| `sessions.model_efforts_json` | the effort and its source for the main Agent and each listed version; `NULL` for a Session created before version three |
+| `sessions.needs_model_efforts` | whether a release without efforts would leave one of them out |
+| `session_runtime_bindings.sends_model_efforts` | the same value, held to the Session's by a foreign key with `ON UPDATE CASCADE`. It defaults to false, so a program that does not write it cannot bind a Session that needs its efforts sent |
+| `session_threads.background_summary_binding_id` | the binding whose Runtime said it asks for a summary of the thread beside its turns. It counts only while that binding is the Session's, so a lost Runtime leaves nothing to clear |
+
 ## Schema readiness (`postgresql_migrator.go`)
 
-The registry holds two versions: the version-one baseline and version two,
-which widens the provider `CHECK` of `platform_provider_keys`. `MigrateSchema`
+The registry holds three versions: the version-one baseline, version two,
+which widens the provider `CHECK` of `platform_provider_keys`, and version
+three, which adds the columns of [efforts and summaries](#efforts-and-summaries).
+`MigrateSchema`
 initializes an empty namespace, committing the baseline with its history entry
 in one transaction; on a database whose history is a proper prefix of the
 registry it applies each later version in order, one transaction a version;

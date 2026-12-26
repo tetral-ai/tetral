@@ -33,13 +33,26 @@ reuses its model, tool and multiagent rules for a Session's copy of an Agent.
   `context_window_tokens` and leaves the key out when the version sets none;
   an update that gives `model` replaces it, and any other update keeps it.
 
+- `effort.go` holds the levels each model takes, the Engine's default for it, or
+  the default of each address where the address decides; a test compares them with
+  the Gateway's rules and addresses. A stored version keeps an explicit effort
+  inside its model string, `deepseek/deepseek-flash@max`, and a version with
+  none keeps the plain model ID, so its bytes and hash are those of a release
+  without efforts. Such a release takes `…@max` for a model it does not offer
+  and refuses every new Session and message of it, in place of running it at the
+  default. No answer shows the `@` form.
+- `SessionEfforts` is a Session's own record: the level and its source for the
+  main Agent and for each listed version. `LeftOutByEarlierReleases` says which
+  levels a release without efforts would not send.
+
 ## Where each concern lives
 
 | Concern | File |
 | --- | --- |
 | Agent, configuration and request types | `agent.go` |
 | Request decoding, update patches, configuration limits | `input.go` |
-| Model lineup, context windows and platform-hosted providers | `models.go` |
+| Model lineup, context windows, platform-hosted providers and standard endpoints | `models.go` |
+| Effort levels, defaults and a Session's record of them | `effort.go` |
 | Toolsets, custom tools and MCP servers | `tools.go`, `crossarray.go` |
 | Sub-agents: version pinning and response rendering | `multiagent.go` |
 | Canonical bytes and hash | `canonical.go` |

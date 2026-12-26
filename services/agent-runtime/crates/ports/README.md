@@ -174,6 +174,9 @@ the call name (`identified`).
 asks `RefreshRuntimeBindingToken` for the thread's binding, builds the
 `ProviderRequest` from the frozen prompt, the offered tools and the history,
 and streams it. A tool result is sent as its text or as its parts.
+The model of a turn's request and of a summary's carries the thread's effort,
+from the Session's configuration, as the variant; it is empty where the
+provider's address decides the effort.
 A request of a review is of the kind `APPROVAL_REVIEWER`: its model carries
 the review's effort as the variant, its system is the one segment
 `APPROVAL_REVIEWER_POLICY` with the stable cache hint, its output schema is
