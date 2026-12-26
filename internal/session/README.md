@@ -102,9 +102,11 @@ value means.
   becomes one `session_provider_auth` row.
 - A creation resolves the effort of the main Agent and of each listed version at
   the address its credential goes to and stores them in `model_efforts_json`
-  (`resolveEfforts`, `model_settings.go`). Reads, the Runtime's configuration and
-  changes of credentials take the record, never the versions again. A Session
-  without one was created before the column and reads by its versions.
+  (`resolveEfforts`, `model_settings.go`). Where the Engine knows no level for the
+  address, the record holds the address and the model name there instead. Reads,
+  the Runtime's configuration and changes of credentials take the record, never
+  the versions again. A Session without one was created before the column and
+  reads by its versions.
 - `needs_model_efforts` is true when a level of the record is one a release
   without efforts would leave out. The Session's binding repeats it in
   `sends_model_efforts` under a foreign key, so a release that writes no such
@@ -113,10 +115,13 @@ value means.
 - A change of `providers` (`replaceProviders`, `model_settings.go`) runs under the
   runtime mutation lock. It asks `runtimecontrol.SessionHasUnfinishedWorkTx` in
   the statement order that makes a started run wait for the change or the change
-  see the run, admits the whole resulting selection by the rules of a creation,
-  and gives a level the old address decided its known value before the key goes
-  to an address with another default. An update without `providers` checks none
-  of this.
+  see the run, and admits the whole resulting selection by the rules of a
+  creation. A level goes along; one the address decides stays with the recorded
+  address and model name (`keptEffort`), else the whole update is refused. What
+  the operator's endpoints say now is never taken for what they said at the
+  creation. A Session without a record is known to have been at the coding
+  address only when its key names no endpoint. An update without `providers`
+  checks none of this.
 - Deleting a Session, under its row lock, cancels its Runtime inputs
   (`runtimecontrol.VoidSessionInputsTx`) in the transaction that marks it
   deleted (`DeleteSession`, `postgresql_store.go`).

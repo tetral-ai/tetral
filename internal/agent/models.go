@@ -42,8 +42,6 @@ const MinimumContextWindowTokens int64 = 32_000
 
 var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek", "stepfun", "minimax"}
 
-// A provider's own endpoint takes the provider's ID; a key stored without an
-// endpoint uses it.
 var providerEndpointLabels = map[string]string{
 	"openai":     "OpenAI (api.openai.com)",
 	"anthropic":  "Anthropic (api.anthropic.com)",

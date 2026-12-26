@@ -147,15 +147,15 @@ func (s *Service) Create(ctx context.Context, ws workspace.ID, request CreateReq
 			return err
 		}
 		admissions := make([]SessionProviderAuthAdmission, 0, len(providerSelectors))
-		routes := map[string]route{}
+		addresses := map[string]address{}
 		for _, selector := range providerSelectors {
 			admission, admitted, err := s.admitProviderCredential(ctx, tx, stored, selector, now)
 			if err != nil {
 				return err
 			}
-			admissions, routes[selector.ProviderID] = append(admissions, admission), admitted
+			admissions, addresses[selector.ProviderID] = append(admissions, admission), admitted
 		}
-		stored.Efforts, stored.NeedsEfforts = resolveEfforts(definitions, routes)
+		stored.Efforts, stored.NeedsEfforts = resolveEfforts(definitions, addresses)
 		if err := tx.CreateSession(ctx, stored); err != nil {
 			return err
 		}

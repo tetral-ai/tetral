@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/agent"
-	"github.com/tetral-ai/tetral/internal/providerendpoint"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -83,29 +82,23 @@ func sortedKeys[V any](values map[string]V) []string {
 	return slices.Sorted(maps.Keys(values))
 }
 
-type route struct {
+type address struct {
 	baseURL string
 	models  map[string]string
 }
 
-func (r route) sameFor(other route, modelID string) bool {
-	return r.baseURL == other.baseURL && r.models[modelID] == other.models[modelID]
+func addressOfUnboundKeys(providerID string) address {
+	return address{baseURL: agent.AddressOfUnboundKeys(providerID)}
 }
 
-func (s *Service) routeOfEndpoint(providerID, endpointID string) (route, bool) {
-	if endpointID == "" {
-		return route{baseURL: agent.AddressOfUnboundKeys(providerID)}, true
-	}
-	if standard, ok := agent.StandardEndpointOf(providerID); ok && endpointID == providerID {
-		return route{baseURL: standard.BaseURL, models: standard.Models}, true
-	}
-	endpoint, ok := s.endpoints.Endpoints()[endpointID]
-	return route{baseURL: endpoint.BaseURL, models: endpoint.Models}, ok
+func (a address) routeOf(modelID string) agent.Route {
+	return agent.Route{BaseURL: a.baseURL, UpstreamModel: a.models[modelID]}
 }
 
-func resolveEfforts(definitions []definition, routes map[string]route) (*agent.SessionEfforts, bool) {
+func resolveEfforts(definitions []definition, addresses map[string]address) (*agent.SessionEfforts, bool) {
 	for i := range definitions {
-		definitions[i].effort = definitions[i].config.EffortAt(routes[definitions[i].provider()].baseURL)
+		each := &definitions[i]
+		each.effort = each.config.EffortOn(addresses[each.provider()].routeOf(each.config.Model))
 	}
 	return recordedEfforts(definitions)
 }
@@ -175,7 +168,7 @@ func (s *Service) replaceProviders(ctx context.Context, tx Transaction, ws works
 	next.Metadata = metadata
 	now := s.clock().UTC()
 	replacement := &providerReplacement{}
-	routes := map[string]route{}
+	addresses := map[string]address{}
 	for _, providerID := range sortedKeys(merged) {
 		admission, admitted, err := s.admitProviderCredential(ctx, tx, &next, ProviderCredentialSelectorForAdmission{
 			ProviderID: providerID, CredentialID: merged[providerID], Models: modelsOfProvider(definitions, providerID),
@@ -185,32 +178,23 @@ func (s *Service) replaceProviders(ctx context.Context, tx Transaction, ws works
 		}
 		if changed[providerID] {
 			replacement.admissions = append(replacement.admissions, admission)
-			routes[providerID] = admitted
+			addresses[providerID] = admitted
 		}
 	}
 	settled := false
 	for i := range definitions {
 		each := &definitions[i]
 		each.effort = current.effortOf(each.agentID, each.version, each.config)
-		providerID, modelID := each.provider(), each.config.Model
+		providerID := each.provider()
 		if !changed[providerID] {
 			continue
 		}
-		if each.effort.Level != "" {
-			if !slices.Contains(agent.EffortLevels(modelID), each.effort.Level) {
-				return nil, effortNotKept(providerID, modelID)
-			}
-			continue
+		kept, ok := keptEffort(*each, selected[providerID], addresses[providerID])
+		if !ok {
+			return nil, effortNotKept(providerID, each.config.Model)
 		}
-		previous, known := s.routeOfEndpoint(providerID, selected[providerID].EndpointID)
-		if known && previous.sameFor(routes[providerID], modelID) {
-			continue
-		}
-		level, documented := agent.DefaultEffortAt(modelID, previous.baseURL)
-		if !known || !documented {
-			return nil, effortNotKept(providerID, modelID)
-		}
-		each.effort, settled = agent.EffectiveEffort{Level: level, Source: agent.EffortDefault}, true
+		settled = settled || kept != each.effort
+		each.effort = kept
 	}
 	if settled {
 		replacement.efforts, replacement.needsEfforts = recordedEfforts(definitions)
@@ -218,13 +202,29 @@ func (s *Service) replaceProviders(ctx context.Context, tx Transaction, ws works
 	return replacement, nil
 }
 
+func keptEffort(each definition, replaced SelectedCredential, next address) (agent.EffectiveEffort, bool) {
+	modelID := each.config.Model
+	if each.effort.Level != "" {
+		return each.effort, slices.Contains(agent.EffortLevels(modelID), each.effort.Level)
+	}
+	from := each.effort.Route
+	if from == (agent.Route{}) && replaced.EndpointID == "" {
+		from = addressOfUnboundKeys(each.provider()).routeOf(modelID)
+	}
+	if from == next.routeOf(modelID) {
+		return each.effort, true
+	}
+	level, documented := agent.DefaultEffortAt(modelID, from.BaseURL)
+	return agent.EffectiveEffort{Level: level, Source: agent.EffortDefault}, documented
+}
+
 func effortNotKept(providerID, modelID string) error {
 	return &ValidationError{Message: fmt.Sprintf("providers.%s: the effort %s runs at in this Session cannot be kept on the endpoint of that credential", providerID, modelID)}
 }
 
-func (s *Service) admitProviderCredential(ctx context.Context, tx Transaction, stored *Session, selector ProviderCredentialSelectorForAdmission, now time.Time) (SessionProviderAuthAdmission, route, error) {
-	refused := func(err error) (SessionProviderAuthAdmission, route, error) {
-		return SessionProviderAuthAdmission{}, route{}, err
+func (s *Service) admitProviderCredential(ctx context.Context, tx Transaction, stored *Session, selector ProviderCredentialSelectorForAdmission, now time.Time) (SessionProviderAuthAdmission, address, error) {
+	refused := func(err error) (SessionProviderAuthAdmission, address, error) {
+		return SessionProviderAuthAdmission{}, address{}, err
 	}
 	credential, err := tx.GetProviderCredentialForAdmission(ctx, selector.CredentialID, stored.VaultIDs)
 	if err != nil {
@@ -235,15 +235,20 @@ func (s *Service) admitProviderCredential(ctx context.Context, tx Transaction, s
 		credential.ProviderID != selector.ProviderID || !slices.Contains(stored.VaultIDs, credential.VaultID) {
 		return refused(providerCredentialInaccessibleError())
 	}
-	admitted, known := s.routeOfEndpoint(credential.ProviderID, credential.EndpointID)
+	admitted := addressOfUnboundKeys(credential.ProviderID)
 	if credential.EndpointID != "" {
 		binding, err := s.vaults.EndpointBinding(ctx, stored.WorkspaceID, credential.ID)
 		if err != nil {
 			return refused(err)
 		}
-		if !known || !s.admits(binding, credential.ProviderID, stored, selector.Models) {
+		if binding == nil {
 			return refused(endpointRefusal())
 		}
+		endpoint, ok := s.endpoints.Endpoints().Admit(*binding, credential.ProviderID, string(stored.WorkspaceID), selector.Models, stored.Metadata)
+		if !ok {
+			return refused(endpointRefusal())
+		}
+		admitted = address{baseURL: endpoint.BaseURL, models: endpoint.Models}
 	}
 	return SessionProviderAuthAdmission{
 		SessionID:    stored.ID,
@@ -253,8 +258,4 @@ func (s *Service) admitProviderCredential(ctx context.Context, tx Transaction, s
 		AccessMode:   credential.AccessMode,
 		UpdatedAt:    now,
 	}, admitted, nil
-}
-
-func (s *Service) admits(binding *providerendpoint.Binding, providerID string, stored *Session, models []string) bool {
-	return binding != nil && s.endpoints.Endpoints().Admits(*binding, providerID, string(stored.WorkspaceID), models, stored.Metadata)
 }

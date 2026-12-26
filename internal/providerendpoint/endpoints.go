@@ -320,17 +320,17 @@ func (e Endpoints) Current(b Binding, providerID string) (Endpoint, bool) {
 	return Endpoint{}, false
 }
 
-func (e Endpoints) Admits(b Binding, providerID, ws string, models []string, metadata map[string]string) bool {
+func (e Endpoints) Admit(b Binding, providerID, ws string, models []string, metadata map[string]string) (Endpoint, bool) {
 	endpoint, ok := e.Current(b, providerID)
 	if !ok || ws != b.WorkspaceID || !holds(metadata, b.Metadata) {
-		return false
+		return Endpoint{}, false
 	}
 	for _, model := range models {
 		if _, ok := endpoint.Models[model]; !ok {
-			return false
+			return Endpoint{}, false
 		}
 	}
-	return true
+	return endpoint, true
 }
 
 func (b Binding) Labelled(labels map[string]string) bool { return holds(labels, b.Metadata) }

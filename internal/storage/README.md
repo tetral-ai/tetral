@@ -104,7 +104,7 @@ owns the database.
 
 | Column | Holds |
 | --- | --- |
-| `sessions.model_efforts_json` | the effort and its source for the main Agent and each listed version; `NULL` for a Session created before version three |
+| `sessions.model_efforts_json` | the effort and its source for the main Agent and each listed version, with the address and the model name there where only they decide it; `NULL` for a Session created before version three |
 | `sessions.needs_model_efforts` | whether a release without efforts would leave one of them out |
 | `session_runtime_bindings.sends_model_efforts` | the same value, held to the Session's by a foreign key with `ON UPDATE CASCADE`. It defaults to false, so a program that does not write it cannot bind a Session that needs its efforts sent |
 | `session_threads.background_summary_binding_id` | the binding whose Runtime said it asks for a summary of the thread beside its turns. It counts only while that binding is the Session's, so a lost Runtime leaves nothing to clear |

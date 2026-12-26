@@ -78,6 +78,12 @@ func effortObject(level string) *Effort {
 type EffectiveEffort struct {
 	Level  string `json:"level,omitempty"`
 	Source string `json:"source"`
+	Route  Route  `json:"route,omitzero"`
+}
+
+type Route struct {
+	BaseURL       string `json:"base_url"`
+	UpstreamModel string `json:"upstream_model"`
 }
 
 func (e EffectiveEffort) LeftOutByEarlierReleases(modelID string) bool {
@@ -99,14 +105,14 @@ func (config AgentConfig) EffortWithoutRecord() EffectiveEffort {
 	return effort
 }
 
-func (config AgentConfig) EffortAt(baseURL string) EffectiveEffort {
+func (config AgentConfig) EffortOn(route Route) EffectiveEffort {
 	if config.Effort != "" {
 		return config.VersionEffort()
 	}
-	if level, ok := DefaultEffortAt(config.Model, baseURL); ok {
+	if level, ok := DefaultEffortAt(config.Model, route.BaseURL); ok {
 		return EffectiveEffort{Level: level, Source: EffortDefault}
 	}
-	return EffectiveEffort{Source: EffortProvider}
+	return EffectiveEffort{Source: EffortProvider, Route: route}
 }
 
 type SessionEfforts struct {
