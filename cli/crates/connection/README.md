@@ -247,8 +247,9 @@ How to read `connection.lost`:
   the grant runs, whatever retry was acknowledged, and
   `lease.since_confirmed_ms` from the ACK's reading. `lease.overdue_ms` is how
   long after the CLI's own deadline the owner noticed it, and is absent when the
-  connection ended before its deadline. A large value means that the process or
-  its machine did not run.
+  connection ended before its deadline. A large value says that the owner came to
+  the deadline late, not why: the machine was suspended, the process did not run,
+  or the owner alone was held up in a process that ran.
 - `heartbeat.challenges` counts the heartbeats of Engine after that grant. With
   0 there is no other `heartbeat.` field: none reached the owner.
 - `heartbeat.sends` and `heartbeat.answers` count the tries to acknowledge the
