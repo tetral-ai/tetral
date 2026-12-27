@@ -796,11 +796,13 @@ func TestInputsAcceptedBeforeAndAfterACompactionThatFailsForGoodWasCheckedStartT
 	v := newRelayedConversation(t)
 	c := v.c
 	notFollowed := "session.error model_request_failed_error: The conversation could not be compacted: the summary did not follow the template."
-	for _, cut := range []cutPoint{notCut, onceTheEndIsStored} {
+	toRuntime := v.reachTheRuntimeThroughARelay()
+	const laterInFlight cutPoint = "restarted with the later input still on its way"
+	for _, cut := range []cutPoint{notCut, onceTheEndIsStored, laterInFlight} {
 		name := strings.ReplaceAll(string(cut), " ", "-")
 		session := c.opensASmallWindow(v, name, 20_000)
 		var end *heldCall
-		if cut == onceTheEndIsStored {
+		if cut != notCut {
 			end = v.controller.hold("WriteRequestEnd", beforeItsAnswer, func(request []byte) bool {
 				var written agentcontrollerv1.WriteRequestEndRequest
 				return proto.Unmarshal(request, &written) == nil && written.GetScope().GetSessionId() == session && written.GetTurnError() != nil
@@ -808,7 +810,10 @@ func TestInputsAcceptedBeforeAndAfterACompactionThatFailsForGoodWasCheckedStartT
 		}
 		v.provider.expect(providerExpectation{ID: name + " untemplated", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("I summarized nothing.")})
 		v.provider.expect(providerExpectation{ID: name + " reminded", Route: "anthropic-messages", Contains: reminderText, Held: true, Answer: textReply("Still nothing.")})
-		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + ".")})
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nOpen " + name + ".")})
+		if cut == laterInFlight {
+			v.provider.holds(name+" correction", "correction of "+name, "read the correction")
+		}
 		v.provider.expect(providerExpectation{ID: name + " later", Route: "anthropic-messages", Contains: "later of " + name, Answer: textReply("went on " + name)})
 		start := v.controller.holdEach("WriteEvent", beforeItsAnswer, writes(session, "session.status_running"))
 		c.sendMessage(v.key, session, "second of "+name)
@@ -818,20 +823,48 @@ func TestInputsAcceptedBeforeAndAfterACompactionThatFailsForGoodWasCheckedStartT
 		start.release()
 		v.provider.reached(name+" reminded", "arrived", 30*time.Second)
 		c.sendMessage(v.key, session, "later of "+name)
+		c.awaitDelivered(session, 4, "runtime-1")
 		if runs := c.runsOfMessages(session); len(runs) != 4 || !strings.HasSuffix(runs[2], " in no run") || !strings.HasSuffix(runs[3], " in no run") {
 			t.Fatalf("the Session %s holds its inputs as %q; want the correction and the later one in no run", cut, runs)
 		}
 		v.provider.release(name + " reminded")
+		var delivery *heldCall
 		if end != nil {
 			end.await(30 * time.Second)
 			v.killRuntime()
+			if cut == laterInFlight {
+				delivery = toRuntime.holdEach("AcceptInput", beforeTheCall, acceptsTheMessage(session, "later of "+name))
+			}
 			v.startRuntime()
 		}
-		v.provider.reached(name+" later", "finished", 60*time.Second)
+		v.provider.reached(name+" summary", "arrived", 60*time.Second)
+		want := []string{"user: correction of " + name, "user: later of " + name}
+		kinds := []string{"AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "COMPACTION_SUMMARY", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}
+		if delivery == nil {
+			c.awaitDelivered(session, 4, "runtime-1")
+		} else {
+			delivery.await(30 * time.Second)
+		}
+		v.provider.release(name + " summary")
+		if delivery != nil {
+			first := v.provider.reached(name+" correction", "arrived", 60*time.Second).asked(t)
+			if occurrences(first.history, want[0]) != 1 || occurrences(first.history, want[1]) != 0 {
+				t.Fatalf("the first request after the summary has %q; want just the correction from the two waiting inputs", first.history)
+			}
+			delivery.release()
+			c.awaitDelivered(session, 4, "runtime-1")
+			v.provider.release(name + " correction")
+			want = slices.Insert(want, 1, "assistant: read the correction")
+			kinds = append(kinds, "AGENT_PROVIDER_REQUEST")
+		}
+		next := v.provider.reached(name+" later", "finished", 60*time.Second).asked(t)
+		if len(next.history) < len(want) || !slices.Equal(next.history[len(next.history)-len(want):], want) {
+			t.Fatalf("the request with the later input %s has history %q; want it to end with %q", cut, next.history, want)
+		}
 		c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted", "end_turn")
 		c.errorsAre(v.key, session, notFollowed)
-		if got := kindsOf(v.requestsOfTheSession(session)); !slices.Equal(got, []string{"AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "COMPACTION_SUMMARY", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}) {
-			t.Fatalf("the Session %s asked %q; want the failed summary and its reminder, then the later input's summary before its agent request", cut, got)
+		if got := kindsOf(v.requestsOfTheSession(session)); !slices.Equal(got, kinds) {
+			t.Fatalf("the Session %s asked %q; want %q", cut, got, kinds)
 		}
 		runs := c.runsOfMessages(session)
 		if len(runs) != 4 || runs[1] == runs[2] || runs[2] != runs[3] || c.inputsInTheHistory(session) != 4 {
