@@ -14,6 +14,8 @@ func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
 		{"work-github", "https://api.githubcopilot.com/mcp", "https://api.githubcopilot.com/mcp/"},
 		{"work-slack", "https://mcp.slack.com/mcp", "https://mcp.slack.com/mcp"},
 		{"work-slack", "https://mcp.slack.com/mcp/", "https://mcp.slack.com/mcp"},
+		{"web", "https://mcp.exa.ai/mcp", "https://mcp.exa.ai/mcp"},
+		{"web", "https://mcp.exa.ai/mcp/", "https://mcp.exa.ai/mcp"},
 	} {
 		t.Run(test.name+"/"+test.endpoint, func(t *testing.T) {
 			body := mcpAdmissionBody(t, test.name, test.endpoint)
@@ -47,6 +49,7 @@ func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
 		"https://mcp.slack.com/mcp?token=selector", "https://mcp.slack.com/mcp#fragment",
 		"https://user:password@mcp.slack.com/mcp", "https://mcp.slack.com.evil.example/mcp",
 		"https://api.githubcopilot.com/mcp/extra", "https://127.0.0.1/mcp",
+		"https://mcp.exa.ai/mcp//", "https://mcp.exa.ai/mcp?exaApiKey=key", "https://mcp.exa.ai/mcp?tools=agent_run", "https://api.exa.ai/mcp",
 	} {
 		t.Run("rejected/"+endpoint, func(t *testing.T) {
 			if _, err := DecodeCreateAgentRequest(mcpAdmissionBody(t, "work-slack", endpoint)); err == nil {

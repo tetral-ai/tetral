@@ -1089,6 +1089,7 @@ where
     extend_reply(thread, id, ended.sealed, trailing);
     settle(thread, RequestOutcomeKind::Completed, None, &ended);
     thread.stored.requests.latest_completed = Some(base);
+    thread.stored.facts.provider_attempts = RetryAttempt(0);
     Ok(Reply::Completed)
 }
 

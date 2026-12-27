@@ -226,24 +226,28 @@ test("a Session told a sure_every of three has every third review answered at on
   await Promise.all(answers);
 }, 30_000);
 
-test("a review of a Session told its own share is held that often, and one of another Session as often as the test told for all", async () => {
+test("a review of a Session told its own share is held that often, one of another Session as often as the test told for all, and one of an action it was told to hold always, with a denial", async () => {
   await tell({ seed: "11", max_tool_rounds: 3, reviewer: { credential: reviewerKey, held_percent: 0 },
-    sessions: [{ marker: "session-one", tools, reviewed: true }, { marker: "session-four", tools, reviewed: true, held_percent: 100 }] });
+    sessions: [{ marker: "session-one", tools, reviewed: true }, { marker: "session-four", tools, reviewed: true, held_percent: 100 },
+      { marker: "session-seven", tools, reviewed: true, holds_reviews_of: "beside it" }] });
   const leaves: AbortController[] = [];
-  const asking = (cmd: string): void => {
+  const asking = (cmd: string, commands = 2): void => {
     const leave = new AbortController();
     leaves.push(leave);
-    void asks(cmd, 2, (request) => ({ ...request, signal: leave.signal })).then((answer) => answer.text(), () => "left");
+    void asks(cmd, commands, (request) => ({ ...request, signal: leave.signal })).then((answer) => answer.text(), () => "left");
   };
   for (let index = 0; index < 30; index += 1) {
     asking(`make session-four-${index}-0`);
     asking(`make session-one-${index}-0`);
+    asking(`make session-seven-${index} beside it`, 0);
   }
   for (;;) {
-    if ((await fake.state()).arrivals.length === 60) break;
+    if ((await fake.state()).arrivals.length === 90) break;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  const arrivals = (await fake.state()).arrivals;
+  const whole = (await fake.state()).arrivals;
+  expect(new Set(whole.filter((arrival) => arrival.session === "session-seven").map((arrival) => arrival.decision))).toEqual(new Set(["review deny, held"]));
+  const arrivals = whole.filter((arrival) => arrival.session !== "session-seven");
   const held = (withItsOwnShare: boolean): boolean[] => arrivals
     .filter((arrival) => (arrival.session === "session-four") === withItsOwnShare && arrival.decision !== "review error" && arrival.decision !== "review silent")
     .map((arrival) => arrival.decision.endsWith(", held"));

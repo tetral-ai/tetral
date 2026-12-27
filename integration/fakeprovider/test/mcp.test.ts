@@ -52,7 +52,7 @@ afterEach(async () => {
 });
 
 test("the addresses name a loopback listener for each catalogue endpoint and its issuer", () => {
-  expect(Object.keys(addresses)).toEqual(["https://api.githubcopilot.com/mcp/", "https://mcp.slack.com/mcp", "https://github.com/login/oauth/access_token", "https://slack.com/api/oauth.v2.access"]);
+  expect(Object.keys(addresses)).toEqual(["https://api.githubcopilot.com/mcp/", "https://mcp.slack.com/mcp", "https://mcp.exa.ai/mcp", "https://github.com/login/oauth/access_token", "https://slack.com/api/oauth.v2.access"]);
   for (const address of Object.values(addresses)) expect(address).toMatch(/^http:\/\/127\.0\.0\.1:[0-9]+$/);
   expect(addresses[McpIssuers.github]).toBe(addresses[McpEndpoints.github]!);
 });

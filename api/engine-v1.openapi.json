@@ -19701,7 +19701,8 @@
             "type": "string",
             "enum": [
               "https://api.githubcopilot.com/mcp/",
-              "https://mcp.slack.com/mcp"
+              "https://mcp.slack.com/mcp",
+              "https://mcp.exa.ai/mcp"
             ]
           }
         }
@@ -19729,7 +19730,7 @@
           },
           "url": {
             "type": "string",
-            "description": "A public URL that canonicalizes to a supported MCP catalog entry: `https://api.githubcopilot.com/mcp/` or `https://mcp.slack.com/mcp`."
+            "description": "A public URL that canonicalizes to a supported MCP catalog entry: `https://api.githubcopilot.com/mcp/`, `https://mcp.slack.com/mcp` or `https://mcp.exa.ai/mcp`. Of Exa an Agent is offered `web_search_exa` and `web_fetch_exa` only."
           }
         }
       },

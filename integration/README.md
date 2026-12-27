@@ -149,7 +149,7 @@ session, limit, lines…)` waits for the Session's events and compares them all;
 `c.awaitAnswered(key, session, message, reply, …)` does so for turns that were
 each answered once.
 
-The Gateway gives a provider 30 seconds to its first byte, so a held request is
+The Gateway gives a provider 30 seconds to its first event, so a held request is
 released, or its caller ended, before that; a request held longer fails as a
 provider's timeout would and is asked again.
 
@@ -249,7 +249,7 @@ than the Runtime's close of a request it gave up.
 | `reviews across Runtime SIGTERM` | the same for a Runtime that was stopped |
 
 The reviews have a deadline of 2.5 seconds in the storm, far below the
-Gateway's 30 seconds to a first byte, so a silent reviewer is a timeout of the
+Gateway's 30 seconds to a first event, so a silent reviewer is a timeout of the
 review and never of the transport; the storm counts the Gateway's own timeouts
 apart.
 

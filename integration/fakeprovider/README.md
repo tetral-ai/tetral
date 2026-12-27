@@ -73,8 +73,8 @@ A test scripts it through `/_control`:
 
 | Call | What it does |
 | --- | --- |
-| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, and its `answer` |
-| `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
+| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, or `held_body`: its status, its headers and one keepalive comment go out at once and the reply waits, its `answer`, and, with a model told, a `decision`: see "The model" |
+| `POST /_control/expectations/<id>/release` | lets a held request be answered, and a held body or a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
 | `GET /_control/state` | every request that arrived, each with the time it arrived at (`at`, in milliseconds), the expectations no request met, and the violations; with `?without=bodies` each request comes without its `body` and its `headers`; with `?only=count` the answer is `{"arrived": n, "violations": m}`, the number of requests that arrived and the number of violations, and nothing else |
@@ -182,7 +182,10 @@ in turn, so a test that must see each of the three does not wait for the seed
 to give it. With
 `reviewer.held_percent`, that share of the answers waits, labelled with the
 suffix `, held`, until `POST /_control/arrivals/<sequence>/release`;
-a Session's own `held_percent` is that share for its reviews.
+a Session's own `held_percent` is that share for its reviews. A Session told a
+text in `holds_reviews_of` has each review of an action that holds this text
+answered with a denial that waits, whatever the seed, so a test can put
+something beside that review.
 
 A `reviewed` Session's replies ask for escalation in half of their plain
 commands; some replies are four escalated commands, and some an edit followed
@@ -202,6 +205,7 @@ each on a loopback port the system gives it:
 | --- | --- |
 | `github` | `https://api.githubcopilot.com/mcp/` |
 | `slack` | `https://mcp.slack.com/mcp` |
+| `exa` | `https://mcp.exa.ai/mcp` |
 
 Each answers `initialize` (with the protocol version the client asked for,
 the capability `tools.listChanged`, and `serverInfo.title` when one is set),
@@ -214,7 +218,7 @@ A test drives them under `/_control/mcp`:
 
 | Call | What it does |
 | --- | --- |
-| `GET /_control/mcp/addresses` | `{"https://api.githubcopilot.com/mcp/": "http://127.0.0.1:<port>", "https://mcp.slack.com/mcp": "http://127.0.0.1:<port>"}`, the text of `mcp-addresses` |
+| `GET /_control/mcp/addresses` | `{"https://api.githubcopilot.com/mcp/": "http://127.0.0.1:<port>", "https://mcp.slack.com/mcp": "http://127.0.0.1:<port>", "https://mcp.exa.ai/mcp": "http://127.0.0.1:<port>"}` and the issuers of GitHub and Slack, the text of `mcp-addresses` |
 | `PUT /_control/mcp/<server>/tools` | `{"tools": [...], "server_title": "...", "page_size": n}` sets the tools as they are, in MCP's own shape (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `execution`), the server title, none when left out, and the tools of one `tools/list` page, all when left out. No notification is sent, so a tool added this way stays unseen by a client that holds a list |
 | `POST /_control/mcp/<server>/lists/hold` | `{"cursor": "...", "tell_changed": true|false}` holds the next `tools/list` of that cursor, empty for the first page, until a release; released, it answers the page as it was when asked, first telling on that response's own stream that the tools changed when `tell_changed` is true. Its record shows `answered` false while it is held |
 | `POST /_control/mcp/<server>/lists/fail` | `{"status": n, "times": k}` answers each of the next `k` `tools/list` with that HTTP status of a failure and no JSON-RPC message; `{"code": c, "times": k}` answers them with the JSON-RPC error of that code instead, whose message is `"message": "..."` when one is given. With `"cursor": "..."` only a read of that page takes the failure, empty for the first page. Such a request's record shows the status as `http_status` or the code as `rpc_error`, and a failure no `tools/list` took is unmet at the end |
@@ -330,6 +334,11 @@ the request itself:
 A Session told a `usage` of its own states that usage in its replies in place
 of the model's, so a test brings one Session to its summaries and leaves the
 others below their ceilings.
+
+A test that must see one reply at one moment, whatever the seed, adds an
+expectation with a `decision`. Its request is held to every check above and
+is a violation where the model's would be, its reply is the expectation's, and
+its arrival shows the Session and that `decision` as if the model had made it.
 
 The seed is a whole number written as a string of decimal digits, so a seed
 of any size reaches the model whole; a model whose seed is anything else is

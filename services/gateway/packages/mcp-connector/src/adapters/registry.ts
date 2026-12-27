@@ -1,3 +1,4 @@
+import { exaAdapter } from './exa.js';
 import { githubAdapter } from './github.js';
 import { slackAdapter } from './slack.js';
 import type { McpServerAdapter } from './types.js';
@@ -7,7 +8,7 @@ export function validateAdapter(adapter: McpServerAdapter): void {
     if (protectedHeaders.has(header.toLowerCase())) throw new Error('MCP adapter owns a protected header.');
   }
 }
-export const MCP_ADAPTERS: readonly McpServerAdapter[] = Object.freeze([githubAdapter, slackAdapter]);
+export const MCP_ADAPTERS: readonly McpServerAdapter[] = Object.freeze([githubAdapter, slackAdapter, exaAdapter]);
 for (const adapter of MCP_ADAPTERS) validateAdapter(adapter);
 export function normalizeMcpEndpoint(endpoint: string): string { return endpoint.endsWith('/') ? endpoint.slice(0, -1) : endpoint; }
 export function adapterById(id: string): McpServerAdapter | undefined { return MCP_ADAPTERS.find(adapter => adapter.id === id); }

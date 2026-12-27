@@ -38,6 +38,8 @@ export interface Expectation {
   readonly listener?: string;
   readonly review?: ReviewMatch;
   readonly held?: boolean;
+  readonly held_body?: boolean;
+  readonly decision?: string;
   readonly answer: Answer;
 }
 
@@ -148,14 +150,16 @@ export async function startFakeProvider(options: { readonly port: number; readon
     if (review !== undefined && met.length > 1) {
       refused = `request ${arrivals.length + 1}, a reviewer's about ${JSON.stringify(review.action)} after ${review.commands.length} commands, matches the ${met.length} expectations ${met.map((candidate) => candidate.expectation.id).join(", ")}; want one`;
     }
-    if (entry === undefined && refused === undefined && model !== undefined && read.kind === "agent" && (route === "anthropic-messages" || route === "openai-responses" || route === "openai-chat")) {
-      const made = decide(model, body, credential, remembered, route, request.headers.get(AskedURLHeader) ?? "");
+    const labelled = entry?.expectation.decision === undefined ? undefined : { decision: entry.expectation.decision, answer: entry.expectation.answer };
+    if ((entry === undefined || labelled !== undefined) && refused === undefined && model !== undefined && read.kind === "agent" && (route === "anthropic-messages" || route === "openai-responses" || route === "openai-chat")) {
+      const made = decide(model, body, credential, remembered, route, request.headers.get(AskedURLHeader) ?? "", labelled);
       if ("violation" in made) {
         decided = { session: made.session, decision: "" };
         refused = made.violation;
+        entry = undefined;
       } else {
         decided = { session: made.session, decision: made.decision };
-        entry = { expectation: { id: `model ${arrivals.length + 1}`, answer: made.answer }, arrival: undefined, release: undefined, released: false, cut: undefined, resume: undefined, wasCut: false };
+        entry ??= { expectation: { id: `model ${arrivals.length + 1}`, answer: made.answer }, arrival: undefined, release: undefined, released: false, cut: undefined, resume: undefined, wasCut: false };
       }
     }
     if (entry === undefined && refused === undefined && model !== undefined && read.kind === "reviewer") {
@@ -246,6 +250,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const frames: Uint8Array[] = [];
     let carry = new Uint8Array(0);
     let paused = false;
+    let opened = false;
     const decoder = new TextDecoder();
     return new Response(new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -254,6 +259,14 @@ export async function startFakeProvider(options: { readonly port: number; readon
           controller.enqueue(chunk);
         };
         try {
+          if (entry.expectation.held_body === true && !entry.released) {
+            if (!opened) {
+              opened = true;
+              controller.enqueue(new TextEncoder().encode(": keepalive\n\n"));
+              return;
+            }
+            await new Promise<void>((resolve) => { entry.resume = resolve; });
+          }
           for (;;) {
             if (pauseAfter !== undefined && !paused && sent.count() >= pauseAfter) {
               paused = true;

@@ -103,6 +103,7 @@ interface ConnectionEntry {
   readonly credentialId: string;
   readonly client: SDKClientLike;
   readonly identity: McpIdentity;
+  readonly offeredTools: readonly string[] | undefined;
   readonly inFlight: Set<InFlightCall>;
   holds: number;
   listing: CachedListing;
@@ -368,7 +369,7 @@ export class McpSDKClient implements McpClient {
   private relist(entry: ConnectionEntry, signal: AbortSignal | undefined, timeout: number): Promise<CachedListing> {
     const seen = this.changesOf(entry.client);
     const relisting = this.runConnectionOperation(entry, () => entry.client.listTools(undefined, {timeout, ...(signal === undefined ? {} : {signal})}), signal).then((listed) => {
-      const listing = cachedListing(listed, entry.listing.list.serverTitle);
+      const listing = cachedListing(listed, entry.listing.list.serverTitle, entry.offeredTools);
       if (entry.relisting === relisting) {
         entry.listing = listing;
         entry.stale = this.changesOf(entry.client) !== seen;
@@ -499,7 +500,7 @@ export class McpSDKClient implements McpClient {
         const tools = await this.phase(identity, "readiness", () => withPhaseTimeout(signal => this.ownOperation(failedAt("list", client.listTools(undefined, {timeout: readinessTimeout, signal}))), readinessTimeout, "MCP readiness timed out.", signal));
         signal.throwIfAborted();
         const serverTitle = client.getServerVersion?.()?.title;
-        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), holds: 0, listing: cachedListing(tools, typeof serverTitle === "string" ? serverTitle : ""), stale: this.changesOf(client) !== seen, closed: false};
+        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), holds: 0, offeredTools: server.adapter.offeredTools, listing: cachedListing(tools, typeof serverTitle === "string" ? serverTitle : "", server.adapter.offeredTools), stale: this.changesOf(client) !== seen, closed: false};
         this.#connections.set(key, entry);
         this.#clientEntries.set(client, entry);
         client.onerror = error => this.handleClientError(client, error);
@@ -974,7 +975,8 @@ function remaining(deadline: number, now: number): number {
   if (remaining <= 0) throw Object.assign(new Error("MCP deadline exceeded."), {code: ErrorCode.RequestTimeout});
   return Math.max(1, Math.ceil(remaining));
 }
-function cachedListing(listed: ListToolsResult, serverTitle: string): CachedListing {
+function cachedListing(all: ListToolsResult, serverTitle: string, offeredTools: readonly string[] | undefined): CachedListing {
+  const listed = offeredTools === undefined ? all : {...all, tools: all.tools.filter(tool => offeredTools.includes(tool.name))};
   const tools = projectTools(listed);
   return {
     list: {serverTitle, tools},

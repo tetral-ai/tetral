@@ -319,7 +319,7 @@ The Thread's turn state is in its row, never derived from events:
 | --- | --- |
 | `run_id`, `run_interrupted` | the open run and whether an interrupt reached it; a terminal Thread has no run |
 | `turn_error`, `turn_error_stop_reason` | the last request's error and the stop reason it ends the turn with (`retries_exhausted` or `end_turn`) |
-| `provider_attempts`, `compaction_attempts`, `retry_at` | the retry counters; `retry_at` is set only while `rescheduling` |
+| `provider_attempts`, `compaction_attempts`, `retry_at` | the retry counters, `provider_attempts` of the reply the turn waits for and `compaction_attempts` of the whole turn; `retry_at` is set only while `rescheduling` |
 | `background_summary_failures` | how many background summaries of the Thread failed in a row; a summary that is swapped in sets it to 0 |
 | `stop_reason`, `stop_reason_event_ids` | the last idle's stop reason; `requires_action` names the Tool Use events it waits on |
 | `parent_thread_id`, `task_name`, `source_tool_use_event_id` | a child's lineage: its parent, its task name and the Tool Use that spawned it |

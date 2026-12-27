@@ -63,6 +63,10 @@ export function createProviderGatewayApp(options: ProviderGatewayAppOptions): Pr
     },
     providerStreamer: options.providerStreamer,
     turnAdmission: options.config.turnAdmission,
+    providerStreamTimeouts: {
+      firstByteTimeoutMs: options.config.streamLimits.firstEventMs,
+      semanticProgressTimeoutMs: options.config.streamLimits.progressMs,
+    },
     ...(options.assemblyBounds === undefined ? {} : {assemblyBounds:options.assemblyBounds}),
     ...(options.previewPublisher === undefined ? {} : {previewProducerFactory:(request:ProviderRequest)=>options.previewPublisher!.createProducer(request)}),
     ...(options.observeAssemblyResources === undefined ? {} : {observeAssemblyResources:options.observeAssemblyResources}),

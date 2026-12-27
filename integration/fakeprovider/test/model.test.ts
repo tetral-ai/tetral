@@ -89,16 +89,19 @@ test("a request that names none of the told Sessions is a violation", async () =
   expect((await fake.state()).violations).toEqual(["a request to the model names 0 of the Sessions the test told of; want one"]);
 });
 
-test("a request that comes with another key than the test told for its Session is a violation, and one with that key is answered", async () => {
+test("a request that comes with another key than the test told for its Session is a violation, also where it meets an expectation with a decision, and one with that key is answered", async () => {
+  const comes = (): Promise<Response> => fetch(`${fake.url}/v1/messages`, asked("hello from session-one"));
+  const violation = "a request of session-one came with a key that is not the one the test told of";
   await tell({ seed: "1", sessions: [{ marker: "session-one", tools, credential: "another-key" }], max_tool_rounds: 0 });
-  const refused = await fetch(`${fake.url}/v1/messages`, asked("hello from session-one"));
-  expect(refused.status).toBe(599);
-  await refused.text();
-  expect((await fake.state()).violations).toEqual(["a request of session-one came with a key that is not the one the test told of"]);
+  expect((await comes()).status).toBe(599);
+  expect((await fake.state()).violations).toEqual([violation]);
+  const expectation = { id: "told", contains: "hello from session-one", decision: "finish", answer: { kind: "reply", events: [{ type: "text", text: "Told by the test." }] } };
+  expect((await fetch(`${fake.url}/_control/expectations`, { method: "POST", body: JSON.stringify(expectation) })).status).toBe(200);
+  expect((await comes()).status).toBe(599);
+  expect((await fake.state()).violations).toEqual([violation, violation]);
   await tell({ seed: "1", sessions: [{ marker: "session-one", tools, credential: "key-of-the-messages-route" }], max_tool_rounds: 0 });
-  const answered = await fetch(`${fake.url}/v1/messages`, asked("hello from session-one"));
-  expect(answered.status).toBe(200);
-  await answered.text();
+  expect([textOf(await (await comes()).text()), (await comes()).status]).toEqual(["Told by the test.", 200]);
+  expect((await fake.state()).arrivals.map((arrival) => `${arrival.expectation} ${arrival.session} ${arrival.decision}`).slice(2, 3)).toEqual(["told session-one finish"]);
 });
 
 test("a request whose history leaves a call without its result, or holds a result of no call, is a violation; one whose calls each have their result is answered", async () => {

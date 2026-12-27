@@ -273,7 +273,14 @@ Invariants a replacement must preserve:
   carries the attempt and Agent Controller-effective deadline through hot or cold recovery;
   Runtime waits only the remaining deadline and re-issues exactly one request
   rebuilt from eligible committed context. The durable attempt seeds the next
-  proposal, so a lost Runtime cannot reset the budget.
+  proposal, so a lost Runtime cannot reset the budget. The budget belongs to
+  one reply: the commit of a completed Request End sets the attempt back to
+  zero, in the thread's row and in memory, and the turn's next request has all
+  its retries and the first delay again. Nothing else within a turn renews it:
+  not a new Model Request ID, a partial reply, a summary of the conversation,
+  a reply of another thread or a new Runtime. A turn of many requests can so be
+  retried more often than the budget of one. A summary has a budget of its own,
+  `compaction_attempts`, which counts over the whole turn.
 - The reviewer model and provider credentials are platform-owned; Gateway injects
   credentials but never chooses or replaces the model.
 - An image or document of a user message goes into every request as a
@@ -516,9 +523,15 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   bytes a token of the budget: the first and last halves of what is allowed stay,
   the first kept text starts with `Warning: truncated output (original token
   count: <n>)\n` and the cut is marked `…<n> tokens truncated…`; an image
-  counts nothing (`tools/script_result.rs`). The budget is the Runtime's only
-  bound. Agent Controller, which stores the result, stores no more than
-  524,288 bytes of text: it measures the result as it will be stored, with
+  counts nothing (`tools/script_result.rs`). A result shows at most 32 images,
+  the first the script gave, whether or not each is found, and the others are
+  never looked up (`tools/script_output.rs`). The Runtime counts them in one
+  text of its own that ends the result, after the script's error too:
+  `[<n> image(s) omitted: output limit reached]`. It is written after the cut,
+  so the budget is not spent on it and keeps the same ends of the output as
+  without it. The budget is
+  the Runtime's only bound of the text. Agent Controller, which stores the
+  result, stores no more than 524,288 bytes of text: it measures the result as it will be stored, with
   the status line, the drive sync block and the call list, and when that is
   over the bound it cuts the script's output around one
   `…<n> tokens truncated…` and keeps the status line, every image and every
@@ -585,13 +598,12 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   entries of a list in 65,536 bytes; the count of what was cut goes on past
   that, one warning and one mark tell it, and `[<n> image(s) omitted: output
   limit reached]` counts the images. The 32 images are one allowance for all
-  that is told at once: an end, or a `wait` of the model that takes over a
-  watched script, holds the images that were kept and then those the script
-  gave last, until there are 32. A script that the Runtime did not observe
-  since the model last did has no bound on its images. An image reference
-  longer than the 128 bytes of an identifier is dropped when it arrives and is
-  read as `[image not found]`. What is kept is in memory only: it is lost with the
-  Runtime, and the notice of the lost script lists its calls.
+  that is told at once, as in every result of a script: an end, or a `wait` of
+  the model that takes over a watched script, holds the images that were kept
+  and then those the script gave last, until there are 32. The next result has
+  an allowance of its own. An image reference longer than the 128 bytes of an
+  identifier is dropped when it arrives and is read as `[image not found]`. What
+  is kept is in memory only: it is lost with the Runtime, and the notice of the lost script lists its calls.
 
 | A result begins | When |
 | --- | --- |

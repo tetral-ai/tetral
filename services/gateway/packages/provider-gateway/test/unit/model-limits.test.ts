@@ -10,6 +10,7 @@ import type {
   DescribeModelLimitsResponse,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { DefaultTurnAdmissionLimits } from "../../src/admission.js";
+import { DefaultProviderStreamLimits } from "../../src/providers/stream-control.js";
 import { createProviderGatewayApp } from "../../src/app.js";
 import { ProviderCredentialResolver } from "../../src/providers/credentials.js";
 import type { GatewayCredentialStore, PlatformCredentialPool, SessionProviderAuthRow } from "../../src/providers/credentials.js";
@@ -73,6 +74,7 @@ async function asked(
       vaultKeyHex: MasterKeyHex,
       agentControllerGrpcAddress: "127.0.0.1:1",
       turnAdmission: DefaultTurnAdmissionLimits,
+      streamLimits: DefaultProviderStreamLimits,
       requestMediaTriggerBytes: 26_214_400,
       requestMediaTargetBytes: 20_971_520,
     },

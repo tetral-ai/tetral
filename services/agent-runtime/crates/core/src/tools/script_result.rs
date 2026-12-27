@@ -98,7 +98,11 @@ pub fn rendered(
     error: Option<&str>,
     budget: TokenCount,
 ) -> Rendered {
-    let Output { items, gap } = output;
+    let Output {
+        items,
+        gap,
+        images_left_out,
+    } = output;
     let mut written: Vec<ResultItem> = Vec::with_capacity(items.len() + 1);
     let mut lost = None;
     for (index, item) in items.into_iter().enumerate() {
@@ -132,6 +136,11 @@ pub fn rendered(
         ..cut
     });
     result.extend(kept);
+    if images_left_out > 0 {
+        result.push(ResultItem::Text(
+            format!("[{images_left_out} image(s) omitted: output limit reached]").into(),
+        ));
+    }
     Rendered { items: result, cut }
 }
 

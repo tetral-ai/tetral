@@ -98,18 +98,30 @@ pub(crate) fn sender_check_failed(connection: &Id, message_id: &Id, error: &Deco
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ungranted {
+    Invalid,
+    Expired,
+}
+
 pub fn grant(
     body: &[u8],
     connection: &Id,
     message_id: &Id,
     first_send: Duration,
     now: Duration,
-) -> Option<Duration> {
-    let ack: GrantAcknowledgement = decode(body).ok()?;
+) -> Result<Duration, Ungranted> {
+    let ack: GrantAcknowledgement = decode(body).map_err(|_| Ungranted::Invalid)?;
+    if ack.connection_id != *connection || ack.message_id != *message_id {
+        return Err(Ungranted::Invalid);
+    }
     let valid_for = Duration::from_millis(ack.valid_for_ms.get().unsigned_abs());
     let deadline = first_send + valid_for;
-    (ack.connection_id == *connection && ack.message_id == *message_id && deadline > now)
-        .then_some(deadline)
+    if deadline > now {
+        Ok(deadline)
+    } else {
+        Err(Ungranted::Expired)
+    }
 }
 
 #[cfg(test)]
@@ -140,13 +152,28 @@ mod tests {
         };
         assert_eq!(
             grant_at(&ack("conn_a", "c1", 45_000), 130),
-            Some(Duration::from_secs(145))
+            Ok(Duration::from_secs(145))
         );
-        assert_eq!(grant_at(&ack("conn_a", "c1", 45_000), 145), None);
-        assert_eq!(grant_at(&ack("conn_b", "c1", 45_000), 101), None);
-        assert_eq!(grant_at(&ack("conn_a", "c2", 45_000), 101), None);
-        assert_eq!(grant_at(&ack("conn_a", "c1", 45_001), 101), None);
-        assert_eq!(grant_at(&ack("conn_a", "c1", 0), 100), None);
+        assert_eq!(
+            grant_at(&ack("conn_a", "c1", 45_000), 145),
+            Err(Ungranted::Expired)
+        );
+        assert_eq!(
+            grant_at(&ack("conn_b", "c1", 45_000), 101),
+            Err(Ungranted::Invalid)
+        );
+        assert_eq!(
+            grant_at(&ack("conn_a", "c2", 45_000), 101),
+            Err(Ungranted::Invalid)
+        );
+        assert_eq!(
+            grant_at(&ack("conn_a", "c1", 45_001), 101),
+            Err(Ungranted::Invalid)
+        );
+        assert_eq!(
+            grant_at(&ack("conn_a", "c1", 0), 100),
+            Err(Ungranted::Invalid)
+        );
     }
 
     #[test]

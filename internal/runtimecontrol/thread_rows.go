@@ -233,6 +233,15 @@ func ResetBackgroundSummaryFailuresTx(ctx context.Context, tx *dbconnect.Tx, sco
 	return err
 }
 
+func renewProviderAttemptsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE session_threads SET provider_attempts = 0, updated_at = $4
+		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3 AND provider_attempts > 0`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now,
+	)
+	return err
+}
+
 func CountRetryAttemptTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

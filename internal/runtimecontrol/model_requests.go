@@ -368,6 +368,11 @@ func EndModelRequestTx(ctx context.Context, tx *dbconnect.Tx, end ModelRequestEn
 	request.Usage = end.Usage
 	request.EndedAt = sql.NullTime{Time: end.Now, Valid: true}
 	ended := ModelRequestEnded{EventID: eventID, Request: request}
+	if end.State == ModelRequestCompleted && request.RequestKind != RequestKindCompactionSummary {
+		if err := renewProviderAttemptsTx(ctx, tx, scope, end.Now); err != nil {
+			return ModelRequestEnded{}, err
+		}
+	}
 	if end.State != ModelRequestCompleted {
 		text := ReplyCutStoppedText
 		if end.State == ModelRequestInterrupted {

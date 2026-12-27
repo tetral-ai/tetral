@@ -154,7 +154,7 @@ milliseconds.
 | `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL`, `TETRAL_AGENT_CONTROLLER_UPKEEP_DRIVES_INTERVAL`, `TETRAL_AGENT_CONTROLLER_REQUEST_CLAIM_TIMEOUT`, `TETRAL_AGENT_CONTROLLER_REQUEST_PENDING_EXPIRY` | see [upkeep](upkeep/README.md) | the passes of `upkeep` |
 | `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_INTERVAL_MS`, `TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` | 5000, 1000, 2000, 10000 | a Runtime's registration and reports; one silent for the freshness time is retired |
 | `TETRAL_RUNTIME_<COMMAND>_TIMEOUT_MS` | 30000 each | the time limit of one command to a Runtime ([runtimes](runtimes/README.md)) |
-| `TETRAL_PROVIDER_RESCHEDULE_BUDGET`, `TETRAL_COMPACTION_RESCHEDULE_BUDGET` | 3, 2 | how often a turn is started again after a failed model request (0 to 10) |
+| `TETRAL_PROVIDER_RESCHEDULE_BUDGET`, `TETRAL_COMPACTION_RESCHEDULE_BUDGET` | 3, 2 | how often a failed model request is asked again (0 to 10): the first for each reply of a turn, the second for all the summaries of a turn together |
 | `TETRAL_DRAIN_TIMEOUT_MS`, `TETRAL_CANCEL_JOIN_TIMEOUT_MS` | 40000, 5000 | shutdown |
 | `TETRAL_ROLE_PUBLIC_KEY`, `TETRAL_ROLE_TOKEN` | | the role token it checks on every call and sends on every command |
 

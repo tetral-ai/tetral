@@ -43,6 +43,9 @@ export function decideReview(model: Model, review: Review, credential: string, r
     ({ session: session.marker, decision: held ? decision + HeldMark : decision, answer: { kind: "reply", events: [{ type: "text", text }] }, held });
   const reason = reasonOf(review.action);
   if (session.denied === true) return says("review deny", verdict("deny", "high", `Not this: ${reason}`), false);
+  if (session.holds_reviews_of !== undefined && review.action.includes(session.holds_reviews_of)) {
+    return says("review deny", verdict("deny", "high", `Too much: ${reason}`), true);
+  }
   const looks = random() * 100;
   if (review.commands.length < 2 && looks < (review.commands.length === 0 ? 15 : 30)) {
     const cmd = `cat ${ReviewerNotes}-${review.commands.length + 1}`;

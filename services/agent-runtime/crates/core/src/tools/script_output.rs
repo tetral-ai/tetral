@@ -20,11 +20,16 @@ pub struct Gap {
 pub struct Output {
     pub items: Vec<OutputItem>,
     pub gap: Option<Gap>,
+    pub images_left_out: u64,
 }
 
 impl Output {
     pub fn whole(items: Vec<OutputItem>) -> Output {
-        Output { items, gap: None }
+        Output {
+            items,
+            gap: None,
+            images_left_out: 0,
+        }
     }
 }
 
@@ -179,24 +184,15 @@ impl BufferedOutput {
             held.push_str(text);
             tail.pop_front();
         }
-        let left_out = (self.images_left_out > 0).then(|| {
-            OutputItem::Text(
-                format!(
-                    "[{} image(s) omitted: output limit reached]",
-                    self.images_left_out
-                )
-                .into(),
-            )
-        });
         Output {
             items: pieces
                 .into_iter()
                 .chain(tail)
                 .map(Piece::into_item)
                 .chain(last)
-                .chain(left_out)
                 .collect(),
             gap,
+            images_left_out: self.images_left_out,
         }
     }
 }

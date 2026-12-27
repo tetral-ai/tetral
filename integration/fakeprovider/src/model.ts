@@ -20,6 +20,7 @@ export interface ModelSession {
   readonly denied?: boolean;
   readonly sure_every?: number;
   readonly held_percent?: number;
+  readonly holds_reviews_of?: string;
   readonly edits_first?: boolean;
   readonly scripts?: readonly string[];
   readonly patient?: boolean;
@@ -124,7 +125,8 @@ const Commands = ["ls", "make", "serve", "serve", "check"];
 const ChildCommandWords = "One child of it runs a command.";
 const ChildCommandSuffix = "-commands";
 
-export function decide(model: Model, body: string, credential: string, remembered: Remembered, route: ModelRoute = "anthropic-messages", url = ""): Decided {
+export function decide(model: Model, body: string, credential: string, remembered: Remembered, route: ModelRoute = "anthropic-messages", url = "",
+  scripted?: { readonly decision: string; readonly answer: Answer }): Decided {
   let asked: Asked;
   try {
     asked = askedOn(route, JSON.parse(body));
@@ -166,6 +168,7 @@ export function decide(model: Model, body: string, credential: string, remembere
   if (unpaired !== undefined) {
     return { session: session.marker, violation: `a request of ${who} holds a history no model takes: ${unpaired}` };
   }
+  if (scripted !== undefined) return { session: session.marker, ...scripted };
   const turn = `${session.marker} ${thread}`;
   const request = `${turn} ${messages.length}`;
   const attempt = remembered.attempts.get(request) ?? 0;

@@ -9,7 +9,7 @@ pub type MonotonicClock = fn() -> Duration;
 pub struct Ms(u64);
 
 impl Ms {
-    fn between(start: Duration, end: Duration) -> Ms {
+    pub fn between(start: Duration, end: Duration) -> Ms {
         Ms(end
             .saturating_sub(start)
             .as_millis()

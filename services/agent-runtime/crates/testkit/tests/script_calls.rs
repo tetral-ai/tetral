@@ -292,7 +292,11 @@ fn the_output_kept_of_a_script_is_its_first_and_its_last_quarter_of_a_mebibyte_w
         ]);
         written.push_str(line);
     }
-    let Output { items, gap } = kept.ended_with(vec![OutputItem::Text("end".into())]);
+    let Output {
+        items,
+        gap,
+        images_left_out,
+    } = kept.ended_with(vec![OutputItem::Text("end".into())]);
     let Some(gap) = gap else {
         panic!("the output is longer than what is kept of it");
     };
@@ -309,19 +313,18 @@ fn the_output_kept_of_a_script_is_its_first_and_its_last_quarter_of_a_mebibyte_w
             OutputItem::Image(_) => images += 1,
         }
     }
-    let tail = tail
-        .strip_suffix("end[199968 image(s) omitted: output limit reached]")
-        .unwrap_or_default();
+    let tail = tail.strip_suffix("end").unwrap_or_default();
     let lost = written.len() - head.len() - tail.len();
     assert_eq!(
         (
             (HALF - 2..=HALF).contains(&head.len()) && written.starts_with(&head),
             (HALF - 2..=HALF).contains(&tail.len()) && written.ends_with(tail),
             images,
-            items.len() <= 2 * 32 + 4,
+            images_left_out,
+            items.len() <= 2 * 32 + 3,
             gap.bytes,
         ),
-        (true, true, 32, true, ByteCount(lost as u64)),
+        (true, true, 32, 199_968, true, ByteCount(lost as u64)),
         "{} bytes of the start and {} of the end are kept",
         head.len(),
         tail.len()
