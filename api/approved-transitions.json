@@ -23,7 +23,7 @@
     {
       "from_sha256": "0f6afc6be6212645224654cc646c12fd00b3245c7a92433d3d25d247d429e10d",
       "to_sha256": "3b43dd4eda4032f8768631e77c3e6cf5097c30eeecf9490040efe652a41a4377",
-      "reason": "adds https://mcp.exa.ai/mcp to the closed enum of the remote MCP server URL an answer names (EngineAgentURLMCPServer.url, read in Agents, Sessions and their threads); a request already takes any text there and answers 400 to a URL that is not registered. Only an Agent that a client creates or updates with that server brings the value into an answer, so a reader with the older closed enum meets it only in that Agent, its Sessions and their threads, and takes the new file before such an Agent is created"
+      "reason": "adds https://mcp.exa.ai/mcp to the closed enum of the remote MCP server URL an answer names (EngineAgentURLMCPServer.url, read in Agents, Sessions and their threads); a request already takes any text there and answers 400 to a URL that is not registered. A client brings the value into answers when it creates or updates an Agent with that server or updates agent.mcp_servers of one Session, whose Agent and other Sessions stay as they were; the answers that hold that Agent, that Session or one of its threads then hold it, a list with others that do not name it included, so a reader with the older closed enum, one that only lists among them, takes the new file before any Agent or Session first names that server"
     }
   ]
 }
