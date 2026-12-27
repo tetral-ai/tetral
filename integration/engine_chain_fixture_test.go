@@ -52,6 +52,7 @@ type engineChain struct {
 	env           []string
 	developer     *enginetest.Developer
 	runtime       string
+	runtimes      []*runtimeProcess
 	faults        *faultLedger
 	dispatchTrace func(session, thread, call string) string
 }
@@ -440,6 +441,9 @@ func (c *engineChain) replaces(name string, signal syscall.Signal) int {
 		close(ended)
 	}()
 	c.t.Cleanup(func() {
+		for _, runtime := range c.runtimes {
+			runtime.ends()
+		}
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case <-ended:

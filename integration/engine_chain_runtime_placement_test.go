@@ -47,6 +47,16 @@ func (p *runtimeProcess) awaitExit(limit time.Duration) (failed bool) {
 	return p.failed
 }
 
+func (p *runtimeProcess) ends() {
+	_ = p.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-p.ended:
+	case <-time.After(30 * time.Second):
+		_ = p.cmd.Process.Kill()
+		<-p.ended
+	}
+}
+
 func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
 	c.t.Helper()
 	p := c.launchRuntime(id, grpcOffset, httpOffset, capacity, settings...)
@@ -110,14 +120,9 @@ func (c *engineChain) launchRuntime(id string, grpcOffset, httpOffset, capacity 
 		p.failed = cmd.Wait() != nil
 		close(p.ended)
 	}()
+	c.runtimes = append(c.runtimes, p)
 	c.t.Cleanup(func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-p.ended:
-		case <-time.After(30 * time.Second):
-			_ = cmd.Process.Kill()
-			<-p.ended
-		}
+		p.ends()
 		_ = log.Close()
 	})
 	return p
