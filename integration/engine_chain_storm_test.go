@@ -859,15 +859,22 @@ func (s *storm) strikes() {
 	s.t.Helper()
 	s.targets.arms()
 	target := s.targets.arrived()
-	if target == nil {
+	if target == nil || !s.strike(target) {
 		return
 	}
+	if session := s.sessionWith(target.seen.session); session != nil && !session.silent {
+		s.sends(session, 0)
+	}
+}
+
+func (s *storm) strike(target *targetedLoss) bool {
+	s.t.Helper()
 	strike, problem := s.targets.judges(target)
 	if problem != "" {
 		s.breaks("%s", problem)
 	}
 	if !strike {
-		return
+		return false
 	}
 	s.targets.disarmsBut(target)
 	s.signaled = target.hold.lose
@@ -875,9 +882,35 @@ func (s *storm) strikes() {
 	s.signaled = nil
 	s.targets.struck(target)
 	s.reached["Runtimes lost at a held call"]++
-	if session := s.sessionWith(target.seen.session); session != nil && !session.silent {
-		s.sends(session, 0)
+	return true
+}
+
+func (s *storm) losesTheRuntimeAtPromptStorageAndChildCreation(signal syscall.Signal) {
+	s.t.Helper()
+	lose := func(method string, session *stormSession) {
+		s.t.Helper()
+		target := s.targets.only(method, beforeItsAnswer, signal)
+		if !s.sends(session, 0) {
+			s.t.Fatalf("the opening message to %s was refused before %s", session.marker, target)
+		}
+		target.hold.await(30 * time.Second)
+		if !s.strike(target) && !s.targets.book.has(target) {
+			s.t.Fatalf("the opening call did not write at %s", target)
+		}
 	}
+	plain := slices.IndexFunc(s.sessions, func(session *stormSession) bool { return !session.silent && !session.leads })
+	if plain < 0 {
+		s.t.Fatal("the storm needs a Session that takes messages without leading sub-agents")
+	}
+	lose("StoreThreadPrompt", s.sessions[plain])
+
+	lead := s.theReviewedLead()
+	const child = "kid-opening"
+	message := stormMessages[0](lead.marker, lead.sent+1)
+	work := named(child, "do a part of the work of "+lead.marker)
+	s.v.provider.expect(providerExpectation{ID: "open child", Thread: "main", Contains: message, Decision: "spawn_agent " + child,
+		Answer: calls(callOf("spawn_agent", map[string]any{"task_name": child, "prompt": work, "fork_turns": "none"}))})
+	lose("CreateSubagentThread", lead)
 }
 
 func (s *storm) pauses() {
@@ -1349,12 +1382,18 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	}
 	slices.Sort(plan)
 	s.random.Shuffle(len(plan), func(i, j int) { plan[i], plan[j] = plan[j], plan[i] })
+	s.targets = c.targetedLosses(v.controller, book, func(id string) bool { return s.sessionWith(id) != nil })
+	switch seed {
+	case stormSeeds[0]:
+		s.losesTheRuntimeAtPromptStorageAndChildCreation(syscall.SIGKILL)
+	case stormSeeds[1]:
+		s.losesTheRuntimeAtPromptStorageAndChildCreation(syscall.SIGTERM)
+	}
 	for _, session := range s.sessions {
 		if !session.silent {
 			s.sends(session, 0)
 		}
 	}
-	s.targets = c.targetedLosses(v.controller, book, func(id string) bool { return s.sessionWith(id) != nil })
 	for _, action := range plan {
 		s.acts(action)
 		s.watchesTheSubAgents()

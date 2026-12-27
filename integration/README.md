@@ -546,6 +546,13 @@ the loss is judged before the Runtime is signalled:
 | before the call | Agent Controller has not seen the call | the call ended |
 | after the write, before its answer | its answer is not one that writes nothing (`stale`, `duplicate`, `conflict`, `barrier_stale`, `exists`, `summary_exists`), and the Session's rows (for the Runtime's own process, the process tables) differ from those read before the call went on; for an MCP result, its claim moved instead | the call ended, its answer writes nothing or the rows are unchanged |
 
+Two seeds of the message storm first send a message to a fresh thread for
+`StoreThreadPrompt`, then ask a lead in a different Session to spawn a child
+for `CreateSubagentThread`. The second message goes out after the restart so
+a draining Runtime cannot consume the spawn request. One seed targets SIGKILL
+and the other SIGTERM after each write, before its reply. A loss reached by
+another seed counts once. The shuffled workload and all 52 checks still run.
+
 A call held before it that Agent Controller saw, or one made under another
 binding than the Session held when it went on, fails the test. So does an MCP
 claim that is not, before the call, where its write starts, or, held after
