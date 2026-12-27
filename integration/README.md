@@ -551,7 +551,13 @@ Two seeds of the message storm first send a message to a fresh thread for
 for `CreateSubagentThread`. The second message goes out after the restart so
 a draining Runtime cannot consume the spawn request. One seed targets SIGKILL
 and the other SIGTERM after each write, before its reply. A loss reached by
-another seed counts once. The shuffled workload and all 52 checks still run.
+another seed counts once.
+
+If `AdmitChildInterrupt` is still missing when the storm settles, the next
+follow-up message targets a lead with an open child. If that lead has none,
+it first spawns one. Each follow-up arms the remaining holds before sending
+the message. The shuffled workload, follow-up limits and all 52 checks still
+apply.
 
 A call held before it that Agent Controller saw, or one made under another
 binding than the Session held when it went on, fails the test. So does an MCP

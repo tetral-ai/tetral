@@ -845,13 +845,25 @@ func (s *storm) interrupts(key, session string) {
 
 func (s *storm) pokes() {
 	s.t.Helper()
+	s.poked++
+	s.targets.disarmsBut(nil)
+	s.targets.arms()
+	if s.targets.armed["AdmitChildInterrupt"] != nil {
+		lead := s.theReviewedLead()
+		if open := s.openChildrenOf(lead); len(open) > 0 {
+			s.expectsChildCall(lead, "interrupt_agent", open[0])
+		} else {
+			s.expectsChildCall(lead, "spawn_agent", fmt.Sprintf("kid-interrupt-%d", s.poked))
+		}
+		s.sends(lead, 0)
+		return
+	}
 	var speaking []*stormSession
 	for _, session := range s.sessions {
 		if !session.silent {
 			speaking = append(speaking, session)
 		}
 	}
-	s.poked++
 	s.sends(speaking[s.poked%len(speaking)], 0)
 }
 
@@ -905,12 +917,19 @@ func (s *storm) losesTheRuntimeAtPromptStorageAndChildCreation(signal syscall.Si
 	lose("StoreThreadPrompt", s.sessions[plain])
 
 	lead := s.theReviewedLead()
-	const child = "kid-opening"
-	message := stormMessages[0](lead.marker, lead.sent+1)
-	work := named(child, "do a part of the work of "+lead.marker)
-	s.v.provider.expect(providerExpectation{ID: "open child", Thread: "main", Contains: message, Decision: "spawn_agent " + child,
-		Answer: calls(callOf("spawn_agent", map[string]any{"task_name": child, "prompt": work, "fork_turns": "none"}))})
+	s.expectsChildCall(lead, "spawn_agent", "kid-opening")
 	lose("CreateSubagentThread", lead)
+}
+
+func (s *storm) expectsChildCall(lead *stormSession, tool, child string) {
+	s.t.Helper()
+	message := stormMessages[0](lead.marker, lead.sent+1)
+	call := about(tool, child)
+	if tool == "spawn_agent" {
+		work := named(child, "do a part of the work of "+lead.marker)
+		call = callOf(tool, map[string]any{"task_name": child, "prompt": work, "fork_turns": "none"})
+	}
+	s.v.provider.expect(providerExpectation{ID: tool + " for " + message, Thread: "main", Contains: message, Decision: tool + " " + child, Answer: calls(call)})
 }
 
 func (s *storm) pauses() {
