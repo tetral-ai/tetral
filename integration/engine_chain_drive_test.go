@@ -108,13 +108,23 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 		return object("upload "+path, c.callForm(drivePath+"/files", v.key, form, map[string][]byte{"file": []byte(content)}), want)
 	}
 	const firstWords, secondWords, machineWords = "the first words", "the second words", "the machine's words"
+	changes := c.followStream(v.key, drivePath+"/changes/stream")
 	first := upload("notes/a.txt", firstWords, map[string]string{"must_not_exist": "true"}, http.StatusCreated)
 	if first["content_sha256"] != sha256Of(firstWords) {
 		t.Fatalf("the first upload answered %v; want the content's SHA-256", first)
 	}
-	changes := c.followStream(v.key, drivePath+"/changes/stream")
-	if opened := changes.await("drive.changed", 1)[0]; !reflect.DeepEqual(opened, map[string]any{"drive_id": drive, "seq": float64(1)}) {
+	firstChange := map[string]any{"drive_id": drive, "seq": float64(1)}
+	if notice := changes.await("drive.changed", 1)[0]; !reflect.DeepEqual(notice, firstChange) {
+		t.Fatalf("the first upload notified %v; want %v", notice, firstChange)
+	}
+	snapshot := c.followStream(v.key, drivePath+"/changes/stream")
+	if opened := snapshot.await("drive.changed", 1)[0]; !reflect.DeepEqual(opened, firstChange) {
 		t.Fatalf("the change stream opened with %v; want the drive's last seq, 1", opened)
+	}
+	versionsStored := c.count(`SELECT count(*) FROM drive_versions WHERE drive_id=$1`, drive)
+	changesStored := c.count(`SELECT count(*) FROM drive_changes WHERE drive_id=$1`, drive)
+	if versionsStored != 1 || changesStored != 1 {
+		t.Fatalf("the first upload stored %d versions and %d changes; want one of each", versionsStored, changesStored)
 	}
 	changedTo := func(seq int) {
 		t.Helper()
@@ -361,6 +371,7 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 		t.Fatalf("the laptop's commit of a deletion through the entry whose disk is full = %d %s: %v, and took the drive from %+v to %+v; want it to land as seq %d with %+v",
 			settled.Status, settled.Body, err, atTheFloor, afterTheDeletion, want.seq, want)
 	}
+	changedTo(want.seq)
 	landed := decoded(transfer("commit of the same new paths with room again", http.MethodPost, transferPath+"/commits", asJSON, commitOf(copies...)))
 	accepted := 0
 	for _, result := range landed["results"].([]any) {
@@ -376,6 +387,7 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 			landed["seq"], accepted, len(copies), afterTheDeletion, afterTheCopies, want.seq, want)
 	}
 
+	changedTo(want.seq)
 	done("take the drive from the Session", c.call(http.MethodDelete, "/v1/sessions/"+session+"/drives/"+drive, header, nil), http.StatusNoContent)
 	if drives := object("read the Session", c.call(http.MethodGet, "/v1/sessions/"+session, header, nil), http.StatusOK)["drives"]; !reflect.DeepEqual(drives, []any{}) {
 		t.Fatalf("the Session holds the drives %v after the drive was taken from it", drives)
@@ -389,7 +401,7 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 	for _, frame := range changes.seen("drive.changed") {
 		seqs = append(seqs, frame["seq"].(float64))
 	}
-	if !slices.IsSorted(seqs) || slices.Compact(slices.Clone(seqs))[0] != 1 || len(slices.Compact(slices.Clone(seqs))) != len(seqs) {
-		t.Fatalf("the change stream gave the seqs %v; want each commit's seq once, in order, from 1", seqs)
+	if expected := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9}; !slices.Equal(seqs, expected) {
+		t.Fatalf("the live change stream gave the seqs %v; want %v", seqs, expected)
 	}
 }
