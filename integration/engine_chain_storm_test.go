@@ -1326,6 +1326,9 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		if session.reviewed && (session.leads || session.asksBeforeAnEdit) {
 			told["held_percent"] = stormHeldLonger
 		}
+		if session.reviewed && session.leads {
+			told["holds_reviews_of"] = besideAFinalAnswer
+		}
 		sessions = append(sessions, told)
 	}
 	told["sessions"] = sessions
@@ -1339,7 +1342,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		"kill the gateway": 1, "stop the gateway": 1, "kill the entry": 1, "stop the entry": 1, "kill the Agent Controller": 1, "stop the Agent Controller": 1,
 		"kill the script host": 1, "stop the script host": 1, "rotate beside the storm": 1, "renew beside the storm": 1, "cool beside the storm": 1,
 		"message to a reviewed": 26, "release": 30, "policy": 4, "answer beside a review": 10, "interrupt beside a review": 6, "withdraw beside a review": 5,
-		"message beside a review": 6, "resume beside a review": 3, "mail beside a review": 10, "kill beside a review": 1, "stop beside a review": 1} {
+		"message beside a review": 6, "resume beside a review": 3, "mail beside a review": 10, "final answer beside a review": 1, "kill beside a review": 1, "stop beside a review": 1} {
 		for range count {
 			plan = append(plan, action)
 		}

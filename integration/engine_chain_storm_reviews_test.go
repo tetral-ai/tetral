@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -27,6 +28,8 @@ const (
 	reviewerThreads    = "thrd_aprv_"
 	actionUnderReview  = "[Action under review]"
 	unavailableVerdict = "approval reviewer decision is unavailable"
+
+	besideAFinalAnswer = "beside-a-final-answer"
 
 	reviewBesideAMessage     = "reviews beside a message of a main thread to its child"
 	reviewBesideAFinalAnswer = "reviews beside the final answer of a child to its main thread"
@@ -125,6 +128,84 @@ func (s *storm) reviewed() []*stormSession {
 func (s *storm) aReviewed() *stormSession {
 	reviewed := s.reviewed()
 	return reviewed[s.random.IntN(len(reviewed))]
+}
+
+func (s *storm) theReviewedLead() *stormSession {
+	s.t.Helper()
+	at := slices.IndexFunc(s.sessions, func(session *stormSession) bool { return session.reviewed && session.leads })
+	if at < 0 {
+		s.t.Fatal("the storm has no Session that leads sub-agents and whose commands are reviewed")
+	}
+	return s.sessions[at]
+}
+
+func (s *storm) finalAnswersTo(session *stormSession, thread string) int {
+	s.t.Helper()
+	return s.c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'agent_mail' AND mail_cause = 'child_completion'`, session.id, thread)
+}
+
+func (s *storm) openChildrenOf(session *stormSession) []string {
+	s.t.Helper()
+	var open []string
+	s.scans(`SELECT task_name FROM session_threads WHERE session_id = $1 AND role = 'subagent' AND status NOT IN ('closed_for_runtime', 'terminated', 'failed') ORDER BY created_at, id`, session.id, func(rows *sql.Rows) error {
+		var task string
+		err := rows.Scan(&task)
+		open = append(open, task)
+		return err
+	})
+	return open
+}
+
+func (s *storm) endsAChildBesideAReview(action string) {
+	s.t.Helper()
+	provider, lead := s.v.provider, s.theReviewedLead()
+	s.until(lead.marker+" rests before a child of it ends beside a review of its main thread", time.Minute, func() (bool, string) {
+		s.theMachinesWork(false)
+		for _, call := range slices.Clone(s.open) {
+			if call.session == lead && s.openOn(fmt.Sprint(call.instruction.payload["task_id"])) == call {
+				s.works(call, true)
+			}
+		}
+		s.releasesOf(100, lead)
+		left := s.leftOf(lead)
+		return left == "", left
+	})
+	main, child, mark := s.c.mainThread(lead.id), "kid-"+besideAFinalAnswer, lead.marker+"-"+besideAFinalAnswer
+	open := s.openChildrenOf(lead)
+	if len(open) >= stormChildren {
+		child = open[0]
+	}
+	work := named(child, "do a part of the work of "+mark)
+	starts := callOf("spawn_agent", map[string]any{"task_name": child, "prompt": work, "fork_turns": "none"})
+	if slices.Contains(open, child) {
+		starts = callOf("send_message", map[string]any{"task_name": child, "message": work})
+	}
+	const mainStarts, mainAsks, childEnds = "the main thread starts a child", "the main thread asks for more", "the child ends"
+	message := stormMessages[0](lead.marker, lead.sent+1)
+	provider.expect(providerExpectation{ID: mainStarts, Thread: "main", Contains: message, Decision: starts.Name + " " + child, Answer: calls(starts)})
+	provider.expect(providerExpectation{ID: childEnds, Thread: child, Contains: work, Held: true, Decision: "finish", Answer: textReply("Done with the part of " + mark + ".")})
+	provider.expect(providerExpectation{ID: mainAsks, Thread: "main", Contains: message, Held: true, Decision: "exec_command escalated", Answer: calls(callOf("exec_command", map[string]any{
+		"cmd": "make " + mark, "computer_id": lead.computer, "sandbox_permissions": "require_escalated", "justification": "needs more for " + mark}))})
+	s.sends(lead, 0)
+	provider.reached(childEnds, "arrived", 30*time.Second)
+	provider.reached(mainAsks, "arrived", 30*time.Second)
+	asked := func() bool {
+		return slices.ContainsFunc(s.openReviews(), func(review openReview) bool { return review.session == lead && review.reviewed == main })
+	}
+	provider.release(mainAsks)
+	s.until("a review of the main thread of "+lead.marker+" is asked", 30*time.Second, func() (bool, string) { return asked(), s.stored(lead) })
+	answers := s.finalAnswersTo(lead, main)
+	provider.release(childEnds)
+	s.until("the final answer of "+child+" is stored for the main thread of "+lead.marker, 30*time.Second, func() (bool, string) { return s.finalAnswersTo(lead, main) > answers, s.stored(lead) })
+	if asked() {
+		s.note(action, "%s ended while a review of the main thread of %s was asked", child, lead.marker)
+	} else {
+		s.breaks("the review of the main thread of %s ended before the final answer of %s was stored", lead.marker, child)
+	}
+	s.until("the review of the main thread of "+lead.marker+" ends", 30*time.Second, func() (bool, string) {
+		s.releasesOf(100, lead)
+		return !asked(), s.stored(lead)
+	})
 }
 
 func (s *storm) agentRequestsOf(session *stormSession) int {
@@ -311,13 +392,10 @@ func (s *storm) actsOnReviews(action string) bool {
 			return true
 		}
 		s.answers(found.session, wait, "allow", nil, 1)
+	case "final answer beside a review":
+		s.endsAChildBesideAReview(action)
 	case "mail beside a review":
-		var lead *stormSession
-		for _, session := range s.sessions {
-			if session.reviewed && session.leads {
-				lead = session
-			}
-		}
+		lead := s.theReviewedLead()
 		found, ok := s.besideAReview(5*time.Second, lead, func(open openReview) bool { return open.lasting })
 		if !ok {
 			s.note(action+" missed", "no review of a thread of %s is asked", lead.marker)
@@ -331,14 +409,11 @@ func (s *storm) actsOnReviews(action string) bool {
 			s.sends(lead, 0)
 		}
 		s.note(action, "the threads of %s work on while a review of %s is asked", lead.marker, whose)
-		completions := func() int {
-			return c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'agent_mail' AND mail_cause = 'child_completion'`, lead.id, main)
-		}
-		asked, completed, beside := s.agentRequestsOf(lead), completions(), false
+		asked, completed, beside := s.agentRequestsOf(lead), s.finalAnswersTo(lead, main), false
 		for until := time.Now().Add(4 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
 			s.theMachinesWork(false)
 			open := slices.DeleteFunc(s.openReviews(), func(review openReview) bool { return review.session != lead })
-			if len(open) == 0 || completions() != completed {
+			if len(open) == 0 || s.finalAnswersTo(lead, main) != completed {
 				break
 			}
 			if slices.ContainsFunc(open, func(review openReview) bool { return review.reviewed == main }) &&
@@ -548,6 +623,7 @@ func (f reviewFacts) copied() reviewFacts {
 	f.requests = slices.Clone(f.requests)
 	f.signals = slices.Clone(f.signals)
 	f.controllers = slices.Clone(f.controllers)
+	f.mails = slices.Clone(f.mails)
 	return f
 }
 
@@ -1329,6 +1405,9 @@ func (s *storm) verifiesTheReviews() reviewFacts {
 	for _, problem := range verdict.problems {
 		s.t.Errorf("the reviews of the storm broke a rule: %s", problem)
 	}
+	if verdict.reached[reviewBesideAFinalAnswer] == 0 {
+		s.t.Errorf("the storm of seed %d had a child end beside a review of its main thread and the verifier found no %s", s.seed, reviewBesideAFinalAnswer)
+	}
 	for what, count := range verdict.reached {
 		s.reached[what] += count
 	}
@@ -1552,6 +1631,46 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 		}
 		if none := stormUnreached(without); !slices.Equal(none, []string{lost.what}) {
 			t.Errorf("with every %s of a Runtime left out of the facts the check names %q as not reached; want only %q", lost.kind, none, lost.what)
+		}
+	}
+	for _, beside := range []struct {
+		what string
+		near func(mail *storedMail, began, ended time.Time)
+	}{
+		{"a millisecond before the first review of its Session began", func(mail *storedMail, began, _ time.Time) { mail.created = began.Add(-time.Millisecond) }},
+		{"a millisecond after the last review of its Session ended", func(mail *storedMail, _, ended time.Time) { mail.created = ended.Add(time.Millisecond) }},
+		{"as a message of the child", func(mail *storedMail, _, _ time.Time) { mail.cause = "send_message" }},
+		{"for the child from its main thread", func(mail *storedMail, _, _ time.Time) { mail.source, mail.target = mail.target, mail.source }},
+	} {
+		without := maps.Clone(reached)
+		for _, of := range facts {
+			doctored := of.copied()
+			for at := range doctored.mails {
+				mail := &doctored.mails[at]
+				if mail.cause != "child_completion" {
+					continue
+				}
+				var began, ended time.Time
+				for _, request := range of.requests {
+					if request.session != mail.session {
+						continue
+					}
+					if began.IsZero() || request.started.Before(began) {
+						began = request.started
+					}
+					if request.ended.After(ended) {
+						ended = request.ended
+					}
+				}
+				beside.near(mail, began, ended)
+			}
+			as, near := judgeTheReviews(of).reached, judgeTheReviews(doctored).reached
+			for _, what := range []string{reviewBesideAMessage, reviewBesideAFinalAnswer} {
+				without[what] += near[what] - as[what]
+			}
+		}
+		if none := stormUnreached(without); !slices.Equal(none, []string{reviewBesideAFinalAnswer}) {
+			t.Errorf("with every final answer of a child stored %s the check names %q as not reached; want only %q", beside.what, none, reviewBesideAFinalAnswer)
 		}
 	}
 }

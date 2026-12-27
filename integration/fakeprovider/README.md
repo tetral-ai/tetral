@@ -73,7 +73,7 @@ A test scripts it through `/_control`:
 
 | Call | What it does |
 | --- | --- |
-| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, or `held_body`: its status, its headers and one keepalive comment go out at once and the reply waits, and its `answer` |
+| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `model`: the `model` its JSON body names, `review`: see "A reviewer's request"), whether it is `held`, or `held_body`: its status, its headers and one keepalive comment go out at once and the reply waits, its `answer`, and, with a model told, a `decision`: see "The model" |
 | `POST /_control/expectations/<id>/release` | lets a held request be answered, and a held body or a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
@@ -182,7 +182,10 @@ in turn, so a test that must see each of the three does not wait for the seed
 to give it. With
 `reviewer.held_percent`, that share of the answers waits, labelled with the
 suffix `, held`, until `POST /_control/arrivals/<sequence>/release`;
-a Session's own `held_percent` is that share for its reviews.
+a Session's own `held_percent` is that share for its reviews. A Session told a
+text in `holds_reviews_of` has each review of an action that holds this text
+answered with a denial that waits, whatever the seed, so a test can put
+something beside that review.
 
 A `reviewed` Session's replies ask for escalation in half of their plain
 commands; some replies are four escalated commands, and some an edit followed
@@ -331,6 +334,11 @@ the request itself:
 A Session told a `usage` of its own states that usage in its replies in place
 of the model's, so a test brings one Session to its summaries and leaves the
 others below their ceilings.
+
+A test that must see one reply at one moment, whatever the seed, adds an
+expectation with a `decision`. Its request is held to every check above and
+is a violation where the model's would be, its reply is the expectation's, and
+its arrival shows the Session and that `decision` as if the model had made it.
 
 The seed is a whole number written as a string of decimal digits, so a seed
 of any size reaches the model whole; a model whose seed is anything else is
