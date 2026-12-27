@@ -545,7 +545,7 @@ text("ends\n");`, "COMPUTER", s.computer)
 			s.laptop.views(call, picture(t, 40), nil)
 			request := s.v.provider.reached("reads the end", "finished", 60*time.Second)
 			whole := strings.Join(afterTheReply(request.asked(t).history, "It still runs."), "\n")
-			written := 8*(1+160*1024) + len("begins!\n") + len("ends\n") + len("[32 image(s) omitted: output limit reached]")
+			written := 8*(1+160*1024) + len("begins!\n") + len("ends\n")
 			tokens := (written + 3) / 4
 			for text, times := range map[string]int{
 				fmt.Sprintf("original token count: %d)", tokens): 1, "Warning: truncated output": 1, "tokens truncated": 1, "begins": 1, "ends": 1,
