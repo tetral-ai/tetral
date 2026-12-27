@@ -61,6 +61,8 @@ func (v *conversation) endsOfArrivals(text string) []string {
 	return ends
 }
 
+var halfAReply = providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "text", Text: "half of a reply that goes on for more than a few words"}}, Cut: &providerCut{Kind: "stall", AfterChunks: 2}}
+
 func TestAReplyThatStartsAfter32SecondsIsReadOnlyWhereTheOperatorGivesItsFirstEventLongerAndEachDeadlineIsToldByItsName(t *testing.T) {
 	t.Parallel()
 	for _, operator := range []struct {
@@ -89,7 +91,7 @@ func TestAReplyThatStartsAfter32SecondsIsReadOnlyWhereTheOperatorGivesItsFirstEv
 			asks(late[1], providerExpectation{HeldBody: true, Answer: textReply("Here at last.")})
 			from := time.Now()
 			asks("for nothing", providerExpectation{HeldBody: true, Answer: textReply("Never sent.")})
-			asks("for half", providerExpectation{Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "text", Text: "half of a reply that goes on for more than a few words"}}, Cut: &providerCut{Kind: "stall", AfterChunks: 2}}})
+			asks("for half", providerExpectation{Answer: halfAReply})
 			asks("for a refusal", providerExpectation{Answer: providerDown})
 			c.awaitIdleStops(v.key, sessions["for a refusal"], "retries_exhausted")
 			time.Sleep(time.Until(from.Add(32 * time.Second)))
@@ -128,8 +130,9 @@ func TestAReplyThatStartsAfter32SecondsIsReadOnlyWhereTheOperatorGivesItsFirstEv
 
 func TestAProviderThatDoesNotStartSpendsTheRetriesOfOneReplyAndAnInterruptEndsThem(t *testing.T) {
 	besideOtherTests(t)
-	const allowed = 3 * time.Second
-	v := newRelayedConversationWithPlacesFor(t, 4, fmt.Sprintf("TETRAL_PROVIDER_GATEWAY_FIRST_EVENT_TIMEOUT_MS=%d", allowed.Milliseconds()))
+	const allowed, progress = 3 * time.Second, 4 * time.Second
+	v := newRelayedConversationWithPlacesFor(t, 4, fmt.Sprintf("TETRAL_PROVIDER_GATEWAY_FIRST_EVENT_TIMEOUT_MS=%d", allowed.Milliseconds()),
+		fmt.Sprintf("TETRAL_PROVIDER_GATEWAY_PROGRESS_TIMEOUT_MS=%d", progress.Milliseconds()))
 	c := v.c
 	c.expectsErrors("gateway", "gateway_provider_timeout")
 	laptop := c.connectMachine(v.key, "laptop")
@@ -157,6 +160,10 @@ func TestAProviderThatDoesNotStartSpendsTheRetriesOfOneReplyAndAnInterruptEndsTh
 		}
 	}
 	staysSilent(stopped, 0, 2)
+	halted := c.createSession(v.key, v.agent)
+	v.provider.expect(providerExpectation{ID: "stops halfway", Contains: "say all of it", Answer: halfAReply})
+	v.provider.expect(providerExpectation{ID: "says all", Contains: "say all of it", Answer: textReply("All of it.")})
+	c.sendMessage(v.key, halted, "say all of it")
 	for _, turn := range []*repliesOfATurn{silent, slow, stopped} {
 		c.sendMessage(v.key, turn.session, turn.marker(0))
 	}
@@ -175,6 +182,12 @@ func TestAProviderThatDoesNotStartSpendsTheRetriesOfOneReplyAndAnInterruptEndsTh
 		c.passed(turn.session, "first_event", allowed, passed)
 		v.answers(turn.session, "once more for "+turn.name)
 	}
+	c.awaitIdleStops(v.key, halted, "end_turn")
+	if ends, want := v.endsOfArrivals("say all of it"), []string{"stops halfway cancelled", "says all finished"}; !slices.Equal(ends, want) {
+		t.Errorf("the provider's requests for the reply that stops halfway ended as %q; want %q", ends, want)
+	}
+	c.passed(halted, "semantic_progress", progress, 1)
+	v.answers(halted, "once more after the half")
 }
 
 func TestTheGatewayRefusesToStartOnLimitsOfAReplyItCannotKeepAndNamesThem(t *testing.T) {
