@@ -131,7 +131,9 @@ that opens its output and no output of the script
 (`DeclaredScriptResult`). When the text of the whole result is over the
 bound, the output is cut as one text, the first and last halves of what fits
 kept around one `…<n> tokens truncated…` at a character boundary, and a
-result within the bound is stored as stated. A script's result that the
+result within the bound is stored as stated. The Runtime's count of the images
+it left out of a script's result is measured with the output, and it stays
+whole as the end of the last half. A script's result that the
 Runtime already cut to the call's budget comes with that cut as facts
 (`ScriptOutputCut`: the text that holds the mark, the mark's offset in it,
 the bytes it stands for and the length of the warning line that opens the

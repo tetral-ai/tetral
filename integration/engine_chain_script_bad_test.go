@@ -157,7 +157,7 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	}
 	laptop.wasSentNoOtherTool()
 
-	const shapedLikeAMark, crowding, snug, tight = "…7 tokens truncated…", 30832, 30833, 30834
+	const shapedLikeAMark = "…7 tokens truncated…"
 	measured := []struct {
 		mark   string
 		wrote  []written
@@ -166,32 +166,24 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		{"whole", []written{{lead: "whole:", unit: "w", times: 450555}}, 120000},
 		{"amid", []written{{lead: "amid:", unit: "a", times: 249995}, {picture: true}, {unit: "b", times: 249996, tail: "!end"}}, 150000},
 		{"amidcut", []written{{lead: "amidcut:", unit: "c", times: 269992}, {picture: true}, {unit: "d", times: 269996, tail: "!end"}}, 150000},
-		{"after", append([]written{{lead: "after:", unit: "f", times: 450554}}, slices.Repeat([]written{{picture: true}}, 4610)...), 120000},
+		{"after", []written{{lead: "after:", unit: "f", times: 523994}, {picture: true, times: 4610}}, 140000},
 		{"single", []written{{lead: "single:", unit: "s", times: 499989, tail: "!end"}}, 100000},
-		{"double", []written{{lead: "double:", unit: "t", times: 799989, tail: "!end"}}, 140000},
+		{"double", []written{{lead: "double:", unit: "t", times: 799989, tail: "!end"}, {picture: true, times: 40}}, 140000},
 		{"split", []written{{lead: "split:", unit: "g", times: 99994}, {picture: true}, {unit: "h", times: 600000}, {picture: true}, {unit: "i", times: 99996, tail: "!end"}}, 140000},
 		{"wide", []written{{lead: "wide:", unit: "漢", times: 100000}, {picture: true}, {unit: "é", times: 150001, tail: "!end"}}, 150000},
 		{"fixA", []written{{lead: "fixA:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: 3}}, 350},
 		{"fixB", []written{{lead: "fixB:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: 3}}, 30},
-		{"fixC", []written{{lead: "fixC:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: crowding}}, 350},
-		{"fixD", []written{{lead: "fixD:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: crowding}}, 30},
 		{"widA", []written{{lead: "widA:", unit: "漢", times: 300}, {picture: true, times: 3}, {unit: "é", times: 250, tail: "!end"}}, 353},
 		{"widB", []written{{lead: "widB:", unit: "漢", times: 300}, {picture: true, times: 3}, {unit: "é", times: 250, tail: "!end"}}, 30},
 		{"widC", []written{{picture: true, times: 3}, {lead: "widC:", unit: "漢", times: 300}, {unit: "é", times: 250, tail: "!end"}}, 30},
-		{"widD", []written{{lead: "widD:", unit: "漢", times: 300}, {picture: true, times: crowding}, {unit: "é", times: 250, tail: "!end"}}, 30},
-		{"tipA", []written{{lead: "tipA:", unit: "k", times: 1200, tail: "!end"}, {picture: true, times: snug}}, 1},
-		{"tipB", []written{{lead: "tipB:", unit: "k", times: 1200, tail: "漢"}, {picture: true, times: tight}}, 1},
-		{"tipC", []written{{lead: "漢tipC:", unit: "k", times: 1200, tail: "!end"}, {picture: true, times: tight}}, 1},
-		{"tipD", []written{{lead: "漢tipD:", unit: "k", times: 1200, tail: "漢"}, {picture: true, times: tight}}, 1},
+		{"tipB", []written{{lead: "tipB:", unit: "k", times: 1200, tail: "漢"}, {picture: true, times: 33}}, 1},
+		{"tipC", []written{{lead: "漢tipC:", unit: "k", times: 1200, tail: "!end"}, {picture: true, times: 33}}, 1},
+		{"tipD", []written{{lead: "漢tipD:", unit: "k", times: 1200, tail: "漢"}, {picture: true, times: 33}}, 1},
 	}
 	wide := c.createAgentAs(v.key, map[string]any{"name": "with long results", "model": modelOf(anthropicModel, 1_000_000), "tools": []any{toolset("always_allow", nil)}})
 	var sessions []string
-	var from []int
-	for first, each := 0, 4; first < len(measured); first += each {
-		if measured[first].budget == 1 {
-			each = 1
-		}
-		from = append(from, first)
+	const each = 4
+	for first := 0; first < len(measured); first += each {
 		opening := "measure from " + measured[first].mark
 		said := opening
 		for _, script := range measured[first : first+each] {
@@ -204,11 +196,7 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		c.sendMessage(v.key, long, opening)
 	}
 	for at, long := range sessions {
-		scripts := measured[from[at]:]
-		if at+1 < len(from) {
-			scripts = measured[from[at]:from[at+1]]
-		}
-		each := len(scripts)
+		scripts := measured[at*each : (at+1)*each]
 		var status string
 		c.eventually("the Session that measures from "+scripts[0].mark+" is answered after its last script or ends", 120*time.Second, func() (bool, string) {
 			status, _ = objectOf(t, "read the Session", c.call(http.MethodGet, "/v1/sessions/"+long, apiKey(v.key), nil), http.StatusOK)["status"].(string)
@@ -320,7 +308,7 @@ var scriptStatusItem = regexp.MustCompile(`^Script (completed|failed|terminated|
 
 func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wrote []written, budget int, added ...string) bool {
 	t.Helper()
-	const bound, missing = 512 * 1024, "[image not found]"
+	const bound, mostPictures = 512 * 1024, 32
 	tokens := func(byteCount int) int { return (byteCount + 3) / 4 }
 	if len(parts) < 1+len(added) || !slices.Equal(parts[len(parts)-len(added):], added) {
 		t.Errorf("%s ends with %.300q; want what Agent Controller adds after the script's own items, whole: %.300q", where, parts[max(len(parts)-len(added), 0):], added)
@@ -341,21 +329,31 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 	body := parts[1 : len(parts)-len(added)]
 	var original string
 	var pictures []int
-	whole := []string{}
+	whole, shown := []string{}, 0
 	for _, item := range wrote {
 		if item.picture {
 			for range max(item.times, 1) {
-				pictures = append(pictures, len(original))
-				whole = append(whole, missing)
+				if shown++; shown <= mostPictures {
+					pictures = append(pictures, len(original))
+					whole = append(whole, missingImage)
+				}
 			}
 			continue
 		}
 		original += item.text()
 		whole = append(whole, item.text())
 	}
-	room := bound - len(parts[0]) - len(pictures)*len(missing)
+	room := bound - len(parts[0]) - len(pictures)*len(missingImage)
 	for _, text := range added {
 		room -= len(text)
+	}
+	if shown > mostPictures {
+		counted := imagesOmitted(shown - mostPictures)
+		if len(body) == 0 || body[len(body)-1] != counted {
+			t.Errorf("%s ends with %.300q; the script showed %d images, so want %q whole after all it wrote", where, body[max(len(body)-1, 0):], shown, counted)
+			return false
+		}
+		body, room = body[:len(body)-1], room-len(counted)
 	}
 	if len(original) <= budget*4 && len(original) <= room {
 		if !slices.Equal(body, whole) {
@@ -367,7 +365,7 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 	var kept string
 	var notes []int
 	for _, part := range body {
-		if part == missing {
+		if part == missingImage {
 			notes = append(notes, len(kept))
 			continue
 		}

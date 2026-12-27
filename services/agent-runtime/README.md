@@ -524,9 +524,12 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   the first kept text starts with `Warning: truncated output (original token
   count: <n>)\n` and the cut is marked `…<n> tokens truncated…`; an image
   counts nothing (`tools/script_result.rs`). A result shows at most 32 images,
-  the first the script gave, whether or not each is found; the others are never
-  looked up, and `[<n> image(s) omitted: output limit reached]` after the
-  script's last text counts them once (`tools/script_output.rs`). The budget is
+  the first the script gave, whether or not each is found, and the others are
+  never looked up (`tools/script_output.rs`). The Runtime counts them in one
+  text of its own that ends the result, after the script's error too:
+  `[<n> image(s) omitted: output limit reached]`. It is written after the cut,
+  so the budget is not spent on it and keeps the same ends of the output as
+  without it. The budget is
   the Runtime's only bound of the text. Agent Controller, which stores the
   result, stores no more than 524,288 bytes of text: it measures the result as it will be stored, with
   the status line, the drive sync block and the call list, and when that is
